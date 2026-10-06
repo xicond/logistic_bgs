@@ -21,17 +21,19 @@
           <el-option label="On Demand (Negotiated)" value="ondemand" />
         </el-select>
 
-        <el-button type="primary" plain @click="handleSearch">
-          <el-icon>
-            <Filter />
-          </el-icon> Filter
-        </el-button>
+        <div class="filter-actions">
+          <el-button type="primary" plain @click="handleSearch">
+            <el-icon>
+              <Filter />
+            </el-icon> Filter
+          </el-button>
 
-        <el-button plain @click="resetFilter">
-          <el-icon>
-            <Refresh />
-          </el-icon> Reset
-        </el-button>
+          <el-button plain @click="resetFilter">
+            <el-icon>
+              <Refresh />
+            </el-icon> Reset
+          </el-button>
+        </div>
       </div>
 
       <div class="filter-right">
@@ -57,7 +59,7 @@
     <div class="glass-panel table-panel">
       <el-table v-loading="loading" :data="clients" style="width: 100%"
         empty-text="No clients found matching the criteria" class="custom-table">
-        <el-table-column type="index" :index="(i: number) => (filter.page - 1) * filter.limit + i + 1" label="No."
+        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (filter.page - 1) * filter.limit + i + 1" label="No."
           width="65" align="center" />
 
         <el-table-column prop="nama" label="Client Name" min-width="200">
@@ -118,7 +120,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="Actions" width="140" align="center" fixed="right">
+        <el-table-column label="Actions" width="140" align="center" :fixed="isDesktop ? 'right' : false">
           <template #default="{ row }">
             <div class="action-buttons">
               <el-button v-if="canUpdate('client')" type="primary" link size="small" @click="openEditDialog(row)">
@@ -143,7 +145,9 @@
       <div class="pagination-footer">
         <span class="total-text">Showing {{ clients.length }} of {{ total }} clients</span>
         <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit" :page-sizes="[10, 20, 50]"
-          :total="total" layout="sizes, prev, pager, next, jumper" background @size-change="handleSizeChange"
+          :total="total"
+          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
           @current-change="handlePageChange" />
       </div>
     </div>
@@ -201,7 +205,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch } from 'vue'
+import { ref, reactive, watch, onUnmounted } from 'vue'
+import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import {
@@ -221,7 +226,7 @@ import { useQuerySync } from '@/composables/useQuerySync'
 import type { Client, KursType, WeightType } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete } = usePermissions()
-const { isMobile } = useResponsive()
+const { isMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
 const loading = ref(false)
@@ -329,7 +334,14 @@ function formatDate(isoString: string): string {
   }
 }
 
+let currentAbortController: AbortController | null = null
+
 async function loadClients() {
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+  const controller = currentAbortController
   loading.value = true
   try {
     const res = await clientService.list({
@@ -337,16 +349,19 @@ async function loadClients() {
       kurs: filter.kurs || undefined,
       page: filter.page,
       limit: filter.limit,
-    })
+    }, controller.signal)
 
     if (res.data) {
       clients.value = res.data.items || []
       total.value = res.data.total || 0
     }
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     ElMessage.error('Failed to load clients')
   } finally {
-    loading.value = false
+    if (currentAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
@@ -522,6 +537,10 @@ function confirmDelete(row: Client) {
 
 // Immediate data fetch during Vue setup for fastest TTI
 loadClients()
+
+onUnmounted(() => {
+  if (currentAbortController) currentAbortController.abort()
+})
 </script>
 
 <style scoped>
@@ -545,6 +564,12 @@ loadClients()
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
+}
+
+.filter-actions {
+  display: flex;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -667,6 +692,17 @@ loadClients()
     align-items: stretch;
     width: 100%;
     gap: 10px;
+  }
+
+  .filter-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .filter-actions .el-button {
+    flex: 1 1 auto;
   }
 
   .filter-right {

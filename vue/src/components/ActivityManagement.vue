@@ -65,19 +65,10 @@
 
         <div class="filter-item filter-item-daterange">
           <label class="filter-label">Date Range (Start & Due)</label>
-          <el-date-picker
-            v-model="dateRange"
-            type="daterange"
-            range-separator="to"
-            start-placeholder="Start date"
-            end-placeholder="Due date"
-            value-format="YYYY-MM-DD"
-            format="YYYY-MM-DD"
-            :shortcuts="dateShortcuts"
-            style="width: 100%"
-            tabindex="6"
-            @change="handleDateRangeChange"
-          />
+          <el-date-picker v-model="dateRange" type="daterange" range-separator="to" start-placeholder="Start date"
+            end-placeholder="Due date" value-format="YYYY-MM-DD" format="YYYY-MM-DD"
+            :shortcuts="isMobile ? [] : dateShortcuts" :unlink-panels="true" :single-panel="isMobile"
+            style="width: 100%" tabindex="6" @change="handleDateRangeChange" />
         </div>
 
         <div class="filter-actions">
@@ -119,11 +110,10 @@
     <!-- Data Table Panel -->
     <div class="glass-panel table-panel">
       <el-table v-loading="loading" :data="activities" style="width: 100%"
-        :default-sort="{ prop: 'start_date', order: 'ascending' }"
-        @sort-change="handleSortChange"
+        :default-sort="{ prop: 'start_date', order: 'ascending' }" @sort-change="handleSortChange"
         empty-text="No cargo activities found matching criteria" class="custom-table">
-        <el-table-column type="index" :index="(i: number) => (filter.page - 1) * filter.limit + i + 1" label="No."
-          width="60" align="center" />
+        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (filter.page - 1) * filter.limit + i + 1"
+          label="No." width="60" align="center" />
 
         <el-table-column prop="instruction_no" label="Instruction No." width="170">
           <template #default="{ row }">
@@ -207,9 +197,11 @@
               </span>
               <el-tooltip v-if="row.cur_amount" placement="top" raw-content>
                 <template #content>
-                  <pre class="font-mono text-xs m-0" style="margin: 0; font-family: monospace;">{{ row.cur_amount }}</pre>
+                  <pre class="font-mono text-xs m-0"
+                    style="margin: 0; font-family: monospace;">{{ row.cur_amount }}</pre>
                 </template>
-                <el-tag size="small" type="info" effect="plain" class="cur-tag pointer" style="cursor: pointer; margin-top: 2px;">
+                <el-tag size="small" type="info" effect="plain" class="cur-tag pointer"
+                  style="cursor: pointer; margin-top: 2px;">
                   Cur Val
                 </el-tag>
               </el-tooltip>
@@ -217,7 +209,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="Actions" width="160" align="center" fixed="right">
+        <el-table-column label="Actions" width="160" align="center" :fixed="isDesktop ? 'right' : false">
           <template #default="{ row }">
             <div class="action-buttons">
               <el-button type="info" link size="small" @click="viewDetails(row)">
@@ -244,8 +236,10 @@
       <div class="pagination-container">
         <span class="total-text">Showing {{ activities.length }} of {{ total }} activities</span>
         <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit" :total="total"
-          :page-sizes="[10, 20, 50, 100]" layout="total, sizes, prev, pager, next, jumper" background
-          @size-change="handleSizeChange" @current-change="handleCurrentChange" />
+          :page-sizes="[10, 20, 50, 100]"
+          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
+          @current-change="handleCurrentChange" />
       </div>
     </div>
 
@@ -355,21 +349,19 @@
               </el-col>
               <el-col :xs="24" :sm="12">
                 <el-form-item label="Category" prop="category">
-                  <el-input v-model="form.category" placeholder="e.g. Valuable Cargo, Bank Notes, Precious Metal" tabindex="15" />
+                  <el-input v-model="form.category" placeholder="e.g. Valuable Cargo, Bank Notes, Precious Metal"
+                    tabindex="15" />
                 </el-form-item>
               </el-col>
             </el-row>
 
-            <el-row :gutter="16" v-if="form.category && (form.category.toLowerCase().includes('bank') || form.category.toLowerCase().includes('valas'))">
+            <el-row :gutter="16"
+              v-if="form.category && (form.category.toLowerCase().includes('bank') || form.category.toLowerCase().includes('valas'))">
               <el-col :xs="24" :sm="24">
                 <el-form-item label="Currency Breakdown (cur_amount) - Bank Notes" prop="cur_amount">
-                  <el-input
-                    v-model="form.cur_amount"
-                    type="textarea"
-                    :rows="4"
+                  <el-input v-model="form.cur_amount" type="textarea" :rows="4"
                     placeholder="Enter currencies and amounts (e.g.):&#10;AUD             260,000&#10;CNY             395,000&#10;EUR              19,000&#10;JPY          12,000,000&#10;SGD             860,000&#10;THB              46,000&#10;USD             650,000"
-                    class="font-mono"
-                  />
+                    class="font-mono" />
                   <div class="field-hint" style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
                     Exploded by line to lookup ExchangeRate table for dynamic insurance valuation.
                   </div>
@@ -490,12 +482,14 @@
             <el-row :gutter="16">
               <el-col :xs="24" :sm="12">
                 <el-form-item label="Crews Outgoing" prop="crews_outgoing">
-                  <el-input v-model="form.crews_outgoing" placeholder="Crew / escort personnel (outgoing)" tabindex="33" />
+                  <el-input v-model="form.crews_outgoing" placeholder="Crew / escort personnel (outgoing)"
+                    tabindex="33" />
                 </el-form-item>
               </el-col>
               <el-col :xs="24" :sm="12">
                 <el-form-item label="Crews Incoming" prop="crews_incoming">
-                  <el-input v-model="form.crews_incoming" placeholder="Crew / escort personnel (incoming)" tabindex="34" />
+                  <el-input v-model="form.crews_incoming" placeholder="Crew / escort personnel (incoming)"
+                    tabindex="34" />
                 </el-form-item>
               </el-col>
             </el-row>
@@ -541,16 +535,13 @@
             <el-row :gutter="16">
               <el-col :xs="24" :sm="24">
                 <el-form-item label="Currency Amount Breakdown (cur_amount)" prop="cur_amount">
-                  <el-input
-                    v-model="form.cur_amount"
-                    type="textarea"
-                    :rows="5"
+                  <el-input v-model="form.cur_amount" type="textarea" :rows="5"
                     placeholder="Enter currency breakdown (one per line):&#10;AUD             260,000&#10;CNY             395,000&#10;EUR              19,000&#10;JPY          12,000,000&#10;SGD             860,000&#10;THB              46,000&#10;USD             650,000"
-                    tabindex="45"
-                    class="font-mono text-pre"
-                  />
+                    tabindex="45" class="font-mono text-pre" />
                   <div class="field-hint" style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
-                    Format: [CURRENCY_CODE] [AMOUNT] per line. Used for Bank Notes insurance calculation via ExchangeRate lookup.
+                    Format: [CURRENCY_CODE] [AMOUNT] per line. Used for Bank Notes insurance calculation via
+                    ExchangeRate
+                    lookup.
                   </div>
                 </el-form-item>
               </el-col>
@@ -640,26 +631,39 @@
     </el-dialog>
 
     <!-- Detail Drawer -->
-    <el-drawer v-model="detailDrawerVisible" title="Activity Full Breakdown" :size="isMobile ? '100%' : '560px'" class="custom-drawer">
+    <el-drawer v-model="detailDrawerVisible" title="Activity Full Breakdown" :size="isMobile ? '100%' : '560px'"
+      class="custom-drawer">
       <div v-if="selectedActivity" class="detail-container">
         <!-- 1. Core Identifiers -->
         <div class="detail-section">
           <h4>Core Activity Identifiers</h4>
           <div class="kv-grid">
-            <div class="kv-item"><span class="k">Instruction No:</span><span class="v font-mono font-bold">{{ selectedActivity.instruction_no }}</span></div>
-            <div class="kv-item"><span class="k">OR Number:</span><span class="v font-mono">{{ selectedActivity.or_number || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Client:</span><span class="v font-bold">{{ selectedActivity.client }}</span></div>
-            <div class="kv-item"><span class="k">Sub Client:</span><span class="v">{{ selectedActivity.sub_client || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Instruction No:</span><span class="v font-mono font-bold">{{
+              selectedActivity.instruction_no }}</span></div>
+            <div class="kv-item"><span class="k">OR Number:</span><span class="v font-mono">{{
+              selectedActivity.or_number ||
+              '-' }}</span></div>
+            <div class="kv-item"><span class="k">Client:</span><span class="v font-bold">{{ selectedActivity.client
+                }}</span></div>
+            <div class="kv-item"><span class="k">Sub Client:</span><span class="v">{{ selectedActivity.sub_client || '-'
+                }}</span></div>
             <div class="kv-item">
               <span class="k">Client Link:</span>
               <span class="v">
-                {{ selectedActivity.client_detail ? selectedActivity.client_detail.nama + ' (ID #' + selectedActivity.client_id + ')' : (selectedActivity.client_id ? 'ID #' + selectedActivity.client_id : 'None (Independent Client)') }}
+                {{ selectedActivity.client_detail ? selectedActivity.client_detail.nama + ' (ID #' +
+                  selectedActivity.client_id + ')' : (selectedActivity.client_id ? 'ID #' + selectedActivity.client_id :
+                    'None (Independent Client)') }}
               </span>
             </div>
-            <div class="kv-item"><span class="k">Category:</span><span class="v">{{ selectedActivity.category || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Ref No:</span><span class="v">{{ selectedActivity.ref_no || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Bill To 1:</span><span class="v">{{ selectedActivity.bill_to_1 || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Bill To 2:</span><span class="v">{{ selectedActivity.bill_to_2 || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Category:</span><span class="v">{{ selectedActivity.category || '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Ref No:</span><span class="v">{{ selectedActivity.ref_no || '-'
+                }}</span>
+            </div>
+            <div class="kv-item"><span class="k">Bill To 1:</span><span class="v">{{ selectedActivity.bill_to_1 || '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Bill To 2:</span><span class="v">{{ selectedActivity.bill_to_2 || '-'
+                }}</span></div>
           </div>
         </div>
 
@@ -667,21 +671,43 @@
         <div class="detail-section">
           <h4>Logistics & Movement</h4>
           <div class="kv-grid">
-            <div class="kv-item"><span class="k">Shipment:</span><span class="v">{{ selectedActivity.shipment || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Shipment No:</span><span class="v font-mono">{{ selectedActivity.shipment_no || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Method:</span><span class="v">{{ selectedActivity.method || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Cash Advance:</span><span class="v font-mono">{{ selectedActivity.cash_advance_no || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Req Form:</span><span class="v font-mono">{{ selectedActivity.req_form || '-' }}</span></div>
-            <div class="kv-item"><span class="k">From:</span><span class="v">{{ selectedActivity.from || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Shipment:</span><span class="v">{{ selectedActivity.shipment || '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Shipment No:</span><span class="v font-mono">{{
+              selectedActivity.shipment_no || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Method:</span><span class="v">{{ selectedActivity.method || '-'
+                }}</span>
+            </div>
+            <div class="kv-item"><span class="k">Cash Advance:</span><span class="v font-mono">{{
+              selectedActivity.cash_advance_no || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Req Form:</span><span class="v font-mono">{{ selectedActivity.req_form
+              ||
+              '-' }}</span></div>
+            <div class="kv-item"><span class="k">From:</span><span class="v">{{ selectedActivity.from || '-' }}</span>
+            </div>
             <div class="kv-item"><span class="k">To:</span><span class="v">{{ selectedActivity.to || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Start Date:</span><span class="v">{{ formatDate(selectedActivity.start) }}</span></div>
-            <div class="kv-item"><span class="k">Due Date:</span><span class="v">{{ formatDate(selectedActivity.due) }}</span></div>
-            <div class="kv-item"><span class="k">AWB / SMU:</span><span class="v font-mono">{{ selectedActivity.awb_smu || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Vehicle Fleet:</span><span class="v">{{ selectedActivity.vehicle_list || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Outgoing Branch:</span><span class="v">{{ selectedActivity.branch_outgoing || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Incoming Branch:</span><span class="v">{{ selectedActivity.branch_incoming || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Crews (Out):</span><span class="v">{{ selectedActivity.crews_outgoing || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Crews (In):</span><span class="v">{{ selectedActivity.crews_incoming || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Start Date:</span><span class="v">{{ formatDate(selectedActivity.start)
+                }}</span></div>
+            <div class="kv-item"><span class="k">Due Date:</span><span class="v">{{ formatDate(selectedActivity.due)
+                }}</span></div>
+            <div class="kv-item"><span class="k">AWB / SMU:</span><span class="v font-mono">{{ selectedActivity.awb_smu
+              ||
+              '-' }}</span></div>
+            <div class="kv-item"><span class="k">Vehicle Fleet:</span><span class="v">{{ selectedActivity.vehicle_list
+              ||
+              '-' }}</span></div>
+            <div class="kv-item"><span class="k">Outgoing Branch:</span><span class="v">{{
+              selectedActivity.branch_outgoing
+              || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Incoming Branch:</span><span class="v">{{
+              selectedActivity.branch_incoming
+              || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Crews (Out):</span><span class="v">{{ selectedActivity.crews_outgoing
+              ||
+              '-' }}</span></div>
+            <div class="kv-item"><span class="k">Crews (In):</span><span class="v">{{ selectedActivity.crews_incoming ||
+              '-'
+                }}</span></div>
           </div>
         </div>
 
@@ -689,11 +715,19 @@
         <div class="detail-section">
           <h4>Cargo Weights & Valuations</h4>
           <div class="kv-grid">
-            <div class="kv-item"><span class="k">Gross Weight:</span><span class="v">{{ selectedActivity.weight_gross || 0 }} {{ selectedActivity.uom || 'Kg' }}</span></div>
-            <div class="kv-item"><span class="k">Net Weight:</span><span class="v">{{ selectedActivity.weight_netto || 0 }} {{ selectedActivity.uom || 'Kg' }}</span></div>
-            <div class="kv-item"><span class="k">Boxes / Qty:</span><span class="v">{{ selectedActivity.box || 0 }}</span></div>
-            <div class="kv-item"><span class="k">Value (USD):</span><span class="v font-mono font-bold">${{ Number(selectedActivity.value_usd || 0).toLocaleString() }}</span></div>
-            <div class="kv-item full-width"><span class="k">Currency Amount:</span><span class="v font-mono text-pre">{{ selectedActivity.cur_amount || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Gross Weight:</span><span class="v">{{ selectedActivity.weight_gross ||
+              0
+                }} {{ selectedActivity.uom || 'Kg' }}</span></div>
+            <div class="kv-item"><span class="k">Net Weight:</span><span class="v">{{ selectedActivity.weight_netto || 0
+                }}
+                {{ selectedActivity.uom || 'Kg' }}</span></div>
+            <div class="kv-item"><span class="k">Boxes / Qty:</span><span class="v">{{ selectedActivity.box || 0
+                }}</span>
+            </div>
+            <div class="kv-item"><span class="k">Value (USD):</span><span class="v font-mono font-bold">${{
+              Number(selectedActivity.value_usd || 0).toLocaleString() }}</span></div>
+            <div class="kv-item full-width"><span class="k">Currency Amount:</span><span class="v font-mono text-pre">{{
+              selectedActivity.cur_amount || '-' }}</span></div>
           </div>
         </div>
 
@@ -701,11 +735,18 @@
         <div class="detail-section">
           <h4>Precious Metals Valuation</h4>
           <div class="kv-grid">
-            <div class="kv-item"><span class="k">Metal Type:</span><span class="v">{{ selectedActivity.metal_type || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Troy Ounce:</span><span class="v font-bold">{{ selectedActivity.troy_ounce || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Currency:</span><span class="v">{{ selectedActivity.metal_cur || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Unit Price:</span><span class="v">{{ selectedActivity.metal_price || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Value (IDR):</span><span class="v font-bold">{{ selectedActivity.metal_value_idr || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Metal Type:</span><span class="v">{{ selectedActivity.metal_type || '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Troy Ounce:</span><span class="v font-bold">{{
+              selectedActivity.troy_ounce
+              || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Currency:</span><span class="v">{{ selectedActivity.metal_cur || '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Unit Price:</span><span class="v">{{ selectedActivity.metal_price ||
+              '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Value (IDR):</span><span class="v font-bold">{{
+              selectedActivity.metal_value_idr || '-' }}</span></div>
           </div>
         </div>
 
@@ -713,11 +754,20 @@
         <div class="detail-section">
           <h4>Operational Expenses</h4>
           <div class="kv-grid">
-            <div class="kv-item"><span class="k">Ticket:</span><span class="v">{{ selectedActivity.expenses_ticket || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Freight:</span><span class="v">{{ selectedActivity.expenses_freight || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Others:</span><span class="v">{{ selectedActivity.expenses_others || '-' }}</span></div>
-            <div class="kv-item"><span class="k">Non Recovery:</span><span class="v">{{ selectedActivity.expenses_non_recovery || '-' }}</span></div>
-            <div class="kv-item full-width"><span class="k">Total Expenses:</span><span class="v font-bold text-accent">{{ selectedActivity.expenses_total || '-' }}</span></div>
+            <div class="kv-item"><span class="k">Ticket:</span><span class="v">{{ selectedActivity.expenses_ticket ||
+              '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Freight:</span><span class="v">{{ selectedActivity.expenses_freight ||
+              '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Others:</span><span class="v">{{ selectedActivity.expenses_others ||
+              '-'
+                }}</span></div>
+            <div class="kv-item"><span class="k">Non Recovery:</span><span class="v">{{
+              selectedActivity.expenses_non_recovery || '-' }}</span></div>
+            <div class="kv-item full-width"><span class="k">Total Expenses:</span><span
+                class="v font-bold text-accent">{{
+                  selectedActivity.expenses_total || '-' }}</span></div>
           </div>
         </div>
 
@@ -725,9 +775,12 @@
         <div class="detail-section">
           <h4>Audit Trail</h4>
           <div class="kv-grid">
-            <div class="kv-item"><span class="k">Modified By:</span><span class="v">{{ selectedActivity.modified_by || 'system' }}</span></div>
-            <div class="kv-item"><span class="k">Modified At:</span><span class="v">{{ formatDate(selectedActivity.modified_at) }}</span></div>
-            <div class="kv-item"><span class="k">Created At:</span><span class="v">{{ formatDate(selectedActivity.created_at) }}</span></div>
+            <div class="kv-item"><span class="k">Modified By:</span><span class="v">{{ selectedActivity.modified_by ||
+              'system' }}</span></div>
+            <div class="kv-item"><span class="k">Modified At:</span><span class="v">{{
+              formatDate(selectedActivity.modified_at) }}</span></div>
+            <div class="kv-item"><span class="k">Created At:</span><span class="v">{{
+              formatDate(selectedActivity.created_at) }}</span></div>
           </div>
         </div>
       </div>
@@ -736,7 +789,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted } from 'vue'
+import { ref, reactive, watch, onMounted, onUnmounted } from 'vue'
+import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules, UploadFile, UploadFiles } from 'element-plus'
 import {
@@ -773,7 +827,7 @@ import type {
 import type { Client } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete } = usePermissions()
-const { isMobile } = useResponsive()
+const { isMobile, isDesktop } = useResponsive()
 const { router, route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
 function goToProforma() {
@@ -965,30 +1019,47 @@ const formatDate = (dateStr?: string | null): string => {
   }
 }
 
+let currentAbortController: AbortController | null = null
+let clientsLookupAbortController: AbortController | null = null
+
 const loadClients = async () => {
+  if (clientsLookupAbortController) {
+    clientsLookupAbortController.abort()
+  }
+  clientsLookupAbortController = new AbortController()
+  const controller = clientsLookupAbortController
   try {
-    const res = await clientService.list({ page: 1, limit: 100 })
+    const res = await clientService.list({ page: 1, limit: 100 }, controller.signal)
     if (res.data?.items) {
       clientsList.value = res.data.items
     }
-  } catch {
+  } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     // Ignore error in lookup preloading
   }
 }
 
 const fetchActivities = async () => {
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+  const controller = currentAbortController
   loading.value = true
   try {
-    const res = await activityService.list(filter)
+    const res = await activityService.list(filter, controller.signal)
     if (res.data) {
       activities.value = res.data.data || []
       total.value = res.data.total || 0
     }
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     const errorMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Failed to fetch cargo activities'
     ElMessage.error(errorMsg)
   } finally {
-    loading.value = false
+    if (currentAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
@@ -1305,6 +1376,11 @@ onMounted(() => {
   loadClients()
   fetchActivities()
 })
+
+onUnmounted(() => {
+  if (currentAbortController) currentAbortController.abort()
+  if (clientsLookupAbortController) clientsLookupAbortController.abort()
+})
 </script>
 
 <style scoped>
@@ -1361,6 +1437,7 @@ onMounted(() => {
   padding-top: 16px;
   border-top: 1px solid var(--el-border-color-lighter);
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 12px;
 }
@@ -1584,6 +1661,32 @@ onMounted(() => {
 @media (max-width: 768px) {
   .filter-grid {
     grid-template-columns: 1fr;
+  }
+
+  .filter-actions {
+    width: 100%;
+    justify-content: stretch;
+    flex-wrap: wrap;
+  }
+
+  .filter-actions .el-button {
+    flex: 1 1 auto;
+  }
+
+  .action-toolbar {
+    justify-content: stretch;
+    flex-wrap: wrap;
+  }
+
+  .action-toolbar .el-button {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .pagination-container {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
   }
 
   .kv-grid {

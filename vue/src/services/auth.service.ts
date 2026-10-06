@@ -39,8 +39,8 @@ export class AuthService {
   /**
    * Fetch profile details of authenticated caller
    */
-  async getProfile(): Promise<ApiResponse<User>> {
-    const response = await api.get<ApiResponse<User>>('/api/v1/auth/me')
+  async getProfile(signal?: AbortSignal): Promise<ApiResponse<User>> {
+    const response = await api.get<ApiResponse<User>>('/api/v1/auth/me', { signal })
     return response.data
   }
 

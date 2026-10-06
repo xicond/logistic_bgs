@@ -14,7 +14,7 @@ export const activityService = {
    * Retrieves a paginated list of activities with granular filters:
    * client, instruction_no, or_number, start, due, from, to.
    */
-  async list(filter: ActivityFilter = {}): Promise<ApiResponse<ActivityPagination>> {
+  async list(filter: ActivityFilter = {}, signal?: AbortSignal): Promise<ApiResponse<ActivityPagination>> {
     const params = new URLSearchParams()
     if (filter.page) params.append('page', String(filter.page))
     if (filter.limit) params.append('limit', String(filter.limit))
@@ -29,7 +29,8 @@ export const activityService = {
     if (filter.sort_order) params.append('sort_order', filter.sort_order)
 
     const response = await api.get<ApiResponse<ActivityPagination>>(
-      `/api/v1/activities${params.toString() ? '?' + params.toString() : ''}`
+      `/api/v1/activities${params.toString() ? '?' + params.toString() : ''}`,
+      { signal }
     )
     return response.data
   },
@@ -37,8 +38,8 @@ export const activityService = {
   /**
    * Retrieves a single activity record by ID.
    */
-  async get(id: number): Promise<ApiResponse<Activity>> {
-    const response = await api.get<ApiResponse<Activity>>(`/api/v1/activities/${id}`)
+  async get(id: number, signal?: AbortSignal): Promise<ApiResponse<Activity>> {
+    const response = await api.get<ApiResponse<Activity>>(`/api/v1/activities/${id}`, { signal })
     return response.data
   },
 

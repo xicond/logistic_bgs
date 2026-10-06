@@ -57,16 +57,24 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  let profileAbortController: AbortController | null = null
+
   async function fetchProfile(): Promise<void> {
     if (!accessToken.value) return
 
+    if (profileAbortController) {
+      profileAbortController.abort()
+    }
+    profileAbortController = new AbortController()
+
     try {
-      const response = await authService.getProfile()
+      const response = await authService.getProfile(profileAbortController.signal)
       if (response.success && response.data) {
         user.value = response.data
         localStorage.setItem('user', JSON.stringify(response.data))
       }
     } catch (err) {
+      if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
       console.error('Failed to fetch profile', err)
     }
   }

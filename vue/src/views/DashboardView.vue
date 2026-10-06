@@ -508,7 +508,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, reactive, onMounted, watch, defineAsyncComponent } from 'vue'
+import { computed, ref, reactive, onMounted, onUnmounted, watch, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
@@ -705,19 +705,30 @@ async function handleLogout() {
   router.push('/login')
 }
 
+let pingAbortController: AbortController | null = null
+
 async function runPingTest() {
+  if (pingAbortController) {
+    pingAbortController.abort()
+  }
+  pingAbortController = new AbortController()
+  const controller = pingAbortController
+
   pingLoading.value = true
   const start = performance.now()
   try {
-    const res = await systemService.ping()
+    const res = await systemService.ping(controller.signal)
     pingLatency.value = Math.round(performance.now() - start)
     pingStatus.value = res.message
     ElMessage.success(`Ping response: ${res.message} (${pingLatency.value}ms)`)
-  } catch {
+  } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     pingStatus.value = 'Failed'
     ElMessage.error('Ping check failed')
   } finally {
-    pingLoading.value = false
+    if (pingAbortController === controller) {
+      pingLoading.value = false
+    }
   }
 }
 
@@ -793,6 +804,10 @@ onMounted(() => {
     editForm.fullName = authStore.user.full_name || ''
   }
   // runPingTest()
+})
+
+onUnmounted(() => {
+  if (pingAbortController) pingAbortController.abort()
 })
 </script>
 

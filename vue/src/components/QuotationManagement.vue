@@ -117,7 +117,7 @@
     <div class="glass-panel table-panel">
       <el-table v-loading="loading" :data="quotations" style="width: 100%"
         empty-text="No quotations found matching criteria" class="custom-table">
-        <el-table-column type="index" :index="(i: number) => ((filter.page || 1) - 1) * (filter.limit || 10) + i + 1"
+        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => ((filter.page || 1) - 1) * (filter.limit || 10) + i + 1"
           label="No." width="60" align="center" />
 
         <el-table-column prop="quotation_no" label="Quotation No." min-width="190">
@@ -177,7 +177,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="Actions" width="190" align="right" fixed="right">
+        <el-table-column label="Actions" width="190" align="right" :fixed="isDesktop ? 'right' : false">
           <template #default="{ row }">
             <div class="action-btn-group">
               <el-tooltip content="View Quotation Document" placement="top">
@@ -212,7 +212,9 @@
       <div class="pagination-footer">
         <span class="total-text font-mono text-xs">Total: {{ totalItems }} quotations</span>
         <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit"
-          :page-sizes="[10, 20, 50, 100]" :total="totalItems" layout="sizes, prev, pager, next, jumper" background
+          :page-sizes="[10, 20, 50, 100]" :total="totalItems"
+          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background
           @size-change="handleSizeChange" @current-change="handlePageChange" />
       </div>
     </div>
@@ -848,6 +850,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import axios from 'axios'
 import { ElMessage, ElMessageBox, ElNotification, type FormInstance, type FormRules } from 'element-plus'
 import {
   Search,
@@ -873,11 +876,13 @@ import {
 import { quotationService } from '@/services/quotation.service'
 import { clientService } from '@/services/client.service'
 import { usePermissions } from '@/composables/usePermissions'
+import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
 import type { Quotation, QuotationFilter, QuotationRoute, ImportJobStatus } from '@/types/quotation'
 import type { Client } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete, canImportQuotation } = usePermissions()
+const { isMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
 const COMMODITY_OPTIONS = [
@@ -1186,11 +1191,13 @@ const formRules: FormRules = {
   commodity: [{ required: true, message: 'Commodity is required', trigger: 'change' }],
 }
 
-// Immediately initiate quotation list fetch during setup for fastest LCP
-loadQuotations()
+let currentAbortController: AbortController | null = null
+let clientLookupAbortController: AbortController | null = null
+let jobsAbortController: AbortController | null = null
 
 onMounted(() => {
   window.addEventListener('beforeunload', closeAllSSE)
+  loadQuotations()
 
   // Defer non-critical client list, SSE streaming, and dialog pre-warming to idle time
   scheduleIdle(() => {
@@ -1209,12 +1216,20 @@ onMounted(() => {
 onBeforeUnmount(() => {
   closeAllSSE()
   window.removeEventListener('beforeunload', closeAllSSE)
+  if (currentAbortController) currentAbortController.abort()
+  if (clientLookupAbortController) clientLookupAbortController.abort()
+  if (jobsAbortController) jobsAbortController.abort()
 })
 
 async function loadClientsList(page = 1, search = '') {
+  if (clientLookupAbortController) {
+    clientLookupAbortController.abort()
+  }
+  clientLookupAbortController = new AbortController()
+  const controller = clientLookupAbortController
   clientFilterLoading.value = true
   try {
-    const res = await clientService.list({ page, limit: 10, search })
+    const res = await clientService.list({ page, limit: 10, search }, controller.signal)
     if (res.data?.items) {
       let items = res.data.items
       clientFilterPage.value = res.data.page || page
@@ -1242,7 +1257,7 @@ async function loadClientsList(page = 1, search = '') {
 
       if (filter.client_id && !clientOptions.value.some((c) => c.client_id === filter.client_id)) {
         try {
-          const cRes = await clientService.get(filter.client_id)
+          const cRes = await clientService.get(filter.client_id, controller.signal)
           const cData = cRes.data
           if (cData && !clientOptions.value.some((c) => c.client_id === cData.client_id)) {
             selectedFilterClient.value = cData
@@ -1253,10 +1268,13 @@ async function loadClientsList(page = 1, search = '') {
         }
       }
     }
-  } catch {
+  } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     // Non-critical background fetch
   } finally {
-    clientFilterLoading.value = false
+    if (clientLookupAbortController === controller) {
+      clientFilterLoading.value = false
+    }
   }
 }
 
@@ -1296,18 +1314,26 @@ function handleClientFilterChange(val?: number) {
 }
 
 async function loadQuotations() {
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+  const controller = currentAbortController
   loading.value = true
   try {
-    const res = await quotationService.list(filter)
+    const res = await quotationService.list(filter, controller.signal)
     if (res.data) {
       quotations.value = res.data.items || []
       totalItems.value = res.data.total || 0
     }
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Failed to load quotations'
     ElMessage.error(msg)
   } finally {
-    loading.value = false
+    if (currentAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
@@ -1449,12 +1475,18 @@ function openJobsDrawer() {
 }
 
 async function fetchImportJobs() {
+  if (jobsAbortController) {
+    jobsAbortController.abort()
+  }
+  jobsAbortController = new AbortController()
+  const controller = jobsAbortController
   try {
-    const res = await quotationService.listImportJobs()
+    const res = await quotationService.listImportJobs(controller.signal)
     if (res.data) {
       activeJobs.value = res.data
     }
   } catch (err) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     console.error('Failed to fetch import jobs', err)
   }
 }
@@ -2349,11 +2381,14 @@ function getStatusTagType(status: string): string {
 .filter-actions {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .action-toolbar {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-top: 16px;
   padding-top: 16px;
   border-top: 1px solid var(--border-color, #ebeef5);
@@ -2978,6 +3013,11 @@ function getStatusTagType(status: string): string {
   .form-grid-2 {
     grid-template-columns: 1fr;
     gap: 8px;
+  }
+
+  .action-toolbar {
+    justify-content: flex-start;
+    width: 100%;
   }
 }
 

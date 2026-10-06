@@ -55,11 +55,27 @@ docker build \
   -f "${ROOT_DIR}/vue/Dockerfile" \
   "${ROOT_DIR}/vue"
 
-echo "==> [4/4] Building Nginx Gateway Router..."
+echo "==> [4/5] Building Nginx Gateway Router..."
 docker build \
   -t "${REGISTRY}/gateway:latest" \
   -f "${PROD_DIR}/gateway/Dockerfile" \
   "${PROD_DIR}/gateway"
+
+echo "==> [5/6] Building SPA Go Static Asset Server..."
+docker build \
+  -t "${REGISTRY}/spa-go:${VERSION}" \
+  --build-arg APP_VERSION="${VERSION}" \
+  --target runtime \
+  -f "${ROOT_DIR}/gin/apps/spa/Dockerfile" \
+  "${ROOT_DIR}"
+
+echo "==> [6/6] Building SPA Go FastHTTP Static Asset Server..."
+docker build \
+  -t "${REGISTRY}/spa-go-fasthttp:${VERSION}" \
+  --build-arg APP_VERSION="${VERSION}" \
+  --target runtime \
+  -f "${ROOT_DIR}/gin/apps/spa-fasthttp/Dockerfile" \
+  "${ROOT_DIR}"
 
 echo "=========================================================="
 echo "Successfully built and tagged all images for v${VERSION} (${RUNTIME_DESC}):"
@@ -67,4 +83,6 @@ echo " - ${REGISTRY}/auth:${VERSION}"
 echo " - ${REGISTRY}/server:${VERSION}"
 echo " - ${REGISTRY}/client:${VERSION}"
 echo " - ${REGISTRY}/gateway:latest"
+echo " - ${REGISTRY}/spa-go:${VERSION}"
+echo " - ${REGISTRY}/spa-go-fasthttp:${VERSION}"
 echo "=========================================================="

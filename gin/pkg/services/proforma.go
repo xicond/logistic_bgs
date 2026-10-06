@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"logistic_bgs/pkg/database"
@@ -162,21 +161,17 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		}
 	}
 
-	// Launch background coroutine to eagerly prefetch/scrape all required dates concurrently
-	var prefetchWg sync.WaitGroup
-	if client != nil && len(distinctDates) > 0 {
-		kursLower := strings.ToLower(string(client.Kurs))
+	// Eagerly prefetch/scrape all required exchange rates concurrently and await DB caching
+	if len(distinctDates) > 0 {
+		clientKurs := models.KursKMK
+		if client != nil && client.Kurs != "" {
+			clientKurs = client.Kurs
+		}
+		kursLower := strings.ToLower(string(clientKurs))
 		if kursLower == string(models.KursKMK) || kursLower == string(models.KursJisdor) {
-			prefetchWg.Add(1)
-			go func() {
-				defer prefetchWg.Done()
-				_ = s.exchangeRateService.PrefetchRates(ctx, client.Kurs, distinctDates)
-			}()
+			_ = s.exchangeRateService.PrefetchRates(ctx, clientKurs, distinctDates)
 		}
 	}
-
-	// Await completion of all background exchange rate scraping coroutines
-	prefetchWg.Wait()
 
 	// 5. Calculate charges per Activity and collect distinct charge columns
 	chargeColumnMap := make(map[string]models.ProformaChargeColumn)

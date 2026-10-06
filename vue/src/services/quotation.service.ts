@@ -13,7 +13,7 @@ export const quotationService = {
   /**
    * Retrieves a paginated list of quotations with criteria and keyword filters.
    */
-  async list(filter: QuotationFilter = {}): Promise<ApiResponse<QuotationPagination>> {
+  async list(filter: QuotationFilter = {}, signal?: AbortSignal): Promise<ApiResponse<QuotationPagination>> {
     const params = new URLSearchParams()
     if (filter.page) params.append('page', String(filter.page))
     if (filter.limit) params.append('limit', String(filter.limit))
@@ -26,7 +26,8 @@ export const quotationService = {
     if (filter.sort_order) params.append('sort_order', filter.sort_order)
 
     const response = await api.get<ApiResponse<QuotationPagination>>(
-      `/api/v1/quotations${params.toString() ? '?' + params.toString() : ''}`
+      `/api/v1/quotations${params.toString() ? '?' + params.toString() : ''}`,
+      { signal }
     )
     return response.data
   },
@@ -34,8 +35,8 @@ export const quotationService = {
   /**
    * Retrieves a single quotation along with routes and pricing items by ID.
    */
-  async get(id: number): Promise<ApiResponse<Quotation>> {
-    const response = await api.get<ApiResponse<Quotation>>(`/api/v1/quotations/${id}`)
+  async get(id: number, signal?: AbortSignal): Promise<ApiResponse<Quotation>> {
+    const response = await api.get<ApiResponse<Quotation>>(`/api/v1/quotations/${id}`, { signal })
     return response.data
   },
 
@@ -66,8 +67,8 @@ export const quotationService = {
   /**
    * Retrieves all quotations belonging to a specific client (1 to Many per client).
    */
-  async listByClient(clientId: number): Promise<ApiResponse<Quotation[]>> {
-    const response = await api.get<ApiResponse<Quotation[]>>(`/api/v1/quotations/client/${clientId}`)
+  async listByClient(clientId: number, signal?: AbortSignal): Promise<ApiResponse<Quotation[]>> {
+    const response = await api.get<ApiResponse<Quotation[]>>(`/api/v1/quotations/client/${clientId}`, { signal })
     return response.data
   },
 
@@ -100,8 +101,8 @@ export const quotationService = {
   /**
    * Retrieves active/pending PDF import background jobs.
    */
-  async listImportJobs(): Promise<ApiResponse<ImportJobStatus[]>> {
-    const response = await api.get<ApiResponse<ImportJobStatus[]>>('/api/v1/quotations/import-jobs')
+  async listImportJobs(signal?: AbortSignal): Promise<ApiResponse<ImportJobStatus[]>> {
+    const response = await api.get<ApiResponse<ImportJobStatus[]>>('/api/v1/quotations/import-jobs', { signal })
     return response.data
   },
 

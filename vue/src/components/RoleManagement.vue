@@ -43,7 +43,7 @@
         empty-text="No roles found matching the search criteria"
         class="custom-table"
       >
-        <el-table-column type="index" :index="(i: number) => (pagination.page - 1) * pagination.limit + i + 1" label="No." width="65" align="center" />
+        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (pagination.page - 1) * pagination.limit + i + 1" label="No." width="65" align="center" />
 
         <el-table-column prop="name" label="Role Name" min-width="180">
           <template #default="{ row }">
@@ -85,7 +85,7 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="Actions" width="180" align="center" fixed="right">
+        <el-table-column label="Actions" width="180" align="center" :fixed="isDesktop ? 'right' : false">
           <template #default="{ row }">
             <div class="action-buttons">
               <!-- Quick Manage Permissions -->
@@ -147,7 +147,9 @@
           v-model:page-size="pagination.limit"
           :page-sizes="[10, 20, 50]"
           :total="filteredRoles.length"
-          layout="sizes, prev, pager, next, jumper"
+          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :small="!isDesktop"
+          :pager-count="isDesktop ? 7 : 5"
           background
           @size-change="handleSizeChange"
           @current-change="handlePageChange"
@@ -304,7 +306,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch, onMounted } from 'vue'
+import { ref, computed, reactive, watch, onMounted, onUnmounted } from 'vue'
+import axios from 'axios'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
   Search,
@@ -323,7 +326,7 @@ const emit = defineEmits<{
   (e: 'roles-changed'): void
 }>()
 
-const { isMobile } = useResponsive()
+const { isMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
 // State
@@ -437,21 +440,31 @@ const getErrorMessage = (err: unknown, fallback: string): string => {
 }
 
 // Data fetching
+let currentAbortController: AbortController | null = null
+
 const fetchRolesAndPermissions = async () => {
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+  const controller = currentAbortController
   loading.value = true
   try {
     const [rolesRes, permsRes, rolePermsRes] = await Promise.all([
-      rbacService.listRoles(),
-      rbacService.listPermissions(),
-      rbacService.listRolePermissions(),
+      rbacService.listRoles(controller.signal),
+      rbacService.listPermissions(controller.signal),
+      rbacService.listRolePermissions(undefined, undefined, controller.signal),
     ])
     if (rolesRes.data) roles.value = rolesRes.data
     if (permsRes.data) permissions.value = permsRes.data
     if (rolePermsRes.data) rolePermissions.value = rolePermsRes.data
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     ElMessage.error(getErrorMessage(err, 'Failed to fetch roles and permissions'))
   } finally {
-    loading.value = false
+    if (currentAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
@@ -604,6 +617,10 @@ onMounted(() => {
   fetchRolesAndPermissions()
 })
 
+onUnmounted(() => {
+  if (currentAbortController) currentAbortController.abort()
+})
+
 defineExpose({
   fetchRolesAndPermissions,
 })
@@ -703,6 +720,7 @@ defineExpose({
   justify-content: center;
   align-items: center;
   gap: 0.4rem;
+  flex-wrap: wrap;
 }
 
 .perm-picker-header {
@@ -811,6 +829,12 @@ defineExpose({
 
   .table-panel {
     padding: 0.5rem;
+  }
+
+  .pagination-footer {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
   }
 }
 </style>

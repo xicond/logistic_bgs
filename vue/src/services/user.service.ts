@@ -15,7 +15,8 @@ export const userService = {
     page: number = 1,
     limit: number = 10,
     search?: string,
-    role?: string
+    role?: string,
+    signal?: AbortSignal
   ): Promise<ApiResponse<UserPaginationResponse>> {
     const params = new URLSearchParams()
     if (page) params.append('page', String(page))
@@ -24,7 +25,8 @@ export const userService = {
     if (role) params.append('role', role)
 
     const response = await api.get<ApiResponse<UserPaginationResponse>>(
-      `/api/v1/users${params.toString() ? '?' + params.toString() : ''}`
+      `/api/v1/users${params.toString() ? '?' + params.toString() : ''}`,
+      { signal }
     )
     return response.data
   },
@@ -32,8 +34,8 @@ export const userService = {
   /**
    * Retrieves a single user by primary key ID.
    */
-  async get(id: number): Promise<ApiResponse<UserItem>> {
-    const response = await api.get<ApiResponse<UserItem>>(`/api/v1/users/${id}`)
+  async get(id: number, signal?: AbortSignal): Promise<ApiResponse<UserItem>> {
+    const response = await api.get<ApiResponse<UserItem>>(`/api/v1/users/${id}`, { signal })
     return response.data
   },
 

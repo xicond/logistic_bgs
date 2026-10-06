@@ -49,9 +49,10 @@
 
         <div class="filter-item filter-item-daterange">
           <label class="filter-label">Period Date Range <span class="required">*</span></label>
-          <el-date-picker v-model="dateRange" type="daterange" range-separator="to" start-placeholder="Start date"
-            end-placeholder="Due date" value-format="YYYY-MM-DD" format="YYYY-MM-DD" :shortcuts="dateShortcuts"
-            style="width: 100%" tabindex="2" @change="handleDateRangeChange" />
+          <el-date-picker v-model="dateRange" type="daterange" :unlink-panels="true" :single-panel="isMobile"
+            range-separator="to" start-placeholder="Start date" end-placeholder="Due date" value-format="YYYY-MM-DD"
+            format="YYYY-MM-DD" :shortcuts="isMobile ? [] : dateShortcuts" style="width: 100%" tabindex="2"
+            @change="handleDateRangeChange" />
         </div>
 
         <div class="filter-item">
@@ -748,7 +749,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import {
   DocumentChecked,
@@ -763,6 +765,7 @@ import {
 import { clientService } from '@/services/client.service'
 import { proformaService } from '@/services/proforma.service'
 import { useQuerySync } from '@/composables/useQuerySync'
+import { useResponsive } from '@/composables/useResponsive'
 import type { Client } from '@/types/client'
 import type { ProformaFilter, ProformaResult, ProformaActivityRow } from '@/types/proforma'
 
@@ -783,6 +786,7 @@ const props = withDefaults(
 )
 
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+const { isMobile } = useResponsive()
 
 const loading = ref(false)
 const clients = ref<Client[]>([])
@@ -1060,10 +1064,19 @@ const finalTotalIDR = computed(() => {
   return subtotalIDR.value
 })
 
+let currentAbortController: AbortController | null = null
+let clientLookupAbortController: AbortController | null = null
+
 async function fetchClients(page = 1, search = '') {
+  if (clientLookupAbortController) {
+    clientLookupAbortController.abort()
+  }
+  clientLookupAbortController = new AbortController()
+  const controller = clientLookupAbortController
+
   clientLoading.value = true
   try {
-    const res = await clientService.list({ page, limit: 10, search })
+    const res = await clientService.list({ page, limit: 10, search }, controller.signal)
     if (res.data && res.data.items) {
       let items = res.data.items
       clientPage.value = res.data.page || page
@@ -1075,9 +1088,12 @@ async function fetchClients(page = 1, search = '') {
       clients.value = items
     }
   } catch (err) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     console.error('Failed to load client options:', err)
   } finally {
-    clientLoading.value = false
+    if (clientLookupAbortController === controller) {
+      clientLoading.value = false
+    }
   }
 }
 
@@ -1127,9 +1143,15 @@ async function handleGenerate() {
     return
   }
 
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+  const controller = currentAbortController
+
   loading.value = true
   try {
-    const res = await proformaService.generate(filter.value)
+    const res = await proformaService.generate(filter.value, controller.signal)
     if (res.status && res.data) {
       proformaResult.value = res.data
 
@@ -1146,10 +1168,13 @@ async function handleGenerate() {
       ElMessage.error(res.message || 'Failed to generate proforma invoice')
     }
   } catch (err: any) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     const msg = err.response?.data?.message || err.message || 'Error generating proforma'
     ElMessage.error(msg)
   } finally {
-    loading.value = false
+    if (currentAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
@@ -1433,6 +1458,11 @@ onMounted(async () => {
     await handleGenerate()
   }
 })
+
+onUnmounted(() => {
+  if (currentAbortController) currentAbortController.abort()
+  if (clientLookupAbortController) clientLookupAbortController.abort()
+})
 </script>
 
 <style scoped>
@@ -1477,21 +1507,13 @@ onMounted(async () => {
 
 .filter-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: minmax(200px, 1.2fr) minmax(280px, 1.6fr) minmax(180px, 1fr) auto;
   gap: 16px;
   align-items: flex-end;
 }
 
 .filter-item-daterange {
-  grid-column: span 2;
   min-width: 260px;
-}
-
-@media (max-width: 768px) {
-  .filter-item-daterange {
-    grid-column: span 1;
-    min-width: 100%;
-  }
 }
 
 .filter-label {
@@ -1516,6 +1538,7 @@ onMounted(async () => {
 .filter-actions {
   display: flex;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .generate-btn {
@@ -1560,6 +1583,7 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 /* Table Banners */
@@ -1903,14 +1927,100 @@ html.dark .route-badge {
   color: #e2e8f0;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 1024px) {
   .filter-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    align-items: flex-start;
+  }
+
+  .filter-item-daterange {
+    grid-column: 1 / -1;
+    min-width: 100%;
+  }
+
+  .filter-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 4px;
+    padding-top: 14px;
+    border-top: 1px dashed var(--border-color, #e2e8f0);
+    width: 100%;
+  }
+
+  .filter-actions .el-button+.el-button {
+    margin-left: 0 !important;
+  }
+
+  .generate-btn {
+    min-width: 180px;
   }
 
   .meta-toolbar {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
+    gap: 14px;
+  }
+
+  .meta-chips {
+    width: 100%;
+    gap: 10px;
+  }
+
+  .toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    width: 100%;
+  }
+
+  .toolbar-actions .el-button+.el-button {
+    margin-left: 0 !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .filter-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .filter-actions {
+    flex-direction: column;
+  }
+
+  .filter-actions .el-button {
+    width: 100%;
+    margin-left: 0 !important;
+  }
+
+  .toolbar-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .toolbar-actions .el-radio-group {
+    width: 100%;
+    display: flex;
+  }
+
+  .toolbar-actions .el-radio-button {
+    flex: 1;
+  }
+
+  .toolbar-actions .el-radio-button__inner {
+    width: 100%;
+  }
+
+  .toolbar-actions .el-button {
+    width: 100%;
+    margin-left: 0 !important;
   }
 }
 

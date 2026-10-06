@@ -65,11 +65,14 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 	startOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 0, 0, 0, 0, time.UTC)
 	endOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 23, 59, 59, 999999999, time.UTC)
 
+	kursClean := models.KursType(strings.ToLower(strings.TrimSpace(string(kursType))))
+	currClean := strings.ToUpper(strings.TrimSpace(currencyCode))
+
 	var exRate models.ExchangeRate
 	// 1. Try exact day match
 	err := s.dbInstance.DB.WithContext(ctx).
-		Where("LOWER(kurs_type) = LOWER(?) AND UPPER(currency_code) = UPPER(?) AND date_validity >= ? AND date_validity <= ?",
-			string(kursType), currencyCode, startOfDay, endOfDay).
+		Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity >= ? AND date_validity <= ?",
+			kursClean, currClean, startOfDay, endOfDay).
 		First(&exRate).Error
 	if err == nil {
 		return &exRate, nil
@@ -77,8 +80,8 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 
 	// 2. Try latest date on or before targetDate
 	err = s.dbInstance.DB.WithContext(ctx).
-		Where("LOWER(kurs_type) = LOWER(?) AND UPPER(currency_code) = UPPER(?) AND date_validity <= ?",
-			string(kursType), currencyCode, endOfDay).
+		Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity <= ?",
+			kursClean, currClean, endOfDay).
 		Order("date_validity DESC").
 		First(&exRate).Error
 	if err == nil {
@@ -151,6 +154,8 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 		return nil
 	}
 
+	kursClean := models.KursType(kursLower)
+
 	// 1. Deduplicate targetDates by YYYY-MM-DD
 	uniqueDateMap := make(map[string]time.Time)
 	for _, d := range targetDates {
@@ -166,8 +171,8 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 
 		var count int64
 		_ = s.dbInstance.DB.WithContext(ctx).Model(&models.ExchangeRate{}).
-			Where("LOWER(kurs_type) = LOWER(?) AND UPPER(currency_code) = 'USD' AND date_validity >= ? AND date_validity <= ?",
-				string(kursType), startOfDay, endOfDay).
+			Where("kurs_type = ? AND UPPER(currency_code) = 'USD' AND date_validity >= ? AND date_validity <= ?",
+				kursClean, startOfDay, endOfDay).
 			Count(&count).Error
 
 		if count == 0 {
@@ -437,16 +442,21 @@ func (s *exchangeRateServiceImpl) SaveRates(ctx context.Context, rates []models.
 		startOfDay := time.Date(rate.DateValidity.Year(), rate.DateValidity.Month(), rate.DateValidity.Day(), 0, 0, 0, 0, time.UTC)
 		endOfDay := time.Date(rate.DateValidity.Year(), rate.DateValidity.Month(), rate.DateValidity.Day(), 23, 59, 59, 999999999, time.UTC)
 
+		kursClean := models.KursType(strings.ToLower(strings.TrimSpace(string(rate.KursType))))
+		currClean := strings.ToUpper(strings.TrimSpace(rate.CurrencyCode))
+
 		var existing models.ExchangeRate
 		err := s.dbInstance.DB.WithContext(ctx).
-			Where("LOWER(kurs_type) = LOWER(?) AND UPPER(currency_code) = UPPER(?) AND date_validity >= ? AND date_validity <= ?",
-				string(rate.KursType), rate.CurrencyCode, startOfDay, endOfDay).
+			Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity >= ? AND date_validity <= ?",
+				kursClean, currClean, startOfDay, endOfDay).
 			First(&existing).Error
 
 		if err != nil {
 			// Record doesn't exist, create it in exchange_rates table
 			toCreate := rate
 			toCreate.ID = 0
+			toCreate.KursType = kursClean
+			toCreate.CurrencyCode = currClean
 			toCreate.DateValidity = startOfDay
 			toCreate.CreatedAt = time.Now()
 			toCreate.UpdatedAt = time.Now()

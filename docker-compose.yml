@@ -8,25 +8,7 @@ services:
       POSTGRES_DB: ${DB_NAME:-logistic_bgs}
     # Optimized PostgreSQL runtime settings for high throughput, async write, and huge concurrency
     command: >
-      postgres
-      -c synchronous_commit=off
-      -c wal_writer_delay=20ms
-      -c checkpoint_timeout=15min
-      -c checkpoint_completion_target=0.9
-      -c max_connections=500
-      -c shared_buffers=512MB
-      -c effective_cache_size=1536MB
-      -c work_mem=16MB
-      -c maintenance_work_mem=128MB
-      -c min_wal_size=1GB
-      -c max_wal_size=4GB
-      -c wal_buffers=16MB
-      -c default_statistics_target=100
-      -c random_page_cost=1.1
-      -c effective_io_concurrency=200
-      -c max_worker_processes=8
-      -c max_parallel_workers=8
-      -c max_parallel_workers_per_gather=2
+      postgres -c synchronous_commit=off -c wal_writer_delay=20ms -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=500 -c shared_buffers=512MB -c effective_cache_size=1536MB -c work_mem=16MB -c maintenance_work_mem=128MB -c min_wal_size=1GB -c max_wal_size=4GB -c wal_buffers=16MB -c default_statistics_target=100 -c random_page_cost=1.1 -c effective_io_concurrency=200 -c max_worker_processes=8 -c max_parallel_workers=8 -c max_parallel_workers_per_gather=2
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
@@ -150,8 +132,10 @@ services:
       - go-modules-cache:/go-mod-cache
     command: >
       sh -c "mkdir -p dist &&
-             echo '==> Compiling Linux binary...' &&
+             echo '==> Compiling Linux binaries...' &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/server ./apps/server &&
+             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa ./apps/spa &&
+             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa-fasthttp ./apps/spa-fasthttp &&
              echo '==> Binaries generated in ./gin/dist'"
 
   # Windows cert generator compiler (manual invoke: docker compose run --rm compile_cert_generator)
@@ -173,6 +157,50 @@ services:
              echo '==> Compiling Windows cert generator binary...' &&
              CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags='-w -s' -o bin/generate_cert.exe ./apps/generate_cert &&
              echo '==> Binary generated at ./gin/bin/generate_cert.exe'"
+
+  # SPA Go Static Asset Server Tool (build image for docker hub & standalone runtime)
+  spa-go:
+    build:
+      context: .
+      dockerfile: gin/apps/spa/Dockerfile
+      target: runtime
+    image: ${SPA_GO_IMAGE:-registry.gitlab.com/xicond-group/brinks/bgs-spa-go:latest}
+    container_name: logistic_bgs_spa_go
+    profiles: [ "tools" ]
+    ports:
+      - "${SPA_PORT:-8085}:80"
+    environment:
+      PORT: 80
+      COMPRESSED: ${SPA_COMPRESSED:-auto}
+      STATIC_DIR: /app/dist
+      GOGC: 100
+      GOMEMLIMIT: 256MiB
+    volumes:
+      - ./vue/dist:/app/dist:ro
+    restart: unless-stopped
+
+  # docker compose build spa-go-fasthttp
+  # docker compose push spa-go-fasthttp
+  # SPA Go FastHTTP Static Asset Server Tool (build image for docker hub & standalone runtime)
+  spa-go-fasthttp:
+    build:
+      context: .
+      dockerfile: gin/apps/spa-fasthttp/Dockerfile
+      target: runtime
+    image: ${SPA_FASTHTTP_IMAGE:-registry.gitlab.com/xicond-group/brinks/bgs-spa-fasthttp:latest}
+    container_name: logistic_bgs_spa_fasthttp
+    profiles: [ "tools" ]
+    ports:
+      - "${SPA_FASTHTTP_PORT:-8086}:80"
+    environment:
+      PORT: 80
+      COMPRESSED: ${SPA_COMPRESSED:-auto}
+      STATIC_DIR: /app/dist
+      GOGC: 100
+      GOMEMLIMIT: 256MiB
+    volumes:
+      - ./vue/dist:/app/dist:ro
+    restart: unless-stopped
 
   # Manual test tool: go vet, go test, pprof profile (manual invoke: docker compose run --rm test)
   test:

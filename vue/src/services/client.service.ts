@@ -12,7 +12,7 @@ export const clientService = {
   /**
    * Retrieves a paginated list of clients with optional search term and kurs filtering.
    */
-  async list(filter: ClientFilter = {}): Promise<ApiResponse<ClientPagination>> {
+  async list(filter: ClientFilter = {}, signal?: AbortSignal): Promise<ApiResponse<ClientPagination>> {
     const params = new URLSearchParams()
     if (filter.page) params.append('page', String(filter.page))
     if (filter.limit) params.append('limit', String(filter.limit))
@@ -20,7 +20,8 @@ export const clientService = {
     if (filter.kurs) params.append('kurs', filter.kurs)
 
     const response = await api.get<ApiResponse<ClientPagination>>(
-      `/api/v1/clients${params.toString() ? '?' + params.toString() : ''}`
+      `/api/v1/clients${params.toString() ? '?' + params.toString() : ''}`,
+      { signal }
     )
     return response.data
   },
@@ -28,8 +29,8 @@ export const clientService = {
   /**
    * Retrieves a single client by primary key ID.
    */
-  async get(id: number): Promise<ApiResponse<Client>> {
-    const response = await api.get<ApiResponse<Client>>(`/api/v1/clients/${id}`)
+  async get(id: number, signal?: AbortSignal): Promise<ApiResponse<Client>> {
+    const response = await api.get<ApiResponse<Client>>(`/api/v1/clients/${id}`, { signal })
     return response.data
   },
 

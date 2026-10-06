@@ -407,3 +407,75 @@ html.light .el-table,
   border-bottom: 2px solid #818cf8 !important;
   background-color: rgba(99, 102, 241, 0.08) !important;
 }
+
+/* ==================================================== */
+/* Mobile Responsive Overrides: Tables, Date Range,     */
+/* Pagination, and Button Wrap Down                     */
+/* ==================================================== */
+
+
+/* 2. Mobile & Tablet Pagination: Responsive compact wrapping */
+@media (max-width: 1024px) {
+  .pagination-footer {
+    flex-wrap: wrap !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 10px !important;
+  }
+  .pagination-footer .total-text {
+    width: 100% !important;
+    text-align: center !important;
+    margin-bottom: 4px !important;
+  }
+  .el-pagination {
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    max-width: 100% !important;
+    gap: 4px !important;
+  }
+  .el-pagination .el-pager {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+  }
+  .el-pagination .el-pagination__total,
+  .el-pagination .el-pagination__sizes,
+  .el-pagination .el-pagination__jump {
+    margin: 4px 0 !important;
+  }
+}
+
+
+/* 4. Mobile & Tablet Buttons & Toolbars: Wrap down and avoid horizontal cut-off */
+@media (max-width: 1024px) {
+  .action-toolbar,
+  .filter-actions,
+  .filter-panel,
+  .filter-left,
+  .filter-right,
+  .toolbar-actions,
+  .dialog-footer,
+  .meta-toolbar,
+  .action-buttons,
+  .pagination-container,
+  .pagination-footer {
+    flex-wrap: wrap !important;
+  }
+
+  .action-toolbar,
+  .filter-actions,
+  .toolbar-actions,
+  .dialog-footer,
+  .action-buttons {
+    gap: 8px !important;
+  }
+
+  .action-toolbar .el-button + .el-button,
+  .filter-actions .el-button + .el-button,
+  .toolbar-actions .el-button + .el-button,
+  .dialog-footer .el-button + .el-button,
+  .action-buttons .el-button + .el-button {
+    margin-left: 0 !important;
+  }
+}

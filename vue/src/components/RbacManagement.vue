@@ -81,7 +81,7 @@
       <div class="glass-panel table-panel">
         <el-table v-loading="loadingRolePerms" :data="pagedRolePermissions" style="width: 100%"
           empty-text="No role-permission mappings found" class="custom-table">
-          <el-table-column type="index" :index="(i: number) => (rolePermPagination.page - 1) * rolePermPagination.limit + i + 1" label="No." width="60" align="center" />
+          <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (rolePermPagination.page - 1) * rolePermPagination.limit + i + 1" label="No." width="60" align="center" />
           <el-table-column label="Role" min-width="160">
             <template #default="{ row }">
               <el-tag effect="dark" type="primary" round class="role-badge">
@@ -118,7 +118,7 @@
             </template>
           </el-table-column>
 
-          <el-table-column label="Action" width="100" align="center" fixed="right">
+          <el-table-column label="Action" width="100" align="center" :fixed="isDesktop ? 'right' : false">
             <template #default="{ row }">
               <el-popconfirm title="Revoke this permission from the role?" confirm-button-text="Revoke"
                 cancel-button-text="Cancel" confirm-button-type="danger"
@@ -143,7 +143,9 @@
             v-model:page-size="rolePermPagination.limit"
             :page-sizes="[10, 20, 50]"
             :total="rolePermissions.length"
-            layout="sizes, prev, pager, next, jumper"
+            :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+            :small="!isDesktop"
+            :pager-count="isDesktop ? 7 : 5"
             background
             @size-change="handlePermSizeChange"
             @current-change="handlePermPageChange"
@@ -195,7 +197,7 @@
       <div class="glass-panel table-panel">
         <el-table v-loading="loadingUserRoles" :data="userRoles" style="width: 100%"
           empty-text="No user-role mappings found" class="custom-table">
-          <el-table-column type="index" label="No." width="60" align="center" />
+          <el-table-column v-if="!isMobile" type="index" label="No." width="60" align="center" />
           <el-table-column label="User" min-width="180">
             <template #default="{ row }">
               <div class="user-cell">
@@ -225,7 +227,7 @@
             </template>
           </el-table-column>
 
-          <el-table-column label="Action" width="100" align="center" fixed="right">
+          <el-table-column label="Action" width="100" align="center" :fixed="isDesktop ? 'right' : false">
             <template #default="{ row }">
               <el-popconfirm title="Remove this role from the user?" confirm-button-text="Remove"
                 cancel-button-text="Cancel" confirm-button-type="danger"
@@ -360,7 +362,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
+import axios from 'axios'
 import { ElMessage } from 'element-plus'
 import {
   Key,
@@ -380,7 +383,7 @@ import { usePermissions } from '@/composables/usePermissions'
 import { useQuerySync } from '@/composables/useQuerySync'
 import type { Role, Permission, RolePermission, UserRole, UserItem } from '@/types/rbac'
 
-const { isMobile } = useResponsive()
+const { isMobile, isDesktop } = useResponsive()
 const { canAccessUserManagement } = usePermissions()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
@@ -523,17 +526,27 @@ const formatDate = (isoStr: string) => {
 }
 
 // Fetch lookups
+let lookupsAbortController: AbortController | null = null
+let rolePermsAbortController: AbortController | null = null
+let userRolesAbortController: AbortController | null = null
+
 const fetchLookups = async () => {
+  if (lookupsAbortController) {
+    lookupsAbortController.abort()
+  }
+  lookupsAbortController = new AbortController()
+  const controller = lookupsAbortController
   try {
     const [rolesRes, permsRes, usersRes] = await Promise.all([
-      rbacService.listRoles(),
-      rbacService.listPermissions(),
-      userService.list(1, 1000),
+      rbacService.listRoles(controller.signal),
+      rbacService.listPermissions(controller.signal),
+      userService.list(1, 1000, undefined, undefined, controller.signal),
     ])
     if (rolesRes.data) roles.value = rolesRes.data
     if (permsRes.data) permissions.value = permsRes.data
     if (usersRes.data?.items) usersList.value = usersRes.data.items
-  } catch {
+  } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     ElMessage.error('Failed to fetch roles, permissions & users lookup')
   }
 }
@@ -549,27 +562,43 @@ const getErrorMessage = (err: unknown, fallback: string): string => {
 
 // Fetch Role Permissions
 const fetchRolePermissions = async () => {
+  if (rolePermsAbortController) {
+    rolePermsAbortController.abort()
+  }
+  rolePermsAbortController = new AbortController()
+  const controller = rolePermsAbortController
   loadingRolePerms.value = true
   try {
-    const res = await rbacService.listRolePermissions(selectedRoleFilter.value)
+    const res = await rbacService.listRolePermissions(selectedRoleFilter.value, undefined, controller.signal)
     rolePermissions.value = res.data || []
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     ElMessage.error(getErrorMessage(err, 'Failed to fetch role permissions'))
   } finally {
-    loadingRolePerms.value = false
+    if (rolePermsAbortController === controller) {
+      loadingRolePerms.value = false
+    }
   }
 }
 
 // Fetch User Roles
 const fetchUserRoles = async () => {
+  if (userRolesAbortController) {
+    userRolesAbortController.abort()
+  }
+  userRolesAbortController = new AbortController()
+  const controller = userRolesAbortController
   loadingUserRoles.value = true
   try {
-    const res = await rbacService.listUserRoles(selectedUserFilter.value, selectedUserRoleFilter.value)
+    const res = await rbacService.listUserRoles(selectedUserFilter.value, selectedUserRoleFilter.value, controller.signal)
     userRoles.value = res.data || []
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     ElMessage.error(getErrorMessage(err, 'Failed to fetch user roles'))
   } finally {
-    loadingUserRoles.value = false
+    if (userRolesAbortController === controller) {
+      loadingUserRoles.value = false
+    }
   }
 }
 
@@ -731,6 +760,12 @@ const deleteUserRole = async (userId: number, roleId: number) => {
 onMounted(async () => {
   await fetchLookups()
   await Promise.all([fetchRolePermissions(), fetchUserRoles()])
+})
+
+onUnmounted(() => {
+  if (lookupsAbortController) lookupsAbortController.abort()
+  if (rolePermsAbortController) rolePermsAbortController.abort()
+  if (userRolesAbortController) userRolesAbortController.abort()
 })
 </script>
 
@@ -933,6 +968,12 @@ onMounted(async () => {
     padding: 8px;
     border-radius: 12px;
     overflow-x: auto;
+  }
+
+  .pagination-footer {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
   }
 }
 </style>

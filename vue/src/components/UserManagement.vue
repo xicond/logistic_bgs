@@ -44,7 +44,7 @@
     <div class="glass-panel table-panel">
       <el-table v-loading="loading" :data="users" style="width: 100%"
         empty-text="No users found matching the search criteria" class="custom-table">
-        <el-table-column type="index" :index="(i: number) => (pagination.page - 1) * pagination.limit + i + 1"
+        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (pagination.page - 1) * pagination.limit + i + 1"
           label="No." width="65" align="center" />
 
         <el-table-column prop="username" label="User Account" min-width="220">
@@ -98,7 +98,7 @@
         </el-table-column>
 
         <el-table-column v-if="canUpdate('user_login') || canDelete('user_login')" label="Actions" width="190"
-          align="center" fixed="right">
+          align="center" :fixed="isDesktop ? 'right' : false">
           <template #default="{ row }">
             <div class="action-buttons">
               <!-- Quick Assign Role -->
@@ -149,7 +149,9 @@
       <div class="pagination-footer">
         <span class="total-text">Showing {{ users.length }} of {{ pagination.total }} users</span>
         <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit"
-          :page-sizes="[10, 20, 50]" :total="pagination.total" layout="sizes, prev, pager, next, jumper" background
+          :page-sizes="[10, 20, 50]" :total="pagination.total"
+          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background
           @size-change="handleSizeChange" @current-change="handlePageChange" />
       </div>
     </div>
@@ -289,7 +291,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted } from 'vue'
+import { ref, reactive, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
   User,
@@ -308,7 +310,7 @@ import { useQuerySync } from '@/composables/useQuerySync'
 import type { UserItem, Role, CreateUserPayload, UpdateUserPayload } from '@/types/rbac'
 import axios from 'axios'
 
-const { isMobile } = useResponsive()
+const { isMobile, isDesktop } = useResponsive()
 const { canCreate, canUpdate, canDelete } = usePermissions()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
@@ -411,26 +413,41 @@ const formatDate = (isoStr?: string) => {
 }
 
 // Fetch lookups
+let currentAbortController: AbortController | null = null
+let rolesLookupAbortController: AbortController | null = null
+
 const fetchRolesLookup = async () => {
+  if (rolesLookupAbortController) {
+    rolesLookupAbortController.abort()
+  }
+  rolesLookupAbortController = new AbortController()
+  const controller = rolesLookupAbortController
   try {
-    const res = await rbacService.listRoles()
+    const res = await rbacService.listRoles(controller.signal)
     if (res.data) {
       rolesList.value = res.data
     }
-  } catch {
+  } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     // Ignore error silently
   }
 }
 
 // Fetch users
 const fetchUsers = async () => {
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+  const controller = currentAbortController
   loading.value = true
   try {
     const res = await userService.list(
       pagination.page,
       pagination.limit,
       filter.search,
-      filter.role
+      filter.role,
+      controller.signal
     )
     if (res.data) {
       users.value = res.data.items || []
@@ -439,10 +456,13 @@ const fetchUsers = async () => {
       pagination.limit = res.data.limit
     }
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     const msg = axios.isAxiosError(err) ? err.response?.data?.message : undefined
     ElMessage.error(msg || 'Failed to fetch users')
   } finally {
-    loading.value = false
+    if (currentAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
@@ -624,6 +644,11 @@ onMounted(() => {
   fetchRolesLookup()
   fetchUsers()
 })
+
+onUnmounted(() => {
+  if (currentAbortController) currentAbortController.abort()
+  if (rolesLookupAbortController) rolesLookupAbortController.abort()
+})
 </script>
 
 <style scoped>
@@ -732,6 +757,7 @@ onMounted(() => {
   display: flex;
   gap: 8px;
   justify-content: center;
+  flex-wrap: wrap;
 }
 
 .pagination-footer {

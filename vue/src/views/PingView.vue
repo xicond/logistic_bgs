@@ -39,7 +39,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { systemService } from '@/services'
 import axios from 'axios'
 import { Connection, Refresh } from '@element-plus/icons-vue'
@@ -49,15 +49,24 @@ const isSuccess = ref(false)
 const latency = ref<number | null>(null)
 const responseText = ref<string>('// Initiating check...')
 
+let currentAbortController: AbortController | null = null
+
 async function testPing() {
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+  const controller = currentAbortController
+
   loading.value = true
   const start = performance.now()
   try {
-    const data = await systemService.ping()
+    const data = await systemService.ping(controller.signal)
     latency.value = Math.round(performance.now() - start)
     isSuccess.value = data.message === 'pong'
     responseText.value = JSON.stringify(data, null, 2)
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     isSuccess.value = false
     latency.value = null
     if (axios.isAxiosError(err)) {
@@ -68,12 +77,18 @@ async function testPing() {
       responseText.value = JSON.stringify({ error: 'Unknown ping error' }, null, 2)
     }
   } finally {
-    loading.value = false
+    if (currentAbortController === controller) {
+      loading.value = false
+    }
   }
 }
 
 onMounted(() => {
   testPing()
+})
+
+onUnmounted(() => {
+  if (currentAbortController) currentAbortController.abort()
 })
 </script>
 

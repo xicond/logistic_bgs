@@ -17,8 +17,8 @@ export const rbacService = {
   /**
    * Retrieves all available system roles.
    */
-  async listRoles(): Promise<ApiResponse<Role[]>> {
-    const response = await api.get<ApiResponse<Role[]>>('/api/v1/roles')
+  async listRoles(signal?: AbortSignal): Promise<ApiResponse<Role[]>> {
+    const response = await api.get<ApiResponse<Role[]>>('/api/v1/roles', { signal })
     return response.data
   },
 
@@ -49,21 +49,22 @@ export const rbacService = {
   /**
    * Retrieves all registered system permissions.
    */
-  async listPermissions(): Promise<ApiResponse<Permission[]>> {
-    const response = await api.get<ApiResponse<Permission[]>>('/api/v1/permissions')
+  async listPermissions(signal?: AbortSignal): Promise<ApiResponse<Permission[]>> {
+    const response = await api.get<ApiResponse<Permission[]>>('/api/v1/permissions', { signal })
     return response.data
   },
 
   /**
    * Retrieves all role-permission associations with optional filtering.
    */
-  async listRolePermissions(roleId?: number, permissionId?: number): Promise<ApiResponse<RolePermission[]>> {
+  async listRolePermissions(roleId?: number, permissionId?: number, signal?: AbortSignal): Promise<ApiResponse<RolePermission[]>> {
     const params = new URLSearchParams()
     if (roleId) params.append('role_id', String(roleId))
     if (permissionId) params.append('permission_id', String(permissionId))
 
     const response = await api.get<ApiResponse<RolePermission[]>>(
-      `/api/v1/role-permissions${params.toString() ? '?' + params.toString() : ''}`
+      `/api/v1/role-permissions${params.toString() ? '?' + params.toString() : ''}`,
+      { signal }
     )
     return response.data
   },
@@ -100,13 +101,14 @@ export const rbacService = {
   /**
    * Retrieves user-role mappings with optional filtering.
    */
-  async listUserRoles(userId?: number, roleId?: number): Promise<ApiResponse<UserRole[]>> {
+  async listUserRoles(userId?: number, roleId?: number, signal?: AbortSignal): Promise<ApiResponse<UserRole[]>> {
     const params = new URLSearchParams()
     if (userId) params.append('user_id', String(userId))
     if (roleId) params.append('role_id', String(roleId))
 
     const response = await api.get<ApiResponse<UserRole[]>>(
-      `/api/v1/user-roles${params.toString() ? '?' + params.toString() : ''}`
+      `/api/v1/user-roles${params.toString() ? '?' + params.toString() : ''}`,
+      { signal }
     )
     return response.data
   },
