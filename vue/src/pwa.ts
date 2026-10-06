@@ -31,7 +31,7 @@ export function setupPWA(router: Router) {
 
   // Intercept route changes: if a new service worker version is waiting,
   // apply it and perform a clean full-page navigation to the target route.
-  router.beforeEach((to, from, next) => {
+  router.beforeEach((to, from) => {
     if (hasUpdateWaiting && from.name && to.path !== from.path) {
       hasUpdateWaiting = false
       if (updateServiceWorker) {
@@ -40,7 +40,6 @@ export function setupPWA(router: Router) {
       window.location.href = to.fullPath
       return false
     }
-    next()
   })
 }
 

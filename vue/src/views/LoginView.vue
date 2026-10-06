@@ -3,21 +3,33 @@
     <div class="top-theme-bar">
       <el-dropdown trigger="click" @command="handleThemeCommand">
         <el-button plain size="small" class="theme-btn">
-          <el-icon v-if="themeStore.mode === 'light'"><Sunny /></el-icon>
-          <el-icon v-else-if="themeStore.mode === 'dark'"><Moon /></el-icon>
-          <el-icon v-else><Monitor /></el-icon>
+          <el-icon v-if="themeStore.mode === 'light'">
+            <Sunny />
+          </el-icon>
+          <el-icon v-else-if="themeStore.mode === 'dark'">
+            <Moon />
+          </el-icon>
+          <el-icon v-else>
+            <Monitor />
+          </el-icon>
           <span>{{ themeLabel }}</span>
         </el-button>
         <template #dropdown>
           <el-dropdown-menu>
             <el-dropdown-item command="light">
-              <el-icon><Sunny /></el-icon> Light Theme
+              <el-icon>
+                <Sunny />
+              </el-icon> Light Theme
             </el-dropdown-item>
             <el-dropdown-item command="dark">
-              <el-icon><Moon /></el-icon> Dark Theme
+              <el-icon>
+                <Moon />
+              </el-icon> Dark Theme
             </el-dropdown-item>
             <el-dropdown-item command="auto">
-              <el-icon><Monitor /></el-icon> System Default
+              <el-icon>
+                <Monitor />
+              </el-icon> System Default
             </el-dropdown-item>
           </el-dropdown-menu>
         </template>
@@ -32,77 +44,48 @@
     <div class="login-card glass-panel">
       <div class="brand-header">
         <div class="logo-badge">
-          <el-icon :size="28"><Van /></el-icon>
+          <el-icon :size="28">
+            <Van />
+          </el-icon>
         </div>
         <h1 class="brand-title">Logistic <span class="gradient-text">BGS</span></h1>
-        <p class="brand-subtitle">High Performance Enterprise Portal</p>
+        <p class="brand-subtitle">Enterprise Logistic Management</p>
       </div>
 
-      <el-alert
-        v-if="authStore.error"
-        :title="authStore.error"
-        type="error"
-        show-icon
-        :closable="true"
-        class="login-alert"
-      />
+      <el-alert v-if="authStore.error" :title="authStore.error" type="error" show-icon :closable="true"
+        class="login-alert" />
 
-      <el-form
-        ref="formRef"
-        :model="form"
-        :rules="rules"
-        label-position="top"
-        class="login-form"
-        @keyup.enter="handleLogin"
-      >
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="login-form"
+        @keyup.enter="handleLogin">
         <el-form-item label="Username" prop="username">
-          <el-input
-            v-model="form.username"
-            placeholder="Enter username"
-            size="large"
-            :prefix-icon="UserIcon"
-            autocomplete="username"
-          />
+          <el-input v-model="form.username" placeholder="Enter username" size="large" clearable :prefix-icon="UserIcon"
+            autocomplete="webauthn username" />
         </el-form-item>
 
         <el-form-item label="Password" prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            placeholder="Enter your password"
-            size="large"
-            show-password
-            :prefix-icon="LockIcon"
-            autocomplete="current-password"
-          />
+          <el-input v-model="form.password" type="password" placeholder="Enter your password" size="large" clearable
+            show-password :prefix-icon="LockIcon" autocomplete="webauthn current-password" />
         </el-form-item>
 
-        <div class="quick-credentials">
-          <el-button
-            link
-            type="info"
-            size="small"
-            @click="fillDemoCredentials"
-          >
-            <el-icon><Key /></el-icon>
+        <!-- <div class="quick-credentials">
+          <el-button link type="info" size="small" @click="fillDemoCredentials">
+            <el-icon>
+              <Key />
+            </el-icon>
             Fill Demo Credentials (admin / password)
           </el-button>
-        </div>
+        </div> -->
 
-        <el-button
-          type="primary"
-          size="large"
-          class="submit-button"
-          :loading="authStore.loading"
-          @click="handleLogin"
-        >
-          Sign In to Portal
+        <el-button type="primary" size="large" class="submit-button" :loading="authStore.loading" @click="handleLogin">
+          Sign In
         </el-button>
       </el-form>
 
       <div class="login-footer">
         <router-link to="/ping" class="ping-link">
-          <el-icon><Connection /></el-icon>
+          <el-icon>
+            <Connection />
+          </el-icon>
           Check API Gateway Ping
         </router-link>
       </div>
@@ -115,7 +98,7 @@ import { reactive, ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
-import { User as UserIcon, Lock as LockIcon, Van, Key, Connection, Sunny, Moon, Monitor } from '@element-plus/icons-vue'
+import { User as UserIcon, Lock as LockIcon, Van, Connection, Sunny, Moon, Monitor } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 
 const router = useRouter()
@@ -155,10 +138,10 @@ const rules: FormRules = {
   ],
 }
 
-function fillDemoCredentials() {
-  form.username = 'admin'
-  form.password = 'password'
-}
+// function fillDemoCredentials() {
+//   form.username = 'admin'
+//   form.password = 'password'
+// }
 
 async function handleLogin() {
   if (!formRef.value) return
@@ -245,6 +228,7 @@ async function handleLogin() {
     opacity: 0;
     transform: translateY(12px);
   }
+
   to {
     opacity: 1;
     transform: translateY(0);

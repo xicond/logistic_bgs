@@ -10,6 +10,7 @@ gin/bin/
 *.out
 *.log
 dist/
+/data/
 
 # Databases
 *.db
@@ -25,6 +26,9 @@ vue/auto-imports.d.ts
 vue/components.d.ts
 vue/node_modules/
 __pycache__
+python/*.json
+python/*.pdf
+python/venv/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

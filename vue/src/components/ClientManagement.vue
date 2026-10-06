@@ -50,7 +50,7 @@
         <el-button v-if="canCreate('client')" type="primary" class="add-btn" @click="openCreateDialog">
           <el-icon>
             <Plus />
-          </el-icon> New Client
+          </el-icon>&nbsp;New Client
         </el-button>
       </div>
     </div>
@@ -59,8 +59,8 @@
     <div class="glass-panel table-panel">
       <el-table v-loading="loading" :data="clients" style="width: 100%"
         empty-text="No clients found matching the criteria" class="custom-table">
-        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (filter.page - 1) * filter.limit + i + 1" label="No."
-          width="65" align="center" />
+        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (filter.page - 1) * filter.limit + i + 1"
+          label="No." width="65" align="center" />
 
         <el-table-column prop="nama" label="Client Name" min-width="200">
           <template #default="{ row }">

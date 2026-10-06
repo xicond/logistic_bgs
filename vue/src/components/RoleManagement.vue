@@ -3,14 +3,8 @@
     <!-- Filter & Action Header -->
     <div class="glass-panel filter-panel">
       <div class="filter-left">
-        <el-input
-          v-model="searchQuery"
-          placeholder="Search role name or description..."
-          clearable
-          class="search-input"
-          @clear="handleFilter"
-          @input="handleFilter"
-        >
+        <el-input v-model="searchQuery" placeholder="Search role name or description..." clearable class="search-input"
+          @clear="handleFilter" @input="handleFilter">
           <template #prefix>
             <el-icon>
               <Search />
@@ -29,31 +23,24 @@
         <el-button type="primary" class="add-btn" @click="openCreateDialog">
           <el-icon>
             <Plus />
-          </el-icon> New Role
+          </el-icon>&nbsp;New Role
         </el-button>
       </div>
     </div>
 
     <!-- Roles Table Panel -->
     <div class="glass-panel table-panel">
-      <el-table
-        v-loading="loading"
-        :data="pagedRoles"
-        style="width: 100%"
-        empty-text="No roles found matching the search criteria"
-        class="custom-table"
-      >
-        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (pagination.page - 1) * pagination.limit + i + 1" label="No." width="65" align="center" />
+      <el-table v-loading="loading" :data="pagedRoles" style="width: 100%"
+        empty-text="No roles found matching the search criteria" class="custom-table">
+        <el-table-column v-if="!isMobile" type="index"
+          :index="(i: number) => (pagination.page - 1) * pagination.limit + i + 1" label="No." width="65"
+          align="center" />
 
         <el-table-column prop="name" label="Role Name" min-width="180">
           <template #default="{ row }">
             <div class="role-name-cell">
-              <el-tag
-                :type="row.name.toLowerCase() === 'admin' ? 'danger' : 'primary'"
-                effect="dark"
-                round
-                class="role-badge"
-              >
+              <el-tag :type="row.name.toLowerCase() === 'admin' ? 'danger' : 'primary'" effect="dark" round
+                class="role-badge">
                 {{ row.name }}
               </el-tag>
               <span class="role-id">#{{ row.id }}</span>
@@ -70,14 +57,8 @@
         <el-table-column label="Permissions" min-width="200">
           <template #default="{ row }">
             <div class="permissions-cell">
-              <el-tag
-                v-if="getRolePermCount(row.id) > 0"
-                type="info"
-                effect="plain"
-                round
-                size="small"
-                class="perm-count-badge"
-              >
+              <el-tag v-if="getRolePermCount(row.id) > 0" type="info" effect="plain" round size="small"
+                class="perm-count-badge">
                 {{ getRolePermCount(row.id) }} permissions
               </el-tag>
               <span v-else class="text-muted">None assigned</span>
@@ -107,25 +88,18 @@
               </el-tooltip>
 
               <!-- Delete Role -->
-              <el-tooltip
-                v-if="row.name.toLowerCase() === 'admin'"
-                content="System admin role cannot be deleted"
-                placement="top"
-              >
+              <el-tooltip v-if="row.name.toLowerCase() === 'admin'" content="System admin role cannot be deleted"
+                placement="top">
                 <el-button type="info" plain size="small" circle disabled>
                   <el-icon>
                     <Delete />
                   </el-icon>
                 </el-button>
               </el-tooltip>
-              <el-popconfirm
-                v-else
+              <el-popconfirm v-else
                 :title="`Delete role '${row.name}'? This will revoke all its user and permission assignments.`"
-                confirm-button-text="Delete"
-                cancel-button-text="Cancel"
-                confirm-button-type="danger"
-                @confirm="handleDeleteRole(row.id)"
-              >
+                confirm-button-text="Delete" cancel-button-text="Cancel" confirm-button-type="danger"
+                @confirm="handleDeleteRole(row.id)">
                 <template #reference>
                   <el-button type="danger" plain size="small" circle>
                     <el-icon>
@@ -142,59 +116,34 @@
       <!-- Pagination Footer -->
       <div class="pagination-footer">
         <span class="total-text">Showing {{ pagedRoles.length }} of {{ filteredRoles.length }} roles</span>
-        <el-pagination
-          v-model:current-page="pagination.page"
-          v-model:page-size="pagination.limit"
-          :page-sizes="[10, 20, 50]"
-          :total="filteredRoles.length"
+        <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit"
+          :page-sizes="[10, 20, 50]" :total="filteredRoles.length"
           :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
-          :small="!isDesktop"
-          :pager-count="isDesktop ? 7 : 5"
-          background
-          @size-change="handleSizeChange"
-          @current-change="handlePageChange"
-        />
+          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
+          @current-change="handlePageChange" />
       </div>
     </div>
 
     <!-- ================================================= -->
     <!-- DIALOG 1: CREATE / EDIT ROLE                      -->
     <!-- ================================================= -->
-    <el-dialog
-      v-model="roleDialogVisible"
-      :title="isEditing ? `Edit Role: ${roleForm.name}` : 'Create New Role'"
-      :width="isMobile ? '92%' : '600px'"
-      destroy-on-close
-      class="rbac-modal"
-    >
+    <el-dialog v-model="roleDialogVisible" :title="isEditing ? `Edit Role: ${roleForm.name}` : 'Create New Role'"
+      :width="isMobile ? '92%' : '600px'" destroy-on-close class="rbac-modal">
       <el-form ref="roleFormRef" :model="roleForm" :rules="roleRules" label-position="top">
         <el-form-item label="Role Name" prop="name">
-          <el-input
-            v-model="roleForm.name"
-            placeholder="e.g. Manager, Finance, Warehouse"
-            :disabled="isEditing && isDefaultAdmin"
-            clearable
-          />
+          <el-input v-model="roleForm.name" placeholder="e.g. Manager, Finance, Warehouse"
+            :disabled="isEditing && isDefaultAdmin" clearable />
         </el-form-item>
 
         <el-form-item label="Description" prop="description">
-          <el-input
-            v-model="roleForm.description"
-            type="textarea"
-            :rows="2"
-            placeholder="Briefly describe the responsibilities and scope of this role..."
-          />
+          <el-input v-model="roleForm.description" type="textarea" :rows="2"
+            placeholder="Briefly describe the responsibilities and scope of this role..." />
         </el-form-item>
 
         <el-form-item label="Assigned Permissions">
           <div class="perm-picker-header">
-            <el-input
-              v-model="permSearchQuery"
-              placeholder="Search permissions..."
-              size="small"
-              clearable
-              class="perm-search-box"
-            >
+            <el-input v-model="permSearchQuery" placeholder="Search permissions..." size="small" clearable
+              class="perm-search-box">
               <template #prefix>
                 <el-icon>
                   <Search />
@@ -210,12 +159,8 @@
 
           <div class="checkbox-group-wrapper">
             <el-checkbox-group v-model="roleForm.permission_ids" class="perm-checkbox-group">
-              <el-checkbox
-                v-for="perm in filteredPermissions"
-                :key="perm.id"
-                :value="perm.id"
-                class="perm-checkbox-item"
-              >
+              <el-checkbox v-for="perm in filteredPermissions" :key="perm.id" :value="perm.id"
+                class="perm-checkbox-item">
                 <div class="perm-checkbox-label">
                   <span class="slug">{{ perm.slug }}</span>
                   <span class="desc">{{ perm.resource }} &bull; {{ perm.action }}</span>
@@ -243,22 +188,12 @@
     <!-- ================================================= -->
     <!-- DIALOG 2: QUICK MANAGE ROLE PERMISSIONS           -->
     <!-- ================================================= -->
-    <el-dialog
-      v-model="permDialogVisible"
-      :title="`Manage Permissions: ${activeRole?.name}`"
-      :width="isMobile ? '92%' : '600px'"
-      destroy-on-close
-      class="rbac-modal"
-    >
+    <el-dialog v-model="permDialogVisible" :title="`Manage Permissions: ${activeRole?.name}`"
+      :width="isMobile ? '92%' : '600px'" destroy-on-close class="rbac-modal">
       <div class="perm-dialog-body">
         <div class="perm-picker-header">
-          <el-input
-            v-model="quickPermSearch"
-            placeholder="Search permissions..."
-            size="small"
-            clearable
-            class="perm-search-box"
-          >
+          <el-input v-model="quickPermSearch" placeholder="Search permissions..." size="small" clearable
+            class="perm-search-box">
             <template #prefix>
               <el-icon>
                 <Search />
@@ -274,12 +209,8 @@
 
         <div class="checkbox-group-wrapper">
           <el-checkbox-group v-model="quickSelectedPermIds" class="perm-checkbox-group">
-            <el-checkbox
-              v-for="perm in filteredQuickPermissions"
-              :key="perm.id"
-              :value="perm.id"
-              class="perm-checkbox-item"
-            >
+            <el-checkbox v-for="perm in filteredQuickPermissions" :key="perm.id" :value="perm.id"
+              class="perm-checkbox-item">
               <div class="perm-checkbox-label">
                 <span class="slug">{{ perm.slug }}</span>
                 <span class="desc">{{ perm.resource }} &bull; {{ perm.action }}</span>
@@ -800,6 +731,22 @@ defineExpose({
 
 :deep(.rbac-modal .el-dialog__body) {
   padding-top: 0.75rem;
+}
+
+.pagination-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.total-text {
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 
 @media (max-width: 767px) {

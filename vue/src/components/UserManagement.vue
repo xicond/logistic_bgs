@@ -35,7 +35,7 @@
         <el-button v-if="canCreate('user_login')" type="primary" class="add-btn" @click="openCreateDialog">
           <el-icon>
             <Plus />
-          </el-icon> New User
+          </el-icon>&nbsp;New User
         </el-button>
       </div>
     </div>
@@ -44,8 +44,9 @@
     <div class="glass-panel table-panel">
       <el-table v-loading="loading" :data="users" style="width: 100%"
         empty-text="No users found matching the search criteria" class="custom-table">
-        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (pagination.page - 1) * pagination.limit + i + 1"
-          label="No." width="65" align="center" />
+        <el-table-column v-if="!isMobile" type="index"
+          :index="(i: number) => (pagination.page - 1) * pagination.limit + i + 1" label="No." width="65"
+          align="center" />
 
         <el-table-column prop="username" label="User Account" min-width="220">
           <template #default="{ row }">
@@ -151,8 +152,8 @@
         <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit"
           :page-sizes="[10, 20, 50]" :total="pagination.total"
           :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
-          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background
-          @size-change="handleSizeChange" @current-change="handlePageChange" />
+          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
+          @current-change="handlePageChange" />
       </div>
     </div>
 

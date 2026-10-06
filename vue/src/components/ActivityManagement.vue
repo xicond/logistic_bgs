@@ -96,13 +96,13 @@
         <el-button type="warning" plain class="proforma-btn" @click="goToProforma">
           <el-icon>
             <DocumentChecked />
-          </el-icon> Generate Proforma
+          </el-icon>&nbsp;Generate Proforma
         </el-button>
 
         <el-button v-if="canCreate('activity')" type="primary" class="add-btn" @click="openCreateDialog">
           <el-icon>
             <Plus />
-          </el-icon> New Activity
+          </el-icon>&nbsp;New Activity
         </el-button>
       </div>
     </div>

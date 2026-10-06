@@ -118,6 +118,11 @@
             </div>
             <span class="brand-name">Logistic <span class="gradient-text">BGS</span></span>
           </div>
+          <el-button class="collapse-toggle-btn drawer-fold-btn" text title="Close navigation" @click="mobileDrawerOpen = false">
+            <el-icon :size="18">
+              <Fold />
+            </el-icon>
+          </el-button>
         </div>
 
         <el-menu :default-active="activeTab" class="sidebar-menu" :default-openeds="['admin', 'master', 'transactions']"
@@ -309,7 +314,9 @@
             <div class="dashboard-card glass-panel">
               <div class="card-header">
                 <div class="card-icon blue">
-                  <User />
+                  <el-icon :size="20">
+                    <User />
+                  </el-icon>
                 </div>
                 <h3>User Profile</h3>
               </div>
@@ -331,7 +338,9 @@
             <div class="dashboard-card glass-panel">
               <div class="card-header">
                 <div class="card-icon cyan">
-                  <Connection />
+                  <el-icon :size="20">
+                    <Connection />
+                  </el-icon>
                 </div>
                 <h3>Gateway Status</h3>
               </div>
@@ -395,7 +404,9 @@
             <div class="dashboard-card glass-panel">
               <div class="card-header">
                 <div class="card-icon cyan">
-                  <Connection />
+                  <el-icon :size="20">
+                    <Connection />
+                  </el-icon>
                 </div>
                 <h3>Gateway Ping Latency Test</h3>
               </div>
@@ -422,7 +433,9 @@
             <div class="dashboard-card glass-panel">
               <div class="card-header">
                 <div class="card-icon blue">
-                  <Monitor />
+                  <el-icon :size="20">
+                    <Monitor />
+                  </el-icon>
                 </div>
                 <h3>Go Runtime & Profiling</h3>
               </div>
@@ -447,7 +460,9 @@
             <div class="dashboard-card glass-panel">
               <div class="card-header">
                 <div class="card-icon blue">
-                  <User />
+                  <el-icon :size="20">
+                    <User />
+                  </el-icon>
                 </div>
                 <h3>Edit Account Details</h3>
               </div>
@@ -471,7 +486,9 @@
             <div class="dashboard-card glass-panel">
               <div class="card-header">
                 <div class="card-icon purple">
-                  <Lock />
+                  <el-icon :size="20">
+                    <Lock />
+                  </el-icon>
                 </div>
                 <h3>Change Password</h3>
               </div>
@@ -836,7 +853,7 @@ onUnmounted(() => {
   top: 0;
   z-index: 60;
   transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1), min-width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-  overflow-x: hidden;
+  overflow: hidden;
   background: var(--bg-card);
 }
 
@@ -857,6 +874,9 @@ onUnmounted(() => {
 
 .sidebar-header {
   height: 64px;
+  min-height: 64px;
+  max-height: 64px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   padding: 0 16px;
@@ -867,9 +887,30 @@ onUnmounted(() => {
 
 .sidebar-menu {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
   border-right: none !important;
   background: transparent !important;
   padding: 12px 6px;
+}
+
+.sidebar-menu::-webkit-scrollbar {
+  width: 4px;
+}
+
+.sidebar-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sidebar-menu::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 4px;
+}
+
+html.light .sidebar-menu::-webkit-scrollbar-thumb,
+[data-theme='light'] .sidebar-menu::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.12);
 }
 
 .dashboard-sidebar.is-collapsed .sidebar-menu,
@@ -1231,11 +1272,22 @@ onUnmounted(() => {
 .card-icon {
   width: 38px;
   height: 38px;
+  min-width: 38px;
+  min-height: 38px;
   border-radius: 10px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.card-icon .el-icon,
+.card-icon svg {
+  width: 20px !important;
+  height: 20px !important;
+  font-size: 20px !important;
+  display: block;
 }
 
 .card-icon.blue {
@@ -1407,13 +1459,39 @@ onUnmounted(() => {
   background: var(--bg-card);
   display: flex;
   flex-direction: column;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
 }
 
 .mobile-drawer-content {
   display: flex;
   flex-direction: column;
   height: 100%;
+  max-height: 100%;
+  overflow: hidden;
   background: var(--bg-card);
+}
+
+.mobile-drawer-content .sidebar-header {
+  justify-content: space-between;
+  padding: 0 16px;
+}
+
+.drawer-fold-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  transition: var(--transition);
+}
+
+.drawer-fold-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-card-hover);
 }
 
 /* Responsive Media Queries utilizing Tailwind Breakpoint sizes */

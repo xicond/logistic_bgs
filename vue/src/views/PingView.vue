@@ -3,7 +3,9 @@
     <div class="ping-card glass-panel">
       <div class="header">
         <div class="icon-wrap">
-          <el-icon :size="28"><Connection /></el-icon>
+          <el-icon :size="28">
+            <Connection />
+          </el-icon>
         </div>
         <h2>API Gateway Health Check</h2>
         <p>Public probe testing the Gin Gonic <code>GET /ping</code> endpoint</p>
@@ -12,7 +14,8 @@
       <div class="status-display" :class="{ success: isSuccess }">
         <div class="status-indicator">
           <span class="dot"></span>
-          <span class="status-title">{{ isSuccess ? 'Gateway Operational' : (loading ? 'Testing...' : 'Offline') }}</span>
+          <span class="status-title">{{ isSuccess ? 'Gateway Operational' : (loading ? 'Testing...' : 'Offline')
+            }}</span>
         </div>
         <div class="response-payload font-mono">
           <pre>{{ responseText }}</pre>
@@ -24,13 +27,15 @@
 
       <div class="actions">
         <el-button type="primary" size="large" :loading="loading" @click="testPing">
-          <el-icon><Refresh /></el-icon>
+          <el-icon>
+            <Refresh />
+          </el-icon>
           Re-test Gateway
         </el-button>
 
         <router-link to="/login" class="back-link">
           <el-button plain size="large">
-            Return to Login
+            Close
           </el-button>
         </router-link>
       </div>

@@ -96,18 +96,18 @@
         <el-button v-if="canCreate('quotation')" type="primary" class="add-btn" tabindex="8" @click="openCreateDialog">
           <el-icon>
             <Plus />
-          </el-icon> New Quotation
+          </el-icon>&nbsp;New Quotation
         </el-button>
         <el-button v-if="canImportQuotation" type="success" plain tabindex="9" @click="openImportPdfDialog">
           <el-icon>
             <Upload />
-          </el-icon> Import PDF
+          </el-icon>&nbsp;Import PDF
         </el-button>
         <el-badge v-if="canImportQuotation" :value="pendingJobsCount" :hidden="pendingJobsCount === 0" type="primary">
           <el-button plain tabindex="10" @click="openJobsDrawer">
             <el-icon>
               <Timer />
-            </el-icon> Import Jobs ({{ pendingJobsCount }})
+            </el-icon>&nbsp;Import Jobs ({{ pendingJobsCount }})
           </el-button>
         </el-badge>
       </div>
@@ -117,8 +117,9 @@
     <div class="glass-panel table-panel">
       <el-table v-loading="loading" :data="quotations" style="width: 100%"
         empty-text="No quotations found matching criteria" class="custom-table">
-        <el-table-column v-if="!isMobile" type="index" :index="(i: number) => ((filter.page || 1) - 1) * (filter.limit || 10) + i + 1"
-          label="No." width="60" align="center" />
+        <el-table-column v-if="!isMobile" type="index"
+          :index="(i: number) => ((filter.page || 1) - 1) * (filter.limit || 10) + i + 1" label="No." width="60"
+          align="center" />
 
         <el-table-column prop="quotation_no" label="Quotation No." min-width="190">
           <template #default="{ row }">
@@ -214,8 +215,8 @@
         <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit"
           :page-sizes="[10, 20, 50, 100]" :total="totalItems"
           :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
-          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background
-          @size-change="handleSizeChange" @current-change="handlePageChange" />
+          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
+          @current-change="handlePageChange" />
       </div>
     </div>
 
@@ -279,7 +280,7 @@
                 {{ route.origin_name || '-' }} &rarr; {{ route.destination_name || '-' }}
               </span>
               <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                }}</span>
+              }}</span>
             </div>
 
             <table class="doc-price-table">
@@ -301,17 +302,20 @@
                       VAT</el-tag>
                   </td>
                   <td class="text-xs font-mono">
-                    <span v-if="p.charge_matrix === 'per_additional_kg' && p.min_value_tier !== null && p.min_value_tier !== undefined">
+                    <span
+                      v-if="p.charge_matrix === 'per_additional_kg' && p.min_value_tier !== null && p.min_value_tier !== undefined">
                       &gt; {{ p.min_value_tier }} Kg (excess)
                     </span>
                     <span
                       v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined && p.max_value_tier !== null && p.max_value_tier !== undefined">
                       {{ p.min_value_tier }} - {{ p.max_value_tier }}
                     </span>
-                    <span v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined">
+                    <span
+                      v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined">
                       &gt;= {{ p.min_value_tier }} Up
                     </span>
-                    <span v-else-if="isTieringMatrix(p.charge_matrix) && p.max_value_tier !== null && p.max_value_tier !== undefined">
+                    <span
+                      v-else-if="isTieringMatrix(p.charge_matrix) && p.max_value_tier !== null && p.max_value_tier !== undefined">
                       &lt;= {{ p.max_value_tier }}
                     </span>
                     <span v-else>-</span>
@@ -612,14 +616,12 @@
                     </div>
                     <div class="pi-tier-inputs">
                       <el-input-number v-model="pi.min_value_tier"
-                        :placeholder="pi.charge_matrix === 'per_additional_kg' ? 'Min Kg' : 'Min'"
-                        :min="0" size="small"
+                        :placeholder="pi.charge_matrix === 'per_additional_kg' ? 'Min Kg' : 'Min'" :min="0" size="small"
                         controls-position="right" class="pi-input-num"
                         :disabled="!isTieringMatrix(pi.charge_matrix) && pi.charge_matrix !== 'per_additional_kg'" />
                       <span class="pi-range-sep">–</span>
                       <el-input-number v-model="pi.max_value_tier" placeholder="Max" :min="0" size="small"
-                        controls-position="right" class="pi-input-num"
-                        :disabled="!isTieringMatrix(pi.charge_matrix)" />
+                        controls-position="right" class="pi-input-num" :disabled="!isTieringMatrix(pi.charge_matrix)" />
                     </div>
                   </div>
 
@@ -627,17 +629,20 @@
                   <div class="pi-col pi-rate-col">
                     <div class="pi-col-label">Rate / Amount</div>
                     <div class="pi-rate-inputs">
-                      <el-input-number v-model="pi.rate_amount" :placeholder="pi.charge_denom === 'Percent' ? 'Rate %' : 'Amount'"
-                        :precision="pi.charge_denom === 'Percent' ? 4 : 2" :step="pi.charge_denom === 'Percent' ? 0.001 : 1" :min="0"
-                        :max="pi.charge_denom === 'Percent' ? 100 : undefined" size="small"
-                        controls-position="right" class="pi-rate-amount-input" />
+                      <el-input-number v-model="pi.rate_amount"
+                        :placeholder="pi.charge_denom === 'Percent' ? 'Rate %' : 'Amount'"
+                        :precision="pi.charge_denom === 'Percent' ? 4 : 2"
+                        :step="pi.charge_denom === 'Percent' ? 0.001 : 1" :min="0"
+                        :max="pi.charge_denom === 'Percent' ? 100 : undefined" size="small" controls-position="right"
+                        class="pi-rate-amount-input" />
                     </div>
                   </div>
 
                   <!-- Col 3: Denomination (USD, IDR, Percent) -->
                   <div class="pi-col pi-unit-col">
                     <div class="pi-col-label">Denomination</div>
-                    <el-select v-model="pi.charge_denom" placeholder="Select Denomination" size="small" class="pi-unit-select">
+                    <el-select v-model="pi.charge_denom" placeholder="Select Denomination" size="small"
+                      class="pi-unit-select">
                       <el-option label="USD" value="USD" />
                       <el-option label="IDR" value="IDR" />
                       <el-option label="Percent (%)" value="Percent" />
@@ -647,7 +652,8 @@
                   <!-- Col 4: Charge Matrix -->
                   <div class="pi-col pi-formula-col">
                     <div class="pi-col-label">Matrix</div>
-                    <el-select v-model="pi.charge_matrix" @change="onChargeMatrixChange(pi)" placeholder="Select Matrix" size="small" class="pi-formula-select">
+                    <el-select v-model="pi.charge_matrix" @change="onChargeMatrixChange(pi)" placeholder="Select Matrix"
+                      size="small" class="pi-formula-select">
                       <el-option label="per shipment" value="per_shipment" />
                       <el-option label="per kg" value="per_kg" />
                       <el-option label="per additional kg" value="per_additional_kg" />
@@ -2191,8 +2197,8 @@ async function submitForm() {
             }
             if (isTieringMatrix(pi.charge_matrix)) {
               if (pi.min_value_tier !== null && pi.min_value_tier !== undefined &&
-                  pi.max_value_tier !== null && pi.max_value_tier !== undefined &&
-                  pi.min_value_tier > pi.max_value_tier) {
+                pi.max_value_tier !== null && pi.max_value_tier !== undefined &&
+                pi.min_value_tier > pi.max_value_tier) {
                 visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
                 r.collapsed = false
                 ElMessage.error(`Item '${pi.charge_name}': Min Value Tier tidak boleh lebih besar dari Max Value Tier`)

@@ -833,6 +833,22 @@ onUnmounted(() => {
   padding: 0.5rem;
 }
 
+.pagination-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-color);
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.total-text {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 .role-badge {
   font-weight: 600;
   letter-spacing: 0.02em;
