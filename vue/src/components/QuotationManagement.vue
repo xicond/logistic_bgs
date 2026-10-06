@@ -1,0 +1,3186 @@
+<template>
+  <div class="quotation-management">
+    <!-- Filter Panel -->
+    <div class="glass-panel filter-panel">
+      <div class="filter-grid">
+        <div class="filter-item">
+          <label class="filter-label">Search</label>
+          <el-input v-model="filter.search" placeholder="No, client, commodity..." clearable tabindex="1"
+            @clear="handleSearch" @keyup.enter="handleSearch">
+            <template #prefix>
+              <el-icon>
+                <Search />
+              </el-icon>
+            </template>
+          </el-input>
+        </div>
+
+        <div class="filter-item">
+          <label class="filter-label">Client</label>
+          <el-select v-model="filter.client_id" placeholder="All Clients" clearable filterable remote
+            :remote-method="handleClientFilterSearch" :loading="clientFilterLoading" tabindex="2" style="width: 100%"
+            @change="handleClientFilterChange" @clear="handleClientFilterClear">
+            <el-option v-for="c in clientOptions" :key="c.client_id" :label="c.nama" :value="c.client_id" />
+            <template #footer>
+              <div class="select-pagination">
+                <el-button size="small" text :disabled="clientFilterPage <= 1 || clientFilterLoading"
+                  @click.stop="prevClientFilterPage">
+                  <el-icon>
+                    <ArrowLeft />
+                  </el-icon>
+                </el-button>
+                <span class="pagination-info">
+                  Page {{ clientFilterPage }} / {{ totalClientFilterPages }} ({{ clientFilterTotal }})
+                </span>
+                <el-button size="small" text
+                  :disabled="clientFilterPage >= totalClientFilterPages || clientFilterLoading"
+                  @click.stop="nextClientFilterPage">
+                  <el-icon>
+                    <ArrowRight />
+                  </el-icon>
+                </el-button>
+              </div>
+            </template>
+          </el-select>
+        </div>
+
+        <div class="filter-item">
+          <label class="filter-label">Shipping Method</label>
+          <el-select v-model="filter.shipping_method" placeholder="All Methods" clearable tabindex="3"
+            style="width: 100%" @change="handleSearch">
+            <el-option label="Air Domestic" value="Air Domestic" />
+            <el-option label="Air International" value="Air International" />
+            <el-option label="Cargo Domestic" value="Cargo Domestic" />
+            <el-option label="Cargo International" value="Cargo International" />
+            <el-option label="Sea Domestic" value="Sea Domestic" />
+            <el-option label="Sea International" value="Sea International" />
+          </el-select>
+        </div>
+
+        <div class="filter-item">
+          <label class="filter-label">Commodity</label>
+          <el-select v-model="filter.commodity" placeholder="All Commodities" clearable filterable tabindex="4"
+            style="width: 100%" @change="handleSearch">
+            <el-option v-for="item in COMMODITY_OPTIONS" :key="item" :label="item" :value="item" />
+          </el-select>
+        </div>
+
+        <div class="filter-item">
+          <label class="filter-label">Status</label>
+          <el-select v-model="filter.status" placeholder="All Status" clearable tabindex="5" style="width: 100%"
+            @change="handleSearch">
+            <el-option label="Draft" value="Draft" />
+            <el-option label="Issued" value="Issued" />
+            <el-option label="Accepted" value="Accepted" />
+            <el-option label="Rejected" value="Rejected" />
+            <el-option label="Expired" value="Expired" />
+          </el-select>
+        </div>
+
+        <div class="filter-actions">
+          <el-button type="primary" plain tabindex="6" @click="handleSearch">
+            <el-icon>
+              <Filter />
+            </el-icon> Filter
+          </el-button>
+          <el-button plain tabindex="7" @click="resetFilter">
+            <el-icon>
+              <Refresh />
+            </el-icon> Reset
+          </el-button>
+        </div>
+      </div>
+
+      <!-- Action Toolbar -->
+      <div class="action-toolbar">
+        <el-button v-if="canCreate('quotation')" type="primary" class="add-btn" tabindex="8" @click="openCreateDialog">
+          <el-icon>
+            <Plus />
+          </el-icon> New Quotation
+        </el-button>
+        <el-button v-if="canImportQuotation" type="success" plain tabindex="9" @click="openImportPdfDialog">
+          <el-icon>
+            <Upload />
+          </el-icon> Import PDF
+        </el-button>
+        <el-badge v-if="canImportQuotation" :value="pendingJobsCount" :hidden="pendingJobsCount === 0" type="primary">
+          <el-button plain tabindex="10" @click="openJobsDrawer">
+            <el-icon>
+              <Timer />
+            </el-icon> Import Jobs ({{ pendingJobsCount }})
+          </el-button>
+        </el-badge>
+      </div>
+    </div>
+
+    <!-- Data Table Panel -->
+    <div class="glass-panel table-panel">
+      <el-table v-loading="loading" :data="quotations" style="width: 100%"
+        empty-text="No quotations found matching criteria" class="custom-table">
+        <el-table-column type="index" :index="(i: number) => ((filter.page || 1) - 1) * (filter.limit || 10) + i + 1"
+          label="No." width="60" align="center" />
+
+        <el-table-column prop="quotation_no" label="Quotation No." min-width="190">
+          <template #default="{ row }">
+            <div class="code-badge">
+              <span class="font-mono font-bold">{{ row.quotation_no }}</span>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="client_name" label="Client" min-width="210">
+          <template #default="{ row }">
+            <div class="client-cell">
+              <span class="client-name font-bold">{{ row.client_name }}</span>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="shipping_method" label="Shipping Method" width="160">
+          <template #default="{ row }">
+            <el-tag :type="row.shipping_method.toLowerCase().includes('international') ? 'warning' : 'primary'"
+              effect="light" round>
+              {{ row.shipping_method }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="commodity" label="Commodity" width="130">
+          <template #default="{ row }">
+            <el-tag :type="row.commodity === 'Gold' ? 'warning' : 'info'" effect="plain">
+              {{ row.commodity }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="Validity" width="140">
+          <template #default="{ row }">
+            <div class="validity-cell text-sm">
+              <div>{{ row.validity_date ? formatDate(row.validity_date) : (row.quotation_validity || '-') }}</div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="Routes" width="90" align="center">
+          <template #default="{ row }">
+            <el-badge v-if="row.routes && row.routes.length > 0" :value="row.routes.length" type="primary"
+              class="badge-inline" />
+            <span v-else class="text-xs text-muted">-</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="status" label="Status" width="110" align="center">
+          <template #default="{ row }">
+            <el-tag :type="getStatusTagType(row.status)" effect="dark" size="small" round>
+              {{ row.status || 'Draft' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="Actions" width="190" align="right" fixed="right">
+          <template #default="{ row }">
+            <div class="action-btn-group">
+              <el-tooltip content="View Quotation Document" placement="top">
+                <el-button size="small" type="primary" plain circle @click="openPreviewDialog(row)">
+                  <el-icon>
+                    <Document />
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
+
+              <el-tooltip v-if="canUpdate('quotation')" content="Edit Quotation" placement="top">
+                <el-button size="small" type="warning" plain circle @click="openEditDialog(row)">
+                  <el-icon>
+                    <Edit />
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
+
+              <el-tooltip v-if="canDelete('quotation')" content="Delete Quotation" placement="top">
+                <el-button size="small" type="danger" plain circle @click="confirmDelete(row)">
+                  <el-icon>
+                    <Delete />
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <!-- Pagination -->
+      <div class="pagination-footer">
+        <span class="total-text font-mono text-xs">Total: {{ totalItems }} quotations</span>
+        <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit"
+          :page-sizes="[10, 20, 50, 100]" :total="totalItems" layout="sizes, prev, pager, next, jumper" background
+          @size-change="handleSizeChange" @current-change="handlePageChange" />
+      </div>
+    </div>
+
+    <!-- Quotation Document View / Preview Modal -->
+    <el-dialog v-if="previewDialogMounted" v-model="previewDialogVisible" title="Quotation Document View" width="900px"
+      class="quotation-preview-dialog">
+      <div v-if="previewItem" v-loading="previewLoading" class="document-container printable-area">
+        <!-- Document Header -->
+        <div class="doc-header">
+          <div class="doc-brand">
+            <div class="brand-badge-box">
+              <span class="brinks-logo-text">BRINKS</span>
+              <span class="sub-brand">Secure Logistics. Worldwide.</span>
+            </div>
+          </div>
+          <div class="doc-title-block">
+            <h2 class="doc-title">QUOTATION</h2>
+            <div class="doc-ref font-mono">{{ previewItem.quotation_no }}</div>
+          </div>
+        </div>
+
+        <!-- Master Header Information Table -->
+        <div class="doc-meta-table">
+          <div class="meta-row">
+            <div class="meta-label">Client</div>
+            <div class="meta-value font-bold">{{ previewItem.client_name }}</div>
+          </div>
+          <div class="meta-row">
+            <div class="meta-label">Shipping Method</div>
+            <div class="meta-value">{{ previewItem.shipping_method }}</div>
+          </div>
+          <div class="meta-row">
+            <div class="meta-label">Commodity</div>
+            <div class="meta-value">{{ previewItem.commodity }}</div>
+          </div>
+          <div class="meta-row">
+            <div class="meta-label">Quotation Validity</div>
+            <div class="meta-value">
+              {{ previewItem.quotation_validity || (previewItem.validity_date ? formatDate(previewItem.validity_date) :
+                '-')
+              }}
+            </div>
+          </div>
+        </div>
+
+        <!-- Pricing Section -->
+        <div class="doc-pricing-section">
+          <h3 class="section-title">Pricing:</h3>
+
+          <div v-if="!previewItem.routes || previewItem.routes.length === 0" class="empty-routes-notice">
+            No routing details specified.
+          </div>
+
+          <div v-for="(route, rIdx) in previewItem.routes" :key="route.route_id || rIdx" class="route-pricing-block">
+            <div class="route-pricing-header">
+              <span class="route-title-text">{{ route.route_name }}</span>
+              <el-tag v-if="route.route_type" size="small" effect="plain" type="info" class="ml-2 font-mono">
+                {{ route.route_type.toUpperCase() }}
+              </el-tag>
+              <span v-if="route.origin_name || route.destination_name" class="route-carrier-pill font-mono">
+                {{ route.origin_name || '-' }} &rarr; {{ route.destination_name || '-' }}
+              </span>
+              <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
+                }}</span>
+            </div>
+
+            <table class="doc-price-table">
+              <thead>
+                <tr>
+                  <th style="width: 35%">Charge Name</th>
+                  <th style="width: 25%">Value Tier Range</th>
+                  <th style="width: 20%">Rate / Price</th>
+                  <th style="width: 20%">Matrix</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(p, pIdx) in route.pricing_items" :key="p.item_id || pIdx">
+                  <td class="font-bold">
+                    {{ p.charge_name }}
+                    <el-tag v-if="p.charge_denom === 'Percent'" size="small" type="success" effect="light"
+                      class="ml-2">Percent</el-tag>
+                    <el-tag v-if="p.is_include_vat" size="small" type="warning" effect="light" class="ml-2">1.1%
+                      VAT</el-tag>
+                  </td>
+                  <td class="text-xs font-mono">
+                    <span v-if="p.charge_matrix === 'per_additional_kg' && p.min_value_tier !== null && p.min_value_tier !== undefined">
+                      &gt; {{ p.min_value_tier }} Kg (excess)
+                    </span>
+                    <span
+                      v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined && p.max_value_tier !== null && p.max_value_tier !== undefined">
+                      {{ p.min_value_tier }} - {{ p.max_value_tier }}
+                    </span>
+                    <span v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined">
+                      &gt;= {{ p.min_value_tier }} Up
+                    </span>
+                    <span v-else-if="isTieringMatrix(p.charge_matrix) && p.max_value_tier !== null && p.max_value_tier !== undefined">
+                      &lt;= {{ p.max_value_tier }}
+                    </span>
+                    <span v-else>-</span>
+                  </td>
+                  <td class="rate-val font-mono">
+                    <span v-if="p.charge_denom === 'Percent' && p.rate_amount !== null && p.rate_amount !== undefined">
+                      {{ p.rate_amount }}%
+                    </span>
+                    <span v-else-if="p.rate_amount !== null && p.rate_amount !== undefined">
+                      {{ p.charge_denom || 'USD' }} {{ formatNumber(p.rate_amount) }}
+                    </span>
+                    <span v-else>-</span>
+                  </td>
+                  <td class="unit-val text-xs font-mono">{{ formatMatrix(p.charge_matrix) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+
+      </div>
+      <template #footer>
+        <el-button @click="previewDialogVisible = false">Close</el-button>
+        <el-button type="primary" @click="handlePrint">
+          <el-icon>
+            <Printer />
+          </el-icon> Print / Export
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Create / Edit Quotation Drawer/Modal -->
+    <el-dialog v-if="editDialogMounted" v-model="editDialogVisible"
+      :title="isEditing ? 'Edit Quotation Pricing' : 'Create New Quotation'" :width="'min(980px, 95vw)'"
+      class="quotation-form-dialog" @closed="handleEditDialogClosed">
+      <el-form ref="formRef" :model="form" :rules="formRules" label-position="top" class="quotation-form"
+        v-loading="editDialogLoading">
+        <!-- Header Info Group -->
+        <div class="form-section-title">
+          <el-icon>
+            <Document />
+          </el-icon> General Quotation Information
+        </div>
+
+        <div class="form-grid-3">
+          <el-form-item label="Quotation No." prop="quotation_no" required>
+            <el-input v-model="form.quotation_no" placeholder="e.g. 449/COM-DOM/III2025/AMNT" />
+          </el-form-item>
+
+          <el-form-item label="Client" prop="client_name" required>
+            <el-select v-model="selectedClientValue" placeholder="Search or Select Client..." filterable remote
+              :remote-method="handleClientFilterSearch" :loading="clientFilterLoading" style="width: 100%"
+              @change="handleClientSelectChange">
+              <el-option v-for="c in clientOptions" :key="c.client_id" :label="c.nama" :value="c.client_id" />
+              <template #footer>
+                <div class="select-pagination">
+                  <el-button size="small" text :disabled="clientFilterPage <= 1 || clientFilterLoading"
+                    @click.stop="prevClientFilterPage">
+                    <el-icon>
+                      <ArrowLeft />
+                    </el-icon>
+                  </el-button>
+                  <span class="pagination-info">
+                    Page {{ clientFilterPage }} / {{ totalClientFilterPages }} ({{ clientFilterTotal }})
+                  </span>
+                  <el-button size="small" text
+                    :disabled="clientFilterPage >= totalClientFilterPages || clientFilterLoading"
+                    @click.stop="nextClientFilterPage">
+                    <el-icon>
+                      <ArrowRight />
+                    </el-icon>
+                  </el-button>
+                </div>
+              </template>
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="Client Display Name" prop="client_name" required>
+            <el-input v-model="form.client_name" placeholder="Full legal client name" />
+          </el-form-item>
+        </div>
+
+        <div class="form-grid-3">
+          <el-form-item label="Shipping Method" prop="shipping_method" required>
+            <el-select v-model="form.shipping_method" placeholder="Select method" style="width: 100%">
+              <el-option label="Air Domestic" value="Air Domestic" />
+              <el-option label="Air International" value="Air International" />
+              <el-option label="Cargo Domestic" value="Cargo Domestic" />
+              <el-option label="Cargo International" value="Cargo International" />
+              <el-option label="Sea Domestic" value="Sea Domestic" />
+              <el-option label="Sea International" value="Sea International" />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="Commodity" prop="commodity" required>
+            <el-select v-model="form.commodity" placeholder="Select commodity" filterable style="width: 100%">
+              <el-option v-for="item in COMMODITY_OPTIONS" :key="item" :label="item" :value="item" />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="Status" prop="status">
+            <el-select v-model="form.status" style="width: 100%">
+              <el-option label="Draft" value="Draft" />
+              <el-option label="Issued" value="Issued" />
+              <el-option label="Accepted" value="Accepted" />
+              <el-option label="Rejected" value="Rejected" />
+              <el-option label="Expired" value="Expired" />
+            </el-select>
+          </el-form-item>
+        </div>
+
+        <div class="form-grid-2">
+          <el-form-item label="Quotation Validity Text">
+            <el-input v-model="form.quotation_validity" placeholder="e.g. 20th May 2025" />
+          </el-form-item>
+
+          <el-form-item label="Validity Date">
+            <el-date-picker v-model="form.validity_date" type="date" placeholder="Select expiration date"
+              value-format="YYYY-MM-DD" format="YYYY-MM-DD" style="width: 100%" />
+          </el-form-item>
+        </div>
+
+        <!-- Routes & Pricing Items Dynamic Management -->
+        <div class="form-section-title routes-section-header">
+          <div class="section-title-left">
+            <el-icon>
+              <Location />
+            </el-icon>
+            <span>Routing & Pricing Structure&nbsp;</span>
+            <el-tag size="small" type="info" round effect="plain" class="route-count-tag">
+              {{ form.routes.length }} {{ form.routes.length === 1 ? 'Route' : 'Routes' }}
+            </el-tag>
+          </div>
+          <div class="routes-header-actions">
+            <el-input v-if="form.routes.length > 5" v-model="routeSearchQuery" placeholder="Filter routes..." clearable
+              size="small" class="route-filter-input" style="width: 170px; margin-right: 8px;">
+              <template #prefix>
+                <el-icon>
+                  <Search />
+                </el-icon>
+              </template>
+            </el-input>
+            <el-button-group size="small" v-if="form.routes.length > 1" style="margin-right: 8px;">
+              <template v-if="isExpandingRoutes">
+                <el-button type="warning" plain @click="stopRouteBatch">
+                  <el-icon class="is-loading" style="margin-right: 4px;">
+                    <Loading />
+                  </el-icon>
+                  Stop Expanding ({{ currentRouteBatchIndex }}/{{ routeBatchTargetCount }})
+                </el-button>
+              </template>
+              <template v-else-if="isCollapsingRoutes">
+                <el-button type="warning" plain @click="stopRouteBatch">
+                  <el-icon class="is-loading" style="margin-right: 4px;">
+                    <Loading />
+                  </el-icon>
+                  Stop Collapsing ({{ currentRouteBatchIndex }}/{{ routeBatchTargetCount }})
+                </el-button>
+              </template>
+              <template v-else>
+                <el-button @click="expandAllRoutes">Expand All</el-button>
+                <el-button @click="collapseAllRoutes">Collapse All</el-button>
+              </template>
+            </el-button-group>
+            <el-button type="success" size="small" plain @click="addRoute">
+              <el-icon>
+                <Plus />
+              </el-icon> Add Route
+            </el-button>
+          </div>
+        </div>
+
+        <div v-if="form.routes.length === 0" class="no-routes-alert">
+          <el-alert title="At least one route with pricing items should be defined for quotation." type="info"
+            :closable="false" show-icon />
+        </div>
+
+        <div v-for="(r) in displayedRoutes" :key="r._uid" class="route-builder-card"
+          :class="{ 'is-collapsed': r.collapsed }">
+          <div class="route-builder-header">
+            <div class="route-header-left" @click="toggleRouteCollapse(r)">
+              <el-button size="small" text circle class="collapse-toggle-btn">
+                <el-icon>
+                  <ArrowDown v-if="!r.collapsed" />
+                  <ArrowRight v-else />
+                </el-icon>
+              </el-button>
+              <div class="route-badge">Route #{{ getRouteIndex(r) + 1 }}</div>
+              <div class="route-summary-text">
+                <!-- <span class="route-title-preview">&nbsp;{{ r.route_name || 'Untitled Route' }}</span> -->
+                <span v-if="r.carrier_code" class="route-meta-tag carrier-tag">&nbsp;{{ r.carrier_code }}</span>
+                <span v-if="r.origin_name || r.destination_name" class="route-meta-tag dir-tag">
+                  &nbsp;{{ r.origin_name || '?' }} → {{ r.destination_name || '?' }}
+                </span>
+                <span class="route-meta-tag items-count">
+                  &nbsp;({{ (r.pricing_items || []).length }} charge{{ (r.pricing_items || []).length === 1 ? '' : 's'
+                  }})
+                </span>
+              </div>
+            </div>
+
+            <div class="route-header-actions">
+              <el-button-group size="small">
+                <el-button size="small" :disabled="getRouteIndex(r) === 0" title="Move Up" aria-label="Move Up"
+                  @click.stop="moveRoute(getRouteIndex(r), 'up')">
+                  <el-icon>
+                    <Top />
+                  </el-icon>
+                </el-button>
+                <el-button size="small" :disabled="getRouteIndex(r) === form.routes.length - 1" title="Move Down"
+                  aria-label="Move Down" @click.stop="moveRoute(getRouteIndex(r), 'down')">
+                  <el-icon>
+                    <Bottom />
+                  </el-icon>
+                </el-button>
+                <el-button size="small" type="danger" plain title="Delete Route" aria-label="Delete Route"
+                  @click.stop="removeRoute(getRouteIndex(r))">
+                  <el-icon>
+                    <Delete />
+                  </el-icon>
+                </el-button>
+              </el-button-group>
+            </div>
+          </div>
+
+          <div v-if="!r.collapsed" class="route-builder-body">
+            <div class="route-inputs-line">
+              <el-input v-model="r.route_name" placeholder="Route Name (e.g. Jakarta - Hongkong by SQ)"
+                class="route-input-name" />
+              <el-select v-model="r.route_type" placeholder="Route Type" class="route-input-type">
+                <el-option label="Domestic" value="domestic" />
+                <el-option label="Export" value="export" />
+                <el-option label="Import" value="import" />
+                <el-option label="Vaulting" value="vaulting" />
+              </el-select>
+              <el-input v-model="r.carrier_code" placeholder="Carrier (SQ, GA, CX)" class="route-input-carrier" />
+              <el-input v-model="r.origin_name" placeholder="Origin Name" class="route-input-origin" />
+              <el-input v-model="r.destination_name" placeholder="Dest Name" class="route-input-dest" />
+            </div>
+
+            <!-- Pricing Items for this route -->
+            <div class="route-pricing-builder">
+              <div class="pricing-items-header">
+                <div class="pricing-title-wrap">
+                  <span class="pricing-title-text">Pricing Items Breakdown</span>
+                  <el-tag size="small" type="primary" round effect="plain" class="pricing-count-tag">
+                    {{ (r.pricing_items || []).length }} item{{ (r.pricing_items || []).length === 1 ? '' : 's' }}
+                  </el-tag>
+                </div>
+                <el-button type="primary" size="small" plain @click="addPricingItem(getRouteIndex(r))">
+                  <el-icon>
+                    <Plus />
+                  </el-icon> Add Pricing Item
+                </el-button>
+              </div>
+
+              <div v-if="!r.pricing_items || r.pricing_items.length === 0" class="no-pricing-items-alert">
+                <span>No pricing charges defined for this route. Click <strong>Add Pricing Item</strong> to configure
+                  rates.</span>
+              </div>
+
+              <div v-for="(pi, pIdx) in r.pricing_items" :key="pi._uid || pIdx" class="pricing-item-card">
+                <!-- Line 1: Item Index, Full-width Charge Name, and Action Buttons -->
+                <div class="pi-header-row">
+                  <span class="pi-badge">#{{ pIdx + 1 }}</span>
+                  <div class="pi-name-field">
+                    <el-input v-model="pi.charge_name"
+                      placeholder="Charge Name (e.g. Handling Charge 500Kgs-2000Kgs, Base price, Vaulting)" size="small"
+                      clearable />
+                  </div>
+                  <div class="pi-action-buttons">
+                    <!-- <el-tooltip content="Duplicate Item" placement="top" :show-after="300">
+                      <el-button type="primary" size="small" link class="pi-btn-copy" aria-label="Duplicate Item"
+                        @click="duplicatePricingItem(getRouteIndex(r), pIdx)">
+                        <el-icon>
+                          <CopyDocument />
+                        </el-icon>
+                      </el-button>
+                    </el-tooltip> -->
+                    <el-tooltip content="Remove Item" placement="top" :show-after="300">
+                      <el-button type="danger" size="small" link class="pi-btn-del" aria-label="Remove Item"
+                        @click="removePricingItem(getRouteIndex(r), pIdx)">
+                        <el-icon>
+                          <Close />
+                        </el-icon>
+                      </el-button>
+                    </el-tooltip>
+                  </div>
+                </div>
+
+                <!-- Line 2: Attributes Grid (Tier, Rate Amount, Denomination, Matrix, Tax Option) -->
+                <div class="pi-details-grid">
+                  <!-- Col 1: Tier Range -->
+                  <div class="pi-col pi-tier-col">
+                    <div class="pi-col-label">
+                      {{ pi.charge_matrix === 'per_additional_kg' ? 'Min Threshold' : 'Tier Range (Min – Max)' }}
+                    </div>
+                    <div class="pi-tier-inputs">
+                      <el-input-number v-model="pi.min_value_tier"
+                        :placeholder="pi.charge_matrix === 'per_additional_kg' ? 'Min Kg' : 'Min'"
+                        :min="0" size="small"
+                        controls-position="right" class="pi-input-num"
+                        :disabled="!isTieringMatrix(pi.charge_matrix) && pi.charge_matrix !== 'per_additional_kg'" />
+                      <span class="pi-range-sep">–</span>
+                      <el-input-number v-model="pi.max_value_tier" placeholder="Max" :min="0" size="small"
+                        controls-position="right" class="pi-input-num"
+                        :disabled="!isTieringMatrix(pi.charge_matrix)" />
+                    </div>
+                  </div>
+
+                  <!-- Col 2: Rate Amount -->
+                  <div class="pi-col pi-rate-col">
+                    <div class="pi-col-label">Rate / Amount</div>
+                    <div class="pi-rate-inputs">
+                      <el-input-number v-model="pi.rate_amount" :placeholder="pi.charge_denom === 'Percent' ? 'Rate %' : 'Amount'"
+                        :precision="pi.charge_denom === 'Percent' ? 4 : 2" :step="pi.charge_denom === 'Percent' ? 0.001 : 1" :min="0"
+                        :max="pi.charge_denom === 'Percent' ? 100 : undefined" size="small"
+                        controls-position="right" class="pi-rate-amount-input" />
+                    </div>
+                  </div>
+
+                  <!-- Col 3: Denomination (USD, IDR, Percent) -->
+                  <div class="pi-col pi-unit-col">
+                    <div class="pi-col-label">Denomination</div>
+                    <el-select v-model="pi.charge_denom" placeholder="Select Denomination" size="small" class="pi-unit-select">
+                      <el-option label="USD" value="USD" />
+                      <el-option label="IDR" value="IDR" />
+                      <el-option label="Percent (%)" value="Percent" />
+                    </el-select>
+                  </div>
+
+                  <!-- Col 4: Charge Matrix -->
+                  <div class="pi-col pi-formula-col">
+                    <div class="pi-col-label">Matrix</div>
+                    <el-select v-model="pi.charge_matrix" @change="onChargeMatrixChange(pi)" placeholder="Select Matrix" size="small" class="pi-formula-select">
+                      <el-option label="per shipment" value="per_shipment" />
+                      <el-option label="per kg" value="per_kg" />
+                      <el-option label="per additional kg" value="per_additional_kg" />
+                      <!-- <el-option label="per base" value="per_base" /> hid -->
+                      <el-option label="per value" value="per_value" />
+                      <el-option label="per holiday" value="per_holiday" />
+                      <el-option label="per holiday base" value="per_holiday_base" />
+                      <el-option label="per night" value="per_night" />
+                      <el-option label="per night (H+1)" value="per_night_d2" />
+                      <el-option label="per trip" value="per_trip" />
+                      <el-option label="per month" value="per_month" />
+                    </el-select>
+                  </div>
+
+                  <!-- Col 5: Tax Option -->
+                  <div class="pi-col pi-flags-col">
+                    <div class="pi-col-label">Tax Option</div>
+                    <div class="pi-flags-group">
+                      <el-checkbox v-model="pi.is_include_vat" size="small" class="pi-check-opt"
+                        title="Include VAT 1.1%">
+                        1.1% VAT
+                      </el-checkbox>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="displayedRoutes.length < filteredRoutes.length" class="load-more-routes-wrap">
+          <span class="routes-progress-info">
+            Showing {{ displayedRoutes.length }} of {{ filteredRoutes.length }} routes
+          </span>
+          <el-button size="small" type="primary" plain @click="loadMoreRoutesManual">
+            Show More (+25)
+          </el-button>
+          <el-button size="small" text @click="showAllRoutesManual">
+            Show All
+          </el-button>
+        </div>
+
+      </el-form>
+
+      <template #footer>
+        <el-button @click="editDialogVisible = false">Cancel</el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="editDialogLoading" @click="submitForm">
+          <el-icon>
+            <Check />
+          </el-icon> {{ isEditing ? 'Save Changes' : 'Create Quotation' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Import PDF Dialog -->
+    <el-dialog v-if="importPdfMounted" v-model="importPdfVisible"
+      :title="isImporting ? 'Processing Quotation Import' : 'Import Quotation PDF'" width="560px"
+      :close-on-click-modal="!isImporting" class="import-pdf-dialog">
+      <div v-if="!isImporting" class="import-dialog-body">
+        <p class="import-dialog-desc">
+          Upload official Quotation PDF (Air Domestic or Air International).
+          The server will run OCR parsing in a background worker and stream real-time progress.
+        </p>
+
+        <el-form label-position="top">
+          <el-form-item label="Associate to Client (Optional)">
+            <el-select v-model="importPdfClientId" placeholder="Auto-detect from PDF or Select Client..." clearable
+              filterable style="width: 100%">
+              <el-option v-for="c in clientOptions" :key="c.client_id" :label="c.nama" :value="c.client_id" />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="Quotation PDF Document" required>
+            <el-upload class="pdf-uploader" drag action="#" accept=".pdf" :auto-upload="false" :show-file-list="true"
+              :limit="1" :on-change="handlePdfFileChange">
+              <el-icon class="el-icon--upload">
+                <Upload />
+              </el-icon>
+              <div class="el-upload__text">
+                Drop PDF file here or <em>click to browse</em>
+              </div>
+              <template #tip>
+                <div class="el-upload__tip text-xs text-muted">
+                  Supports signed and scanned PDF quotation files (.pdf)
+                </div>
+              </template>
+            </el-upload>
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <!-- Real-time SSE Progress View -->
+      <div v-else class="import-progress-container">
+        <div class="progress-status-header">
+          <el-icon class="is-loading" :size="28" color="#409eff" v-if="progressStatus === ''">
+            <Loading />
+          </el-icon>
+          <el-icon :size="28" color="#67c23a" v-else-if="progressStatus === 'success'">
+            <Check />
+          </el-icon>
+          <el-icon :size="28" color="#f56c6c" v-else>
+            <Close />
+          </el-icon>
+          <div class="progress-text-block">
+            <h4 class="progress-title">
+              {{ progressStatus === 'success' ?
+                'Import Complete!' : (progressStatus === 'exception' ? 'Extraction Failed' :
+                  'Extracting Quotation Data...') }}
+            </h4>
+            <p class="progress-step-desc">{{ stepDescription }}</p>
+          </div>
+        </div>
+
+        <el-progress :percentage="importProgress"
+          :status="progressStatus === 'exception' ? 'exception' : (progressStatus === 'success' ? 'success' : undefined)"
+          :stroke-width="16" striped :striped-flow="progressStatus === ''" style="margin: 20px 0 10px 0" />
+
+        <div class="job-detail-row">
+          <span class="text-xs text-muted">Job ID: <code>{{ activeJobId }}</code></span>
+          <span class="text-xs text-muted" v-if="importPdfFile?.name">{{ importPdfFile.name }}</span>
+        </div>
+      </div>
+
+      <template #footer>
+        <template v-if="!isImporting">
+          <el-button @click="importPdfVisible = false">Cancel</el-button>
+          <el-button type="primary" :disabled="!importPdfFile" @click="handleImportPdfSubmit">
+            <el-icon>
+              <Upload />
+            </el-icon> Start Background Import
+          </el-button>
+        </template>
+        <template v-else>
+          <el-button v-if="progressStatus === ''" plain @click="importPdfVisible = false">
+            Run in Background
+          </el-button>
+          <el-button v-else-if="progressStatus === 'exception'" type="danger" plain
+            @click="importPdfVisible = false; isImporting = false">
+            Close
+          </el-button>
+          <el-button v-else type="success" @click="handleImportCompleteClose">
+            Done & View Quotation
+          </el-button>
+        </template>
+      </template>
+    </el-dialog>
+
+    <!-- Active / Pending Import Jobs Drawer -->
+    <el-drawer v-if="jobsDrawerMounted" v-model="jobsDrawerVisible" title="Quotation PDF Import Jobs" size="440px"
+      direction="rtl">
+      <div class="jobs-drawer-content">
+        <div class="jobs-drawer-header">
+          <span class="text-sm font-semibold">Active & Recent Background Jobs</span>
+          <el-button size="small" :icon="Refresh" circle @click="fetchImportJobs" title="Refresh Jobs" />
+        </div>
+
+        <div v-if="activeJobs.length === 0" class="no-jobs-empty">
+          <el-empty description="No PDF import jobs running currently" :image-size="80" />
+        </div>
+
+        <div v-else class="jobs-list">
+          <div v-for="job in activeJobs" :key="job.job_id" class="job-card"
+            :class="'job-status-' + job.status.toLowerCase()">
+            <div class="job-card-top">
+              <span class="job-filename">{{ job.filename || 'Quotation.pdf' }}</span>
+              <div class="job-top-right">
+                <el-tag size="small" :type="getJobTagType(job.status)">
+                  {{ job.status }}
+                </el-tag>
+                <el-button size="small" :icon="Close" circle text class="btn-dismiss-job"
+                  @click.stop="removeJob(job.job_id)" title="Hapus / Dismiss Job" />
+              </div>
+            </div>
+
+            <div class="job-card-step">{{ job.step || 'Processing...' }}</div>
+
+            <el-progress :percentage="job.progress"
+              :status="job.status === 'FAILED' ? 'exception' : (job.status === 'COMPLETED' ? 'success' : undefined)"
+              :stroke-width="8" />
+
+            <div class="job-card-footer">
+              <span class="job-time text-xs text-muted">{{ formatTimeAgo(job.created_at) }}</span>
+              <div class="job-actions">
+                <el-button v-if="job.status === 'QUEUED' || job.status === 'PROCESSING'" size="small" type="primary"
+                  link @click="reconnectJobSSE(job)">
+                  Watch Progress
+                </el-button>
+                <el-button v-else-if="job.status === 'COMPLETED' && job.quotation_id" size="small" type="success" link
+                  @click="viewJobQuotation(job.quotation_id)">
+                  View Quotation
+                </el-button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
+import { ElMessage, ElMessageBox, ElNotification, type FormInstance, type FormRules } from 'element-plus'
+import {
+  Search,
+  Filter,
+  Refresh,
+  Plus,
+  Edit,
+  Delete,
+  Document,
+  Printer,
+  Location,
+  Close,
+  Check,
+  Upload,
+  Timer,
+  Loading,
+  ArrowLeft,
+  ArrowRight,
+  ArrowDown,
+  Top,
+  Bottom,
+} from '@element-plus/icons-vue'
+import { quotationService } from '@/services/quotation.service'
+import { clientService } from '@/services/client.service'
+import { usePermissions } from '@/composables/usePermissions'
+import { useQuerySync } from '@/composables/useQuerySync'
+import type { Quotation, QuotationFilter, QuotationRoute, ImportJobStatus } from '@/types/quotation'
+import type { Client } from '@/types/client'
+
+const { canCreate, canUpdate, canDelete, canImportQuotation } = usePermissions()
+const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+
+const COMMODITY_OPTIONS = [
+  'Silver',
+  'Gold',
+  'Valas',
+  'General Cargo',
+  'Dore',
+  'Jewelery',
+  'Diamond',
+  'Sapphire',
+  'Pearls',
+  'Luxury Watch',
+  'Luxury Goods',
+  'Credit Card',
+  'Tax Stamp',
+  'Hologram',
+  'Document',
+  'Security Items',
+  'Crucible',
+  'Slag/Sample',
+  'Bag / Pouch',
+  'Blue Box',
+] as const
+
+// Table State
+const loading = ref(false)
+const quotations = ref<Quotation[]>([])
+const totalItems = ref(0)
+const clientOptions = ref<Client[]>([])
+const clientFilterLoading = ref(false)
+const clientFilterPage = ref(1)
+const clientFilterTotal = ref(0)
+const clientFilterSearch = ref('')
+const selectedFilterClient = ref<Client | null>(null)
+const totalClientFilterPages = computed(() => Math.max(1, Math.ceil(clientFilterTotal.value / 10)))
+
+const filter = reactive<QuotationFilter>({
+  search: getQueryString('search', ''),
+  client_id: getQueryNumber('client_id'),
+  shipping_method: getQueryString('shipping_method', ''),
+  commodity: getQueryString('commodity', ''),
+  status: getQueryString('status', ''),
+  page: getQueryNumber('page', 1) || 1,
+  limit: getQueryNumber('limit', 10) || 10,
+  sort_by: getQueryString('sort_by', 'quotation_id'),
+  sort_order: (getQueryString('sort_order', 'desc') as 'asc' | 'desc'),
+})
+
+const syncUrl = () => {
+  syncQuery(
+    {
+      search: filter.search,
+      client_id: filter.client_id,
+      shipping_method: filter.shipping_method,
+      commodity: filter.commodity,
+      status: filter.status,
+      page: filter.page,
+      limit: filter.limit,
+      sort_by: filter.sort_by,
+      sort_order: filter.sort_order,
+    },
+    {
+      page: 1,
+      limit: 10,
+      sort_by: 'quotation_id',
+      sort_order: 'desc',
+    }
+  )
+}
+
+// Dialog States (Lazy Mounted for LCP/FCP Optimization)
+const previewDialogMounted = ref(false)
+const previewDialogVisible = ref(false)
+const previewItem = ref<Quotation | null>(null)
+const previewLoading = ref(false)
+
+const editDialogMounted = ref(false)
+const editDialogVisible = ref(false)
+const editDialogLoading = ref(false)
+const isEditing = ref(false)
+const editingId = ref<number | null>(null)
+const submitLoading = ref(false)
+const formRef = ref<FormInstance>()
+const selectedClientValue = ref<number | undefined>(undefined)
+
+// Routes Progressive Virtual Chunking & Search State
+const visibleRouteCount = ref(15)
+const routeSearchQuery = ref('')
+let idleRouteTimer: number | null = null
+let routeBatchRafId: number | null = null
+const isExpandingRoutes = ref(false)
+const isCollapsingRoutes = ref(false)
+const currentRouteBatchIndex = ref(0)
+const routeBatchTargetCount = ref(0)
+
+// PDF Import & Background SSE State (Lazy Mounted)
+const importPdfMounted = ref(false)
+const importPdfVisible = ref(false)
+const isImporting = ref(false)
+const importProgress = ref(0)
+const progressStatus = ref<'success' | 'exception' | ''>('')
+const stepDescription = ref('')
+const activeJobId = ref('')
+const completedQuotationId = ref<number | null>(null)
+const importPdfFile = ref<File | null>(null)
+const importPdfClientId = ref<number | undefined>(undefined)
+
+// Background Jobs Drawer State (Lazy Mounted)
+const jobsDrawerMounted = ref(false)
+const jobsDrawerVisible = ref(false)
+const activeJobs = ref<ImportJobStatus[]>([])
+const pendingJobsCount = computed(() =>
+  activeJobs.value.filter(
+    (j) => j.status === 'QUEUED' || j.status === 'PROCESSING'
+  ).length
+)
+let eventSource: EventSource | null = null
+let jobsEventSource: EventSource | null = null
+
+function scheduleIdle(cb: () => void, timeout = 1500) {
+  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+    return (window as any).requestIdleCallback(cb, { timeout })
+  }
+  return setTimeout(cb, 80)
+}
+
+function cancelIdle(id: number | null) {
+  if (id === null) return
+  if (typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+    (window as any).cancelIdleCallback(id)
+  } else {
+    clearTimeout(id)
+  }
+}
+
+function scheduleCooperative(cb: () => void): number {
+  if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+    return (window as any).requestIdleCallback(cb, { timeout: 100 })
+  }
+  return (setTimeout(cb, 20) as unknown as number)
+}
+
+function cancelCooperative(id: number | null) {
+  if (id === null) return
+  if (typeof window !== 'undefined' && 'cancelIdleCallback' in window) {
+    (window as any).cancelIdleCallback(id)
+  } else {
+    clearTimeout(id)
+  }
+}
+
+function cancelRouteBatch() {
+  if (routeBatchRafId !== null) {
+    cancelCooperative(routeBatchRafId)
+    routeBatchRafId = null
+  }
+  isExpandingRoutes.value = false
+  isCollapsingRoutes.value = false
+  currentRouteBatchIndex.value = 0
+  routeBatchTargetCount.value = 0
+}
+
+function stopRouteBatch() {
+  const wasExpanding = isExpandingRoutes.value
+  const wasCollapsing = isCollapsingRoutes.value
+  cancelRouteBatch()
+  if (wasExpanding) {
+    ElMessage.info('Expanding routes stopped')
+  } else if (wasCollapsing) {
+    ElMessage.info('Collapsing routes stopped')
+  }
+}
+
+function closeAllSSE() {
+  cancelIdle(idleRouteTimer)
+  idleRouteTimer = null
+  cancelRouteBatch()
+
+  if (eventSource) {
+    eventSource.close()
+    eventSource = null
+  }
+  if (jobsEventSource) {
+    jobsEventSource.close()
+    jobsEventSource = null
+  }
+}
+
+function listenJobsSSE() {
+  if (!canImportQuotation.value) return
+  if (jobsEventSource) {
+    jobsEventSource.close()
+    jobsEventSource = null
+  }
+  const token = localStorage.getItem('access_token') || localStorage.getItem('token') || ''
+  if (!token) return
+  const url = `/api/v1/quotations/import-jobs?stream=true&token=${encodeURIComponent(token)}`
+  try {
+    jobsEventSource = new EventSource(url)
+
+    jobsEventSource.addEventListener('jobs', (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data)
+        if (Array.isArray(data)) {
+          activeJobs.value = data
+        }
+      } catch (err) {
+        console.error('Failed to parse import jobs SSE', err)
+      }
+    })
+
+    jobsEventSource.onerror = (err) => {
+      console.debug('Jobs SSE connection status or reconnecting', err)
+      if (jobsEventSource?.readyState === EventSource.CLOSED) {
+        if (jobsEventSource) {
+          jobsEventSource.close()
+          jobsEventSource = null
+        }
+      }
+    }
+  } catch (err) {
+    console.debug('Failed to initialize Jobs SSE', err)
+  }
+}
+
+watch(canImportQuotation, (canImport) => {
+  if (canImport) {
+    scheduleIdle(() => {
+      if (!jobsEventSource || jobsEventSource.readyState === EventSource.CLOSED) {
+        listenJobsSSE()
+      }
+    })
+  } else {
+    if (jobsEventSource) {
+      jobsEventSource.close()
+      jobsEventSource = null
+    }
+  }
+})
+
+const form = reactive({
+  client_id: null as number | null,
+  client_name: '',
+  quotation_no: '',
+  shipping_method: 'Air Domestic',
+  commodity: 'Silver',
+  quotation_validity: '',
+  validity_date: null as string | null,
+  status: 'Draft',
+  routes: [] as QuotationRoute[],
+})
+
+const filteredRoutes = computed(() => {
+  if (!routeSearchQuery.value.trim()) {
+    return form.routes
+  }
+  const q = routeSearchQuery.value.trim().toLowerCase()
+  return form.routes.filter(
+    (r) =>
+      (r.route_name || '').toLowerCase().includes(q) ||
+      (r.carrier_code || '').toLowerCase().includes(q) ||
+      (r.origin_name || '').toLowerCase().includes(q) ||
+      (r.destination_name || '').toLowerCase().includes(q)
+  )
+})
+
+const displayedRoutes = computed(() => {
+  return filteredRoutes.value.slice(0, visibleRouteCount.value)
+})
+
+function getRouteIndex(r: QuotationRoute) {
+  const idx = form.routes.findIndex((item) => item === r || (item._uid && item._uid === r._uid))
+  return idx !== -1 ? idx : 0
+}
+
+function loadMoreRoutesManual() {
+  visibleRouteCount.value = Math.min(filteredRoutes.value.length, visibleRouteCount.value + 25)
+}
+
+function showAllRoutesManual() {
+  visibleRouteCount.value = filteredRoutes.value.length
+}
+
+function scheduleIdleProgressiveRoutes() {
+  cancelIdle(idleRouteTimer)
+  idleRouteTimer = null
+
+  const step = () => {
+    if (!editDialogVisible.value) return
+    if (visibleRouteCount.value < form.routes.length) {
+      visibleRouteCount.value = Math.min(form.routes.length, visibleRouteCount.value + 20)
+      if (visibleRouteCount.value < form.routes.length) {
+        idleRouteTimer = scheduleIdle(step, 800)
+      }
+    }
+  }
+
+  idleRouteTimer = scheduleIdle(step, 300)
+}
+
+const formRules: FormRules = {
+  quotation_no: [{ required: true, message: 'Quotation number is required', trigger: 'blur' }],
+  client_name: [{ required: true, message: 'Client name is required', trigger: 'blur' }],
+  shipping_method: [{ required: true, message: 'Shipping method is required', trigger: 'change' }],
+  commodity: [{ required: true, message: 'Commodity is required', trigger: 'change' }],
+}
+
+// Immediately initiate quotation list fetch during setup for fastest LCP
+loadQuotations()
+
+onMounted(() => {
+  window.addEventListener('beforeunload', closeAllSSE)
+
+  // Defer non-critical client list, SSE streaming, and dialog pre-warming to idle time
+  scheduleIdle(() => {
+    loadClientsList()
+    if (canImportQuotation.value) {
+      listenJobsSSE()
+    }
+    // Pre-warm dialog components during idle time so first open has zero compile lag
+    editDialogMounted.value = true
+    previewDialogMounted.value = true
+    importPdfMounted.value = true
+    jobsDrawerMounted.value = true
+  }, 400)
+})
+
+onBeforeUnmount(() => {
+  closeAllSSE()
+  window.removeEventListener('beforeunload', closeAllSSE)
+})
+
+async function loadClientsList(page = 1, search = '') {
+  clientFilterLoading.value = true
+  try {
+    const res = await clientService.list({ page, limit: 10, search })
+    if (res.data?.items) {
+      let items = res.data.items
+      clientFilterPage.value = res.data.page || page
+      clientFilterTotal.value = res.data.total || 0
+      clientFilterSearch.value = search
+      if (selectedFilterClient.value && !items.some((c) => c.client_id === selectedFilterClient.value?.client_id)) {
+        items = [selectedFilterClient.value, ...items]
+      }
+      if (editDialogVisible.value && form.client_id && form.client_name && !items.some((c) => c.client_id === form.client_id)) {
+        items = [
+          {
+            client_id: form.client_id,
+            nama: form.client_name,
+            npwp: '',
+            kurs: 'kmk',
+            alamat: '',
+            weight_type: 'net',
+            created_at: '',
+            updated_at: '',
+          },
+          ...items,
+        ]
+      }
+      clientOptions.value = items
+
+      if (filter.client_id && !clientOptions.value.some((c) => c.client_id === filter.client_id)) {
+        try {
+          const cRes = await clientService.get(filter.client_id)
+          const cData = cRes.data
+          if (cData && !clientOptions.value.some((c) => c.client_id === cData.client_id)) {
+            selectedFilterClient.value = cData
+            clientOptions.value = [cData, ...clientOptions.value]
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+  } catch {
+    // Non-critical background fetch
+  } finally {
+    clientFilterLoading.value = false
+  }
+}
+
+function handleClientFilterSearch(query: string) {
+  loadClientsList(1, query)
+}
+
+function handleClientFilterClear() {
+  selectedFilterClient.value = null
+  filter.client_id = undefined
+  loadClientsList(1, '')
+  handleSearch()
+}
+
+function prevClientFilterPage() {
+  if (clientFilterPage.value > 1) {
+    loadClientsList(clientFilterPage.value - 1, clientFilterSearch.value)
+  }
+}
+
+function nextClientFilterPage() {
+  if (clientFilterPage.value < totalClientFilterPages.value) {
+    loadClientsList(clientFilterPage.value + 1, clientFilterSearch.value)
+  }
+}
+
+function handleClientFilterChange(val?: number) {
+  if (!val) {
+    selectedFilterClient.value = null
+  } else {
+    const match = clientOptions.value.find((c) => c.client_id === val)
+    if (match) {
+      selectedFilterClient.value = match
+    }
+  }
+  handleSearch()
+}
+
+async function loadQuotations() {
+  loading.value = true
+  try {
+    const res = await quotationService.list(filter)
+    if (res.data) {
+      quotations.value = res.data.items || []
+      totalItems.value = res.data.total || 0
+    }
+  } catch (err: unknown) {
+    const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Failed to load quotations'
+    ElMessage.error(msg)
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleSearch() {
+  filter.page = 1
+  syncUrl()
+  loadQuotations()
+}
+
+function resetFilter() {
+  filter.search = ''
+  filter.client_id = undefined
+  filter.shipping_method = ''
+  filter.commodity = ''
+  filter.status = ''
+  filter.page = 1
+  filter.limit = 10
+  filter.sort_by = 'quotation_id'
+  filter.sort_order = 'desc'
+  selectedFilterClient.value = null
+  syncUrl()
+  loadQuotations()
+}
+
+function handlePageChange(newPage: number) {
+  filter.page = newPage
+  syncUrl()
+  loadQuotations()
+}
+
+function handleSizeChange(newLimit: number) {
+  filter.limit = newLimit
+  filter.page = 1
+  syncUrl()
+  loadQuotations()
+}
+
+watch(
+  () => [
+    route.query.search,
+    route.query.client_id,
+    route.query.shipping_method,
+    route.query.commodity,
+    route.query.status,
+    route.query.page,
+    route.query.limit,
+    route.query.sort_by,
+    route.query.sort_order,
+  ],
+  () => {
+    const s = getQueryString('search', '')
+    const cId = getQueryNumber('client_id')
+    const sm = getQueryString('shipping_method', '')
+    const comm = getQueryString('commodity', '')
+    const st = getQueryString('status', '')
+    const p = getQueryNumber('page', 1) || 1
+    const l = getQueryNumber('limit', 10) || 10
+    const sb = getQueryString('sort_by', 'quotation_id')
+    const so = (getQueryString('sort_order', 'desc') as 'asc' | 'desc')
+
+    if (
+      filter.search !== s ||
+      filter.client_id !== cId ||
+      filter.shipping_method !== sm ||
+      filter.commodity !== comm ||
+      filter.status !== st ||
+      filter.page !== p ||
+      filter.limit !== l ||
+      filter.sort_by !== sb ||
+      filter.sort_order !== so
+    ) {
+      filter.search = s
+      filter.client_id = cId
+      filter.shipping_method = sm
+      filter.commodity = comm
+      filter.status = st
+      filter.page = p
+      filter.limit = l
+      filter.sort_by = sb
+      filter.sort_order = so
+      loadQuotations()
+    }
+  }
+)
+
+async function openPreviewDialog(row: Quotation) {
+  previewDialogMounted.value = true
+  previewItem.value = { ...row }
+  requestAnimationFrame(() => {
+    previewDialogVisible.value = true
+  })
+  if (row.quotation_id) {
+    previewLoading.value = true
+    try {
+      const res = await quotationService.get(row.quotation_id)
+      if (res.data && previewItem.value?.quotation_id === row.quotation_id) {
+        previewItem.value = res.data
+      }
+    } catch (err: any) {
+      ElMessage.error(err.response?.data?.message || 'Failed to load quotation details')
+    } finally {
+      previewLoading.value = false
+    }
+  }
+}
+
+function openImportPdfDialog() {
+  if (!canImportQuotation.value) return
+  importPdfMounted.value = true
+  importPdfFile.value = null
+  importPdfClientId.value = undefined
+  isImporting.value = false
+  importProgress.value = 0
+  progressStatus.value = ''
+  stepDescription.value = ''
+  completedQuotationId.value = null
+  requestAnimationFrame(() => {
+    importPdfVisible.value = true
+  })
+}
+
+function handlePdfFileChange(uploadFile: any) {
+  if (uploadFile && uploadFile.raw) {
+    importPdfFile.value = uploadFile.raw
+  }
+}
+
+function openJobsDrawer() {
+  if (!canImportQuotation.value) return
+  jobsDrawerMounted.value = true
+  requestAnimationFrame(() => {
+    jobsDrawerVisible.value = true
+  })
+  if (!jobsEventSource || jobsEventSource.readyState === EventSource.CLOSED) {
+    listenJobsSSE()
+  } else {
+    fetchImportJobs()
+  }
+}
+
+async function fetchImportJobs() {
+  try {
+    const res = await quotationService.listImportJobs()
+    if (res.data) {
+      activeJobs.value = res.data
+    }
+  } catch (err) {
+    console.error('Failed to fetch import jobs', err)
+  }
+}
+
+function listenSSEProgress(url: string, jobId: string) {
+  if (eventSource) {
+    eventSource.close()
+    eventSource = null
+  }
+  activeJobId.value = jobId
+  isImporting.value = true
+  const token = localStorage.getItem('access_token') || ''
+  const fullUrl = `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+  eventSource = new EventSource(fullUrl)
+
+  eventSource.addEventListener('progress', (e: MessageEvent) => {
+    try {
+      const data = JSON.parse(e.data)
+      importProgress.value = data.progress || 0
+      stepDescription.value = data.step || 'Processing...'
+    } catch { }
+  })
+
+  eventSource.addEventListener('complete', (e: MessageEvent) => {
+    try {
+      const data = JSON.parse(e.data)
+      importProgress.value = 100
+      progressStatus.value = 'success'
+      stepDescription.value = data.step || 'Quotation imported successfully!'
+      if (data.quotation_id) {
+        completedQuotationId.value = data.quotation_id
+      }
+      ElNotification({
+        title: 'Import Successful',
+        message: 'Quotation has been extracted and saved to the database',
+        type: 'success',
+      })
+      if (eventSource) {
+        eventSource.close()
+        eventSource = null
+      }
+      loadQuotations()
+      fetchImportJobs()
+    } catch { }
+  })
+
+  eventSource.addEventListener('error', (e: any) => {
+    try {
+      if (e.data) {
+        const data = JSON.parse(e.data)
+        stepDescription.value = data.error || data.step || 'Extraction error'
+      } else {
+        stepDescription.value = 'An error occurred during extraction'
+      }
+    } catch {
+      stepDescription.value = 'An error occurred during extraction'
+    }
+    progressStatus.value = 'exception'
+    ElMessage.error('PDF extraction failed')
+    if (eventSource) {
+      eventSource.close()
+      eventSource = null
+    }
+    fetchImportJobs()
+  })
+}
+
+async function handleImportPdfSubmit() {
+  if (!importPdfFile.value) {
+    ElMessage.warning('Please select a PDF file first')
+    return
+  }
+  isImporting.value = true
+  importProgress.value = 5
+  progressStatus.value = ''
+  stepDescription.value = 'Uploading PDF and queuing extraction...'
+  completedQuotationId.value = null
+
+  try {
+    const res = await quotationService.startImportPdf(importPdfFile.value, importPdfClientId.value)
+    activeJobId.value = res.job_id
+    listenSSEProgress(res.sse_url, res.job_id)
+    fetchImportJobs()
+  } catch (error: any) {
+    isImporting.value = false
+    const errMsg = error.response?.data?.errors?.file?.[0] || error.response?.data?.message || 'Failed to start PDF import'
+    ElMessage.error(errMsg)
+  }
+}
+
+function reconnectJobSSE(job: ImportJobStatus) {
+  jobsDrawerVisible.value = false
+  importPdfVisible.value = true
+  isImporting.value = true
+  importProgress.value = job.progress
+  stepDescription.value = job.step || 'Tracking import progress...'
+  progressStatus.value = job.status === 'FAILED' ? 'exception' : (job.status === 'COMPLETED' ? 'success' : '')
+  activeJobId.value = job.job_id
+  const sseUrl = `/api/v1/quotations/import-progress/${job.job_id}`
+  listenSSEProgress(sseUrl, job.job_id)
+}
+
+async function viewJobQuotation(id: number) {
+  jobsDrawerVisible.value = false
+  try {
+    const res = await quotationService.get(id)
+    if (res.data) {
+      openPreviewDialog(res.data)
+    }
+  } catch {
+    ElMessage.error('Failed to load quotation preview')
+  }
+}
+
+async function removeJob(jobId: string) {
+  try {
+    await quotationService.deleteImportJob(jobId)
+    activeJobs.value = activeJobs.value.filter(j => j.job_id !== jobId)
+    ElMessage.success('Job berhasil dihapus dari daftar')
+  } catch {
+    ElMessage.error('Gagal menghapus job')
+  }
+}
+
+function handleImportCompleteClose() {
+  importPdfVisible.value = false
+  isImporting.value = false
+  if (completedQuotationId.value) {
+    viewJobQuotation(completedQuotationId.value)
+  }
+}
+
+function getJobTagType(status: string): string {
+  switch (status?.toUpperCase()) {
+    case 'COMPLETED':
+      return 'success'
+    case 'PROCESSING':
+      return 'primary'
+    case 'QUEUED':
+      return 'warning'
+    case 'FAILED':
+      return 'danger'
+    default:
+      return 'info'
+  }
+}
+
+function formatTimeAgo(dateStr?: string): string {
+  if (!dateStr) return '-'
+  try {
+    const d = new Date(dateStr)
+    const diffSec = Math.floor((Date.now() - d.getTime()) / 1000)
+    if (diffSec < 60) return `${diffSec}s ago`
+    const diffMin = Math.floor(diffSec / 60)
+    if (diffMin < 60) return `${diffMin}m ago`
+    return d.toLocaleTimeString()
+  } catch {
+    return dateStr
+  }
+}
+
+function handleClientSelectChange(clientId?: number | null) {
+  if (!clientId) {
+    form.client_id = null
+    return
+  }
+  const match = clientOptions.value.find((c) => c.client_id === clientId)
+  if (match) {
+    form.client_id = match.client_id
+    form.client_name = match.nama
+  }
+}
+
+function openCreateDialog() {
+  isEditing.value = false
+  editDialogLoading.value = false
+  editingId.value = null
+  editDialogMounted.value = true
+  selectedClientValue.value = undefined
+  form.client_id = null
+  form.client_name = ''
+  form.quotation_no = `BGS/QUO/${new Date().getFullYear()}/${String(Math.floor(100 + Math.random() * 900))}`
+  form.shipping_method = 'Air Domestic'
+  form.commodity = 'Silver'
+  form.quotation_validity = '30 Days from issuance'
+  form.validity_date = null
+  form.status = 'Draft'
+  visibleRouteCount.value = 15
+  routeSearchQuery.value = ''
+
+  // Pre-fill a default route with common pricing brackets
+  form.routes = [
+    {
+      _uid: generateUid(),
+      collapsed: false,
+      route_name: 'Shipment by Air (Seaplane + Garuda)',
+      carrier_code: 'GA',
+      route_type: 'domestic',
+      origin_name: 'Benete',
+      destination_name: 'Jakarta',
+      sort_order: 1,
+      pricing_items: [
+        {
+          _uid: generateUid(),
+          charge_name: 'Base price (per shipment)',
+          min_value_tier: null,
+          max_value_tier: null,
+          rate_amount: 3000,
+          charge_denom: 'USD',
+          charge_matrix: 'per_shipment',
+          sort_order: 1,
+        },
+        {
+          _uid: generateUid(),
+          charge_name: 'Airfreight/kg',
+          min_value_tier: null,
+          max_value_tier: null,
+          rate_amount: 10.55,
+          charge_denom: 'USD',
+          charge_matrix: 'per_kg',
+          sort_order: 2,
+        },
+        {
+          _uid: generateUid(),
+          charge_name: 'Transit Insurance',
+          min_value_tier: null,
+          max_value_tier: null,
+          rate_amount: 0.01,
+          charge_denom: 'Percent',
+          charge_matrix: 'per_value',
+          sort_order: 3,
+        },
+        {
+          _uid: generateUid(),
+          charge_name: 'Vaulting/shipment/night',
+          min_value_tier: null,
+          max_value_tier: null,
+          rate_amount: 64.65,
+          charge_denom: 'USD',
+          charge_matrix: 'per_night',
+          sort_order: 4,
+        },
+        {
+          _uid: generateUid(),
+          charge_name: 'Additional Charge Security',
+          min_value_tier: null,
+          max_value_tier: null,
+          rate_amount: 500,
+          charge_denom: 'USD',
+          charge_matrix: 'per_shipment',
+          sort_order: 5,
+        },
+      ],
+    },
+  ]
+
+  requestAnimationFrame(() => {
+    editDialogVisible.value = true
+  })
+}
+
+async function openEditDialog(row: Quotation) {
+  isEditing.value = true
+  editingId.value = row.quotation_id
+  editDialogMounted.value = true
+
+  selectedClientValue.value = row.client_id || undefined
+  form.client_id = row.client_id || null
+  form.client_name = row.client_name || ''
+
+  if (row.client_id && row.client_name) {
+    if (!clientOptions.value.some((c) => c.client_id === row.client_id)) {
+      clientOptions.value = [
+        {
+          client_id: row.client_id,
+          nama: row.client_name,
+          npwp: '',
+          kurs: 'kmk',
+          alamat: '',
+          weight_type: 'net',
+          created_at: '',
+          updated_at: '',
+        },
+        ...clientOptions.value,
+      ]
+    }
+  }
+  form.quotation_no = row.quotation_no || ''
+  form.shipping_method = row.shipping_method || ''
+  form.commodity = row.commodity || ''
+  form.quotation_validity = row.quotation_validity || ''
+  form.validity_date = row.validity_date ? row.validity_date.substring(0, 10) : null
+  form.status = row.status || 'Draft'
+  form.routes = []
+  visibleRouteCount.value = 15
+  routeSearchQuery.value = ''
+
+  requestAnimationFrame(() => {
+    editDialogVisible.value = true
+  })
+
+  if (row.quotation_id) {
+    editDialogLoading.value = true
+    try {
+      const res = await quotationService.get(row.quotation_id)
+      if (res.data && editingId.value === row.quotation_id) {
+        const detail = res.data
+        selectedClientValue.value = detail.client_id || undefined
+        form.client_id = detail.client_id || null
+        form.client_name = detail.client_name || ''
+        if (detail.client_id && detail.client_name && !clientOptions.value.some((c) => c.client_id === detail.client_id)) {
+          clientOptions.value = [
+            {
+              client_id: detail.client_id,
+              nama: detail.client_name,
+              npwp: '',
+              kurs: 'kmk',
+              alamat: '',
+              weight_type: 'net',
+              created_at: '',
+              updated_at: '',
+            },
+            ...clientOptions.value,
+          ]
+        }
+        form.quotation_no = detail.quotation_no || ''
+        form.shipping_method = detail.shipping_method || ''
+        form.commodity = detail.commodity || ''
+        form.quotation_validity = detail.quotation_validity || ''
+        form.validity_date = detail.validity_date ? detail.validity_date.substring(0, 10) : null
+        form.status = detail.status || 'Draft'
+        if (detail.routes && detail.routes.length > 0) {
+          const autoCollapse = detail.routes.length > 3
+          const loadedRoutes = detail.routes.map((r, idx) => ({
+            ...JSON.parse(JSON.stringify(r)),
+            _uid: generateUid(),
+            collapsed: autoCollapse ? idx > 0 : false,
+            pricing_items: (r.pricing_items || []).map((pi) => ({
+              ...JSON.parse(JSON.stringify(pi)),
+              charge_denom: pi.charge_denom || 'USD',
+              charge_matrix: pi.charge_matrix || 'per_shipment',
+              _uid: generateUid(),
+            })),
+          }))
+          form.routes = loadedRoutes
+          visibleRouteCount.value = Math.min(loadedRoutes.length, 15)
+          scheduleIdleProgressiveRoutes()
+        } else {
+          form.routes = []
+        }
+      }
+    } catch (err: any) {
+      ElMessage.error(err.response?.data?.message || 'Failed to load quotation details')
+    } finally {
+      editDialogLoading.value = false
+    }
+  }
+}
+
+function handleEditDialogClosed() {
+  formRef.value?.clearValidate()
+  cancelIdle(idleRouteTimer)
+  idleRouteTimer = null
+  cancelRouteBatch()
+  scheduleIdle(() => {
+    if (!editDialogVisible.value) {
+      form.routes = []
+      visibleRouteCount.value = 15
+      routeSearchQuery.value = ''
+    }
+  })
+}
+
+let nextUid = 1
+function generateUid() {
+  return `uid_${Date.now()}_${nextUid++}`
+}
+
+function expandAllRoutes() {
+  cancelIdle(idleRouteTimer)
+  idleRouteTimer = null
+  cancelRouteBatch()
+
+  const routes = form.routes
+  const total = routes.length
+  if (total === 0) return
+
+  // Fast path if already expanded
+  if (routes.every((r) => !r.collapsed)) {
+    return
+  }
+
+  // Instantly mark all non-displayed routes in data as collapsed = false.
+  // Because they are not currently in displayedRoutes, mutating data takes ~0.01ms with ZERO DOM rendering.
+  // When the user later loads more routes, they will naturally be expanded.
+  const displayedCount = displayedRoutes.value.length
+  for (let i = displayedCount; i < total; i++) {
+    if (routes[i]) {
+      routes[i].collapsed = false
+    }
+  }
+
+  // Small displayed list (<= 2 routes): expand immediately without scheduling overhead
+  if (displayedCount <= 2) {
+    for (let i = 0; i < displayedCount; i++) {
+      if (routes[i]) routes[i].collapsed = false
+    }
+    return
+  }
+
+  // Cooperative progressive batching:
+  // Expanding routes mounts multiple nested pricing items and Element Plus components.
+  // Batch size = 2 with requestIdleCallback cooperative scheduling guarantees that:
+  // 1) Each tick only mounts ~10 pricing items (<15ms work).
+  // 2) The browser yields execution and only runs the next chunk when idle, keeping CPU low and avoiding browser lag.
+  isExpandingRoutes.value = true
+  currentRouteBatchIndex.value = 0
+  routeBatchTargetCount.value = displayedCount
+  let currentIndex = 0
+  const BATCH_SIZE = 2
+
+  const processChunk = () => {
+    if (!editDialogVisible.value) {
+      cancelRouteBatch()
+      return
+    }
+
+    const end = Math.min(currentIndex + BATCH_SIZE, displayedCount)
+    for (let i = currentIndex; i < end; i++) {
+      if (routes[i]) {
+        routes[i].collapsed = false
+      }
+    }
+    currentIndex = end
+    currentRouteBatchIndex.value = end
+
+    if (currentIndex < displayedCount) {
+      routeBatchRafId = scheduleCooperative(processChunk)
+    } else {
+      isExpandingRoutes.value = false
+      routeBatchRafId = null
+    }
+  }
+
+  routeBatchRafId = scheduleCooperative(processChunk)
+}
+
+function collapseAllRoutes() {
+  cancelIdle(idleRouteTimer)
+  idleRouteTimer = null
+  cancelRouteBatch()
+
+  const routes = form.routes
+  const total = routes.length
+  if (total === 0) return
+
+  // Fast path if already collapsed
+  if (routes.every((r) => r.collapsed)) {
+    return
+  }
+
+  // Instantly mark non-displayed routes in data as collapsed = true (0ms DOM work)
+  const displayedCount = displayedRoutes.value.length
+  for (let i = displayedCount; i < total; i++) {
+    if (routes[i]) {
+      routes[i].collapsed = true
+    }
+  }
+
+  // Small displayed list: collapse immediately
+  if (displayedCount <= 5) {
+    for (let i = 0; i < displayedCount; i++) {
+      if (routes[i]) routes[i].collapsed = true
+    }
+    return
+  }
+
+  // Progressive batching for displayed routes (10 routes/chunk)
+  isCollapsingRoutes.value = true
+  currentRouteBatchIndex.value = 0
+  routeBatchTargetCount.value = displayedCount
+  let currentIndex = 0
+  const BATCH_SIZE = 10
+
+  const processChunk = () => {
+    if (!editDialogVisible.value) {
+      cancelRouteBatch()
+      return
+    }
+
+    const end = Math.min(currentIndex + BATCH_SIZE, displayedCount)
+    for (let i = currentIndex; i < end; i++) {
+      if (routes[i]) {
+        routes[i].collapsed = true
+      }
+    }
+    currentIndex = end
+    currentRouteBatchIndex.value = end
+
+    if (currentIndex < displayedCount) {
+      routeBatchRafId = scheduleCooperative(processChunk)
+    } else {
+      isCollapsingRoutes.value = false
+      routeBatchRafId = null
+    }
+  }
+
+  routeBatchRafId = scheduleCooperative(processChunk)
+}
+
+function toggleRouteCollapse(r: QuotationRoute) {
+  r.collapsed = !r.collapsed
+}
+
+function moveRoute(idx: number, direction: 'up' | 'down') {
+  if (direction === 'up' && idx > 0) {
+    const temp = form.routes[idx]
+    form.routes[idx] = form.routes[idx - 1]
+    form.routes[idx - 1] = temp
+  } else if (direction === 'down' && idx < form.routes.length - 1) {
+    const temp = form.routes[idx]
+    form.routes[idx] = form.routes[idx + 1]
+    form.routes[idx + 1] = temp
+  }
+  form.routes.forEach((r, i) => {
+    r.sort_order = i + 1
+  })
+}
+
+/* function duplicateRoute(idx: number) {
+  const source = form.routes[idx]
+  if (!source) return
+  const cloned: QuotationRoute = {
+    ...JSON.parse(JSON.stringify(source)),
+    route_id: undefined,
+    _uid: generateUid(),
+    route_name: source.route_name ? `${source.route_name} (Copy)` : 'Copy of Route',
+    collapsed: false,
+    pricing_items: (source.pricing_items || []).map((pi) => ({
+      ...JSON.parse(JSON.stringify(pi)),
+      item_id: undefined,
+      _uid: generateUid(),
+    })),
+  }
+  form.routes.splice(idx + 1, 0, cloned)
+  form.routes.forEach((r, i) => {
+    r.sort_order = i + 1
+  })
+  ElMessage.success(`Route duplicated as "${cloned.route_name}"`)
+}
+
+function duplicatePricingItem(routeIdx: number, pIdx: number) {
+  const route = form.routes[routeIdx]
+  if (!route || !route.pricing_items) return
+  const source = route.pricing_items[pIdx]
+  if (!source) return
+  const cloned: QuotationPricingItem = {
+    ...JSON.parse(JSON.stringify(source)),
+    item_id: undefined,
+    _uid: generateUid(),
+    charge_name: source.charge_name ? `${source.charge_name} (Copy)` : 'Copy of Charge',
+    sort_order: route.pricing_items.length + 1,
+  }
+  route.pricing_items.splice(pIdx + 1, 0, cloned)
+  route.pricing_items.forEach((item, i) => {
+    item.sort_order = i + 1
+  })
+} */
+
+function addRoute() {
+  form.routes.unshift({
+    _uid: generateUid(),
+    collapsed: false,
+    route_name: '',
+    carrier_code: '',
+    route_type: 'domestic',
+    origin_name: '',
+    destination_name: '',
+    sort_order: 1,
+    pricing_items: [],
+  })
+  form.routes.forEach((r, idx) => {
+    r.sort_order = idx + 1
+  })
+}
+
+function removeRoute(idx: number) {
+  form.routes.splice(idx, 1)
+  form.routes.forEach((r, i) => {
+    r.sort_order = i + 1
+  })
+}
+
+function addPricingItem(routeIdx: number) {
+  if (!form.routes[routeIdx].pricing_items) {
+    form.routes[routeIdx].pricing_items = []
+  }
+  form.routes[routeIdx].pricing_items.push({
+    _uid: generateUid(),
+    charge_name: '',
+    min_value_tier: null,
+    max_value_tier: null,
+    rate_amount: null,
+    is_include_vat: false,
+    charge_denom: 'USD',
+    charge_matrix: 'per_shipment',
+    sort_order: form.routes[routeIdx].pricing_items.length + 1,
+  })
+}
+
+function removePricingItem(routeIdx: number, pIdx: number) {
+  form.routes[routeIdx].pricing_items?.splice(pIdx, 1)
+}
+
+function isTieringMatrix(matrix?: string): boolean {
+  return matrix === 'per_kg' || matrix === 'per_value'
+}
+
+function onChargeMatrixChange(pi: any) {
+  if (pi.charge_matrix === 'per_additional_kg') {
+    pi.max_value_tier = null
+  } else if (!isTieringMatrix(pi.charge_matrix)) {
+    pi.min_value_tier = null
+    pi.max_value_tier = null
+  }
+}
+
+async function submitForm() {
+  if (!formRef.value) return
+  await formRef.value.validate(async (valid, invalidFields) => {
+    if (!valid) {
+      if (invalidFields) {
+        const firstField = Object.keys(invalidFields)[0]
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${firstField}"] input, [prop="${firstField}"] select, [name="${firstField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
+      }
+      return
+    }
+
+    if (form.routes && form.routes.length > 0) {
+      const seenRoutes = new Set<string>()
+      for (let rIdx = 0; rIdx < form.routes.length; rIdx++) {
+        const r = form.routes[rIdx]
+        if (!r.route_name || !r.route_name.trim()) {
+          visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
+          r.collapsed = false
+          ElMessage.warning(`Nama rute #${rIdx + 1} wajib diisi`)
+          nextTick(() => {
+            const cards = document.querySelectorAll('.route-builder-card')
+            const card = cards[rIdx] as HTMLElement | null
+            card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+            const input = card?.querySelector('.route-inputs-line input') as HTMLElement | null
+            input?.focus()
+          })
+          return
+        }
+        const key = `${r.route_name.trim().toLowerCase()}|${(r.carrier_code || '').trim().toLowerCase()}`
+        if (seenRoutes.has(key)) {
+          visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
+          r.collapsed = false
+          ElMessage.error(`Rute '${r.route_name}' dengan carrier '${r.carrier_code || '-'}' duplikat. Rute + carrier harus unik.`)
+          nextTick(() => {
+            const cards = document.querySelectorAll('.route-builder-card')
+            const card = cards[rIdx] as HTMLElement | null
+            card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          })
+          return
+        }
+        seenRoutes.add(key)
+
+        if (r.pricing_items) {
+          for (let pIdx = 0; pIdx < r.pricing_items.length; pIdx++) {
+            const pi = r.pricing_items[pIdx]
+            if (!pi.charge_name || !pi.charge_name.trim()) {
+              visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
+              r.collapsed = false
+              ElMessage.warning(`Item #${pIdx + 1} pada rute '${r.route_name}' wajib memiliki Charge Name`)
+              nextTick(() => {
+                const cards = document.querySelectorAll('.route-builder-card')
+                const card = cards[rIdx] as HTMLElement | null
+                card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+              })
+              return
+            }
+            if (pi.charge_denom === 'Percent') {
+              if (pi.rate_amount === null || pi.rate_amount === undefined || pi.rate_amount <= 0 || pi.rate_amount > 100) {
+                visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
+                r.collapsed = false
+                ElMessage.error(`Item '${pi.charge_name}': Rate Amount harus > 0 dan <= 100 ketika Denomination adalah Percent`)
+                nextTick(() => {
+                  const cards = document.querySelectorAll('.route-builder-card')
+                  const card = cards[rIdx] as HTMLElement | null
+                  card?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                })
+                return
+              }
+            }
+            if (isTieringMatrix(pi.charge_matrix)) {
+              if (pi.min_value_tier !== null && pi.min_value_tier !== undefined &&
+                  pi.max_value_tier !== null && pi.max_value_tier !== undefined &&
+                  pi.min_value_tier > pi.max_value_tier) {
+                visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
+                r.collapsed = false
+                ElMessage.error(`Item '${pi.charge_name}': Min Value Tier tidak boleh lebih besar dari Max Value Tier`)
+                return
+              }
+            }
+          }
+        }
+      }
+    }
+
+    submitLoading.value = true
+    try {
+      const sanitizedRoutes = form.routes.map((r, rIdx) => ({
+        route_id: r.route_id,
+        route_name: r.route_name,
+        carrier_code: r.carrier_code,
+        route_type: r.route_type,
+        origin_name: r.origin_name,
+        destination_name: r.destination_name,
+        sort_order: rIdx + 1,
+        pricing_items: (r.pricing_items || []).map((pi, pIdx) => {
+          let minVal = pi.min_value_tier
+          let maxVal = pi.max_value_tier
+          if (pi.charge_matrix === 'per_additional_kg') {
+            maxVal = null
+          } else if (!isTieringMatrix(pi.charge_matrix)) {
+            minVal = null
+            maxVal = null
+          }
+          return {
+            item_id: pi.item_id,
+            charge_name: pi.charge_name,
+            min_value_tier: minVal,
+            max_value_tier: maxVal,
+            rate_amount: pi.rate_amount,
+            is_include_vat: pi.is_include_vat,
+            charge_denom: pi.charge_denom,
+            charge_matrix: pi.charge_matrix,
+            sort_order: pIdx + 1,
+          }
+        }),
+      }))
+
+      const payload = {
+        client_id: form.client_id,
+        client_name: form.client_name,
+        quotation_no: form.quotation_no,
+        shipping_method: form.shipping_method,
+        commodity: form.commodity,
+        quotation_validity: form.quotation_validity,
+        validity_date: form.validity_date,
+        status: form.status,
+        routes: sanitizedRoutes,
+      }
+
+      if (isEditing.value && editingId.value) {
+        await quotationService.update(editingId.value, payload)
+        ElMessage.success('Quotation updated successfully')
+      } else {
+        await quotationService.create(payload)
+        ElMessage.success('Quotation created successfully')
+      }
+      editDialogVisible.value = false
+      loadQuotations()
+    } catch (err: unknown) {
+      const resp = (err as { response?: { data?: { errors?: Record<string, string[]> | string; message?: string } } })?.response?.data
+      if (resp?.errors && typeof resp.errors === 'object') {
+        const firstField = Object.keys(resp.errors)[0]
+        const detail = resp.errors[firstField]?.[0] || 'Validation failed'
+        ElMessage.error(`${firstField}: ${detail}`)
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${firstField}"] input, [prop="${firstField}"] select, [name="${firstField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
+      } else {
+        ElMessage.error(resp?.message || 'Operation failed')
+      }
+    } finally {
+      submitLoading.value = false
+    }
+  })
+}
+
+function confirmDelete(row: Quotation) {
+  ElMessageBox.confirm(
+    `Are you sure you want to delete quotation "${row.quotation_no}" for ${row.client_name}?`,
+    'Confirm Deletion',
+    {
+      confirmButtonText: 'Delete',
+      cancelButtonText: 'Cancel',
+      type: 'warning',
+    }
+  )
+    .then(async () => {
+      try {
+        await quotationService.delete(row.quotation_id)
+        ElMessage.success('Quotation deleted successfully')
+        loadQuotations()
+      } catch (err: unknown) {
+        const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Delete failed'
+        ElMessage.error(msg)
+      }
+    })
+    .catch(() => { })
+}
+
+function handlePrint() {
+  window.print()
+}
+
+function formatDate(val: string): string {
+  if (!val) return '-'
+  return val.substring(0, 10)
+}
+
+function formatNumber(num: number): string {
+  if (num === null || num === undefined) return '-'
+  return new Intl.NumberFormat('id-ID', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num)
+}
+
+function formatMatrix(matrix: string): string {
+  if (!matrix) return ''
+  return matrix.replace(/_/g, ' ')
+}
+
+function getStatusTagType(status: string): string {
+  switch (status?.toLowerCase()) {
+    case 'accepted':
+      return 'success'
+    case 'issued':
+      return 'primary'
+    case 'rejected':
+      return 'danger'
+    case 'expired':
+      return 'warning'
+    default:
+      return 'info'
+  }
+}
+</script>
+
+<style scoped>
+.quotation-management {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.glass-panel {
+  background: var(--card-bg, rgba(255, 255, 255, 0.85));
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-color, rgba(220, 225, 235, 0.6));
+  border-radius: 12px;
+  padding: 20px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
+}
+
+.filter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 16px;
+  align-items: flex-end;
+}
+
+.filter-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.filter-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #606266);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.filter-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.action-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-color, #ebeef5);
+}
+
+.code-badge {
+  display: inline-flex;
+  align-items: center;
+  background: var(--code-bg, rgba(64, 158, 255, 0.08));
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: var(--el-color-primary, #409eff);
+}
+
+.client-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.client-id-tag {
+  width: fit-content;
+}
+
+.action-btn-group {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.pagination-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-color, #ebeef5);
+}
+
+/* Document Preview Styling */
+.document-container {
+  background: #ffffff;
+  color: #1f2937;
+  padding: 32px;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+  font-family: inherit;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+}
+
+.doc-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding-bottom: 20px;
+  border-bottom: 2px solid #1e3a8a;
+  margin-bottom: 20px;
+}
+
+.brinks-logo-text {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: #1e3a8a;
+}
+
+.sub-brand {
+  font-size: 11px;
+  color: #6b7280;
+  margin-top: -2px;
+}
+
+.doc-title-block {
+  text-align: right;
+}
+
+.doc-title {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  margin: 0;
+  color: #111827;
+}
+
+.doc-ref {
+  font-size: 13px;
+  color: #4b5563;
+  margin-top: 4px;
+}
+
+.doc-meta-table {
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 24px;
+}
+
+.meta-row {
+  display: flex;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.meta-row:last-child {
+  border-bottom: none;
+}
+
+.meta-label {
+  width: 200px;
+  background: #f9fafb;
+  padding: 10px 14px;
+  font-weight: 600;
+  font-size: 13px;
+  color: #374151;
+  border-right: 1px solid #e5e7eb;
+}
+
+.meta-value {
+  padding: 10px 14px;
+  font-size: 13px;
+  color: #111827;
+  flex: 1;
+}
+
+.section-title {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 20px 0 12px 0;
+  color: #1f2937;
+}
+
+.route-pricing-block {
+  margin-bottom: 24px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.route-pricing-header {
+  background: #f3f4f6;
+  padding: 10px 16px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.route-title-text {
+  font-weight: 700;
+  font-size: 14px;
+  color: #1e3a8a;
+}
+
+.route-carrier-pill {
+  font-size: 11px;
+  background: #dbeafe;
+  color: #1e40af;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.doc-price-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.doc-price-table th {
+  background: #fafafa;
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid #e5e7eb;
+  color: #4b5563;
+  font-weight: 600;
+}
+
+.doc-price-table td {
+  padding: 10px 12px;
+  border-bottom: 1px solid #f3f4f6;
+}
+
+.doc-price-table tr:last-child td {
+  border-bottom: none;
+}
+
+.optional-pill {
+  margin-left: 6px;
+}
+
+
+/* Quotation Form Modal Dialog Responsive Sizing */
+:deep(.quotation-form-dialog) {
+  width: min(980px, 95vw) !important;
+  max-width: 980px !important;
+  margin: 2vh auto !important;
+  border-radius: 12px;
+}
+
+:deep(.quotation-form-dialog .el-dialog__header) {
+  padding: 14px 18px 10px;
+  margin-right: 0;
+  border-bottom: 1px solid var(--border-color, #e4e7ed);
+}
+
+:deep(.quotation-form-dialog .el-dialog__body) {
+  padding: 12px 16px !important;
+  max-height: calc(85vh - 105px);
+  overflow-y: auto;
+}
+
+:deep(.quotation-form-dialog .el-dialog__footer) {
+  padding: 10px 16px 12px;
+  border-top: 1px solid var(--border-color, #e4e7ed);
+}
+
+/* Builder Cards & Form Spacing */
+.quotation-form .el-form-item {
+  margin-bottom: 10px;
+}
+
+.quotation-form .el-form-item__label {
+  padding-bottom: 2px !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #606266);
+}
+
+.form-section-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--el-color-primary, #409eff);
+  margin-top: 12px;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.routes-section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color, #ebeef5);
+}
+
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px 12px;
+}
+
+.form-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px 12px;
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px 12px;
+}
+
+.routes-action-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--el-fill-color-light, #f5f7fa);
+  border-radius: 8px;
+  border: 1px solid var(--border-color, #e4e7ed);
+  margin-bottom: 12px;
+}
+
+.routes-stats {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary, #303133);
+}
+
+.routes-bulk-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.route-builder-card {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--border-color, #e4e7ed);
+  border-radius: 8px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  background: var(--card-bg, #ffffff);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 380px;
+}
+
+.route-builder-card.route-collapsed,
+.route-builder-card.is-collapsed {
+  background: var(--el-fill-color-lighter, #fafafa);
+  padding: 8px 12px;
+  contain-intrinsic-size: auto 55px;
+}
+
+.load-more-routes-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 10px;
+  margin-top: 8px;
+  background: var(--el-fill-color-lighter, #f8fafc);
+  border: 1px dashed var(--border-color, #e2e8f0);
+  border-radius: 8px;
+}
+
+.routes-progress-info {
+  font-size: 13px;
+  color: var(--text-secondary, #64748b);
+  font-weight: 500;
+}
+
+.route-builder-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 0;
+}
+
+.route-builder-card:not(.route-collapsed):not(.is-collapsed) .route-builder-header {
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
+}
+
+.route-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.btn-collapse {
+  padding: 4px 6px;
+  font-size: 14px;
+}
+
+.route-badge {
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--el-color-primary, #409eff);
+  color: #fff;
+  padding: 2px 7px;
+  border-radius: 4px;
+  letter-spacing: 0.5px;
+  flex-shrink: 0;
+}
+
+.route-pill-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.route-summary-title {
+  font-weight: 600;
+  color: var(--text-primary, #303133);
+}
+
+.route-actions-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.route-inputs-line {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) 125px 110px 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.route-input-name {
+  width: 100%;
+}
+
+.route-input-type,
+.route-input-carrier,
+.route-input-origin,
+.route-input-dest {
+  width: 100%;
+}
+
+/* Pricing Items Breakdown Refined Responsive Layout */
+.pricing-items-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border-color, #e4e7ed);
+}
+
+.pricing-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pricing-title-text {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-primary, #303133);
+}
+
+.pricing-count-tag {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.no-pricing-items-alert {
+  padding: 10px 12px;
+  background: var(--el-fill-color-light, #f5f7fa);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--text-secondary, #909399);
+  text-align: center;
+  margin-bottom: 8px;
+  border: 1px dashed var(--border-color, #e4e7ed);
+}
+
+.pricing-item-card {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  background: var(--el-bg-color, #ffffff);
+  border: 1px solid var(--border-color, #e4e7ed);
+  border-radius: 6px;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 75px;
+}
+
+.pricing-item-card:hover {
+  border-color: var(--el-color-primary-light-5, #a0cfff);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+}
+
+.pricing-item-card:last-child {
+  margin-bottom: 4px;
+}
+
+.pi-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.pi-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--el-color-primary, #409eff);
+  background: var(--el-color-primary-light-9, rgba(64, 158, 255, 0.1));
+  border: 1px solid var(--el-color-primary-light-7, rgba(64, 158, 255, 0.25));
+  border-radius: 4px;
+  padding: 2px 6px;
+  min-width: 26px;
+  text-align: center;
+  flex-shrink: 0;
+  line-height: 1.2;
+}
+
+.pi-name-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.pi-name-field :deep(.el-input__wrapper) {
+  font-weight: 500;
+}
+
+.pi-action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.pi-btn-copy,
+.pi-btn-del {
+  padding: 4px 6px;
+}
+
+.pi-details-grid {
+  display: grid;
+  grid-template-columns: minmax(160px, 1.2fr) minmax(110px, 0.9fr) minmax(95px, 0.8fr) minmax(140px, 1.1fr) auto;
+  gap: 8px 12px;
+  align-items: end;
+  background: var(--el-fill-color-lighter, #fafafa);
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--el-border-color-lighter, #f2f3f5);
+}
+
+.pi-col {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pi-col-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary, #909399);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.pi-tier-inputs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pi-input-num {
+  width: 100% !important;
+  min-width: 70px;
+}
+
+.pi-range-sep {
+  color: var(--text-secondary, #909399);
+  font-weight: 600;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.pi-rate-inputs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.pi-rate-amount-input {
+  flex: 1;
+  min-width: 80px;
+  width: 100% !important;
+}
+
+.pi-currency-input,
+.pi-currency-select {
+  width: 78px !important;
+  flex-shrink: 0;
+}
+
+.pi-perc-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--el-color-warning, #e6a23c);
+  background: var(--el-color-warning-light-9, rgba(230, 162, 60, 0.1));
+  border: 1px solid var(--el-color-warning-light-7, rgba(230, 162, 60, 0.25));
+  border-radius: 4px;
+  padding: 0 8px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.pi-unit-select,
+.pi-formula-select {
+  width: 100% !important;
+}
+
+.pi-flags-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+}
+
+.pi-check-opt {
+  margin-right: 0 !important;
+  font-size: 12px;
+}
+
+/* Tablet & Mobile Responsiveness */
+@media (max-width: 960px) {
+  .pi-details-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px 10px;
+  }
+
+  .route-inputs-line {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .route-input-name {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 768px) {
+
+  .form-grid-3,
+  .form-grid-4 {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+
+  .form-grid-2 {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 640px) {
+
+  .form-grid-3,
+  .form-grid-4,
+  .form-grid-2 {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .routes-section-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .routes-header-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .route-filter-input {
+    width: 100% !important;
+    margin-right: 0 !important;
+  }
+
+  .route-inputs-line {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .pi-header-row {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .pi-badge {
+    order: 1;
+  }
+
+  .pi-action-buttons {
+    order: 2;
+    margin-left: auto;
+  }
+
+  .pi-name-field {
+    order: 3;
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .pi-details-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+    padding: 6px;
+  }
+
+  .pi-flags-group {
+    flex-wrap: wrap;
+    height: auto;
+    gap: 6px;
+  }
+}
+
+/* SSE Import Progress Styling */
+.import-progress-container {
+  padding: 10px 0;
+}
+
+.progress-status-header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: var(--el-color-primary-light-9, rgba(64, 158, 255, 0.08));
+  border: 1px solid var(--el-color-primary-light-7, rgba(64, 158, 255, 0.2));
+  padding: 16px;
+  border-radius: 10px;
+}
+
+.progress-text-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.progress-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary, #303133);
+}
+
+.progress-step-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary, #606266);
+}
+
+.job-detail-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+  padding: 4px 0;
+}
+
+/* Background Jobs Drawer Styling */
+.jobs-drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.jobs-drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color, #ebeef5);
+}
+
+.jobs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.job-card {
+  padding: 14px;
+  border-radius: 8px;
+  background: var(--card-bg, rgba(255, 255, 255, 0.9));
+  border: 1px solid var(--border-color, #ebeef5);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: all 0.2s ease;
+}
+
+.job-card:hover {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  border-color: var(--el-color-primary-light-5, #a0cfff);
+}
+
+.job-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.job-top-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-dismiss-job {
+  color: var(--el-color-info, #909399);
+  padding: 4px;
+}
+
+.btn-dismiss-job:hover {
+  color: var(--el-color-danger, #f56c6c);
+}
+
+.job-filename {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text-primary, #303133);
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-card-step {
+  font-size: 12px;
+  color: var(--text-secondary, #606266);
+}
+
+.job-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.select-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.pagination-info {
+  font-weight: 500;
+  user-select: none;
+}
+</style>

@@ -1,0 +1,57 @@
+# Binaries and compiled outputs
+gin/dist/
+gin/bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.log
+dist/
+
+# Databases
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Node & Vue dependencies and build
+node_modules/
+vue/dist/
+vue/dev-dist/
+vue/auto-imports.d.ts
+vue/components.d.ts
+vue/node_modules/
+__pycache__
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+.memix/
+
+# Environment and sensitive configs
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Test and coverage artifacts
+coverage.out
+*.cov
+*.prof
+
+# Docker and local storage
+pgdata/
+redisdata/
+testdata/
+
+# OS and Editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

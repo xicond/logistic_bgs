@@ -1,0 +1,895 @@
+package services
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/models"
+
+	"github.com/xuri/excelize/v2"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+var (
+	// ErrActivityNotFound indicates the requested activity was not found in the database.
+	ErrActivityNotFound = errors.New("activity not found")
+	// ErrInvalidActivityData indicates invalid payload attributes.
+	ErrInvalidActivityData = errors.New("invalid activity data")
+	// ErrInstructionNoTaken indicates the instruction number already exists.
+	ErrInstructionNoTaken = errors.New("instruction number already exists")
+)
+
+// ActivityService defines contract operations for managing cargo activity records and Excel imports.
+type ActivityService interface {
+	List(ctx context.Context, filter models.ActivityFilter) (*models.ActivityPagination, error)
+	GetByID(ctx context.Context, id uint) (*models.Activity, error)
+	Create(ctx context.Context, req *models.CreateActivityRequest, createdBy string) (*models.Activity, error)
+	Update(ctx context.Context, id uint, req *models.UpdateActivityRequest, modifiedBy string) (*models.Activity, error)
+	Delete(ctx context.Context, id uint, deletedBy string) error
+	ImportExcel(ctx context.Context, r io.Reader, filename string, importedBy string) (*models.ActivityImportResult, error)
+}
+
+// activityServiceImpl implements ActivityService using GORM and Excelize.
+type activityServiceImpl struct {
+	dbInstance *database.DBInstance
+}
+
+// NewActivityService constructs a new ActivityService instance.
+//
+// Params:
+//   - dbInstance: *database.DBInstance encapsulating the active database handle.
+//
+// Returns:
+//   - ActivityService: initialized service instance.
+func NewActivityService(dbInstance *database.DBInstance) ActivityService {
+	return &activityServiceImpl{
+		dbInstance: dbInstance,
+	}
+}
+
+// normalizeCompanyName removes corporate prefixes/suffixes and punctuation to facilitate fuzzy matching.
+func normalizeCompanyName(name string) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	re := regexp.MustCompile(`\b(pt|tbk|cv|ltd|corp|inc|the|and)\b|[.,\/#!$%\^&\*;:{}=\-_` + "`" + `~()]`)
+	s = re.ReplaceAllString(s, " ")
+	fields := strings.Fields(s)
+	sort.Strings(fields)
+	return strings.Join(fields, " ")
+}
+
+// matchClient looks up the clients table by exact match or normalized company name.
+func (s *activityServiceImpl) matchClient(ctx context.Context, clientName string) (*models.Client, error) {
+	trimmed := strings.TrimSpace(clientName)
+	if trimmed == "" {
+		return nil, nil
+	}
+
+	var client models.Client
+	// 1. Direct case-insensitive trimmed query
+	if err := s.dbInstance.DB.WithContext(ctx).Where("LOWER(TRIM(nama)) = LOWER(?)", trimmed).First(&client).Error; err == nil {
+		return &client, nil
+	}
+
+	// 2. Normalized match against all existing clients
+	normTarget := normalizeCompanyName(trimmed)
+	if normTarget != "" {
+		var clients []models.Client
+		if err := s.dbInstance.DB.WithContext(ctx).Find(&clients).Error; err == nil {
+			for _, c := range clients {
+				if normalizeCompanyName(c.Nama) == normTarget {
+					return &c, nil
+				}
+			}
+		}
+	}
+
+	return nil, nil
+}
+
+// parseExcelDate parses dates from either Excel serial numbers or standard date strings.
+func parseExcelDate(val string) (*time.Time, error) {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return nil, nil
+	}
+
+	// Try numeric Excel serial date (e.g. 46216 or 46216.0)
+	if num, err := strconv.ParseFloat(trimmed, 64); err == nil && num > 0 {
+		// Excel 1900 date system begins at 1899-12-30 (due to 1900 leap year bug)
+		days := math.Floor(num)
+		excelEpoch := time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+		res := excelEpoch.Add(time.Duration(days * float64(24*time.Hour)))
+		return &res, nil
+	}
+
+	// Try common date string formats
+	layouts := []string{
+		"2006-01-02",
+		"2006-01-02 15:04:05",
+		"02/01/2006",
+		"02-01-2006",
+		"2006/01/02",
+		"01/02/2006",
+		time.RFC3339,
+	}
+
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, trimmed); err == nil {
+			res := t.UTC()
+			return &res, nil
+		}
+	}
+
+	return nil, fmt.Errorf("unable to parse date: %s", val)
+}
+
+// List queries activities with filters for client, instruction_no, or_number, start, due, from, to, and pagination.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - filter: models.ActivityFilter containing search/filter criteria.
+//
+// Returns:
+//   - *models.ActivityPagination: paginated activity records and total count.
+//   - error: database query error if any.
+func (s *activityServiceImpl) List(ctx context.Context, filter models.ActivityFilter) (*models.ActivityPagination, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit < 1 || limit > 500 {
+		limit = 20
+	}
+	offset := (page - 1) * limit
+
+	query := s.dbInstance.DB.WithContext(ctx).Model(&models.Activity{})
+
+	// Filter by client
+	if filter.Client != "" {
+		searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.Client)) + "%"
+		query = query.Where("LOWER(client) LIKE ?", searchTerm)
+	}
+
+	// Filter by Instruction No.
+	if filter.InstructionNo != "" {
+		searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.InstructionNo)) + "%"
+		query = query.Where("LOWER(instruction_no) LIKE ?", searchTerm)
+	}
+
+	// Filter by OR Number
+	if filter.ORNumber != "" {
+		searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.ORNumber)) + "%"
+		query = query.Where("LOWER(or_number) LIKE ?", searchTerm)
+	}
+
+	// Filter by From Location
+	if filter.From != "" {
+		searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.From)) + "%"
+		query = query.Where("LOWER(from_location) LIKE ?", searchTerm)
+	}
+
+	// Filter by To Location
+	if filter.To != "" {
+		searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.To)) + "%"
+		query = query.Where("LOWER(to_location) LIKE ?", searchTerm)
+	}
+
+	// Filter by Start Date
+	if filter.Start != "" {
+		if startDate, err := parseExcelDate(filter.Start); err == nil && startDate != nil {
+			query = query.Where("start_date >= ?", startDate.Format("2006-01-02")+" 00:00:00")
+		} else {
+			trimmed := strings.TrimSpace(filter.Start)
+			if len(trimmed) == 10 {
+				query = query.Where("start_date >= ?", trimmed+" 00:00:00")
+			} else {
+				query = query.Where("start_date >= ?", trimmed)
+			}
+		}
+	}
+
+	// Filter by Due Date
+	if filter.Due != "" {
+		if dueDate, err := parseExcelDate(filter.Due); err == nil && dueDate != nil {
+			query = query.Where("due_date <= ?", dueDate.Format("2006-01-02")+" 23:59:59")
+		} else {
+			trimmed := strings.TrimSpace(filter.Due)
+			if len(trimmed) == 10 {
+				query = query.Where("due_date <= ?", trimmed+" 23:59:59")
+			} else {
+				query = query.Where("due_date <= ?", trimmed)
+			}
+		}
+	}
+
+	// Sort direction and column
+	sortBy := "id"
+	allowedSorts := map[string]string{
+		"id":             "id",
+		"client":         "client",
+		"instruction_no": "instruction_no",
+		"or_number":      "or_number",
+		"start_date":     "start_date",
+		"due_date":       "due_date",
+		"from":           "from_location",
+		"to":             "to_location",
+	}
+	if col, ok := allowedSorts[filter.SortBy]; ok {
+		sortBy = col
+	}
+
+	sortOrder := "DESC"
+	if strings.ToUpper(filter.SortOrder) == "ASC" {
+		sortOrder = "ASC"
+	}
+
+	countQuery := query.Session(&gorm.Session{})
+	findQuery := query.Session(&gorm.Session{})
+
+	var (
+		total    int64
+		items    = make([]models.Activity, 0, limit)
+		countErr error
+		findErr  error
+		wg       sync.WaitGroup
+	)
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		countErr = countQuery.Count(&total).Error
+	}()
+	go func() {
+		defer wg.Done()
+		findErr = findQuery.Order(fmt.Sprintf("%s %s", sortBy, sortOrder)).
+			Offset(offset).
+			Limit(limit).
+			Preload("ClientDetail").
+			Find(&items).Error
+	}()
+	wg.Wait()
+
+	if countErr != nil {
+		return nil, fmt.Errorf("failed to count activities: %w", countErr)
+	}
+	if findErr != nil {
+		return nil, fmt.Errorf("failed to query activities: %w", findErr)
+	}
+
+	return &models.ActivityPagination{
+		Total: total,
+		Page:  page,
+		Limit: limit,
+		Data:  items,
+	}, nil
+}
+
+// GetByID retrieves a single activity by primary key id.
+func (s *activityServiceImpl) GetByID(ctx context.Context, id uint) (*models.Activity, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var act models.Activity
+	if err := s.dbInstance.DB.WithContext(ctx).Preload("ClientDetail").First(&act, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrActivityNotFound
+		}
+		return nil, fmt.Errorf("failed to get activity: %w", err)
+	}
+
+	return &act, nil
+}
+
+// Create inserts a new activity into the database.
+// Performs client matching lookup; if matched, adopts client.Nama as Client and links ClientID.
+func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActivityRequest, createdBy string) (*models.Activity, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	trimmedInstructionNo := strings.TrimSpace(req.InstructionNo)
+	if trimmedInstructionNo == "" {
+		return nil, ErrInvalidActivityData
+	}
+
+	// Uniqueness check for Instruction No.
+	var collision models.Activity
+	if err := s.dbInstance.DB.WithContext(ctx).Where("instruction_no = ?", trimmedInstructionNo).First(&collision).Error; err == nil {
+		return nil, ErrInstructionNoTaken
+	}
+
+	clientName := strings.TrimSpace(req.Client)
+	var matchedClientID *uint
+	// Lookup client
+	if req.ClientID != nil && *req.ClientID > 0 {
+		var c models.Client
+		if err := s.dbInstance.DB.WithContext(ctx).First(&c, "client_id = ?", *req.ClientID).Error; err == nil {
+			matchedClientID = &c.ClientID
+			clientName = c.Nama
+		}
+	} else {
+		matchedClient, _ := s.matchClient(ctx, clientName)
+		if matchedClient != nil {
+			matchedClientID = &matchedClient.ClientID
+			clientName = matchedClient.Nama
+		}
+	}
+
+	var startDate, dueDate *time.Time
+	if req.Start != "" {
+		startDate, _ = parseExcelDate(req.Start)
+	}
+	if req.Due != "" {
+		dueDate, _ = parseExcelDate(req.Due)
+	}
+
+	act := models.Activity{
+		ClientID:            matchedClientID,
+		Client:              clientName,
+		SubClient:           req.SubClient,
+		Category:            req.Category,
+		BillTo1:             req.BillTo1,
+		BillTo2:             req.BillTo2,
+		RefNo:               req.RefNo,
+		FromLocation:        req.FromLocation,
+		ToLocation:          req.ToLocation,
+		Method:              req.Method,
+		Shipment:            req.Shipment,
+		ShipmentNo:          req.ShipmentNo,
+		CashAdvanceNo:       req.CashAdvanceNo,
+		ReqForm:             req.ReqForm,
+		InstructionNo:       req.InstructionNo,
+		ORNumber:            req.ORNumber,
+		UoM:                 req.UoM,
+		CrewsOutgoing:       req.CrewsOutgoing,
+		CrewsIncoming:       req.CrewsIncoming,
+		CurAmount:           req.CurAmount,
+		MetalType:           req.MetalType,
+		TroyOunce:           req.TroyOunce,
+		MetalCur:            req.MetalCur,
+		MetalPrice:          req.MetalPrice,
+		MetalValueIDR:       req.MetalValueIDR,
+		AWBSMU:              req.AWBSMU,
+		StartDate:           startDate,
+		DueDate:             dueDate,
+		ExpensesTicket:      req.ExpensesTicket,
+		ExpensesFreight:     req.ExpensesFreight,
+		ExpensesOthers:      req.ExpensesOthers,
+		ExpensesNonRecovery: req.ExpensesNonRecovery,
+		ExpensesTotal:       req.ExpensesTotal,
+		BranchOutgoing:      req.BranchOutgoing,
+		BranchIncoming:      req.BranchIncoming,
+		VehicleList:         req.VehicleList,
+		ModifiedBy:          &createdBy,
+	}
+
+	if req.WeightNetto != nil {
+		act.WeightNetto = *req.WeightNetto
+	}
+	if req.WeightGross != nil {
+		act.WeightGross = *req.WeightGross
+	}
+	if req.Box != nil {
+		act.Box = *req.Box
+	}
+	if req.ValueUSD != nil {
+		act.ValueUSD = *req.ValueUSD
+	}
+
+	if err := s.dbInstance.DB.WithContext(ctx).Create(&act).Error; err != nil {
+		return nil, fmt.Errorf("failed to create activity: %w", err)
+	}
+
+	return s.GetByID(ctx, act.ID)
+}
+
+// Update updates an existing activity record.
+func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.UpdateActivityRequest, modifiedBy string) (*models.Activity, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var act models.Activity
+	if err := s.dbInstance.DB.WithContext(ctx).First(&act, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrActivityNotFound
+		}
+		return nil, fmt.Errorf("failed to find activity for update: %w", err)
+	}
+
+	updates := make(map[string]any)
+	updates["modified_by"] = modifiedBy
+
+	// Client lookup
+	if req.ClientID != nil {
+		if *req.ClientID == 0 {
+			updates["client_id"] = nil
+		} else {
+			var c models.Client
+			if err := s.dbInstance.DB.WithContext(ctx).First(&c, "client_id = ?", *req.ClientID).Error; err == nil {
+				updates["client_id"] = c.ClientID
+				updates["client"] = c.Nama
+			}
+		}
+	} else if req.Client != nil {
+		clientName := strings.TrimSpace(*req.Client)
+		matchedClient, _ := s.matchClient(ctx, clientName)
+		if matchedClient != nil {
+			updates["client_id"] = matchedClient.ClientID
+			updates["client"] = matchedClient.Nama
+		} else {
+			updates["client_id"] = nil
+			updates["client"] = clientName
+		}
+	}
+
+	if req.SubClient != nil {
+		updates["sub_client"] = *req.SubClient
+	}
+	if req.Category != nil {
+		updates["category"] = *req.Category
+	}
+	if req.BillTo1 != nil {
+		updates["bill_to_1"] = *req.BillTo1
+	}
+	if req.BillTo2 != nil {
+		updates["bill_to_2"] = *req.BillTo2
+	}
+	if req.RefNo != nil {
+		updates["ref_no"] = *req.RefNo
+	}
+	if req.FromLocation != nil {
+		updates["from_location"] = *req.FromLocation
+	}
+	if req.ToLocation != nil {
+		updates["to_location"] = *req.ToLocation
+	}
+	if req.Method != nil {
+		updates["method"] = *req.Method
+	}
+	if req.Shipment != nil {
+		updates["shipment"] = *req.Shipment
+	}
+	if req.ShipmentNo != nil {
+		updates["shipment_no"] = *req.ShipmentNo
+	}
+	if req.CashAdvanceNo != nil {
+		updates["cash_advance_no"] = *req.CashAdvanceNo
+	}
+	if req.ReqForm != nil {
+		updates["req_form"] = *req.ReqForm
+	}
+	if req.InstructionNo != nil {
+		newIns := strings.TrimSpace(*req.InstructionNo)
+		if newIns == "" {
+			return nil, ErrInvalidActivityData
+		}
+		if newIns != act.InstructionNo {
+			var collision models.Activity
+			if err := s.dbInstance.DB.WithContext(ctx).Where("instruction_no = ? AND id != ?", newIns, id).First(&collision).Error; err == nil {
+				return nil, ErrInstructionNoTaken
+			}
+			updates["instruction_no"] = newIns
+		}
+	}
+	if req.ORNumber != nil {
+		updates["or_number"] = *req.ORNumber
+	}
+	if req.UoM != nil {
+		updates["uom"] = *req.UoM
+	}
+	if req.CrewsOutgoing != nil {
+		updates["crews_outgoing"] = *req.CrewsOutgoing
+	}
+	if req.CrewsIncoming != nil {
+		updates["crews_incoming"] = *req.CrewsIncoming
+	}
+	if req.WeightNetto != nil {
+		updates["weight_netto"] = *req.WeightNetto
+	}
+	if req.WeightGross != nil {
+		updates["weight_gross"] = *req.WeightGross
+	}
+	if req.Box != nil {
+		updates["box"] = *req.Box
+	}
+	if req.CurAmount != nil {
+		updates["cur_amount"] = *req.CurAmount
+	}
+	if req.ValueUSD != nil {
+		updates["value_usd"] = *req.ValueUSD
+	}
+	if req.MetalType != nil {
+		updates["metal_type"] = *req.MetalType
+	}
+	if req.TroyOunce != nil {
+		updates["troy_ounce"] = *req.TroyOunce
+	}
+	if req.MetalCur != nil {
+		updates["metal_cur"] = *req.MetalCur
+	}
+	if req.MetalPrice != nil {
+		updates["metal_price"] = *req.MetalPrice
+	}
+	if req.MetalValueIDR != nil {
+		updates["metal_value_idr"] = *req.MetalValueIDR
+	}
+	if req.AWBSMU != nil {
+		updates["awb_smu"] = *req.AWBSMU
+	}
+	if req.Start != nil {
+		if t, err := parseExcelDate(*req.Start); err == nil {
+			updates["start_date"] = t
+		}
+	}
+	if req.Due != nil {
+		if t, err := parseExcelDate(*req.Due); err == nil {
+			updates["due_date"] = t
+		}
+	}
+	if req.ExpensesTicket != nil {
+		updates["expenses_ticket"] = *req.ExpensesTicket
+	}
+	if req.ExpensesFreight != nil {
+		updates["expenses_freight"] = *req.ExpensesFreight
+	}
+	if req.ExpensesOthers != nil {
+		updates["expenses_others"] = *req.ExpensesOthers
+	}
+	if req.ExpensesNonRecovery != nil {
+		updates["expenses_non_recovery"] = *req.ExpensesNonRecovery
+	}
+	if req.ExpensesTotal != nil {
+		updates["expenses_total"] = *req.ExpensesTotal
+	}
+	if req.BranchOutgoing != nil {
+		updates["branch_outgoing"] = *req.BranchOutgoing
+	}
+	if req.BranchIncoming != nil {
+		updates["branch_incoming"] = *req.BranchIncoming
+	}
+	if req.VehicleList != nil {
+		updates["vehicle_list"] = *req.VehicleList
+	}
+
+	if err := s.dbInstance.DB.WithContext(ctx).Model(&act).Updates(updates).Error; err != nil {
+		return nil, fmt.Errorf("failed to update activity: %w", err)
+	}
+
+	return s.GetByID(ctx, id)
+}
+
+// Delete performs a GORM soft deletion on the activity record.
+func (s *activityServiceImpl) Delete(ctx context.Context, id uint, deletedBy string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	var act models.Activity
+	if err := s.dbInstance.DB.WithContext(ctx).First(&act, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrActivityNotFound
+		}
+		return fmt.Errorf("failed to find activity for deletion: %w", err)
+	}
+
+	if deletedBy != "" {
+		_ = s.dbInstance.DB.WithContext(ctx).Model(&act).Update("modified_by", deletedBy).Error
+	}
+
+	if err := s.dbInstance.DB.WithContext(ctx).Delete(&act).Error; err != nil {
+		return fmt.Errorf("failed to soft delete activity: %w", err)
+	}
+
+	return nil
+}
+
+// ReadExcelData extracts rows from either an .xlsx (via excelize) or .xls (via pure Go BIFF8) buffer.
+func ReadExcelData(buf []byte) ([][]string, error) {
+	// 1. Primary: Excelize for modern OpenXML (.xlsx) files
+	xlFile, err := excelize.OpenReader(bytes.NewReader(buf))
+	if err == nil {
+		defer xlFile.Close()
+		sheets := xlFile.GetSheetList()
+		if len(sheets) == 0 {
+			return nil, errors.New("no sheets found in workbook")
+		}
+		return xlFile.GetRows(sheets[0])
+	}
+
+	// 2. Fallback: robust pure Go BIFF8 reader for legacy BIFF8 (.xls) files
+	rows, xlsErr := ReadLegacyXLS(buf)
+	if xlsErr == nil {
+		return rows, nil
+	}
+
+	return nil, fmt.Errorf("failed to parse Excel file (excelize error: %v, xls error: %v)", err, xlsErr)
+}
+
+// getCell safely fetches a column string from a row slice and strips invalid UTF-8 bytes and null characters.
+func getCell(row []string, col int) string {
+	if col >= 0 && col < len(row) {
+		s := strings.ToValidUTF8(strings.TrimSpace(row[col]), "")
+		return strings.ReplaceAll(s, "\x00", "")
+	}
+	return ""
+}
+
+// parseFloat safely converts string to float64.
+func parseFloat(s string) float64 {
+	clean := strings.ReplaceAll(strings.TrimSpace(s), ",", "")
+	if v, err := strconv.ParseFloat(clean, 64); err == nil {
+		return v
+	}
+	return 0.0
+}
+
+// ImportExcel reads an Excel workbook, maps rows to activities, looks up clients,
+// imports all valid rows, leaves clientId null if unmatched, and collects warnings per Instruction No.
+func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, filename string, importedBy string) (*models.ActivityImportResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	buf, err := io.ReadAll(r)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read uploaded file: %w", err)
+	}
+
+	rawRows, err := ReadExcelData(buf)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse Excel content: %w", err)
+	}
+
+	if len(rawRows) == 0 {
+		return nil, errors.New("excel sheet is completely empty")
+	}
+
+	// Pre-fetch all clients to build in-memory lookup cache (O(1) lookup per row, zero N+1 queries)
+	var allClients []models.Client
+	if err := s.dbInstance.DB.WithContext(ctx).Find(&allClients).Error; err != nil {
+		return nil, fmt.Errorf("failed to fetch clients for lookup: %w", err)
+	}
+
+	clientExactMap := make(map[string]*models.Client, len(allClients))
+	clientNormMap := make(map[string]*models.Client, len(allClients))
+	for i := range allClients {
+		c := &allClients[i]
+		clientExactMap[strings.ToLower(strings.TrimSpace(c.Nama))] = c
+		norm := normalizeCompanyName(c.Nama)
+		if norm != "" {
+			clientNormMap[norm] = c
+		}
+	}
+
+	// Helper closure to match client from cache
+	matchClientFromCache := func(clientName string) *models.Client {
+		trimmed := strings.TrimSpace(clientName)
+		if trimmed == "" {
+			return nil
+		}
+		if c, ok := clientExactMap[strings.ToLower(trimmed)]; ok {
+			return c
+		}
+		if norm := normalizeCompanyName(trimmed); norm != "" {
+			if c, ok := clientNormMap[norm]; ok {
+				return c
+			}
+		}
+		return nil
+	}
+
+	warnings := make([]models.ImportWarning, 0)
+	activitiesToInsert := make([]models.Activity, 0, len(rawRows))
+	totalDataRows := 0
+
+	for r := 0; r < len(rawRows); r++ {
+		row := rawRows[r]
+		// Skip completely empty rows
+		hasData := false
+		for _, cell := range row {
+			if strings.TrimSpace(cell) != "" {
+				hasData = true
+				break
+			}
+		}
+		if !hasData {
+			continue
+		}
+
+		// Skip header rows
+		isHeader := false
+		for _, cell := range row {
+			lower := strings.ToLower(strings.TrimSpace(cell))
+			if lower == "instruction no." || lower == "instruction no" || lower == "client" ||
+				lower == "outgoing" || lower == "incomming" || lower == "ticket" || lower == "freight" ||
+				lower == "netto" || lower == "non recovery" || strings.HasPrefix(lower, "cargo monthly") ||
+				strings.HasPrefix(lower, "period:") {
+				isHeader = true
+				break
+			}
+		}
+		if isHeader {
+			continue
+		}
+
+		instructionNo := getCell(row, 15)
+		client := getCell(row, 1)
+
+		// If both client and instruction no are empty, it's not a valid activity row
+		if client == "" && instructionNo == "" {
+			continue
+		}
+
+		totalDataRows++
+
+		if instructionNo == "" {
+			warnings = append(warnings, models.ImportWarning{
+				Row:           r + 1,
+				InstructionNo: "-",
+				Warning:       "Row missing required Instruction No.",
+			})
+			continue
+		}
+
+		// Client lookup rule:
+		// "clientId adalah lookup ke table client, jika client dan client name match,
+		//  column client tetap di buat ambil dari client name.
+		//  jika saat import, tidak ada client dan client name yg match, tetap di import,
+		//  di kosongkan clientId nya"
+		var clientID *uint
+		matchedClient := matchClientFromCache(client)
+		if matchedClient != nil {
+			clientID = &matchedClient.ClientID
+			client = matchedClient.Nama
+		} else {
+			clientID = nil
+		}
+
+		startDate, errStart := parseExcelDate(getCell(row, 31))
+		if errStart != nil && getCell(row, 31) != "" {
+			warnings = append(warnings, models.ImportWarning{
+				Row:           r + 1,
+				InstructionNo: instructionNo,
+				Warning:       fmt.Sprintf("Invalid Start Date: %s", getCell(row, 31)),
+			})
+		}
+
+		dueDate, errDue := parseExcelDate(getCell(row, 32))
+		if errDue != nil && getCell(row, 32) != "" {
+			warnings = append(warnings, models.ImportWarning{
+				Row:           r + 1,
+				InstructionNo: instructionNo,
+				Warning:       fmt.Sprintf("Invalid Due Date: %s", getCell(row, 32)),
+			})
+		}
+
+		act := models.Activity{
+			ClientID:            clientID,
+			Client:              client,
+			SubClient:           getCell(row, 3),
+			Category:            getCell(row, 4),
+			BillTo1:             getCell(row, 5),
+			BillTo2:             getCell(row, 6),
+			RefNo:               getCell(row, 7),
+			FromLocation:        getCell(row, 8),
+			ToLocation:          getCell(row, 9),
+			Method:              getCell(row, 10),
+			Shipment:            getCell(row, 11),
+			ShipmentNo:          getCell(row, 12),
+			CashAdvanceNo:       getCell(row, 13),
+			ReqForm:             getCell(row, 14),
+			InstructionNo:       instructionNo,
+			ORNumber:            getCell(row, 16),
+			UoM:                 getCell(row, 17),
+			CrewsOutgoing:       getCell(row, 18),
+			CrewsIncoming:       getCell(row, 19),
+			WeightNetto:         parseFloat(getCell(row, 20)),
+			WeightGross:         parseFloat(getCell(row, 21)),
+			Box:                 parseFloat(getCell(row, 22)),
+			CurAmount:           getCell(row, 23),
+			ValueUSD:            parseFloat(getCell(row, 24)),
+			MetalType:           getCell(row, 25),
+			TroyOunce:           getCell(row, 26),
+			MetalCur:            getCell(row, 27),
+			MetalPrice:          getCell(row, 28),
+			MetalValueIDR:       getCell(row, 29),
+			AWBSMU:              getCell(row, 30),
+			StartDate:           startDate,
+			DueDate:             dueDate,
+			ExpensesTicket:      getCell(row, 33),
+			ExpensesFreight:     getCell(row, 34),
+			ExpensesOthers:      getCell(row, 35),
+			ExpensesNonRecovery: getCell(row, 36),
+			ExpensesTotal:       getCell(row, 37),
+			BranchOutgoing:      getCell(row, 38),
+			BranchIncoming:      getCell(row, 39),
+			VehicleList:         getCell(row, 40),
+			ModifiedBy:          &importedBy,
+		}
+
+		activitiesToInsert = append(activitiesToInsert, act)
+	}
+
+	// Deduplicate activities by Instruction No. in order of appearance (later row in Excel updates earlier row)
+	actMap := make(map[string]models.Activity, len(activitiesToInsert))
+	actOrder := make([]string, 0, len(activitiesToInsert))
+	for _, act := range activitiesToInsert {
+		if _, exists := actMap[act.InstructionNo]; !exists {
+			actOrder = append(actOrder, act.InstructionNo)
+		}
+		actMap[act.InstructionNo] = act
+	}
+
+	dedupedActivities := make([]models.Activity, 0, len(actOrder))
+	for _, insNo := range actOrder {
+		dedupedActivities = append(dedupedActivities, actMap[insNo])
+	}
+
+	importedCount := 0
+	onConflictClause := clause.OnConflict{
+		Columns: []clause.Column{{Name: "instruction_no"}},
+		DoUpdates: clause.AssignmentColumns([]string{
+			"client_id", "client", "sub_client", "category", "bill_to1", "bill_to2",
+			"ref_no", "from_location", "to_location", "method", "shipment", "shipment_no",
+			"cash_advance_no", "req_form", "or_number", "uo_m", "crews_outgoing", "crews_incoming",
+			"weight_netto", "weight_gross", "box", "cur_amount", "value_usd", "metal_type",
+			"troy_ounce", "metal_cur", "metal_price", "metal_value_id_r", "awbsmu", "start_date",
+			"due_date", "expenses_ticket", "expenses_freight", "expenses_others", "expenses_non_recovery",
+			"expenses_total", "branch_outgoing", "branch_incoming", "vehicle_list", "modified_by", "modified_at", "deleted_at",
+		}),
+	}
+
+	// Batch upsert to minimize memory footprint and DB roundtrips
+	if len(dedupedActivities) > 0 {
+		batchSize := 100
+		for i := 0; i < len(dedupedActivities); i += batchSize {
+			end := i + batchSize
+			if end > len(dedupedActivities) {
+				end = len(dedupedActivities)
+			}
+			chunk := dedupedActivities[i:end]
+			if err := s.dbInstance.DB.WithContext(ctx).Clauses(onConflictClause).CreateInBatches(chunk, len(chunk)).Error; err != nil {
+				// If batch fails, fallback to row-by-row to collect row-level warnings per Instruction No.
+				for _, singleAct := range chunk {
+					if errSingle := s.dbInstance.DB.WithContext(ctx).Clauses(onConflictClause).Create(&singleAct).Error; errSingle != nil {
+						warnings = append(warnings, models.ImportWarning{
+							Row:           0,
+							InstructionNo: singleAct.InstructionNo,
+							Warning:       fmt.Sprintf("Failed to save activity: %v", errSingle),
+						})
+					} else {
+						importedCount++
+					}
+				}
+			} else {
+				importedCount += len(chunk)
+			}
+		}
+	}
+
+	return &models.ActivityImportResult{
+		TotalRows:     totalDataRows,
+		ImportedCount: importedCount,
+		ErrorCount:    len(warnings),
+		Warnings:      warnings,
+	}, nil
+}

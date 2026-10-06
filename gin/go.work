@@ -1,0 +1,9 @@
+go 1.26.8
+
+use (
+	./apps/auth
+	./apps/generate_cert
+	./apps/server
+	./e2e
+	./pkg
+)

@@ -1,0 +1,87 @@
+import { api } from '@/services/api'
+import type { ApiResponse } from '@/types/auth'
+import type {
+  Activity,
+  ActivityFilter,
+  ActivityPagination,
+  CreateActivityDTO,
+  UpdateActivityDTO,
+  ActivityImportResult,
+} from '@/types/activity'
+
+export const activityService = {
+  /**
+   * Retrieves a paginated list of activities with granular filters:
+   * client, instruction_no, or_number, start, due, from, to.
+   */
+  async list(filter: ActivityFilter = {}): Promise<ApiResponse<ActivityPagination>> {
+    const params = new URLSearchParams()
+    if (filter.page) params.append('page', String(filter.page))
+    if (filter.limit) params.append('limit', String(filter.limit))
+    if (filter.client) params.append('client', filter.client)
+    if (filter.instruction_no) params.append('instruction_no', filter.instruction_no)
+    if (filter.or_number) params.append('or_number', filter.or_number)
+    if (filter.start) params.append('start', filter.start)
+    if (filter.due) params.append('due', filter.due)
+    if (filter.from) params.append('from', filter.from)
+    if (filter.to) params.append('to', filter.to)
+    if (filter.sort_by) params.append('sort_by', filter.sort_by)
+    if (filter.sort_order) params.append('sort_order', filter.sort_order)
+
+    const response = await api.get<ApiResponse<ActivityPagination>>(
+      `/api/v1/activities${params.toString() ? '?' + params.toString() : ''}`
+    )
+    return response.data
+  },
+
+  /**
+   * Retrieves a single activity record by ID.
+   */
+  async get(id: number): Promise<ApiResponse<Activity>> {
+    const response = await api.get<ApiResponse<Activity>>(`/api/v1/activities/${id}`)
+    return response.data
+  },
+
+  /**
+   * Creates a new activity record.
+   */
+  async create(payload: CreateActivityDTO): Promise<ApiResponse<Activity>> {
+    const response = await api.post<ApiResponse<Activity>>('/api/v1/activities', payload)
+    return response.data
+  },
+
+  /**
+   * Updates an existing activity record.
+   */
+  async update(id: number, payload: UpdateActivityDTO): Promise<ApiResponse<Activity>> {
+    const response = await api.patch<ApiResponse<Activity>>(`/api/v1/activities/${id}`, payload)
+    return response.data
+  },
+
+  /**
+   * Soft-deletes an activity record.
+   */
+  async delete(id: number): Promise<ApiResponse<{ id: number }>> {
+    const response = await api.delete<ApiResponse<{ id: number }>>(`/api/v1/activities/${id}`)
+    return response.data
+  },
+
+  /**
+   * Uploads and imports activities from an Excel (.xlsx or .xls) file.
+   */
+  async importExcel(file: File): Promise<ApiResponse<ActivityImportResult>> {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    const response = await api.post<ApiResponse<ActivityImportResult>>(
+      '/api/v1/activities/import',
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      }
+    )
+    return response.data
+  },
+}

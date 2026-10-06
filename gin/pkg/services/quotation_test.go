@@ -1,0 +1,935 @@
+package services_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/services"
+)
+
+func TestQuotationService_CRUD(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Create a client first
+	client := models.Client{
+		Nama: "PT Amman Mineral Nusa Tenggara",
+		Kurs: models.KursKMK,
+		NPWP: "01.234.567.8-901.000",
+	}
+	if err := dbInstance.DB.Create(&client).Error; err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	rateAmountBase := 3000.0
+	rateAmountFreight := 10.55
+	rateAmountInsurance := 0.005
+	validityDate := time.Date(2025, 5, 20, 0, 0, 0, 0, time.UTC)
+
+	// 2. Create Quotation (Domestic Silver)
+	q1 := models.Quotation{
+		ClientID:          &client.ClientID,
+		ClientName:        client.Nama,
+		QuotationNo:       "449/COM-DOM/III2025/AMNT",
+		ShippingMethod:    "Air Domestic",
+		Commodity:         "Silver",
+		QuotationValidity: "20th May 2025",
+		ValidityDate:      &validityDate,
+		Status:            "Draft",
+		CreatedBy:         "admin",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Shipment by Air (Seaplane + Garuda) From Benete-Lombok/Bali-Jakarta/Surabaya",
+				CarrierCode:     "GA",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta/Surabaya",
+				SortOrder:       1,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base price (per shipment)",
+						RateAmount:   &rateAmountBase,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Airfreight/kg",
+						RateAmount:   &rateAmountFreight,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						SortOrder:    2,
+					},
+					{
+						ChargeName:   "Secure Transport Asuransi",
+						RateAmount:   &rateAmountInsurance,
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPerValue,
+						SortOrder:    3,
+					},
+				},
+			},
+		},
+	}
+
+	if err := svc.Create(ctx, &q1); err != nil {
+		t.Fatalf("Failed to create quotation: %v", err)
+	}
+
+	if q1.QuotationID == 0 {
+		t.Fatalf("Expected generated QuotationID, got 0")
+	}
+
+	// 3. GetByID
+	fetched, err := svc.GetByID(ctx, q1.QuotationID)
+	if err != nil {
+		t.Fatalf("GetByID failed: %v", err)
+	}
+	if fetched.QuotationNo != "449/COM-DOM/III2025/AMNT" {
+		t.Errorf("Expected QuotationNo '449/COM-DOM/III2025/AMNT', got '%s'", fetched.QuotationNo)
+	}
+	if fetched.ClientName != client.Nama {
+		t.Errorf("Expected ClientName '%s', got '%s'", client.Nama, fetched.ClientName)
+	}
+	if len(fetched.Routes) != 1 {
+		t.Fatalf("Expected 1 route, got %d", len(fetched.Routes))
+	}
+	if len(fetched.Routes[0].PricingItems) != 3 {
+		t.Fatalf("Expected 3 pricing items, got %d", len(fetched.Routes[0].PricingItems))
+	}
+
+	// 4. GetByQuotationNo
+	byNo, err := svc.GetByQuotationNo(ctx, "449/COM-DOM/III2025/AMNT")
+	if err != nil {
+		t.Fatalf("GetByQuotationNo failed: %v", err)
+	}
+	if byNo.QuotationID != q1.QuotationID {
+		t.Errorf("Expected QuotationID %d, got %d", q1.QuotationID, byNo.QuotationID)
+	}
+
+	// 5. List with filtering
+	listRes, err := svc.List(ctx, models.QuotationFilter{
+		Search:         "449/COM",
+		ShippingMethod: "Air Domestic",
+		Page:           1,
+		Limit:          10,
+	})
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	if listRes.Total != 1 || len(listRes.Items) != 1 {
+		t.Fatalf("Expected total 1, got total=%d items=%d", listRes.Total, len(listRes.Items))
+	}
+
+	// 6. Update Quotation
+	newStatus := "Issued"
+	updated, err := svc.Update(ctx, q1.QuotationID, &models.Quotation{
+		Status: newStatus,
+	}, "editor_user")
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if updated.Status != "Issued" {
+		t.Errorf("Expected status 'Issued', got '%s'", updated.Status)
+	}
+	if updated.ModifiedBy != "editor_user" {
+		t.Errorf("Expected ModifiedBy 'editor_user', got '%s'", updated.ModifiedBy)
+	}
+
+	// 7. Delete Quotation (soft delete)
+	if err := svc.Delete(ctx, q1.QuotationID, "admin"); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+
+	// Verify not found after delete
+	_, err = svc.GetByID(ctx, q1.QuotationID)
+	if !errors.Is(err, services.ErrQuotationNotFound) {
+		t.Errorf("Expected ErrQuotationNotFound after delete, got: %v", err)
+	}
+}
+
+func TestQuotationService_DuplicateQuotationNo(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{Nama: "Client Dup", Kurs: models.KursKMK}
+	dbInstance.DB.Create(&client)
+
+	q1 := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-DUP-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+	}
+	if err := svc.Create(ctx, &q1); err != nil {
+		t.Fatalf("Failed to create first quotation: %v", err)
+	}
+
+	q2 := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-DUP-001",
+		ShippingMethod: "Air International",
+		Commodity:      "Gold",
+	}
+	err := svc.Create(ctx, &q2)
+	if !errors.Is(err, services.ErrQuotationNoTaken) {
+		t.Fatalf("Expected ErrQuotationNoTaken, got: %v", err)
+	}
+}
+
+func TestQuotationService_ListByClient(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	clientA := models.Client{Nama: "Client A", Kurs: models.KursKMK}
+	clientB := models.Client{Nama: "Client B", Kurs: models.KursKMK}
+	dbInstance.DB.Create(&clientA)
+	dbInstance.DB.Create(&clientB)
+
+	// Create 2 quotations for Client A, 1 for Client B
+	svc.Create(ctx, &models.Quotation{
+		ClientID:       &clientA.ClientID,
+		ClientName:     clientA.Nama,
+		QuotationNo:    "QUO-A-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+	})
+	svc.Create(ctx, &models.Quotation{
+		ClientID:       &clientA.ClientID,
+		ClientName:     clientA.Nama,
+		QuotationNo:    "QUO-A-002",
+		ShippingMethod: "Air International",
+		Commodity:      "Gold",
+	})
+	svc.Create(ctx, &models.Quotation{
+		ClientID:       &clientB.ClientID,
+		ClientName:     clientB.Nama,
+		QuotationNo:    "QUO-B-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+	})
+
+	listA, err := svc.ListByClient(ctx, clientA.ClientID)
+	if err != nil {
+		t.Fatalf("ListByClient(A) failed: %v", err)
+	}
+	if len(listA) != 2 {
+		t.Errorf("Expected 2 quotations for Client A, got %d", len(listA))
+	}
+
+	listB, err := svc.ListByClient(ctx, clientB.ClientID)
+	if err != nil {
+		t.Fatalf("ListByClient(B) failed: %v", err)
+	}
+	if len(listB) != 1 {
+		t.Errorf("Expected 1 quotation for Client B, got %d", len(listB))
+	}
+}
+
+func TestQuotationService_ContextCancelled(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel immediately
+
+	_, err := svc.List(ctx, models.QuotationFilter{})
+	if err == nil {
+		t.Errorf("Expected error on cancelled context in List, got nil")
+	}
+
+	_, err = svc.GetByID(ctx, 1)
+	if err == nil {
+		t.Errorf("Expected error on cancelled context in GetByID, got nil")
+	}
+
+	err = svc.Create(ctx, &models.Quotation{QuotationNo: "Q-TEST"})
+	if err == nil {
+		t.Errorf("Expected error on cancelled context in Create, got nil")
+	}
+
+	_, err = svc.Update(ctx, 1, &models.Quotation{}, "admin")
+	if err == nil {
+		t.Errorf("Expected error on cancelled context in Update, got nil")
+	}
+
+	err = svc.Delete(ctx, 1, "admin")
+	if err == nil {
+		t.Errorf("Expected error on cancelled context in Delete, got nil")
+	}
+}
+
+func TestHierarchicalPermissionMatching(t *testing.T) {
+	// 1. MatchPermission tests
+	cases := []struct {
+		pattern  string
+		target   string
+		expected bool
+	}{
+		{"*", "quotation:read", true},
+		{"*", "client:delete", true},
+		{"quotation:*", "quotation:read", true},
+		{"quotation:*", "quotation:write", true},
+		{"quotation:*", "quotation:delete", true},
+		{"quotation:*", "quotation:import", true},
+		{"quotation:*", "quotation:route:add", true},
+		{"quotation:*", "client:read", false},
+		{"quotation:*", "report:export", false},
+		{"client:*", "client:read", true},
+		{"client:*", "client:write", true},
+		{"activity:*", "activity:read", true},
+		{"activity:*", "activity:write", true},
+		{"report:*", "report:read", true},
+		{"report:*", "report:generate", true},
+		{"report:*", "quotation:read", false},
+		{"user_login:*", "user_login:read", true},
+		{"user_login:*", "user_login:write", true},
+		{"quotation:import", "quotation:import", true},
+		{"quotation:import", "quotation:write", true},
+		{"quotation:import", "quotation:read", true},
+		{"quotation:generate", "quotation:write", true},
+		{"quotation:generate", "quotation:read", true},
+		{"quotation:write", "quotation:read", true},
+		{"quotation:write", "quotation:import", false},
+		{"quotation:write", "quotation:generate", false},
+		{"quotation:read", "quotation:import", false},
+		{"quotation:read", "quotation:read", true},
+		{"quotation:read", "quotation:write", false},
+		{"report:generate", "report:write", true},
+		{"report:generate", "report:read", true},
+		{"proforma:generate", "proforma:write", true},
+		{"proforma:generate", "proforma:read", true},
+	}
+
+	for _, c := range cases {
+		matched := models.MatchPermission(c.pattern, c.target)
+		if matched != c.expected {
+			t.Errorf("MatchPermission(%q, %q) = %v, expected %v", c.pattern, c.target, matched, c.expected)
+		}
+	}
+
+	// 2. GetHierarchicalPermissionCandidates tests
+	candidatesRead := models.GetHierarchicalPermissionCandidates("quotation:read")
+	hasStar := false
+	hasQuoStar := false
+	hasExact := false
+	hasWrite := false
+	hasImport := false
+	hasGenerate := false
+	for _, cand := range candidatesRead {
+		if cand == "*" {
+			hasStar = true
+		}
+		if cand == "quotation:*" {
+			hasQuoStar = true
+		}
+		if cand == "quotation:read" {
+			hasExact = true
+		}
+		if cand == "quotation:write" {
+			hasWrite = true
+		}
+		if cand == "quotation:import" {
+			hasImport = true
+		}
+		if cand == "quotation:generate" {
+			hasGenerate = true
+		}
+	}
+	if !hasStar || !hasQuoStar || !hasExact || !hasWrite || !hasImport || !hasGenerate {
+		t.Errorf("Candidates for 'quotation:read' missing expected elements: %v", candidatesRead)
+	}
+
+	// Candidates for write must include generate and import, but not read
+	candidatesWrite := models.GetHierarchicalPermissionCandidates("quotation:write")
+	hasWriteInWrite := false
+	hasImportInWrite := false
+	hasGenerateInWrite := false
+	hasReadInWrite := false
+	for _, cand := range candidatesWrite {
+		if cand == "quotation:write" {
+			hasWriteInWrite = true
+		}
+		if cand == "quotation:import" {
+			hasImportInWrite = true
+		}
+		if cand == "quotation:generate" {
+			hasGenerateInWrite = true
+		}
+		if cand == "quotation:read" {
+			hasReadInWrite = true
+		}
+	}
+	if !hasWriteInWrite || !hasImportInWrite || !hasGenerateInWrite || hasReadInWrite {
+		t.Errorf("Candidates for 'quotation:write' invalid: %v", candidatesWrite)
+	}
+
+	// 3. UserHasPermission with database & role assignments
+	dbInstance := setupTestDB(t)
+	ctx := context.Background()
+
+	// User 1: Has ONLY quotation:import
+	userImport := models.User{Username: "importer_user", Role: "operator", IsActive: true}
+	_ = userImport.SetPassword("secret")
+	dbInstance.DB.Create(&userImport)
+
+	roleImport := models.Role{Name: "ImporterOnlyRole"}
+	dbInstance.DB.Create(&roleImport)
+	dbInstance.DB.Create(&models.UserRole{UserID: userImport.ID, RoleID: roleImport.ID})
+
+	var permImport models.Permission
+	if err := dbInstance.DB.Where("slug = ?", models.PermQuotationImport).First(&permImport).Error; err != nil {
+		permImport = models.Permission{Resource: "quotation", Action: "import", Slug: models.PermQuotationImport}
+		dbInstance.DB.Create(&permImport)
+	}
+	dbInstance.DB.Create(&models.RolePermission{RoleID: roleImport.ID, PermissionID: permImport.ID})
+
+	// UserImport: import -> write -> read
+	if ok, err := dbInstance.UserHasPermission(ctx, userImport.ID, "quotation:import"); err != nil || !ok {
+		t.Errorf("Expected UserHasPermission('quotation:import')=true, got %v (err: %v)", ok, err)
+	}
+	if ok, err := dbInstance.UserHasPermission(ctx, userImport.ID, "quotation:write"); err != nil || !ok {
+		t.Errorf("Expected UserHasPermission('quotation:write')=true via import, got %v (err: %v)", ok, err)
+	}
+	if ok, err := dbInstance.UserHasPermission(ctx, userImport.ID, "quotation:read"); err != nil || !ok {
+		t.Errorf("Expected UserHasPermission('quotation:read')=true via import->write->read, got %v (err: %v)", ok, err)
+	}
+	if ok, err := dbInstance.UserHasPermission(ctx, userImport.ID, "quotation:delete"); err != nil || ok {
+		t.Errorf("Expected UserHasPermission('quotation:delete')=false for importer, got %v", ok)
+	}
+
+	// User 2: Has ONLY client:write (write -> read)
+	userWriter := models.User{Username: "writer_user", Role: "operator", IsActive: true}
+	_ = userWriter.SetPassword("secret")
+	dbInstance.DB.Create(&userWriter)
+
+	roleWriter := models.Role{Name: "ClientWriterOnlyRole"}
+	dbInstance.DB.Create(&roleWriter)
+	dbInstance.DB.Create(&models.UserRole{UserID: userWriter.ID, RoleID: roleWriter.ID})
+
+	var permClientWrite models.Permission
+	if err := dbInstance.DB.Where("slug = ?", models.PermClientWrite).First(&permClientWrite).Error; err != nil {
+		permClientWrite = models.Permission{Resource: "client", Action: "write", Slug: models.PermClientWrite}
+		dbInstance.DB.Create(&permClientWrite)
+	}
+	dbInstance.DB.Create(&models.RolePermission{RoleID: roleWriter.ID, PermissionID: permClientWrite.ID})
+
+	if ok, err := dbInstance.UserHasPermission(ctx, userWriter.ID, "client:write"); err != nil || !ok {
+		t.Errorf("Expected UserHasPermission('client:write')=true, got %v (err: %v)", ok, err)
+	}
+	if ok, err := dbInstance.UserHasPermission(ctx, userWriter.ID, "client:read"); err != nil || !ok {
+		t.Errorf("Expected UserHasPermission('client:read')=true via write->read, got %v (err: %v)", ok, err)
+	}
+	if ok, err := dbInstance.UserHasPermission(ctx, userWriter.ID, "client:delete"); err != nil || ok {
+		t.Errorf("Expected UserHasPermission('client:delete')=false for writer, got %v", ok)
+	}
+
+	// User 3: Has ONLY report:generate (generate -> write -> read)
+	userGen := models.User{Username: "gen_user", Role: "operator", IsActive: true}
+	_ = userGen.SetPassword("secret")
+	dbInstance.DB.Create(&userGen)
+
+	roleGen := models.Role{Name: "ReportGeneratorOnlyRole"}
+	dbInstance.DB.Create(&roleGen)
+	dbInstance.DB.Create(&models.UserRole{UserID: userGen.ID, RoleID: roleGen.ID})
+
+	var permReportGen models.Permission
+	if err := dbInstance.DB.Where("slug = ?", models.PermReportGenerate).First(&permReportGen).Error; err != nil {
+		permReportGen = models.Permission{Resource: "report", Action: "generate", Slug: models.PermReportGenerate}
+		dbInstance.DB.Create(&permReportGen)
+	}
+	dbInstance.DB.Create(&models.RolePermission{RoleID: roleGen.ID, PermissionID: permReportGen.ID})
+
+	if ok, err := dbInstance.UserHasPermission(ctx, userGen.ID, "report:generate"); err != nil || !ok {
+		t.Errorf("Expected UserHasPermission('report:generate')=true, got %v (err: %v)", ok, err)
+	}
+	if ok, err := dbInstance.UserHasPermission(ctx, userGen.ID, "report:write"); err != nil || !ok {
+		t.Errorf("Expected UserHasPermission('report:write')=true via generate->write, got %v (err: %v)", ok, err)
+	}
+	if ok, err := dbInstance.UserHasPermission(ctx, userGen.ID, "report:read"); err != nil || !ok {
+		t.Errorf("Expected UserHasPermission('report:read')=true via generate->write->read, got %v (err: %v)", ok, err)
+	}
+	if ok, err := dbInstance.UserHasPermission(ctx, userGen.ID, "report:delete"); err != nil || ok {
+		t.Errorf("Expected UserHasPermission('report:delete')=false for generator, got %v", ok)
+	}
+}
+
+func TestQuotationService_ImportPDF(t *testing.T) {
+	t.Skip("skipping PDF import test per user instruction")
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	pdfPath := "/Users/xicond/Workspace/www/logistic_bgs/python/quotation_449.pdf"
+	if _, err := os.Stat(pdfPath); os.IsNotExist(err) {
+		t.Skip("Sample PDF not found, skipping ImportPDF test")
+	}
+
+	imported, err := svc.ImportPDF(ctx, nil, pdfPath, "admin")
+	if err != nil {
+		t.Fatalf("ImportPDF failed: %v", err)
+	}
+
+	if imported.QuotationNo != "449/COM-DOM/III2025/AMNT" {
+		t.Errorf("Expected quotation_no '449/COM-DOM/III2025/AMNT', got '%s'", imported.QuotationNo)
+	}
+	if len(imported.Routes) == 0 {
+		t.Fatalf("Expected at least 1 route, got 0")
+	}
+	if len(imported.Routes[0].PricingItems) == 0 {
+		t.Fatalf("Expected pricing items in route, got 0")
+	}
+
+	// Re-importing same PDF should replace/update rather than error
+	reimported, err := svc.ImportPDF(ctx, imported.ClientID, pdfPath, "admin")
+	if err != nil {
+		t.Fatalf("Re-importing existing quotation failed: %v", err)
+	}
+	if reimported.QuotationNo != "449/COM-DOM/III2025/AMNT" {
+		t.Errorf("Expected quotation_no '449/COM-DOM/III2025/AMNT', got '%s'", reimported.QuotationNo)
+	}
+}
+
+func TestQuotationService_ImportPDF_CIMBNiaga(t *testing.T) {
+	t.Skip("skipping PDF import test per user instruction")
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	pdfPath := "/Users/xicond/Workspace/www/logistic_bgs/gin/testdata/1178  - Proposal BRINK'S_CIMB Niaga Secure Logistic Valas_2025.PDF"
+	if _, err := os.Stat(pdfPath); os.IsNotExist(err) {
+		t.Skip("CIMB Niaga Sample PDF not found, skipping test")
+	}
+
+	imported, err := svc.ImportPDF(ctx, nil, pdfPath, "admin")
+	if err != nil {
+		t.Fatalf("ImportPDF for CIMB Niaga failed: %v", err)
+	}
+
+	if imported.QuotationNo != "1178/NR/CIMB_SL/XII/2024" {
+		t.Errorf("Expected quotation_no '1178/NR/CIMB_SL/XII/2024', got '%s'", imported.QuotationNo)
+	}
+	if len(imported.Routes) < 30 {
+		t.Errorf("Expected at least 30 routes for CIMB Niaga, got %d", len(imported.Routes))
+	}
+	// Check first route
+	r1 := imported.Routes[0]
+	if len(r1.PricingItems) < 2 {
+		t.Errorf("Expected at least 2 pricing items for route %s, got %d", r1.RouteName, len(r1.PricingItems))
+	}
+}
+
+func TestQuotationService_IsPercentageValidation(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Invalid: ChargeDenom Percent but RateAmount is nil
+	q1 := models.Quotation{
+		QuotationNo:    "Q-PERC-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:  "Benete - Jakarta",
+				RouteType:  models.RouteDomestic,
+				OriginName: "Benete",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Insurance",
+						RateAmount:   nil,
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPercentageBase,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &q1); err == nil {
+		t.Fatalf("Expected error when ChargeDenom=Percent and RateAmount=nil, got nil")
+	}
+
+	// 2. Invalid: ChargeDenom Percent but RateAmount <= 0
+	rateZero := 0.0
+	q2 := models.Quotation{
+		QuotationNo:    "Q-PERC-002",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:  "Benete - Jakarta",
+				RouteType:  models.RouteDomestic,
+				OriginName: "Benete",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Insurance",
+						RateAmount:   &rateZero,
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPercentageBase,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &q2); err == nil {
+		t.Fatalf("Expected error when ChargeDenom=Percent and RateAmount=0, got nil")
+	}
+
+	// 3. Invalid: ChargeDenom Percent but RateAmount > 100
+	rateOver := 105.0
+	q3 := models.Quotation{
+		QuotationNo:    "Q-PERC-003",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:  "Benete - Jakarta",
+				RouteType:  models.RouteDomestic,
+				OriginName: "Benete",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Insurance",
+						RateAmount:   &rateOver,
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPercentageBase,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &q3); err == nil {
+		t.Fatalf("Expected error when ChargeDenom=Percent and RateAmount=105, got nil")
+	}
+
+	// 4. Valid: ChargeDenom Percent and 0 < RateAmount <= 100
+	rateValid := 0.01
+	q4 := models.Quotation{
+		QuotationNo:    "Q-PERC-004",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:  "Benete - Jakarta",
+				RouteType:  models.RouteDomestic,
+				OriginName: "Benete",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Insurance",
+						RateAmount:   &rateValid,
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPercentageBase,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &q4); err != nil {
+		t.Fatalf("Expected success when ChargeDenom=Percent and RateAmount=0.01, got: %v", err)
+	}
+
+	// 5. Valid: Secure Transport Asuransi with rate_amount=0.005, ChargeDenom=Percent
+	rateAsuransi := 0.005
+	q5 := models.Quotation{
+		QuotationNo:    "Q-PERC-005",
+		ShippingMethod: "Cargo Valas (Door to Door)",
+		Commodity:      "Valas",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:  "Lhokseumawe - Medan by Darat",
+				RouteType:  models.RouteDomestic,
+				OriginName: "Lhokseumawe",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Secure Transport Asuransi",
+						RateAmount:   &rateAsuransi,
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPercentageBase,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &q5); err != nil {
+		t.Fatalf("Expected success when Secure Transport Asuransi rate_amount=0.005 and ChargeDenom=Percent, got: %v", err)
+	}
+	fetched5, err := svc.GetByID(ctx, q5.QuotationID)
+	if err != nil {
+		t.Fatalf("Failed to fetch q5: %v", err)
+	}
+	if len(fetched5.Routes) == 0 || len(fetched5.Routes[0].PricingItems) == 0 {
+		t.Fatalf("Expected routes and pricing items in q5")
+	}
+	pi5 := fetched5.Routes[0].PricingItems[0]
+	if pi5.RateAmount == nil || *pi5.RateAmount != 0.005 {
+		t.Fatalf("Expected rate_amount 0.005, got %v", pi5.RateAmount)
+	}
+	if pi5.ChargeDenom != models.ChargeDenomPercent {
+		t.Fatalf("Expected ChargeDenom Percent, got %v", pi5.ChargeDenom)
+	}
+}
+
+func TestQuotationService_Update_SoftDeletedClient(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Create client and quotation
+	client := models.Client{
+		Nama: "PT Client Soft Delete",
+		Kurs: models.KursKMK,
+	}
+	if err := dbInstance.DB.Create(&client).Error; err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	q := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-SOFT-DEL-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+	}
+	if err := svc.Create(ctx, &q); err != nil {
+		t.Fatalf("Failed to create quotation: %v", err)
+	}
+
+	// 2. Soft-delete the client
+	if err := dbInstance.DB.Delete(&client).Error; err != nil {
+		t.Fatalf("Failed to soft-delete client: %v", err)
+	}
+
+	// 3. Updating the quotation without changing client should succeed (e.g. updating commodity)
+	updatePayload := models.Quotation{
+		ClientID:    &client.ClientID,
+		ClientName:  client.Nama,
+		QuotationNo: q.QuotationNo,
+		Commodity:   "Silver",
+	}
+	updated, err := svc.Update(ctx, q.QuotationID, &updatePayload, "admin")
+	if err != nil {
+		t.Fatalf("Expected updating quotation with unchanged soft-deleted client to succeed, got: %v", err)
+	}
+	if updated.Commodity != "Silver" {
+		t.Fatalf("Expected commodity 'Silver', got %s", updated.Commodity)
+	}
+	if updated.ClientID == nil || *updated.ClientID != client.ClientID {
+		t.Fatalf("Expected client_id %d, got %v", client.ClientID, updated.ClientID)
+	}
+
+	// 4. Updating quotation to a DIFFERENT soft-deleted client should fail
+	client2 := models.Client{
+		Nama: "PT Second Soft Delete Client",
+		Kurs: models.KursKMK,
+	}
+	if err := dbInstance.DB.Create(&client2).Error; err != nil {
+		t.Fatalf("Failed to create client2: %v", err)
+	}
+	if err := dbInstance.DB.Delete(&client2).Error; err != nil {
+		t.Fatalf("Failed to soft-delete client2: %v", err)
+	}
+
+	switchPayload := models.Quotation{
+		ClientID: &client2.ClientID,
+	}
+	_, err = svc.Update(ctx, q.QuotationID, &switchPayload, "admin")
+	if err == nil {
+		t.Fatalf("Expected error when switching to a soft-deleted client, got nil")
+	}
+	if !errors.Is(err, services.ErrInvalidQuotationData) {
+		t.Fatalf("Expected ErrInvalidQuotationData, got: %v", err)
+	}
+}
+
+func TestQuotationService_TieringValidation(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama: "PT Tiering Test",
+		Kurs: models.KursKMK,
+	}
+	if err := dbInstance.DB.Create(&client).Error; err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	minVal := 10.0
+	maxVal := 100.0
+	rate := 50.0
+
+	// 1. Success: per_kg with min and max tier
+	qPerKg := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-TIER-KG-OK",
+		ShippingMethod: "Air",
+		Commodity:      "Gold",
+		Status:         "Draft",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName: "Route 1",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Airfreight Tier",
+						MinValueTier: &minVal,
+						MaxValueTier: &maxVal,
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &qPerKg); err != nil {
+		t.Fatalf("Expected per_kg tiering to succeed, got: %v", err)
+	}
+
+	// 2. Success: per_value with min and max tier
+	qPerVal := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-TIER-VAL-OK",
+		ShippingMethod: "Air",
+		Commodity:      "Gold",
+		Status:         "Draft",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName: "Route 1",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Insurance Tier",
+						MinValueTier: &minVal,
+						MaxValueTier: &maxVal,
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerValue,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &qPerVal); err != nil {
+		t.Fatalf("Expected per_value tiering to succeed, got: %v", err)
+	}
+
+	// 3. Success: per_additional_kg with min_value_tier (progressive)
+	qPerAddKg := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-TIER-ADDKG-OK",
+		ShippingMethod: "Air",
+		Commodity:      "Gold",
+		Status:         "Draft",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName: "Route 1",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Additional Weight",
+						MinValueTier: &minVal,
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerAdditionalKg,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &qPerAddKg); err != nil {
+		t.Fatalf("Expected per_additional_kg with min tier to succeed, got: %v", err)
+	}
+
+	// 4. Fail: per_additional_kg with max_value_tier
+	qPerAddKgMax := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-TIER-ADDKG-FAIL",
+		ShippingMethod: "Air",
+		Commodity:      "Gold",
+		Status:         "Draft",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName: "Route 1",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Additional Weight Invalid Max",
+						MinValueTier: &minVal,
+						MaxValueTier: &maxVal,
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerAdditionalKg,
+					},
+				},
+			},
+		},
+	}
+	err := svc.Create(ctx, &qPerAddKgMax)
+	if err == nil || !errors.Is(err, services.ErrInvalidQuotationData) {
+		t.Fatalf("Expected ErrInvalidQuotationData for per_additional_kg with max_value_tier, got: %v", err)
+	}
+
+	// 5. Fail: per_shipment with min_value_tier or max_value_tier
+	qPerShipmentFail := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-TIER-SHIPMENT-FAIL",
+		ShippingMethod: "Air",
+		Commodity:      "Gold",
+		Status:         "Draft",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName: "Route 1",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Handling Charge invalid tier",
+						MinValueTier: &minVal,
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+					},
+				},
+			},
+		},
+	}
+	err = svc.Create(ctx, &qPerShipmentFail)
+	if err == nil || !errors.Is(err, services.ErrInvalidQuotationData) {
+		t.Fatalf("Expected ErrInvalidQuotationData for per_shipment with min_value_tier, got: %v", err)
+	}
+
+	// 6. Fail: min_value_tier > max_value_tier
+	invalidMin := 200.0
+	invalidMax := 100.0
+	qInvertedTier := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-TIER-INVERTED-FAIL",
+		ShippingMethod: "Air",
+		Commodity:      "Gold",
+		Status:         "Draft",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName: "Route 1",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Airfreight Inverted Tier",
+						MinValueTier: &invalidMin,
+						MaxValueTier: &invalidMax,
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+					},
+				},
+			},
+		},
+	}
+	err = svc.Create(ctx, &qInvertedTier)
+	if err == nil || !errors.Is(err, services.ErrInvalidQuotationData) {
+		t.Fatalf("Expected ErrInvalidQuotationData when min > max tier, got: %v", err)
+	}
+}
+
+

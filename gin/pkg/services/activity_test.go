@@ -1,0 +1,439 @@
+package services_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"logistic_bgs/pkg/config"
+	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/services"
+
+	"github.com/xuri/excelize/v2"
+)
+
+func setupTestDB(t *testing.T) *database.DBInstance {
+	cfg := config.LoadTestConfig()
+	if cfg.DBDriver == "sqlite" {
+		cfg.DBName = filepath.Join(t.TempDir(), "service_test.db")
+	}
+
+	dbInstance, err := database.Connect(cfg)
+	if err != nil {
+		t.Fatalf("Failed to initialize test DB: %v", err)
+	}
+
+	return dbInstance
+}
+
+func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewActivityService(dbInstance)
+
+	// Seed client
+	client := models.Client{
+		Nama:       "PT. Luvitasindo",
+		NPWP:       "01.234.567.8-999.000",
+		Kurs:       models.KursKMK,
+		Alamat:     "Jakarta",
+		ModifiedBy: "admin",
+	}
+	if err := dbInstance.DB.WithContext(ctx).Create(&client).Error; err != nil {
+		t.Fatalf("Failed to seed client: %v", err)
+	}
+
+	// 1. Create activity where client matches client name
+	// "clientId adalah lookup ke table client, jika client dan client name match, column client tetap di buat ambil dari client name"
+	weight := 19.0
+	box := 1.0
+	valUSD := 109847.22
+	actReq1 := models.CreateActivityRequest{
+		Client:        "Luvitasindo, PT", // normalized should match PT. Luvitasindo
+		InstructionNo: "CGO01260712002",
+		ORNumber:      "106300360827",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Medan",
+		Method:        "Air Cargo",
+		Shipment:      "Domestic",
+		Start:         "2026-07-13",
+		Due:           "2026-07-14",
+		WeightGross:   &weight,
+		Box:           &box,
+		ValueUSD:      &valUSD,
+	}
+
+	act1, err := svc.Create(ctx, &actReq1, "admin")
+	if err != nil {
+		t.Fatalf("Create activity failed: %v", err)
+	}
+
+	if act1.ClientID == nil || *act1.ClientID != client.ClientID {
+		t.Errorf("Expected ClientID=%d, got %v", client.ClientID, act1.ClientID)
+	}
+	if act1.Client != client.Nama {
+		t.Errorf("Expected Client=%s, got %s", client.Nama, act1.Client)
+	}
+	if act1.ModifiedBy == nil || *act1.ModifiedBy != "admin" {
+		t.Errorf("Expected ModifiedBy=admin, got %v", act1.ModifiedBy)
+	}
+
+	// 2. Create activity where client does NOT match any registered client
+	// "jika saat import, tidak ada client dan client name yg match, tetap di import, di kosongkan clientId nya"
+	actReq2 := models.CreateActivityRequest{
+		Client:        "Unknown Unregistered Client",
+		InstructionNo: "CGO99999999999",
+		ORNumber:      "999999999999",
+		FromLocation:  "Bandung",
+		ToLocation:    "Surabaya",
+		Start:         "2026-07-15",
+		Due:           "2026-07-16",
+	}
+
+	act2, err := svc.Create(ctx, &actReq2, "admin")
+	if err != nil {
+		t.Fatalf("Create unmatched activity failed: %v", err)
+	}
+
+	if act2.ClientID != nil {
+		t.Errorf("Expected ClientID=nil, got %v", act2.ClientID)
+	}
+	if act2.Client != "Unknown Unregistered Client" {
+		t.Errorf("Expected Client='Unknown Unregistered Client', got %s", act2.Client)
+	}
+
+	// 3. Collision check: Attempting to create activity with duplicate Instruction No.
+	dupReq := models.CreateActivityRequest{
+		Client:        "Duplicate Test Client",
+		InstructionNo: "CGO01260712002", // already used by act1
+		ORNumber:      "123456789",
+	}
+	_, errDup := svc.Create(ctx, &dupReq, "admin")
+	if !errors.Is(errDup, services.ErrInstructionNoTaken) {
+		t.Errorf("Expected ErrInstructionNoTaken, got %v", errDup)
+	}
+
+	// 4. Collision check: Attempting to update act2 to use act1's Instruction No.
+	dupIns := "CGO01260712002"
+	_, errUpdDup := svc.Update(ctx, act2.ID, &models.UpdateActivityRequest{
+		InstructionNo: &dupIns,
+	}, "admin")
+	if !errors.Is(errUpdDup, services.ErrInstructionNoTaken) {
+		t.Errorf("Expected ErrInstructionNoTaken on update collision, got %v", errUpdDup)
+	}
+
+	// 5. GetByID
+	fetched, err := svc.GetByID(ctx, act1.ID)
+	if err != nil {
+		t.Fatalf("GetByID failed: %v", err)
+	}
+	if fetched.InstructionNo != "CGO01260712002" {
+		t.Errorf("Expected InstructionNo CGO01260712002, got %s", fetched.InstructionNo)
+	}
+
+	// 6. Update
+	newCategory := "Valuable Cargo"
+	updAct, err := svc.Update(ctx, act1.ID, &models.UpdateActivityRequest{
+		Category: &newCategory,
+	}, "editor_user")
+	if err != nil {
+		t.Fatalf("Update failed: %v", err)
+	}
+	if updAct.Category != newCategory {
+		t.Errorf("Expected Category=%s, got %s", newCategory, updAct.Category)
+	}
+	if updAct.ModifiedBy == nil || *updAct.ModifiedBy != "editor_user" {
+		t.Errorf("Expected ModifiedBy=editor_user, got %v", updAct.ModifiedBy)
+	}
+
+	// 5. Filter tests: client, instruction_no, or_number, start, due, from, to
+	// Filter by client
+	resFilterClient, err := svc.List(ctx, models.ActivityFilter{Client: "Luvitasindo"})
+	if err != nil || resFilterClient.Total != 1 {
+		t.Errorf("Expected 1 result for Client filter, got %d (err: %v)", resFilterClient.Total, err)
+	}
+
+	// Filter by Instruction No.
+	resFilterInst, err := svc.List(ctx, models.ActivityFilter{InstructionNo: "CGO999"})
+	if err != nil || resFilterInst.Total != 1 {
+		t.Errorf("Expected 1 result for InstructionNo filter, got %d", resFilterInst.Total)
+	}
+
+	// Filter by OR Number
+	resFilterOR, err := svc.List(ctx, models.ActivityFilter{ORNumber: "106300360827"})
+	if err != nil || resFilterOR.Total != 1 {
+		t.Errorf("Expected 1 result for ORNumber filter, got %d", resFilterOR.Total)
+	}
+
+	// Filter by From Location
+	resFilterFrom, err := svc.List(ctx, models.ActivityFilter{From: "Jakarta"})
+	if err != nil || resFilterFrom.Total != 1 {
+		t.Errorf("Expected 1 result for From filter, got %d", resFilterFrom.Total)
+	}
+
+	// Filter by To Location
+	resFilterTo, err := svc.List(ctx, models.ActivityFilter{To: "Medan"})
+	if err != nil || resFilterTo.Total != 1 {
+		t.Errorf("Expected 1 result for To filter, got %d", resFilterTo.Total)
+	}
+
+	// Filter by Start & Due
+	resFilterDate, err := svc.List(ctx, models.ActivityFilter{Start: "2026-07-13", Due: "2026-07-14"})
+	if err != nil || resFilterDate.Total != 1 {
+		t.Errorf("Expected 1 result for Start/Due date filter, got %d", resFilterDate.Total)
+	}
+
+	// Filter by Start & Due with end-of-month date (e.g. 2026-08-31)
+	resFilterAugust, err := svc.List(ctx, models.ActivityFilter{Client: "amman", Start: "2026-08-01", Due: "2026-08-31"})
+	if err != nil {
+		t.Errorf("Expected no error for August date filter, got %v", err)
+	}
+	if resFilterAugust == nil {
+		t.Error("Expected non-nil pagination response")
+	}
+
+	// 6. Delete
+	if err := svc.Delete(ctx, act2.ID, "admin"); err != nil {
+		t.Fatalf("Delete failed: %v", err)
+	}
+
+	// Verify soft delete
+	_, err = svc.GetByID(ctx, act2.ID)
+	if err == nil {
+		t.Error("Expected error fetching soft-deleted activity, got nil")
+	}
+}
+
+func TestActivityServiceExcelizeImport(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewActivityService(dbInstance)
+
+	// Seed client
+	client := models.Client{
+		Nama:   "Bank CIMB Niaga, PT. Tbk",
+		NPWP:   "01.111.222.3-444.000",
+		Kurs:   models.KursKMK,
+		Alamat: "Jakarta",
+	}
+	_ = dbInstance.DB.WithContext(ctx).Create(&client)
+
+	// Build a valid test Excel (.xlsx) file in memory using excelize
+	f := excelize.NewFile()
+	sheet := "Cargo Monthly Activity"
+	f.SetSheetName("Sheet1", sheet)
+
+	// Rows 0-1: Headers/Period
+	f.SetCellValue(sheet, "A1", "Cargo Monthly Activity Report")
+	f.SetCellValue(sheet, "A2", "Period: July 2026")
+
+	// Row 3 (Index 2): Main Headers
+	headers := map[string]string{
+		"A3": "No", "B3": "Client", "D3": "Sub Client", "E3": "Category",
+		"I3": "From", "J3": "To", "K3": "Method", "L3": "Shipment",
+		"P3": "Instruction No.", "Q3": "OR Number", "R3": "UoM",
+		"AF3": "Start", "AG3": "Due",
+	}
+	for cell, val := range headers {
+		f.SetCellValue(sheet, cell, val)
+	}
+
+	// Row 6 (Index 5): Data Row 1 (Matches client)
+	f.SetCellValue(sheet, "A6", 1)
+	f.SetCellValue(sheet, "B6", "Bank CIMB Niaga, PT. Tbk")
+	f.SetCellValue(sheet, "I6", "Jakarta")
+	f.SetCellValue(sheet, "J6", "Medan")
+	f.SetCellValue(sheet, "P6", "CGO01260706070")
+	f.SetCellValue(sheet, "Q6", "106300335771")
+	f.SetCellValue(sheet, "AF6", "2026-07-06")
+	f.SetCellValue(sheet, "AG6", "2026-07-07")
+
+	// Row 7 (Index 6): Data Row 2 (Unmatched client - should still import with clientId null)
+	f.SetCellValue(sheet, "A7", 2)
+	f.SetCellValue(sheet, "B7", "Unregistered Corporation")
+	f.SetCellValue(sheet, "I7", "Surabaya")
+	f.SetCellValue(sheet, "J7", "Denpasar")
+	f.SetCellValue(sheet, "P7", "CGO08260710002")
+	f.SetCellValue(sheet, "Q7", "106733123464")
+	f.SetCellValue(sheet, "AF7", "2026-07-10")
+	f.SetCellValue(sheet, "AG7", "2026-07-11")
+
+	// Row 8 (Index 7): Data Row 3 (Missing Instruction No - should produce warning per instruction no)
+	f.SetCellValue(sheet, "A8", 3)
+	f.SetCellValue(sheet, "B8", "Faulty Corporation")
+	f.SetCellValue(sheet, "I8", "Jakarta")
+	// Leave P8 empty!
+
+	var buf bytes.Buffer
+	if err := f.Write(&buf); err != nil {
+		t.Fatalf("Failed to write test excel buffer: %v", err)
+	}
+
+	// Import via service
+	res, err := svc.ImportExcel(ctx, &buf, "test_activities.xlsx", "import_user")
+	if err != nil {
+		t.Fatalf("ImportExcel failed: %v", err)
+	}
+
+	if res.ImportedCount != 2 {
+		t.Errorf("Expected 2 imported rows, got %d", res.ImportedCount)
+	}
+	if res.ErrorCount != 1 {
+		t.Errorf("Expected 1 warning/error row, got %d", res.ErrorCount)
+	}
+	if len(res.Warnings) == 0 {
+		t.Errorf("Expected warning collected, got 0 warnings")
+	}
+
+	// Verify imported rows in DB
+	var actMatched models.Activity
+	if err := dbInstance.DB.WithContext(ctx).First(&actMatched, "instruction_no = ?", "CGO01260706070").Error; err != nil {
+		t.Fatalf("Failed to find matched activity: %v", err)
+	}
+	if actMatched.ClientID == nil || *actMatched.ClientID != client.ClientID {
+		t.Errorf("Expected ClientID=%d, got %v", client.ClientID, actMatched.ClientID)
+	}
+	if actMatched.Client != client.Nama {
+		t.Errorf("Expected Client=%s, got %s", client.Nama, actMatched.Client)
+	}
+
+	var actUnmatched models.Activity
+	if err := dbInstance.DB.WithContext(ctx).First(&actUnmatched, "instruction_no = ?", "CGO08260710002").Error; err != nil {
+		t.Fatalf("Failed to find unmatched activity: %v", err)
+	}
+	if actUnmatched.ClientID != nil {
+		t.Errorf("Expected ClientID=nil for unmatched client, got %v", actUnmatched.ClientID)
+	}
+	if actUnmatched.Client != "Unregistered Corporation" {
+		t.Errorf("Expected Client='Unregistered Corporation', got %s", actUnmatched.Client)
+	}
+
+	// 5. Re-upload Excel with identical Instruction No. (CGO01260706070) with updated destination and OR Number
+	f2 := excelize.NewFile()
+	f2.SetSheetName("Sheet1", sheet)
+	for cell, val := range headers {
+		f2.SetCellValue(sheet, cell, val)
+	}
+	f2.SetCellValue(sheet, "A6", 1)
+	f2.SetCellValue(sheet, "B6", "Bank CIMB Niaga, PT. Tbk")
+	f2.SetCellValue(sheet, "I6", "Jakarta")
+	f2.SetCellValue(sheet, "J6", "Denpasar (Updated)")
+	f2.SetCellValue(sheet, "P6", "CGO01260706070")
+	f2.SetCellValue(sheet, "Q6", "999999999999")
+	f2.SetCellValue(sheet, "AF6", "2026-07-06")
+	f2.SetCellValue(sheet, "AG6", "2026-07-07")
+
+	var buf2 bytes.Buffer
+	if err := f2.Write(&buf2); err != nil {
+		t.Fatalf("Failed to write test excel buffer 2: %v", err)
+	}
+
+	res2, err := svc.ImportExcel(ctx, &buf2, "test_activities_update.xlsx", "updater_user")
+	if err != nil {
+		t.Fatalf("Re-import Excel failed: %v", err)
+	}
+	if res2.ImportedCount != 1 {
+		t.Errorf("Expected 1 imported/updated row on re-upload, got %d", res2.ImportedCount)
+	}
+
+	// Verify total row count is still 2 (upserted, not duplicated)
+	var totalActivities int64
+	dbInstance.DB.WithContext(ctx).Model(&models.Activity{}).Count(&totalActivities)
+	if totalActivities != 2 {
+		t.Errorf("Expected 2 total activities in DB after upsert, got %d", totalActivities)
+	}
+
+	// Verify updated fields on the upserted record
+	var actUpserted models.Activity
+	if err := dbInstance.DB.WithContext(ctx).First(&actUpserted, "instruction_no = ?", "CGO01260706070").Error; err != nil {
+		t.Fatalf("Failed to find upserted activity: %v", err)
+	}
+	if actUpserted.ToLocation != "Denpasar (Updated)" {
+		t.Errorf("Expected ToLocation='Denpasar (Updated)', got %s", actUpserted.ToLocation)
+	}
+	if actUpserted.ORNumber != "999999999999" {
+		t.Errorf("Expected ORNumber='999999999999', got %s", actUpserted.ORNumber)
+	}
+	if actUpserted.ModifiedBy == nil || *actUpserted.ModifiedBy != "updater_user" {
+		t.Errorf("Expected ModifiedBy='updater_user', got %v", actUpserted.ModifiedBy)
+	}
+}
+
+func TestActivityServiceLegacyXLSImport(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewActivityService(dbInstance)
+
+	// Seed one matching client: "Nojorono Tobacco  International, PT"
+	client := models.Client{
+		Nama:   "PT. Nojorono International Tobacco",
+		NPWP:   "02.222.333.4-555.000",
+		Kurs:   models.KursKMK,
+		Alamat: "Kudus",
+	}
+	_ = dbInstance.DB.WithContext(ctx).Create(&client)
+
+	// Read the legacy .xls file
+	path := "/workspace/testdata/Cargo Activity (Ops) 7_2026 (8).xls"
+	fileBytes, err := os.ReadFile(path)
+	if err != nil {
+		path = "../../testdata/Cargo Activity (Ops) 7_2026 (8).xls"
+		fileBytes, err = os.ReadFile(path)
+		if err != nil {
+			t.Skipf("Skipping legacy XLS test, file not found: %v", err)
+			return
+		}
+	}
+
+	res, err := svc.ImportExcel(ctx, bytes.NewReader(fileBytes), "Cargo Activity (Ops) 7_2026 (8).xls", "admin")
+	if err != nil {
+		t.Fatalf("ImportExcel for legacy XLS failed: %v", err)
+	}
+
+	if res.ImportedCount != 825 {
+		t.Errorf("Expected 825 imported rows, got %d", res.ImportedCount)
+	}
+
+	// 1. Verify that row 812 was NOT shifted:
+	// Instruction: CGO01260708010, OR: 106733088312, Client: Nikorama Citra Tobacco, PT, From: Jakarta, To: Kudus
+	var act812 models.Activity
+	if err := dbInstance.DB.WithContext(ctx).First(&act812, "instruction_no = ?", "CGO01260708010").Error; err != nil {
+		t.Fatalf("Failed to find act812: %v", err)
+	}
+	if act812.Client != "Nikorama Citra Tobacco, PT" {
+		t.Errorf("Expected Client='Nikorama Citra Tobacco, PT', got %q", act812.Client)
+	}
+	if act812.FromLocation != "Jakarta" {
+		t.Errorf("Expected FromLocation='Jakarta', got %q", act812.FromLocation)
+	}
+	if act812.ToLocation != "Kudus" {
+		t.Errorf("Expected ToLocation='Kudus', got %q", act812.ToLocation)
+	}
+	if act812.ORNumber != "106733088312" {
+		t.Errorf("Expected ORNumber='106733088312', got %q", act812.ORNumber)
+	}
+
+	// 2. Verify that row 819 was matched to client and NOT shifted:
+	// Instruction: CGO01260708011, OR: 106733088329, To: Kudus
+	var act819 models.Activity
+	if err := dbInstance.DB.WithContext(ctx).First(&act819, "instruction_no = ?", "CGO01260708011").Error; err != nil {
+		t.Fatalf("Failed to find act819: %v", err)
+	}
+	if act819.ToLocation != "Kudus" {
+		t.Errorf("Expected ToLocation='Kudus', got %q", act819.ToLocation)
+	}
+	if act819.ORNumber != "106733088329" {
+		t.Errorf("Expected ORNumber='106733088329', got %q", act819.ORNumber)
+	}
+	if act819.ClientID == nil || *act819.ClientID != client.ClientID {
+		t.Errorf("Expected matched ClientID=%d, got %v", client.ClientID, act819.ClientID)
+	}
+	if act819.Client != client.Nama {
+		t.Errorf("Expected Client=%s, got %s", client.Nama, act819.Client)
+	}
+}
+

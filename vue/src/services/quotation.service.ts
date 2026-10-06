@@ -1,0 +1,123 @@
+import { api } from '@/services/api'
+import type { ApiResponse } from '@/types/auth'
+import type {
+  Quotation,
+  QuotationFilter,
+  QuotationPagination,
+  CreateQuotationDTO,
+  UpdateQuotationDTO,
+  ImportJobStatus,
+} from '@/types/quotation'
+
+export const quotationService = {
+  /**
+   * Retrieves a paginated list of quotations with criteria and keyword filters.
+   */
+  async list(filter: QuotationFilter = {}): Promise<ApiResponse<QuotationPagination>> {
+    const params = new URLSearchParams()
+    if (filter.page) params.append('page', String(filter.page))
+    if (filter.limit) params.append('limit', String(filter.limit))
+    if (filter.search) params.append('search', filter.search)
+    if (filter.client_id) params.append('client_id', String(filter.client_id))
+    if (filter.shipping_method) params.append('shipping_method', filter.shipping_method)
+    if (filter.commodity) params.append('commodity', filter.commodity)
+    if (filter.status) params.append('status', filter.status)
+    if (filter.sort_by) params.append('sort_by', filter.sort_by)
+    if (filter.sort_order) params.append('sort_order', filter.sort_order)
+
+    const response = await api.get<ApiResponse<QuotationPagination>>(
+      `/api/v1/quotations${params.toString() ? '?' + params.toString() : ''}`
+    )
+    return response.data
+  },
+
+  /**
+   * Retrieves a single quotation along with routes and pricing items by ID.
+   */
+  async get(id: number): Promise<ApiResponse<Quotation>> {
+    const response = await api.get<ApiResponse<Quotation>>(`/api/v1/quotations/${id}`)
+    return response.data
+  },
+
+  /**
+   * Creates a new quotation record.
+   */
+  async create(payload: CreateQuotationDTO): Promise<ApiResponse<Quotation>> {
+    const response = await api.post<ApiResponse<Quotation>>('/api/v1/quotations', payload)
+    return response.data
+  },
+
+  /**
+   * Updates an existing quotation and synchronizes its routes and pricing items.
+   */
+  async update(id: number, payload: UpdateQuotationDTO): Promise<ApiResponse<Quotation>> {
+    const response = await api.patch<ApiResponse<Quotation>>(`/api/v1/quotations/${id}`, payload)
+    return response.data
+  },
+
+  /**
+   * Soft-deletes a quotation by ID.
+   */
+  async delete(id: number): Promise<ApiResponse<{ quotation_id: number }>> {
+    const response = await api.delete<ApiResponse<{ quotation_id: number }>>(`/api/v1/quotations/${id}`)
+    return response.data
+  },
+
+  /**
+   * Retrieves all quotations belonging to a specific client (1 to Many per client).
+   */
+  async listByClient(clientId: number): Promise<ApiResponse<Quotation[]>> {
+    const response = await api.get<ApiResponse<Quotation[]>>(`/api/v1/quotations/client/${clientId}`)
+    return response.data
+  },
+
+  /**
+   * Initiates background PDF quotation import and returns job_id and sse_url.
+   */
+  async startImportPdf(file: File, clientId?: number): Promise<{ job_id: string; sse_url: string }> {
+    const formData = new FormData()
+    formData.append('file', file)
+    if (clientId) {
+      formData.append('client_id', String(clientId))
+    }
+    const response = await api.post<{ status: boolean; message: string; data: { job_id: string; sse_url: string } }>(
+      '/api/v1/quotations/import-pdf',
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      }
+    )
+    const locHeader = response.headers?.['location']
+    const sseUrl = locHeader || response.data?.data?.sse_url || `/api/v1/quotations/import-progress/${response.data?.data?.job_id}`
+    return {
+      job_id: response.data?.data?.job_id,
+      sse_url: sseUrl,
+    }
+  },
+
+  /**
+   * Retrieves active/pending PDF import background jobs.
+   */
+  async listImportJobs(): Promise<ApiResponse<ImportJobStatus[]>> {
+    const response = await api.get<ApiResponse<ImportJobStatus[]>>('/api/v1/quotations/import-jobs')
+    return response.data
+  },
+
+  /**
+   * Imports a quotation PDF file.
+   */
+  async importPdf(file: File, clientId?: number): Promise<{ job_id: string; sse_url: string }> {
+    return this.startImportPdf(file, clientId)
+  },
+
+  /**
+   * Removes/cancels a job from Redis active jobs list.
+   */
+  async deleteImportJob(jobId: string): Promise<ApiResponse<{ job_id: string }>> {
+    const response = await api.delete<ApiResponse<{ job_id: string }>>(`/api/v1/quotations/import-jobs/${jobId}`)
+    return response.data
+  },
+}
+

@@ -1,0 +1,94 @@
+package models
+
+import (
+	"time"
+)
+
+// ProformaFilter defines criteria for generating a proforma invoice from cargo activities.
+type ProformaFilter struct {
+	ClientID     *uint   `form:"client_id" json:"client_id"`
+	ClientName   string  `form:"client_name" json:"client_name"`
+	StartDate    string  `form:"start_date" json:"start_date" binding:"required"`
+	DueDate      string  `form:"due_date" json:"due_date" binding:"required"`
+	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
+}
+
+// ProformaChargeColumn represents a distinct dynamic charge column in the horizontal pricing matrix.
+type ProformaChargeColumn struct {
+	ChargeName   string   `json:"charge_name"`
+	ChargeDenom  string   `json:"charge_denom,omitempty"`
+	ChargeMatrix string   `json:"charge_matrix,omitempty"`
+	IsIncludeVAT bool     `json:"is_include_vat"`
+	SortOrder    int      `json:"sort_order"`
+	SubColumns    []string `json:"sub_columns,omitempty"`
+}
+
+// ProformaActivityRow represents an activity row augmented with calculated dynamic quotation charges.
+type ProformaActivityRow struct {
+	ActivityID            uint                      `json:"activity_id"`
+	InstructionNo         string                    `json:"instruction_no"`
+	ORNumber              string                    `json:"or_number"`
+	AWBSMU                string                    `json:"awb_smu"`
+	Client                string                    `json:"client"`
+	ClientID              *uint                     `json:"client_id,omitempty"`
+	FromLocation          string                    `json:"from"`
+	ToLocation            string                    `json:"to"`
+	Shipment              string                    `json:"shipment"`
+	Method                string                    `json:"method"`
+	StartDate             *time.Time                `json:"start"`
+	DueDate               *time.Time                `json:"due"`
+	WeightNetto           float64                   `json:"weight_netto"`
+	WeightGross           float64                   `json:"weight_gross"`
+	ChargeableWeight      float64                   `json:"chargeable_weight"`
+	ValueUSD              float64                   `json:"value_usd"`
+	CurAmount             string                    `json:"cur_amount,omitempty"`
+	MatchedRouteName      string                    `json:"matched_route_name"`
+	ChargesUSD            map[string]any            `json:"charges_usd"`             // Map from ChargeName to float64 or map[string]float64
+	ChargesIDR            map[string]any            `json:"charges_idr"`             // Map from ChargeName to float64 or map[string]float64
+	SubtotalExcludeVATUSD float64                   `json:"subtotal_exclude_vat_usd"` // 1.1% VAT category subtotal
+	SubtotalIncludeVATUSD float64                   `json:"subtotal_include_vat_usd"` // 11% / include VAT category subtotal
+	TotalUSD              float64                   `json:"total_usd"`
+	SubtotalExcludeVATIDR float64                   `json:"subtotal_exclude_vat_idr"`
+	SubtotalIncludeVATIDR float64                   `json:"subtotal_include_vat_idr"`
+	TotalIDR              float64                   `json:"total_idr"`
+	InsuranceDetails      []ProformaInsuranceDetail `json:"insurance_details"`
+}
+
+// ProformaInsuranceDetail provides granular breakdown of currency conversion and insurance calculation per banknote currency line.
+type ProformaInsuranceDetail struct {
+	CurrencyCode       string  `json:"currency_code"`
+	Amount             float64 `json:"amount"`
+	ExchangeRate       float64 `json:"exchange_rate"`
+	AmountIDR          float64 `json:"amount_idr"`
+	InsuranceRate      float64 `json:"insurance_rate"`
+	InsuranceAmountIDR float64 `json:"insurance_amount_idr"`
+}
+
+// ProformaSummary provides aggregated subtotals and grand totals for both USD and IDR tables.
+type ProformaSummary struct {
+	ColumnTotalsUSD       map[string]any `json:"column_totals_usd"`
+	ColumnTotalsIDR       map[string]any `json:"column_totals_idr"`
+	TotalExcludeVATUSD    float64        `json:"total_exclude_vat_usd"`
+	TotalIncludeVATUSD    float64        `json:"total_include_vat_usd"`
+	GrandTotalUSD         float64        `json:"grand_total_usd"`
+	TotalExcludeVATIDR    float64        `json:"total_exclude_vat_idr"`
+	TotalIncludeVATIDR    float64        `json:"total_include_vat_idr"`
+	GrandTotalIDR         float64        `json:"grand_total_idr"`
+}
+
+// ProformaResult encapsulates the complete generated proforma invoice dataset.
+type ProformaResult struct {
+	Client            *Client                `json:"client,omitempty"`
+	ClientName        string                 `json:"client_name"`
+	StartDate         string                 `json:"start_date"`
+	DueDate           string                 `json:"due_date"`
+	ExchangeRate      float64                `json:"exchange_rate"`
+	KursType          KursType               `json:"kurs_type"`
+	ChargeColumns     []ProformaChargeColumn `json:"charge_columns"`
+	ExcludeVATColumns []string               `json:"exclude_vat_columns"`
+	IncludeVATColumns []string               `json:"include_vat_columns"`
+	Rows              []ProformaActivityRow  `json:"rows"`
+	Summary           ProformaSummary        `json:"summary"`
+	Warnings          []string               `json:"warnings,omitempty"`
+	TempTableName     string                 `json:"temp_table_name,omitempty"`
+}

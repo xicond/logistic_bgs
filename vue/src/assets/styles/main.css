@@ -1,0 +1,409 @@
+:root {
+  color-scheme: dark;
+  --bg-primary: #0a0f1d;
+  --bg-secondary: #111827;
+  --bg-card: rgba(17, 24, 39, 0.75);
+  --bg-card-hover: rgba(31, 41, 55, 0.85);
+  --bg-input: rgba(17, 24, 39, 0.85);
+  --bg-box: rgba(0, 0, 0, 0.25);
+  --bg-pill: rgba(255, 255, 255, 0.05);
+  --bg-table-header: rgba(255, 255, 255, 0.03);
+  --bg-table-fixed: #111827;
+  --bg-table-fixed-header: #111827;
+  --bg-table-fixed-hover: #1f2937;
+  --bg-tag: rgba(255, 255, 255, 0.08);
+  --border-color: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(255, 255, 255, 0.2);
+  --border-focus: rgba(99, 102, 241, 0.5);
+  --accent-primary: #6366f1;
+  --accent-secondary: #06b6d4;
+  --accent-gradient: linear-gradient(135deg, #6366f1 0%, #3b82f6 50%, #06b6d4 100%);
+  --accent-hover: #4f46e5;
+  --text-primary: #f9fafb;
+  --text-secondary: #9ca3af;
+  --text-muted: #6b7280;
+  --token-preview-color: #a5b4fc;
+  --welcome-gradient: radial-gradient(circle at top right, rgba(99, 102, 241, 0.2), rgba(17, 24, 39, 0.85));
+  --card-shadow: 0 20px 40px -15px rgba(0, 0, 0, 0.5);
+  --success: #10b981;
+  --warning: #f59e0b;
+  --danger: #ef4444;
+  --card-radius: 16px;
+  --button-radius: 10px;
+  --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+  --font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+
+  /* Aliases for backwards compatibility */
+  --bg-color: var(--bg-primary);
+  --card-bg: var(--bg-card);
+  --text-color: var(--text-primary);
+}
+
+html.light,
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-primary: #f8fafc;
+  --bg-secondary: #ffffff;
+  --bg-card: rgba(255, 255, 255, 0.95);
+  --bg-card-hover: #f1f5f9;
+  --bg-input: #ffffff;
+  --bg-box: rgba(241, 245, 249, 0.85);
+  --bg-pill: rgba(0, 0, 0, 0.04);
+  --bg-table-header: rgba(241, 245, 249, 0.7);
+  --bg-table-fixed: #ffffff;
+  --bg-table-fixed-header: #f8fafc;
+  --bg-table-fixed-hover: #f1f5f9;
+  --bg-tag: rgba(0, 0, 0, 0.05);
+  --border-color: rgba(0, 0, 0, 0.08);
+  --border-hover: rgba(0, 0, 0, 0.2);
+  --border-focus: rgba(99, 102, 241, 0.6);
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --token-preview-color: #4338ca;
+  --welcome-gradient: radial-gradient(circle at top right, rgba(99, 102, 241, 0.12), rgba(255, 255, 255, 0.95));
+  --card-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.03);
+
+  --bg-color: var(--bg-primary);
+  --card-bg: var(--bg-card);
+  --text-color: var(--text-primary);
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: var(--font-family);
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-primary);
+}
+
+::-webkit-scrollbar-thumb {
+  background: #374151;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #4b5563;
+}
+
+/* Glassmorphic utilities */
+.glass-panel {
+  background: var(--bg-card);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-color);
+  border-radius: var(--card-radius);
+  box-shadow: var(--card-shadow);
+}
+
+.gradient-text {
+  background: var(--accent-gradient);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Element Plus Custom Theme Overrides */
+.el-button--primary {
+  background: var(--accent-gradient) !important;
+  border: none !important;
+  font-weight: 600 !important;
+  border-radius: var(--button-radius) !important;
+  transition: var(--transition) !important;
+}
+
+.el-button--primary:hover {
+  opacity: 0.92;
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px -6px rgba(99, 102, 241, 0.5);
+}
+
+.el-input__wrapper {
+  background-color: var(--bg-input) !important;
+  border: 1px solid var(--border-color) !important;
+  box-shadow: none !important;
+  border-radius: var(--button-radius) !important;
+  transition: var(--transition);
+}
+
+.el-input__wrapper:hover {
+  border-color: var(--border-hover) !important;
+}
+
+.el-input__wrapper.is-focus {
+  border-color: var(--accent-primary) !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25) !important;
+}
+
+.el-input__inner {
+  color: var(--text-primary) !important;
+  font-size: 14px !important;
+}
+
+.el-input__inner::placeholder {
+  color: var(--text-muted) !important;
+}
+
+.el-textarea__inner {
+  background-color: var(--bg-input) !important;
+  border: 1px solid var(--border-color) !important;
+  color: var(--text-primary) !important;
+  border-radius: var(--button-radius) !important;
+  box-shadow: none !important;
+}
+
+.el-textarea__inner:hover {
+  border-color: var(--border-hover) !important;
+}
+
+.el-textarea__inner:focus {
+  border-color: var(--accent-primary) !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25) !important;
+}
+
+/* Select wrapper in Element Plus 2.5+ */
+.el-select__wrapper {
+  background-color: var(--bg-input) !important;
+  border: 1px solid var(--border-color) !important;
+  box-shadow: none !important;
+  border-radius: var(--button-radius) !important;
+  color: var(--text-primary) !important;
+  transition: var(--transition);
+}
+
+.el-select__wrapper:hover {
+  border-color: var(--border-hover) !important;
+}
+
+.el-select__wrapper.is-focused {
+  border-color: var(--accent-primary) !important;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.25) !important;
+}
+
+.el-select__placeholder {
+  color: var(--text-muted) !important;
+}
+
+.el-select__selected-item {
+  color: var(--text-primary) !important;
+}
+
+.el-form-item__label {
+  color: var(--text-secondary) !important;
+  font-weight: 500 !important;
+  font-size: 13px !important;
+}
+
+.el-card {
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-color) !important;
+  color: var(--text-primary) !important;
+  border-radius: var(--card-radius) !important;
+  box-shadow: var(--card-shadow) !important;
+}
+
+.el-card__header {
+  border-bottom: 1px solid var(--border-color) !important;
+  padding: 16px 20px !important;
+}
+
+/* Dialog / Modal Theme Overrides */
+.el-dialog {
+  background: var(--bg-card) !important;
+  border: 1px solid var(--border-color) !important;
+  border-radius: var(--card-radius) !important;
+  box-shadow: var(--card-shadow) !important;
+}
+
+.el-dialog__title {
+  color: var(--text-primary) !important;
+  font-weight: 700 !important;
+}
+
+.el-dialog__body {
+  color: var(--text-secondary) !important;
+}
+
+.el-dialog__headerbtn .el-dialog__close {
+  color: var(--text-muted) !important;
+}
+
+.el-dialog__headerbtn .el-dialog__close:hover {
+  color: var(--accent-primary) !important;
+}
+
+/* Breadcrumb Overrides */
+.el-breadcrumb__inner,
+.el-breadcrumb__inner a {
+  color: var(--text-secondary) !important;
+  transition: var(--transition);
+}
+
+.el-breadcrumb__inner a:hover {
+  color: var(--accent-primary) !important;
+}
+
+.el-breadcrumb__item:last-child .el-breadcrumb__inner {
+  color: var(--text-primary) !important;
+  font-weight: 600 !important;
+}
+
+/* Table Overrides */
+.el-table {
+  background-color: transparent !important;
+  --el-table-bg-color: transparent;
+  --el-table-tr-bg-color: transparent;
+  --el-table-header-bg-color: var(--bg-table-header);
+  --el-table-border-color: var(--border-color);
+  --el-table-text-color: var(--text-primary);
+  --el-table-row-hover-bg-color: var(--bg-pill);
+  --el-table-fixed-right-column: inset -10px 0 10px -10px rgba(0, 0, 0, 0.45);
+  --el-table-fixed-left-column: inset 10px 0 10px -10px rgba(0, 0, 0, 0.45);
+}
+
+html.light .el-table,
+[data-theme='light'] .el-table {
+  --el-table-fixed-right-column: inset -10px 0 10px -10px rgba(0, 0, 0, 0.12);
+  --el-table-fixed-left-column: inset 10px 0 10px -10px rgba(0, 0, 0, 0.12);
+}
+
+.el-table th.el-table__cell {
+  background-color: var(--bg-table-header) !important;
+  color: var(--text-secondary) !important;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+.el-table td.el-table__cell {
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+/* Fixed / Freeze Column Overrides: Prevent transparency and text overlapping on horizontal scroll */
+.el-table th.el-table-fixed-column--right,
+.el-table th.el-table-fixed-column--left {
+  background-color: var(--bg-table-fixed-header) !important;
+}
+
+.el-table td.el-table-fixed-column--right,
+.el-table td.el-table-fixed-column--left {
+  background-color: var(--bg-table-fixed) !important;
+}
+
+/* Hover & active row synchronization for fixed columns */
+.el-table .el-table__body tr:hover>td.el-table-fixed-column--right,
+.el-table .el-table__body tr:hover>td.el-table-fixed-column--left,
+.el-table .el-table__body tr.hover-row>td.el-table-fixed-column--right,
+.el-table .el-table__body tr.hover-row>td.el-table-fixed-column--left,
+.el-table .el-table__body tr.current-row>td.el-table-fixed-column--right,
+.el-table .el-table__body tr.current-row>td.el-table-fixed-column--left {
+  background-color: var(--bg-table-fixed-hover) !important;
+}
+
+/* Fixed patch on header right scrollbar gutter */
+.el-table th.el-table__fixed-right-patch {
+  background-color: var(--bg-table-fixed-header) !important;
+  border-bottom: 1px solid var(--border-color) !important;
+}
+
+/* Subtle dividing border when scrollable content is passing underneath fixed column */
+.el-table.is-scrolling-left .el-table-fixed-column--right.is-first-column,
+.el-table.is-scrolling-middle .el-table-fixed-column--right.is-first-column {
+  border-left: 1px solid var(--border-color) !important;
+}
+
+.el-table.is-scrolling-right .el-table-fixed-column--left.is-last-column,
+.el-table.is-scrolling-middle .el-table-fixed-column--left.is-last-column {
+  border-right: 1px solid var(--border-color) !important;
+}
+
+/* Fallback for legacy DOM mode or wrapped tables */
+.el-table .el-table__fixed,
+.el-table .el-table__fixed-right {
+  background-color: var(--bg-table-fixed);
+}
+
+.el-table .el-table__fixed th,
+.el-table .el-table__fixed-right th {
+  background-color: var(--bg-table-fixed-header) !important;
+}
+
+.el-table .el-table__fixed td,
+.el-table .el-table__fixed-right td {
+  background-color: var(--bg-table-fixed) !important;
+}
+
+.el-table .el-table__fixed tr:hover>td,
+.el-table .el-table__fixed-right tr:hover>td,
+.el-table .el-table__fixed tr.hover-row>td,
+.el-table .el-table__fixed-right tr.hover-row>td {
+  background-color: var(--bg-table-fixed-hover) !important;
+}
+
+/* Pagination Overrides */
+.el-pagination {
+  --el-pagination-text-color: var(--text-secondary);
+  --el-pagination-hover-color: var(--accent-primary);
+}
+
+.el-pagination button:disabled {
+  background-color: transparent !important;
+  color: var(--text-muted) !important;
+}
+
+.el-pagination button:not(:disabled) {
+  background-color: var(--bg-pill) !important;
+  color: var(--text-primary) !important;
+}
+
+.el-pagination .el-pager li {
+  background-color: var(--bg-pill) !important;
+  color: var(--text-secondary) !important;
+}
+
+.el-pagination .el-pager li.is-active {
+  background: var(--accent-gradient) !important;
+  color: #ffffff !important;
+}
+
+/* Element Plus Menu Overrides */
+.el-menu {
+  background-color: transparent !important;
+  border-bottom: none !important;
+  border-right: none !important;
+}
+
+.el-menu--horizontal>.el-menu-item {
+  color: var(--text-secondary) !important;
+  border-bottom: 2px solid transparent !important;
+  font-weight: 500;
+  transition: var(--transition);
+}
+
+.el-menu--horizontal>.el-menu-item:hover {
+  color: var(--text-primary) !important;
+  background-color: var(--bg-pill) !important;
+}
+
+.el-menu--horizontal>.el-menu-item.is-active {
+  color: #818cf8 !important;
+  border-bottom: 2px solid #818cf8 !important;
+  background-color: rgba(99, 102, 241, 0.08) !important;
+}

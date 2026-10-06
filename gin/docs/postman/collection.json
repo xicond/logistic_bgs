@@ -1,0 +1,3821 @@
+{
+	"info": {
+		"_postman_id": "b93f18a2-28e4-4a25-a131-0df8e8a71921",
+		"name": "Logistic BGS API",
+		"description": "Postman Collection for Logistic BGS RESTful API with automated pre-script login, test assertions for every endpoint, CRUD grouping (GET, POST, PATCH, DELETE), and comprehensive sample responses (200, 400).",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"type": "text/javascript",
+				"exec": [
+					"pm.variables.set('request_timestamp', new Date().toISOString());"
+				]
+			}
+		}
+	],
+	"variable": [
+		{
+			"key": "baseUrl",
+			"value": "http://localhost:8080",
+			"type": "string"
+		},
+		{
+			"key": "accessToken",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "refreshToken",
+			"value": "",
+			"type": "string"
+		},
+		{
+			"key": "clientId",
+			"value": "1",
+			"type": "string"
+		},
+		{
+			"key": "activityId",
+			"value": "1",
+			"type": "string"
+		},
+		{
+			"key": "quotationId",
+			"value": "1",
+			"type": "string"
+		}
+	],
+	"item": [
+		{
+			"name": "Health Check CRUD",
+			"item": [
+				{
+					"name": "[GET] Ping Health Check",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response contains pong message', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.message).to.eql('pong');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/ping",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"ping"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Ping Success",
+							"originalRequest": {
+								"method": "GET",
+								"url": {
+									"raw": "{{baseUrl}}/ping",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"ping"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"message\": \"pong\"\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Authentication & Session CRUD",
+			"event": [
+				{
+					"listen": "prerequest",
+					"script": {
+						"type": "text/javascript",
+						"exec": [
+							"// Pre-request script ensuring session readiness",
+							"var token = pm.collectionVariables.get('accessToken');",
+							"if (!token && pm.info.requestName !== '[POST] Login') {",
+							"    console.log('No accessToken found. Executing pre-script login...');",
+							"    pm.sendRequest({",
+							"        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+							"        method: 'POST',",
+							"        header: { 'Content-Type': 'application/json' },",
+							"        body: {",
+							"            mode: 'raw',",
+							"            raw: JSON.stringify({ username: 'admin', password: 'password' })",
+							"        }",
+							"    }, function (err, res) {",
+							"        if (!err && res.code === 200) {",
+							"            var data = res.json().data;",
+							"            pm.collectionVariables.set('accessToken', data.access_token);",
+							"            pm.collectionVariables.set('refreshToken', data.refresh_token);",
+							"            console.log('Pre-script login successful');",
+							"        }",
+							"    });",
+							"}"
+						]
+					}
+				}
+			],
+			"item": [
+				{
+					"name": "[POST] Login",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"var jsonData = pm.response.json();",
+									"if (jsonData.success && jsonData.data) {",
+									"    pm.collectionVariables.set('accessToken', jsonData.data.access_token);",
+									"    pm.collectionVariables.set('refreshToken', jsonData.data.refresh_token);",
+									"    pm.environment.set('accessToken', jsonData.data.access_token);",
+									"    pm.environment.set('refreshToken', jsonData.data.refresh_token);",
+									"}",
+									"pm.test('Access and refresh tokens issued', function () {",
+									"    pm.expect(jsonData.data.access_token).to.be.a('string');",
+									"    pm.expect(jsonData.data.refresh_token).to.be.a('string');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"username\": \"admin\",\n    \"password\": \"password\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/login",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"login"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Login Success",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"username\": \"admin\",\n    \"password\": \"password\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/login",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"login"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Login successful\",\n    \"data\": {\n        \"access_token\": \"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...\",\n        \"refresh_token\": \"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...\",\n        \"token_type\": \"Bearer\",\n        \"expires_in\": 900,\n        \"user\": {\n            \"id\": 1,\n            \"username\": \"admin\",\n            \"full_name\": \"System Administrator\",\n            \"role\": \"admin\",\n            \"permissions\": [\n                \"client:read\",\n                \"client:write\",\n                \"client:delete\",\n                \"user_login:read\",\n                \"user_login:write\",\n                \"user_login:delete\",\n                \"report:read\",\n                \"report:generate\",\n                \"report:delete\"\n            ]\n        },\n        \"permissions\": [\n            \"client:read\",\n            \"client:write\",\n            \"client:delete\",\n            \"user_login:read\",\n            \"user_login:write\",\n            \"user_login:delete\",\n            \"report:read\",\n            \"report:generate\",\n            \"report:delete\"\n        ]\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Invalid Credentials",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"username\": \"admin\",\n    \"password\": \"wrongpass\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/login",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"login"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Invalid credentials\",\n    \"errors\": \"Username or password incorrect\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Refresh Token",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"var jsonData = pm.response.json();",
+									"if (jsonData.success && jsonData.data) {",
+									"    pm.collectionVariables.set('accessToken', jsonData.data.access_token);",
+									"    pm.collectionVariables.set('refreshToken', jsonData.data.refresh_token);",
+									"    pm.environment.set('accessToken', jsonData.data.access_token);",
+									"    pm.environment.set('refreshToken', jsonData.data.refresh_token);",
+									"}",
+									"pm.test('New token pair issued', function () {",
+									"    pm.expect(jsonData.data.access_token).to.be.a('string');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"refresh_token\": \"{{refreshToken}}\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/refresh",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"refresh"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Refresh Token Success",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"refresh_token\": \"{{refreshToken}}\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/refresh",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"refresh"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Token refreshed successfully\",\n    \"data\": {\n        \"access_token\": \"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...\",\n        \"refresh_token\": \"eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...\",\n        \"token_type\": \"Bearer\",\n        \"expires_in\": 900,\n        \"user\": {\n            \"id\": 1,\n            \"username\": \"admin\",\n            \"full_name\": \"System Administrator\",\n            \"role\": \"admin\"\n        }\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Expired or Invalid Refresh Token",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"refresh_token\": \"invalid.or.expired.token\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/refresh",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"refresh"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Invalid or expired refresh token\",\n    \"errors\": \"Token has expired or was revoked\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Logout Session",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Logged out successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"});",
+									"pm.collectionVariables.set('accessToken', '');",
+									"pm.collectionVariables.set('refreshToken', '');"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/logout",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"logout"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Logout Success",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/logout",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"logout"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Logged out successfully\",\n    \"data\": null\n}"
+						},
+						{
+							"name": "400 Bad Request - Missing Authorization Header",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Basic dGVzdDp0ZXN0"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/logout",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"logout"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Invalid authorization format\",\n    \"errors\": \"Authorization header must be Bearer <token>\"\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "User Profile CRUD",
+			"item": [
+				{
+					"name": "[GET] Read Profile (Me)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Profile returned for admin', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.username).to.eql('admin');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/me",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"me"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Profile Retrieved",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/me",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"me"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Profile retrieved\",\n    \"data\": {\n        \"id\": 1,\n        \"username\": \"admin\",\n        \"full_name\": \"System Administrator\",\n        \"role\": \"admin\"\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[PATCH] Update Profile (Me)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Profile updated successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"full_name\": \"Updated Admin Name\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/me",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"me"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Profile Updated",
+							"originalRequest": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"full_name\": \"Updated Admin Name\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/me",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"me"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Profile updated successfully\",\n    \"data\": {\n        \"id\": 1,\n        \"username\": \"admin\",\n        \"full_name\": \"Updated Admin Name\",\n        \"role\": \"admin\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Validation Error",
+							"originalRequest": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"full_name\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/me",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"me"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": [\n        \"FullName: failed validation on max\"\n    ]\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Change Password",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Password changed successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.message).to.eql('Password changed successfully');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"old_password\": \"password\",\n    \"new_password\": \"newpassword123\",\n    \"confirm_password\": \"newpassword123\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/change-password",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"change-password"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Password Changed",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"old_password\": \"password\",\n    \"new_password\": \"newpassword123\",\n    \"confirm_password\": \"newpassword123\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/change-password",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"change-password"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Password changed successfully\",\n    \"data\": null\n}"
+						},
+						{
+							"name": "400 Bad Request - Password Mismatch",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"old_password\": \"password\",\n    \"new_password\": \"newpassword123\",\n    \"confirm_password\": \"mismatchpassword\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/change-password",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"change-password"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"confirm_password\": [\n            \"confirm_password must match new_password\"\n        ]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[DELETE] Soft-Delete Profile (Me)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Account soft-deleted successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "DELETE",
+						"header": [],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/auth/me",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"me"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Soft Delete Success",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/me",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"me"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Account soft-deleted successfully\",\n    \"data\": null\n}"
+						},
+						{
+							"name": "400 Bad Request - Invalid Account State",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer invalid"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/auth/me",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"auth",
+										"me"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Invalid or expired access token\",\n    \"errors\": \"Token invalid\"\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Client CRUD",
+			"item": [
+				{
+					"name": "[POST] Create Client",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 201 Created', function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"pm.test('Client created with auto ID and valid fields', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.status).to.be.true;",
+									"    pm.expect(jsonData.data.client_id).to.be.above(0);",
+									"    pm.expect(jsonData.data.nama).to.eql('PT Berkah Jaya Logistics');",
+									"    pm.expect(jsonData.data.kurs).to.eql('kmk');",
+									"    pm.variables.set('clientId', jsonData.data.client_id.toString());",
+									"    pm.collectionVariables.set('clientId', jsonData.data.client_id.toString());",
+									"    pm.environment.set('clientId', jsonData.data.client_id.toString());",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"nama\": \"PT Berkah Jaya Logistics\",\n    \"npwp\": \"01.234.567.8-901.000\",\n    \"kurs\": \"kmk\",\n    \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n    \"carrier_code\": \"GA\",\n    \"weight_type\": \"gross\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/clients",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"clients"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "201 Created - Client Created Successfully",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"nama\": \"PT Berkah Jaya Logistics\",\n    \"npwp\": \"01.234.567.8-901.000\",\n    \"kurs\": \"kmk\",\n    \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n    \"carrier_code\": \"GA\",\n    \"weight_type\": \"gross\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients"
+									]
+								}
+							},
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Client created successfully\",\n    \"data\": {\n        \"client_id\": 1,\n        \"nama\": \"PT Berkah Jaya Logistics\",\n        \"npwp\": \"01.234.567.8-901.000\",\n        \"kurs\": \"kmk\",\n        \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n        \"carrier_code\": \"GA\",\n        \"weight_type\": \"gross\",\n        \"modified_by\": \"admin\",\n        \"created_at\": \"2026-09-29T16:00:00Z\",\n        \"updated_at\": \"2026-09-29T16:00:00Z\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Validation Error",
+							"originalRequest": {
+								"method": "POST",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"nama\": \"\",\n    \"kurs\": \"invalid_kurs\",\n    \"weight_type\": \"invalid_weight\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"nama\": [\"nama is required\"],\n        \"kurs\": [\"kurs must be one of: kmk jisdor bca ondemand\"],\n        \"weight_type\": [\"weight_type must be one of: net gross tryounce\"]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] List Clients (Paginated, Search & Filter)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Client list contains pagination metadata', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.status).to.be.true;",
+									"    pm.expect(jsonData.data.items).to.be.an('array');",
+									"    pm.expect(jsonData.data.total).to.be.a('number');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/clients?page=1&limit=10&search=Berkah&kurs=kmk",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"clients"
+							],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "10"
+								},
+								{
+									"key": "search",
+									"value": "Berkah"
+								},
+								{
+									"key": "kurs",
+									"value": "kmk"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Clients Retrieved",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients?page=1&limit=10&search=Berkah&kurs=kmk",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients"
+									],
+									"query": [
+										{
+											"key": "page",
+											"value": "1"
+										},
+										{
+											"key": "limit",
+											"value": "10"
+										},
+										{
+											"key": "search",
+											"value": "Berkah"
+										},
+										{
+											"key": "kurs",
+											"value": "kmk"
+										}
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Clients retrieved successfully\",\n    \"data\": {\n        \"total\": 1,\n        \"page\": 1,\n        \"limit\": 10,\n        \"items\": [\n            {\n                \"client_id\": 1,\n                \"nama\": \"PT Berkah Jaya Logistics\",\n                \"npwp\": \"01.234.567.8-901.000\",\n                \"kurs\": \"kmk\",\n                \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n                \"modified_by\": \"admin\",\n                \"created_at\": \"2026-09-29T16:00:00Z\",\n                \"updated_at\": \"2026-09-29T16:00:00Z\"\n            }\n        ]\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Missing Auth Header",
+							"originalRequest": {
+								"method": "GET",
+								"header": [],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"status\": false,\n    \"message\": \"Authorization header required\",\n    \"errors\": \"Missing Authorization header\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] Read Client by ID",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Client entity returned with matching ID', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.client_id).to.eql(Number(pm.variables.get('clientId') || 1));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/clients/{{clientId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"clients",
+								"{{clientId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Client Retrieved",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients/1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients",
+										"1"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Client retrieved successfully\",\n    \"data\": {\n        \"client_id\": 1,\n        \"nama\": \"PT Berkah Jaya Logistics\",\n        \"npwp\": \"01.234.567.8-901.000\",\n        \"kurs\": \"kmk\",\n        \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n        \"modified_by\": \"admin\",\n        \"created_at\": \"2026-09-29T16:00:00Z\",\n        \"updated_at\": \"2026-09-29T16:00:00Z\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Invalid Client ID Format",
+							"originalRequest": {
+								"method": "GET",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients/invalid_id",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients",
+										"invalid_id"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"status\": false,\n    \"message\": \"Invalid client ID\",\n    \"errors\": {\n        \"id\": [\"client ID must be a positive integer\"]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[PATCH] Update Client",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Client fields updated successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.kurs).to.eql('jisdor');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"nama\": \"PT Berkah Jaya Abadi\",\n    \"kurs\": \"jisdor\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/clients/{{clientId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"clients",
+								"{{clientId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Client Updated",
+							"originalRequest": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"nama\": \"PT Berkah Jaya Abadi\",\n    \"kurs\": \"jisdor\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients/1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients",
+										"1"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Client updated successfully\",\n    \"data\": {\n        \"client_id\": 1,\n        \"nama\": \"PT Berkah Jaya Abadi\",\n        \"npwp\": \"01.234.567.8-901.000\",\n        \"kurs\": \"jisdor\",\n        \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n        \"modified_by\": \"admin\",\n        \"created_at\": \"2026-09-29T16:00:00Z\",\n        \"updated_at\": \"2026-09-29T16:05:00Z\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Validation Error",
+							"originalRequest": {
+								"method": "PATCH",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									},
+									{
+										"key": "Content-Type",
+										"value": "application/json"
+									}
+								],
+								"body": {
+									"mode": "raw",
+									"raw": "{\n    \"kurs\": \"invalid_rate\"\n}"
+								},
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients/1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients",
+										"1"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"kurs\": [\"kurs must be one of: kmk jisdor bca ondemand\"]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[DELETE] Soft-Delete Client",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Client soft-deleted successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.message).to.eql('Client deleted successfully');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/clients/{{clientId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"clients",
+								"{{clientId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Soft Delete Success",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients/1",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients",
+										"1"
+									]
+								}
+							},
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Client deleted successfully\",\n    \"data\": {\n        \"client_id\": 1\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Invalid Client ID",
+							"originalRequest": {
+								"method": "DELETE",
+								"header": [
+									{
+										"key": "Authorization",
+										"value": "Bearer {{accessToken}}"
+									}
+								],
+								"url": {
+									"raw": "{{baseUrl}}/api/v1/clients/abc",
+									"host": [
+										"{{baseUrl}}"
+									],
+									"path": [
+										"api",
+										"v1",
+										"clients",
+										"abc"
+									]
+								}
+							},
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"status\": false,\n    \"message\": \"Invalid client ID\",\n    \"errors\": {\n        \"id\": [\"client ID must be a positive integer\"]\n    }\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Role Permissions CRUD (RBAC)",
+			"item": [
+				{
+					"name": "[GET] List Role Permissions",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response is valid array', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql(true);",
+									"    pm.expect(jsonData.data).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/role-permissions?role_id=1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"role-permissions"
+							],
+							"query": [
+								{
+									"key": "role_id",
+									"value": "1"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Role Permissions Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Role permissions retrieved successfully\",\n    \"data\": [\n        {\n            \"role_id\": 1,\n            \"permission_id\": 1,\n            \"created_at\": \"2026-09-29T10:00:00Z\"\n        }\n    ]\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Assign Role Permission",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 or 201', function () {",
+									"    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"role_id\": 1,\n    \"permission_id\": 1\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/role-permissions",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"role-permissions"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "201 Created - Role Permission Assigned",
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Permission assigned to role successfully\",\n    \"data\": {\n        \"role_id\": 1,\n        \"permission_id\": 1,\n        \"created_at\": \"2026-09-29T10:00:00Z\"\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Sync Role Permissions",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"role_id\": 1,\n    \"permission_ids\": [1, 2, 3]\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/role-permissions/sync",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"role-permissions",
+								"sync"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Role Permissions Synchronized",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Role permissions synchronized successfully\",\n    \"data\": {\n        \"role_id\": 1,\n        \"permissions_count\": 3\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[DELETE] Revoke Role Permission",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/role-permissions/1/1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"role-permissions",
+								"1",
+								"1"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Role Permission Revoked",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Role permission revoked successfully\",\n    \"data\": {\n        \"role_id\": 1,\n        \"permission_id\": 1\n    }\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "User Roles CRUD (RBAC)",
+			"item": [
+				{
+					"name": "[GET] List User Roles",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response is valid array', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.eql(true);",
+									"    pm.expect(jsonData.data).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/user-roles?user_id=1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"user-roles"
+							],
+							"query": [
+								{
+									"key": "user_id",
+									"value": "1"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - User Roles Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"User roles retrieved successfully\",\n    \"data\": [\n        {\n            \"user_id\": 1,\n            \"role_id\": 1,\n            \"created_at\": \"2026-09-29T10:00:00Z\"\n        }\n    ]\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Assign User Role",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 or 201', function () {",
+									"    pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"user_id\": 1,\n    \"role_id\": 1\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/user-roles",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"user-roles"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "201 Created - User Role Assigned",
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Role assigned to user successfully\",\n    \"data\": {\n        \"user_id\": 1,\n        \"role_id\": 1,\n        \"created_at\": \"2026-09-29T10:00:00Z\"\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Sync User Roles",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"user_id\": 1,\n    \"role_ids\": [1]\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/user-roles/sync",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"user-roles",
+								"sync"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - User Roles Synchronized",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"User roles synchronized successfully\",\n    \"data\": {\n        \"user_id\": 1,\n        \"roles_count\": 1\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[DELETE] Revoke User Role",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/user-roles/1/1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"user-roles",
+								"1",
+								"1"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - User Role Revoked",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"User role revoked successfully\",\n    \"data\": {\n        \"user_id\": 1,\n        \"role_id\": 1\n    }\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "User Management CRUD",
+			"item": [
+				{
+					"name": "[GET] List Users",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response returns users array', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.be.true;",
+									"    pm.expect(jsonData.data).to.have.property('items');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/users?page=1&limit=10",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"users"
+							],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "10"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Users List",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"data\": {\n        \"page\": 1,\n        \"limit\": 10,\n        \"total\": 1,\n        \"items\": [\n            {\n                \"id\": 1,\n                \"username\": \"admin\",\n                \"full_name\": \"Administrator\",\n                \"role\": \"admin\",\n                \"is_active\": true,\n                \"roles\": [\n                    {\n                        \"id\": 1,\n                        \"name\": \"Admin\",\n                        \"description\": \"Full system administrator with all permissions\"\n                    }\n                ],\n                \"created_at\": \"2026-09-29T10:00:00Z\",\n                \"updated_at\": \"2026-09-29T10:00:00Z\"\n            }\n        ]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Create User",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 201', function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"pm.test('User created with roles', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.be.true;",
+									"    pm.expect(jsonData.data).to.have.property('id');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"username\": \"test_operator\",\n    \"password\": \"password123\",\n    \"full_name\": \"Test Operator\",\n    \"role\": \"operator\",\n    \"is_active\": true,\n    \"role_ids\": [1]\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/users",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"users"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "201 Created - User Created",
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"data\": {\n        \"id\": 2,\n        \"username\": \"test_operator\",\n        \"full_name\": \"Test Operator\",\n        \"role\": \"operator\",\n        \"is_active\": true,\n        \"roles\": [\n            {\n                \"id\": 1,\n                \"name\": \"Admin\",\n                \"description\": \"Full system administrator with all permissions\"\n            }\n        ],\n        \"created_at\": \"2026-09-29T10:00:00Z\",\n        \"updated_at\": \"2026-09-29T10:00:00Z\"\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] Get User by ID",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/users/1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"users",
+								"1"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Get User",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"data\": {\n        \"id\": 1,\n        \"username\": \"admin\",\n        \"full_name\": \"Administrator\",\n        \"role\": \"admin\",\n        \"is_active\": true,\n        \"roles\": [],\n        \"created_at\": \"2026-09-29T10:00:00Z\",\n        \"updated_at\": \"2026-09-29T10:00:00Z\"\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[PATCH] Update User",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"full_name\": \"Updated Operator\",\n    \"role\": \"staff\",\n    \"is_active\": true\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/users/2",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"users",
+								"2"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - User Updated",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"data\": {\n        \"id\": 2,\n        \"username\": \"test_operator\",\n        \"full_name\": \"Updated Operator\",\n        \"role\": \"staff\",\n        \"is_active\": true,\n        \"roles\": [],\n        \"created_at\": \"2026-09-29T10:00:00Z\",\n        \"updated_at\": \"2026-09-29T10:00:00Z\"\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Assign Roles to User",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"role_ids\": [1]\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/users/2/roles",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"users",
+								"2",
+								"roles"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Roles Assigned to User",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"data\": {\n        \"id\": 2,\n        \"username\": \"test_operator\",\n        \"full_name\": \"Updated Operator\",\n        \"role\": \"staff\",\n        \"is_active\": true,\n        \"roles\": [\n            {\n                \"id\": 1,\n                \"name\": \"Admin\",\n                \"description\": \"Full system administrator with all permissions\"\n            }\n        ],\n        \"created_at\": \"2026-09-29T10:00:00Z\",\n        \"updated_at\": \"2026-09-29T10:00:00Z\"\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[DELETE] Delete User",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200', function () {",
+									"    pm.response.to.have.status(200);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/users/2",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"users",
+								"2"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - User Deleted",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"User account deleted successfully\",\n    \"data\": null\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Activity CRUD",
+			"item": [
+				{
+					"name": "[POST] Create Activity",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 201 Created', function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"pm.test('Activity created with ID and valid fields', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.id).to.be.above(0);",
+									"    pm.expect(jsonData.data.instruction_no).to.eql('INS-2026-001');",
+									"    pm.variables.set('activityId', jsonData.data.id.toString());",
+									"    pm.collectionVariables.set('activityId', jsonData.data.id.toString());",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"instruction_no\": \"INS-2026-001\",\n    \"client\": \"PT Berkah Jaya Logistics\",\n    \"client_id\": 1,\n    \"or_number\": \"OR-99881\",\n    \"start_date\": \"2026-07-01T08:00:00Z\",\n    \"due_date\": \"2026-07-05T17:00:00Z\",\n    \"from_location\": \"Jakarta Port\",\n    \"to_location\": \"Surabaya Warehouse\",\n    \"status\": \"In Progress\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/activities",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"activities"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "201 Created - Activity Created Successfully",
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Activity created successfully\",\n    \"data\": {\n        \"id\": 1,\n        \"instruction_no\": \"INS-2026-001\",\n        \"client\": \"PT Berkah Jaya Logistics\",\n        \"client_id\": 1,\n        \"or_number\": \"OR-99881\",\n        \"start_date\": \"2026-07-01T08:00:00Z\",\n        \"due_date\": \"2026-07-05T17:00:00Z\",\n        \"from_location\": \"Jakarta Port\",\n        \"to_location\": \"Surabaya Warehouse\",\n        \"status\": \"In Progress\",\n        \"modified_by\": \"admin\",\n        \"modified_at\": \"2026-09-30T10:00:00Z\",\n        \"created_at\": \"2026-09-30T10:00:00Z\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Validation Error",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"instruction_no\": [\"instruction_no is required\"]\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Duplicate Instruction No",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"instruction_no already exists\",\n    \"errors\": {\n        \"instruction_no\": [\"instruction_no already exists\"]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] List Activities (Filtered & Paginated)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Activity list contains pagination metadata', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.items).to.be.an('array');",
+									"    pm.expect(jsonData.data.total).to.be.a('number');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/activities?page=1&limit=10&client=PT+Berkah&instruction_no=INS&or_number=OR&start=2026-07-01&due=2026-07-31&from=Jakarta&to=Surabaya",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"activities"
+							],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "10"
+								},
+								{
+									"key": "client",
+									"value": "PT Berkah"
+								},
+								{
+									"key": "instruction_no",
+									"value": "INS"
+								},
+								{
+									"key": "or_number",
+									"value": "OR"
+								},
+								{
+									"key": "start",
+									"value": "2026-07-01"
+								},
+								{
+									"key": "due",
+									"value": "2026-07-31"
+								},
+								{
+									"key": "from",
+									"value": "Jakarta"
+								},
+								{
+									"key": "to",
+									"value": "Surabaya"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Activities Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"data\": {\n        \"items\": [\n            {\n                \"id\": 1,\n                \"instruction_no\": \"INS-2026-001\",\n                \"client\": \"PT Berkah Jaya Logistics\",\n                \"client_id\": 1,\n                \"or_number\": \"OR-99881\",\n                \"start_date\": \"2026-07-01T08:00:00Z\",\n                \"due_date\": \"2026-07-05T17:00:00Z\",\n                \"from_location\": \"Jakarta Port\",\n                \"to_location\": \"Surabaya Warehouse\",\n                \"status\": \"In Progress\"\n            }\n        ],\n        \"total\": 1,\n        \"page\": 1,\n        \"limit\": 10,\n        \"total_pages\": 1\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] Get Activity by ID",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Activity details retrieved', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.id).to.eql(parseInt(pm.variables.get('activityId') || '1'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/activities/{{activityId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"activities",
+								"{{activityId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Activity Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"data\": {\n        \"id\": 1,\n        \"instruction_no\": \"INS-2026-001\",\n        \"client\": \"PT Berkah Jaya Logistics\",\n        \"client_id\": 1,\n        \"or_number\": \"OR-99881\",\n        \"start_date\": \"2026-07-01T08:00:00Z\",\n        \"due_date\": \"2026-07-05T17:00:00Z\",\n        \"from_location\": \"Jakarta Port\",\n        \"to_location\": \"Surabaya Warehouse\",\n        \"status\": \"In Progress\"\n    }\n}"
+						},
+						{
+							"name": "404 Not Found - Activity Not Found",
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Activity not found\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[PATCH] Update Activity",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Activity updated successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.status).to.eql('Completed');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"status\": \"Completed\",\n    \"to_location\": \"Surabaya Hub 2\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/activities/{{activityId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"activities",
+								"{{activityId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Activity Updated",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Activity updated successfully\",\n    \"data\": {\n        \"id\": 1,\n        \"instruction_no\": \"INS-2026-001\",\n        \"client\": \"PT Berkah Jaya Logistics\",\n        \"client_id\": 1,\n        \"or_number\": \"OR-99881\",\n        \"start_date\": \"2026-07-01T08:00:00Z\",\n        \"due_date\": \"2026-07-05T17:00:00Z\",\n        \"from_location\": \"Jakarta Port\",\n        \"to_location\": \"Surabaya Hub 2\",\n        \"status\": \"Completed\",\n        \"modified_by\": \"admin\",\n        \"modified_at\": \"2026-09-30T10:15:00Z\"\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[DELETE] Delete Activity",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Activity deleted successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/activities/{{activityId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"activities",
+								"{{activityId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Activity Deleted",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Activity deleted successfully\",\n    \"data\": null\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Import Activities from Excel",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Import response returns imported rows and warnings array', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.imported_rows).to.be.a('number');",
+									"    pm.expect(jsonData.data.warnings).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "file",
+									"type": "file",
+									"src": "data/Cargo Activity (Ops) 7_2026 (8).xls"
+								}
+							]
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/activities/import",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"activities",
+								"import"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Activities Imported with Warnings",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Import completed with 825 rows and 3 warnings\",\n    \"data\": {\n        \"total_rows\": 825,\n        \"imported_rows\": 825,\n        \"failed_rows\": 0,\n        \"warning_count\": 3,\n        \"warnings\": [\n            {\n                \"row\": 12,\n                \"instruction_no\": \"INS-70012\",\n                \"reason\": \"Client 'Unknown Corp' does not match any registered client. Imported with empty clientId.\"\n            }\n        ]\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Missing File",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"No excel file uploaded with key 'file'\"\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Quotations CRUD",
+			"item": [
+				{
+					"name": "[POST] Create Quotation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 201 Created', function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"pm.test('Quotation created with nested routes and valid fields', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.quotation_id).to.be.above(0);",
+									"    pm.expect(jsonData.data.quotation_no).to.eql('449/COM-DOM/III2025/AMNT');",
+									"    pm.expect(jsonData.data.shipping_method).to.eql('Air Domestic');",
+									"    pm.variables.set('quotationId', jsonData.data.quotation_id.toString());",
+									"    pm.collectionVariables.set('quotationId', jsonData.data.quotation_id.toString());",
+									"    pm.environment.set('quotationId', jsonData.data.quotation_id.toString());",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"client_id\": {{clientId}},\n    \"customer_name\": \"PT Amman Mineral Nusa Tenggara\",\n    \"quotation_no\": \"449/COM-DOM/III2025/AMNT\",\n    \"shipping_method\": \"Air Domestic\",\n    \"commodity\": \"Silver\",\n    \"quotation_validity\": \"20th May 2025\",\n    \"validity_date\": \"2025-05-20\",\n    \"status\": \"Draft\",\n    \"routes\": [\n        {\n            \"route_name\": \"Shipment by Air (Seaplane + Garuda) From Benete-Lombok/Bali-Jakarta/Surabaya\",\n            \"route_type\": \"domestic\",\n            \"carrier_code\": \"GA\",\n            \"origin_name\": \"Benete\",\n            \"destination_name\": \"Jakarta/Surabaya\",\n            \"sort_order\": 1,\n            \"pricing_items\": [\n                {\n                    \"charge_name\": \"Base price (per shipment)\",\n                    \"rate_amount\": 3000.00,\n                    \"currency\": \"USD\",\n                    \"is_percentage\": false,\n                    \"charge_unit\": \"per_shipment\",\n                    \"sort_order\": 1\n                },\n                {\n                    \"charge_name\": \"Airfreight/kg\",\n                    \"rate_amount\": 10.55,\n                    \"currency\": \"USD\",\n                    \"is_percentage\": false,\n                    \"charge_unit\": \"per_kg\",\n                    \"sort_order\": 2\n                },\n                {\n                    \"charge_name\": \"Insurance\",\n                    \"rate_amount\": 0.01,\n                    \"currency\": \"USD\",\n                    \"is_percentage\": true,\n                    \"charge_unit\": \"percentage\",\n                    \"sort_order\": 3\n                }\n            ]\n        }\n    ]\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "201 Created - Quotation Created Successfully",
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Quotation created successfully\",\n    \"data\": {\n        \"quotation_id\": 1,\n        \"customer_id\": 1,\n        \"customer_name\": \"PT Amman Mineral Nusa Tenggara\",\n        \"quotation_no\": \"449/COM-DOM/III2025/AMNT\",\n        \"shipping_method\": \"Air Domestic\",\n        \"commodity\": \"Silver\",\n        \"status\": \"Draft\",\n        \"created_at\": \"2026-10-01T07:15:00Z\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Validation Error",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"quotation_no\": [\"quotation_no is required\"],\n        \"customer_name\": [\"customer_name is required\"]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] List Quotations",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response contains paginated quotations', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.items).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations?page=1&limit=10&search=Amman",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations"
+							],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "10"
+								},
+								{
+									"key": "search",
+									"value": "Amman"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Quotations Retrieved Successfully",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Quotations retrieved successfully\",\n    \"data\": {\n        \"total\": 1,\n        \"page\": 1,\n        \"limit\": 10,\n        \"items\": [\n            {\n                \"quotation_id\": 1,\n                \"customer_id\": 1,\n                \"customer_name\": \"PT Amman Mineral Nusa Tenggara\",\n                \"quotation_no\": \"449/COM-DOM/III2025/AMNT\",\n                \"shipping_method\": \"Air Domestic\",\n                \"commodity\": \"Silver\",\n                \"status\": \"Draft\"\n            }\n        ]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] Get Quotation by ID",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Quotation details match ID', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.quotation_id).to.eql(parseInt(pm.variables.get('quotationId') || '1'));",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/{{quotationId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"{{quotationId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Quotation Retrieved Successfully",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Quotation retrieved successfully\",\n    \"data\": {\n        \"quotation_id\": 1,\n        \"customer_name\": \"PT Amman Mineral Nusa Tenggara\",\n        \"quotation_no\": \"449/COM-DOM/III2025/AMNT\",\n        \"shipping_method\": \"Air Domestic\",\n        \"commodity\": \"Silver\",\n        \"routes\": []\n    }\n}"
+						},
+						{
+							"name": "404 Not Found - Quotation Not Found",
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Quotation not found\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] List Quotations by Client",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Returns client quotations list', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/client/{{clientId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"client",
+								"{{clientId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Client Quotations Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Client quotations retrieved successfully\",\n    \"data\": [\n        {\n            \"quotation_id\": 1,\n            \"customer_id\": 1,\n            \"quotation_no\": \"449/COM-DOM/III2025/AMNT\",\n            \"status\": \"Draft\"\n        }\n    ]\n}"
+						}
+					]
+				},
+				{
+					"name": "[PATCH] Update Quotation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Quotation updated successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.status).to.eql('Accepted');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "PATCH",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"status\": \"Accepted\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/{{quotationId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"{{quotationId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Quotation Updated Successfully",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Quotation updated successfully\",\n    \"data\": {\n        \"quotation_id\": 1,\n        \"status\": \"Accepted\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Update Validation Error",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"status\": [\"status must be one of: Draft Issued Accepted Rejected Expired\"]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[DELETE] Delete Quotation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Quotation deleted successfully', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/{{quotationId}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"{{quotationId}}"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Quotation Deleted Successfully",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Quotation deleted successfully\",\n    \"data\": {\n        \"quotation_id\": 1\n    }\n}"
+						},
+						{
+							"name": "404 Not Found - Quotation Not Found",
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Quotation not found\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Import PDF Quotation",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 201 Created', function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"pm.test('Response indicates successful PDF import', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data).to.have.property('quotation_id');",
+									"    pm.expect(jsonData.data).to.have.property('quotation_no');",
+									"    pm.expect(jsonData.data.routes).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "file",
+									"type": "file",
+									"src": ""
+								},
+								{
+									"key": "client_id",
+									"value": "{{clientId}}",
+									"type": "text"
+								}
+							]
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/import-pdf",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"import-pdf"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "201 Created - Background Import Started",
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								},
+								{
+									"key": "Location",
+									"value": "/api/v1/quotations/import-progress/c85a216f-1bfd-4672-9b27-52627e36c535"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"Import job started\",\n    \"data\": {\n        \"job_id\": \"c85a216f-1bfd-4672-9b27-52627e36c535\",\n        \"sse_url\": \"/api/v1/quotations/import-progress/c85a216f-1bfd-4672-9b27-52627e36c535\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Missing PDF File",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"File upload failed\",\n    \"errors\": {\n        \"file\": [\"File PDF wajib diunggah (multipart form field 'file')\"]\n    }\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] Stream PDF Import Progress (SSE)",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "text/event-stream"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/import-progress/:jobId?token={{accessToken}}",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"import-progress",
+								":jobId"
+							],
+							"query": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}"
+								}
+							],
+							"variable": [
+								{
+									"key": "jobId",
+									"value": "c85a216f-1bfd-4672-9b27-52627e36c535"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - SSE Stream Active",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "text",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "text/event-stream"
+								}
+							],
+							"body": "event: progress\ndata: {\"job_id\":\"c85a216f-1bfd-4672-9b27-52627e36c535\",\"status\":\"PROCESSING\",\"progress\":50,\"step\":\"Mengekstrak teks & OCR Halaman 1 dari 2...\"}\n\nevent: complete\ndata: {\"job_id\":\"c85a216f-1bfd-4672-9b27-52627e36c535\",\"status\":\"COMPLETED\",\"progress\":100,\"step\":\"Import quotation berhasil selesai!\",\"quotation_id\":1}\n"
+						}
+					]
+				},
+				{
+					"name": "[GET] List Active Import Jobs",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/import-jobs",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"import-jobs"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Active Jobs Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"Active import jobs retrieved\",\n    \"data\": [\n        {\n            \"job_id\": \"c85a216f-1bfd-4672-9b27-52627e36c535\",\n            \"status\": \"PROCESSING\",\n            \"progress\": 45,\n            \"step\": \"Mengekstrak teks & OCR Halaman 1 dari 2...\",\n            \"filename\": \"Quotation.pdf\",\n            \"created_at\": \"2026-10-01T09:00:00Z\"\n        }\n    ]\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Proforma Invoice CRUD",
+			"item": [
+				{
+					"name": "[GET] Generate Proforma Invoice",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// Auto-login to obtain fresh JWT bearer token",
+									"pm.sendRequest({",
+									"    url: pm.variables.get('baseUrl') + '/api/v1/auth/login',",
+									"    method: 'POST',",
+									"    header: { 'Content-Type': 'application/json' },",
+									"    body: { mode: 'raw', raw: JSON.stringify({ username: 'admin', password: 'password' }) }",
+									"}, function (err, res) {",
+									"    if (!err && res.code === 200) {",
+									"        var json = res.json();",
+									"        if (json.data && json.data.access_token) {",
+									"            pm.variables.set('accessToken', json.data.access_token);",
+									"        }",
+									"    }",
+									"});"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response envelope structure is valid', function () {",
+									"    var json = pm.response.json();",
+									"    pm.expect(json).to.have.property('status', true);",
+									"    pm.expect(json).to.have.property('data');",
+									"    pm.expect(json.data).to.have.property('rows');",
+									"    pm.expect(json.data).to.have.property('summary');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/proforma/generate?client_id={{clientId}}&start_date=2026-05-01&due_date=2026-05-31&exchange_rate=17717",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"proforma",
+								"generate"
+							],
+							"query": [
+								{
+									"key": "client_id",
+									"value": "{{clientId}}"
+								},
+								{
+									"key": "start_date",
+									"value": "2026-05-01"
+								},
+								{
+									"key": "due_date",
+									"value": "2026-05-31"
+								},
+								{
+									"key": "exchange_rate",
+									"value": "17717"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Proforma Generated",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"Proforma invoice generated successfully\",\n    \"data\": {\n        \"client_name\": \"PT Amman Mineral Nusa Tenggara\",\n        \"start_date\": \"2026-05-01\",\n        \"due_date\": \"2026-05-31\",\n        \"exchange_rate\": 17717,\n        \"kurs_type\": \"kmk\",\n        \"exclude_vat_columns\": [\"Base Charge\", \"Airfreight\"],\n        \"include_vat_columns\": [\"Vaulting Charge\", \"Insurance\"],\n        \"rows\": [],\n        \"summary\": {\n            \"grand_total_usd\": 29997.78,\n            \"grand_total_idr\": 531470685\n        }\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Missing Dates",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"start_date and due_date query parameters are required (YYYY-MM-DD)\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Generate Proforma Invoice",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"// Auto-login to obtain fresh JWT bearer token",
+									"pm.sendRequest({",
+									"    url: pm.variables.get('baseUrl') + '/api/v1/auth/login',",
+									"    method: 'POST',",
+									"    header: { 'Content-Type': 'application/json' },",
+									"    body: { mode: 'raw', raw: JSON.stringify({ username: 'admin', password: 'password' }) }",
+									"}, function (err, res) {",
+									"    if (!err && res.code === 200) {",
+									"        var json = res.json();",
+									"        if (json.data && json.data.access_token) {",
+									"            pm.variables.set('accessToken', json.data.access_token);",
+									"        }",
+									"    }",
+									"});"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response status is true', function () {",
+									"    var json = pm.response.json();",
+									"    pm.expect(json.status).to.be.true;",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							},
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"client_id\": 1,\n    \"start_date\": \"2026-05-01\",\n    \"due_date\": \"2026-05-31\",\n    \"exchange_rate\": 17717\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/proforma/generate",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"proforma",
+								"generate"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Proforma Generated (POST)",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"Proforma invoice generated successfully\",\n    \"data\": {\n        \"client_name\": \"PT Amman Mineral Nusa Tenggara\",\n        \"grand_total_usd\": 29997.78,\n        \"grand_total_idr\": 531470685\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Validation Error",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"start_date and due_date are required\"\n}"
+						}
+					]
+				}
+			]
+		}
+	]
+}

@@ -1,0 +1,488 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/models"
+
+	"gorm.io/gorm"
+)
+
+var (
+	// ErrClientNotFound indicates the requested client was not found in the database.
+	ErrClientNotFound = errors.New("client not found")
+	// ErrInvalidClientData indicates invalid client payload attributes.
+	ErrInvalidClientData = errors.New("invalid client data")
+)
+
+// ClientFilter holds filtering and pagination parameters for client queries.
+type ClientFilter struct {
+	Search string
+	Kurs   string
+	Page   int
+	Limit  int
+}
+
+// ClientPagination wraps paginated client items and metadata.
+type ClientPagination struct {
+	Total int64           `json:"total"`
+	Page  int             `json:"page"`
+	Limit int             `json:"limit"`
+	Items []models.Client `json:"items"`
+}
+
+// ClientService defines contract operations for managing client records.
+type ClientService interface {
+	List(ctx context.Context, filter ClientFilter) (*ClientPagination, error)
+	GetByID(ctx context.Context, id uint) (*models.Client, error)
+	Create(ctx context.Context, client *models.Client) error
+	Update(ctx context.Context, id uint, updates map[string]any, modifiedBy string) (*models.Client, error)
+	Delete(ctx context.Context, id uint, deletedBy string) error
+	ExtractClientsFromExcel(buf []byte) ([]string, error)
+	SeedClientsFromExcel(ctx context.Context, buf []byte, modifiedBy string) (int, error)
+}
+
+// clientServiceImpl implements ClientService using GORM.
+type clientServiceImpl struct {
+	dbInstance *database.DBInstance
+}
+
+// NewClientService constructs a new ClientService instance.
+//
+// Params:
+//   - dbInstance: *database.DBInstance active database handle.
+//
+// Returns:
+//   - ClientService: initialized service instance.
+func NewClientService(dbInstance *database.DBInstance) ClientService {
+	return &clientServiceImpl{
+		dbInstance: dbInstance,
+	}
+}
+
+// List queries clients with optional name/NPWP search, kurs filtering, and pagination.
+// Executes Count and Find queries concurrently using goroutines and connection pooling.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - filter: ClientFilter containing pagination and search filters.
+//
+// Returns:
+//   - *ClientPagination: paginated client records and count metadata.
+//   - error: database query error if any.
+func (s *clientServiceImpl) List(ctx context.Context, filter ClientFilter) (*ClientPagination, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit < 1 {
+		limit = 10
+	} else if limit > 100 {
+		limit = 100
+	}
+	offset := (page - 1) * limit
+
+	buildQuery := func(db *gorm.DB) *gorm.DB {
+		q := db.Model(&models.Client{})
+		if filter.Search != "" {
+			searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.Search)) + "%"
+			q = q.Where("LOWER(nama) LIKE ? OR LOWER(npwp) LIKE ?", searchTerm, searchTerm)
+		}
+		if filter.Kurs != "" {
+			q = q.Where("kurs = ?", filter.Kurs)
+		}
+		return q
+	}
+
+	var (
+		wg       sync.WaitGroup
+		total    int64
+		countErr error
+		items    = make([]models.Client, 0, limit)
+		findErr  error
+	)
+
+	wg.Add(2)
+	// Concurrent count query
+	go func() {
+		defer wg.Done()
+		countQuery := buildQuery(s.dbInstance.DB.WithContext(ctx))
+		if err := countQuery.Count(&total).Error; err != nil {
+			countErr = fmt.Errorf("failed to count clients: %w", err)
+		}
+	}()
+
+	// Concurrent find items query
+	go func() {
+		defer wg.Done()
+		findQuery := buildQuery(s.dbInstance.DB.WithContext(ctx))
+		if err := findQuery.Order("client_id DESC").Offset(offset).Limit(limit).Find(&items).Error; err != nil {
+			findErr = fmt.Errorf("failed to query clients: %w", err)
+		}
+	}()
+
+	wg.Wait()
+
+	if countErr != nil {
+		return nil, countErr
+	}
+	if findErr != nil {
+		return nil, findErr
+	}
+
+	return &ClientPagination{
+		Total: total,
+		Page:  page,
+		Limit: limit,
+		Items: items,
+	}, nil
+}
+
+// GetByID retrieves a single client by primary key client_id.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - id: uint client primary key.
+//
+// Returns:
+//   - *models.Client: client entity if found.
+//   - error: ErrClientNotFound if not found, or internal error.
+func (s *clientServiceImpl) GetByID(ctx context.Context, id uint) (*models.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var client models.Client
+	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrClientNotFound
+		}
+		return nil, fmt.Errorf("failed to get client: %w", err)
+	}
+
+	return &client, nil
+}
+
+// Create inserts a new client record into the database.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - client: *models.Client entity to persist.
+//
+// Returns:
+//   - error: database insertion error if any.
+func (s *clientServiceImpl) Create(ctx context.Context, client *models.Client) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if !models.IsValidKurs(client.Kurs) {
+		return fmt.Errorf("%w: invalid kurs %q", ErrInvalidClientData, client.Kurs)
+	}
+	if client.WeightType == "" {
+		client.WeightType = models.WeightNet
+	}
+	if !models.IsValidWeightType(client.WeightType) {
+		return fmt.Errorf("%w: invalid weight_type %q", ErrInvalidClientData, client.WeightType)
+	}
+
+	if err := s.dbInstance.DB.WithContext(ctx).Create(client).Error; err != nil {
+		return fmt.Errorf("failed to create client: %w", err)
+	}
+
+	return nil
+}
+
+// Update selectively updates client fields using GORM .Updates() and records the modifier identity.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - id: uint client primary key to update.
+//   - updates: map[string]any column name to new value mappings.
+//   - modifiedBy: string username of user issuing the modification.
+//
+// Returns:
+//   - *models.Client: refreshed client entity post-update.
+//   - error: ErrClientNotFound if record missing, or update failure.
+func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[string]any, modifiedBy string) (*models.Client, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var client models.Client
+	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrClientNotFound
+		}
+		return nil, fmt.Errorf("failed to find client for update: %w", err)
+	}
+
+	if kVal, ok := updates["kurs"]; ok {
+		var k models.KursType
+		switch v := kVal.(type) {
+		case models.KursType:
+			k = v
+		case string:
+			k = models.KursType(v)
+		default:
+			return nil, fmt.Errorf("%w: invalid kurs format", ErrInvalidClientData)
+		}
+		if !models.IsValidKurs(k) {
+			return nil, fmt.Errorf("%w: invalid kurs %q", ErrInvalidClientData, k)
+		}
+		updates["kurs"] = k
+	}
+
+	if wVal, ok := updates["weight_type"]; ok {
+		var w models.WeightType
+		switch v := wVal.(type) {
+		case models.WeightType:
+			w = v
+		case string:
+			w = models.WeightType(v)
+		default:
+			return nil, fmt.Errorf("%w: invalid weight_type format", ErrInvalidClientData)
+		}
+		if !models.IsValidWeightType(w) {
+			return nil, fmt.Errorf("%w: invalid weight_type %q", ErrInvalidClientData, w)
+		}
+		updates["weight_type"] = w
+	}
+
+	if modifiedBy != "" {
+		updates["modified_by"] = modifiedBy
+	}
+
+	if err := s.dbInstance.DB.WithContext(ctx).Model(&client).Updates(updates).Error; err != nil {
+		return nil, fmt.Errorf("failed to update client: %w", err)
+	}
+
+	// Reload updated record
+	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+		return nil, fmt.Errorf("failed to reload updated client: %w", err)
+	}
+
+	return &client, nil
+}
+
+// Delete performs a GORM soft deletion on the client record and stamps the deleting user.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - id: uint client primary key to delete.
+//   - deletedBy: string username of user issuing deletion.
+//
+// Returns:
+//   - error: ErrClientNotFound if missing, or deletion error.
+func (s *clientServiceImpl) Delete(ctx context.Context, id uint, deletedBy string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	var client models.Client
+	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrClientNotFound
+		}
+		return fmt.Errorf("failed to find client for deletion: %w", err)
+	}
+
+	// Stamp modified_by before soft delete
+	if deletedBy != "" {
+		_ = s.dbInstance.DB.WithContext(ctx).Model(&client).Update("modified_by", deletedBy).Error
+	}
+
+	// Soft delete via DeletedAt
+	if err := s.dbInstance.DB.WithContext(ctx).Delete(&client).Error; err != nil {
+		return fmt.Errorf("failed to soft delete client: %w", err)
+	}
+
+	return nil
+}
+
+// ExtractClientsFromExcel parses an Excel workbook buffer and returns an ordered list of unique client candidates.
+// It searches primary Client (column 1), Sub Client (column 3), Bill To 1 (column 5), and Bill To 2 (column 6).
+func (s *clientServiceImpl) ExtractClientsFromExcel(buf []byte) ([]string, error) {
+	rawRows, err := ReadExcelData(buf)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read excel workbook: %w", err)
+	}
+
+	seenExact := make(map[string]bool)
+	seenNorm := make(map[string]bool)
+	uniqueNames := make([]string, 0)
+
+	addCandidate := func(name string) {
+		trimmed := strings.TrimSpace(name)
+		if trimmed == "" {
+			return
+		}
+		lower := strings.ToLower(trimmed)
+		norm := normalizeCompanyName(trimmed)
+
+		// Ignore typical headers or meaningless cell values
+		if lower == "client" || lower == "sub client" || lower == "bill to" || lower == "bill to 1" ||
+			lower == "bill to 2" || lower == "company" || lower == "name" || lower == "-" || lower == "n/a" {
+			return
+		}
+
+		if seenExact[lower] {
+			return
+		}
+		if norm != "" && seenNorm[norm] {
+			return
+		}
+
+		seenExact[lower] = true
+		if norm != "" {
+			seenNorm[norm] = true
+		}
+		uniqueNames = append(uniqueNames, trimmed)
+	}
+
+	for _, row := range rawRows {
+		// Skip completely empty rows
+		hasData := false
+		for _, cell := range row {
+			if strings.TrimSpace(cell) != "" {
+				hasData = true
+				break
+			}
+		}
+		if !hasData {
+			continue
+		}
+
+		// Skip header rows
+		isHeader := false
+		for _, cell := range row {
+			lower := strings.ToLower(strings.TrimSpace(cell))
+			if lower == "instruction no." || lower == "instruction no" || lower == "client" ||
+				lower == "outgoing" || lower == "incomming" || lower == "ticket" || lower == "freight" ||
+				lower == "netto" || lower == "non recovery" || strings.HasPrefix(lower, "cargo monthly") ||
+				strings.HasPrefix(lower, "period:") {
+				isHeader = true
+				break
+			}
+		}
+		if isHeader {
+			continue
+		}
+
+		// 1. Primary: column 1 (Client)
+		addCandidate(getCell(row, 1))
+		// 2. Sub-client: column 3
+		addCandidate(getCell(row, 3))
+		// 3. Bill To 1: column 5
+		addCandidate(getCell(row, 5))
+		// 4. Bill To 2: column 6
+		addCandidate(getCell(row, 6))
+	}
+
+	return uniqueNames, nil
+}
+
+// SeedClientsFromExcel extracts all possible clients from the provided Excel buffer,
+// inserts any missing ones into the clients table with NPWP "1234567890123456", Kurs "kmk",
+// and a generated fake address, ensuring no duplicates are created.
+func (s *clientServiceImpl) SeedClientsFromExcel(ctx context.Context, buf []byte, modifiedBy string) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	extracted, err := s.ExtractClientsFromExcel(buf)
+	if err != nil {
+		return 0, err
+	}
+
+	if len(extracted) == 0 {
+		return 0, errors.New("no valid client names found in Excel file")
+	}
+
+	if modifiedBy == "" {
+		modifiedBy = "admin"
+	}
+
+	// Fetch all existing clients from DB to build existing cache
+	var existingClients []models.Client
+	if err := s.dbInstance.DB.WithContext(ctx).Find(&existingClients).Error; err != nil {
+		return 0, fmt.Errorf("failed to query existing clients: %w", err)
+	}
+
+	existingExact := make(map[string]bool, len(existingClients))
+	existingNorm := make(map[string]bool, len(existingClients))
+	for _, c := range existingClients {
+		existingExact[strings.ToLower(strings.TrimSpace(c.Nama))] = true
+		if norm := normalizeCompanyName(c.Nama); norm != "" {
+			existingNorm[norm] = true
+		}
+	}
+
+	corporateStreets := []string{
+		"Jl. Jend. Sudirman Kav. %d, Karet Semanggi, Jakarta Selatan",
+		"Jl. M.H. Thamrin No. %d, Menteng, Jakarta Pusat",
+		"Jl. H.R. Rasuna Said Blok X-%d, Kuningan, Jakarta Selatan",
+		"Jl. Gatot Subroto Kav. %d, Pancoran, Jakarta Selatan",
+		"Kawasan Industri Pulogadung Blok A-%d, Jl. Rawa Gelam, Jakarta Timur",
+		"Kawasan Industri Jababeka II Blok C-%d, Cikarang, Bekasi",
+		"Kawasan Industri MM2100 Blok DD-%d, Cibitung, Bekasi",
+		"Kawasan Industri Suryacipta Blok D-%d, Karawang Timur",
+		"Kawasan Industri KIIC Blok C-%d, Karawang Barat",
+		"Jl. TB Simatupang Kav. %d, Cilandak, Jakarta Selatan",
+	}
+
+	buildings := []string{
+		"Gedung BGS Logistics Center Lt. %d",
+		"Menara Graha Niaga Lt. %d",
+		"Wisma Nusantara Lt. %d",
+		"Plaza Centris Lt. %d",
+		"Cyber Building Lt. %d",
+		"Sentra Tower Lt. %d",
+	}
+
+	seededCount := 0
+	for i, clientName := range extracted {
+		lower := strings.ToLower(strings.TrimSpace(clientName))
+		norm := normalizeCompanyName(clientName)
+
+		if existingExact[lower] || (norm != "" && existingNorm[norm]) {
+			continue
+		}
+
+		fakeAddress := fmt.Sprintf("%s, %s",
+			fmt.Sprintf(buildings[i%len(buildings)], (i%15)+2),
+			fmt.Sprintf(corporateStreets[i%len(corporateStreets)], (i%30)+1),
+		)
+
+		newClient := models.Client{
+			Nama:       clientName,
+			NPWP:       "1234567890123456",
+			Kurs:       models.KursKMK,
+			WeightType: models.WeightNet,
+			Alamat:     fakeAddress,
+			ModifiedBy: modifiedBy,
+		}
+
+		if err := s.dbInstance.DB.WithContext(ctx).Create(&newClient).Error; err != nil {
+			return seededCount, fmt.Errorf("failed to insert client %q: %w", clientName, err)
+		}
+
+		existingExact[lower] = true
+		if norm != "" {
+			existingNorm[norm] = true
+		}
+		seededCount++
+	}
+
+	return seededCount, nil
+}

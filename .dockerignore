@@ -1,0 +1,13 @@
+# Docker ignore
+.git
+.github
+.memix
+*.log
+coverage.out
+dist
+gin/dist
+vue
+python/venv
+python/__pycache__
+data
+node_modules

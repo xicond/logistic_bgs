@@ -1,0 +1,1033 @@
+package handlers
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+
+	"logistic_bgs/pkg/middleware"
+	"logistic_bgs/pkg/models"
+	pkgRedis "logistic_bgs/pkg/redis"
+	"logistic_bgs/pkg/response"
+	"logistic_bgs/pkg/services"
+
+	"github.com/gin-gonic/gin"
+	"github.com/go-playground/validator/v10"
+	"github.com/google/uuid"
+	"gorm.io/datatypes"
+)
+
+var quotationValidator = func() *validator.Validate {
+	v := validator.New()
+	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
+		name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
+		if name == "-" {
+			return ""
+		}
+		return name
+	})
+	return v
+}()
+
+// QuotationPricingItemRequest defines payload for a single pricing line breakdown.
+type QuotationPricingItemRequest struct {
+	ChargeName    string               `json:"charge_name" validate:"required,max=255"`
+	MinValueTier  *float64             `json:"min_value_tier"`
+	MaxValueTier  *float64             `json:"max_value_tier"`
+	RateAmount   *float64            `json:"rate_amount"`
+	ChargeDenom  models.ChargeDenom  `json:"charge_denom" validate:"required,oneof=USD IDR Percent"`
+	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg per_base per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
+	IsIncludeVAT bool                `json:"is_include_vat"`
+	SortOrder    int                 `json:"sort_order"`
+}
+
+// QuotationRouteRequest defines payload for a single flight/transit route on quotation.
+type QuotationRouteRequest struct {
+	RouteName       string                        `json:"route_name" validate:"required,max=255"`
+	CarrierCode     string                        `json:"carrier_code" validate:"omitempty,max=32"`
+	RouteType       models.RouteType              `json:"route_type" validate:"omitempty,oneof=domestic export import vaulting"`
+	OriginName      string                        `json:"origin_name" validate:"omitempty,max=64"`
+	DestinationName string                        `json:"destination_name" validate:"omitempty,max=64"`
+	SortOrder       int                           `json:"sort_order"`
+	PricingItems    []QuotationPricingItemRequest `json:"pricing_items"`
+}
+
+// CreateQuotationRequest defines validation rules for quotation creation payload.
+type CreateQuotationRequest struct {
+	ClientID          *uint                   `json:"client_id"`
+	ClientName        string                  `json:"client_name"`
+	QuotationNo       string                  `json:"quotation_no" validate:"required,min=2,max=128"`
+	ShippingMethod    string                  `json:"shipping_method" validate:"required,max=64"`
+	Commodity         string                  `json:"commodity" validate:"required,max=128"`
+	QuotationValidity string                  `json:"quotation_validity" validate:"omitempty,max=64"`
+	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,datetime=2006-01-02"`
+	Status            string                  `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
+	Routes            []QuotationRouteRequest `json:"routes"`
+}
+
+// UpdateQuotationRequest defines validation rules for quotation update payload.
+type UpdateQuotationRequest struct {
+	ClientID          *uint                   `json:"client_id"`
+	ClientName        *string                 `json:"client_name" validate:"omitempty,min=2,max=255"`
+	QuotationNo       *string                 `json:"quotation_no" validate:"omitempty,min=2,max=128"`
+	ShippingMethod    *string                 `json:"shipping_method" validate:"omitempty,max=64"`
+	Commodity         *string                 `json:"commodity" validate:"omitempty,max=128"`
+	QuotationValidity *string                 `json:"quotation_validity" validate:"omitempty,max=64"`
+	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,datetime=2006-01-02"`
+	Status            *string                 `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
+	Routes            []QuotationRouteRequest `json:"routes"`
+}
+
+// QuotationHandler provides HTTP endpoint handlers for managing quotation pricing entities.
+type QuotationHandler struct {
+	service services.QuotationService
+}
+
+// NewQuotationHandler creates a new QuotationHandler with the provided service.
+//
+// Params:
+//   - service: services.QuotationService business logic implementation.
+//
+// Returns:
+//   - *QuotationHandler: initialized handler instance.
+func NewQuotationHandler(service services.QuotationService) *QuotationHandler {
+	return &QuotationHandler{
+		service: service,
+	}
+}
+
+// formatQuotationValidationErrors groups validator.ValidationErrors into map[string][]string.
+func formatQuotationValidationErrors(err error) map[string][]string {
+	errMap := make(map[string][]string)
+	var valErrors validator.ValidationErrors
+	if errors.As(err, &valErrors) {
+		for _, v := range valErrors {
+			fieldName := v.Field()
+			var msg string
+			switch v.Tag() {
+			case "required":
+				msg = fieldName + " is required"
+			case "min":
+				msg = fieldName + " must be at least " + v.Param() + " characters"
+			case "max":
+				msg = fieldName + " must not exceed " + v.Param() + " characters"
+			case "oneof":
+				msg = fieldName + " must be one of: " + v.Param()
+			case "datetime":
+				msg = fieldName + " must be a valid date formatted as YYYY-MM-DD"
+			default:
+				msg = fieldName + " failed validation on " + v.Tag()
+			}
+			errMap[fieldName] = append(errMap[fieldName], msg)
+		}
+		return errMap
+	}
+	errMap["request"] = []string{err.Error()}
+	return errMap
+}
+
+// parseJSONToDatatypes converts generic interface values to datatypes.JSON bytes.
+func parseJSONToDatatypes(val any) datatypes.JSON {
+	if val == nil {
+		return nil
+	}
+	bytes, err := json.Marshal(val)
+	if err != nil {
+		return nil
+	}
+	return datatypes.JSON(bytes)
+}
+
+// List handles paginated retrieval of quotations with multiple search/filter parameters.
+//
+// Params:
+//   - c: *gin.Context HTTP context.
+func (h *QuotationHandler) List(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
+	search := c.Query("search")
+	shippingMethod := c.Query("shipping_method")
+	commodity := c.Query("commodity")
+	status := c.Query("status")
+	sortBy := c.DefaultQuery("sort_by", "quotation_id")
+	sortOrder := c.DefaultQuery("sort_order", "desc")
+
+	var clientID uint
+	if cidStr := c.Query("client_id"); cidStr != "" {
+		if cid, err := strconv.ParseUint(cidStr, 10, 32); err == nil {
+			clientID = uint(cid)
+		}
+	}
+
+	filter := models.QuotationFilter{
+		Search:         search,
+		ClientID:       clientID,
+		ShippingMethod: shippingMethod,
+		Commodity:      commodity,
+		Status:         status,
+		Page:           page,
+		Limit:          limit,
+		SortBy:         sortBy,
+		SortOrder:      sortOrder,
+	}
+
+	res, err := h.service.List(ctx, filter)
+	if err != nil {
+		if errors.Is(err, ctx.Err()) {
+			c.AbortWithStatus(http.StatusRequestTimeout)
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to retrieve quotations", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Quotations retrieved successfully", res)
+}
+
+// Get handles retrieving a single quotation record by quotation_id.
+//
+// Params:
+//   - c: *gin.Context HTTP context.
+func (h *QuotationHandler) Get(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	idParam := c.Param("id")
+	id, err := strconv.ParseUint(idParam, 10, 32)
+	if err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid quotation ID", map[string][]string{
+			"id": {"quotation ID must be a positive integer"},
+		})
+		return
+	}
+
+	q, err := h.service.GetByID(ctx, uint(id))
+	if err != nil {
+		if errors.Is(err, services.ErrQuotationNotFound) {
+			response.Error(c, http.StatusNotFound, "Quotation not found", "No quotation found with ID "+idParam)
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to retrieve quotation", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Quotation retrieved successfully", q)
+}
+
+// Create validates payload data and creates a new quotation record.
+//
+// Params:
+//   - c: *gin.Context HTTP context.
+func (h *QuotationHandler) Create(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	var req CreateQuotationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", map[string][]string{
+			"body": {"Failed to parse JSON body: " + err.Error()},
+		})
+		return
+	}
+
+	if err := quotationValidator.StructCtx(ctx, &req); err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatQuotationValidationErrors(err))
+		return
+	}
+
+	createdBy := c.GetString(middleware.ContextKeyUsername)
+	if createdBy == "" {
+		createdBy = "system"
+	}
+
+	clientID := req.ClientID
+	clientName := strings.TrimSpace(req.ClientName)
+	if clientName == "" {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+			"client_name": {"client_name is required"},
+		})
+		return
+	}
+
+	var validityDate *time.Time
+	if req.ValidityDate != nil && *req.ValidityDate != "" {
+		if t, err := time.Parse("2006-01-02", *req.ValidityDate); err == nil {
+			validityDate = &t
+		}
+	}
+
+	routes := make([]models.QuotationRoute, 0, len(req.Routes))
+	for _, r := range req.Routes {
+		rType := r.RouteType
+		if rType == "" {
+			rType = models.RouteDomestic
+		}
+		items := make([]models.QuotationPricingItem, 0, len(r.PricingItems))
+		for _, pi := range r.PricingItems {
+			if pi.ChargeDenom == models.ChargeDenomPercent {
+				if pi.RateAmount == nil || *pi.RateAmount <= 0 || *pi.RateAmount > 100 {
+					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+						"rate_amount": {"RateAmount must be greater than 0 and less than or equal to 100 when charge_denom is Percent"},
+					})
+					return
+				}
+			}
+			cDenom := pi.ChargeDenom
+			if cDenom == "" {
+				cDenom = models.ChargeDenomUSD
+			}
+			cMatrix := pi.ChargeMatrix
+			if cMatrix == "" {
+				cMatrix = models.ChargeMatrixPerShipment
+			}
+			if cMatrix == models.ChargeMatrixPerAdditionalKg {
+				if pi.MaxValueTier != nil {
+					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+						"max_value_tier": {"Charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed"},
+					})
+					return
+				}
+			} else if !cMatrix.SupportsTiering() {
+				if pi.MinValueTier != nil || pi.MaxValueTier != nil {
+					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+						"charge_matrix": {fmt.Sprintf("Tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", cMatrix)},
+					})
+					return
+				}
+			} else {
+				if pi.MinValueTier != nil && pi.MaxValueTier != nil && *pi.MinValueTier > *pi.MaxValueTier {
+					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+						"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
+					})
+					return
+				}
+			}
+			items = append(items, models.QuotationPricingItem{
+				ChargeName:   pi.ChargeName,
+				MinValueTier: pi.MinValueTier,
+				MaxValueTier: pi.MaxValueTier,
+				RateAmount:   pi.RateAmount,
+				ChargeDenom:  cDenom,
+				ChargeMatrix: cMatrix,
+				IsIncludeVAT: pi.IsIncludeVAT,
+				SortOrder:    pi.SortOrder,
+			})
+		}
+
+		routes = append(routes, models.QuotationRoute{
+			RouteName:       r.RouteName,
+			CarrierCode:     r.CarrierCode,
+			RouteType:       rType,
+			OriginName:      r.OriginName,
+			DestinationName: r.DestinationName,
+			SortOrder:       r.SortOrder,
+			PricingItems:    items,
+		})
+	}
+
+	status := req.Status
+	if status == "" {
+		status = "Draft"
+	}
+
+	quotation := models.Quotation{
+		ClientID:          clientID,
+		ClientName:        clientName,
+		QuotationNo:       strings.TrimSpace(req.QuotationNo),
+		ShippingMethod:    strings.TrimSpace(req.ShippingMethod),
+		Commodity:         strings.TrimSpace(req.Commodity),
+		QuotationValidity: strings.TrimSpace(req.QuotationValidity),
+		ValidityDate:      validityDate,
+		Status:            status,
+		CreatedBy:         createdBy,
+		ModifiedBy:        createdBy,
+		Routes:            routes,
+	}
+
+	if err := h.service.Create(ctx, &quotation); err != nil {
+		if errors.Is(err, services.ErrQuotationNoTaken) {
+			response.ValidationError(c, http.StatusBadRequest, "Duplicate quotation number", map[string][]string{
+				"quotation_no": {"Quotation number " + req.QuotationNo + " is already in use"},
+			})
+			return
+		}
+		if errors.Is(err, services.ErrInvalidQuotationData) {
+			response.ValidationError(c, http.StatusBadRequest, "Invalid quotation data", map[string][]string{
+				"quotation": {err.Error()},
+			})
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to create quotation", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusCreated, "Quotation created successfully", quotation)
+}
+
+// Update handles updating an existing quotation and synchronizing its routes.
+//
+// Params:
+//   - c: *gin.Context HTTP context.
+func (h *QuotationHandler) Update(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	idParam := c.Param("id")
+	id, err := strconv.ParseUint(idParam, 10, 32)
+	if err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid quotation ID", map[string][]string{
+			"id": {"quotation ID must be a positive integer"},
+		})
+		return
+	}
+
+	var req UpdateQuotationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", map[string][]string{
+			"body": {"Failed to parse JSON body: " + err.Error()},
+		})
+		return
+	}
+
+	if err := quotationValidator.StructCtx(ctx, &req); err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatQuotationValidationErrors(err))
+		return
+	}
+
+	modifiedBy := c.GetString(middleware.ContextKeyUsername)
+	if modifiedBy == "" {
+		modifiedBy = "system"
+	}
+
+	clientID := req.ClientID
+
+	var validityDate *time.Time
+	if req.ValidityDate != nil && *req.ValidityDate != "" {
+		if t, err := time.Parse("2006-01-02", *req.ValidityDate); err == nil {
+			validityDate = &t
+		}
+	}
+
+	var quotation models.Quotation
+	quotation.ClientID = clientID
+	if req.ClientName != nil {
+		quotation.ClientName = *req.ClientName
+	}
+	if req.QuotationNo != nil {
+		quotation.QuotationNo = *req.QuotationNo
+	}
+	if req.ShippingMethod != nil {
+		quotation.ShippingMethod = *req.ShippingMethod
+	}
+	if req.Commodity != nil {
+		quotation.Commodity = *req.Commodity
+	}
+	if req.QuotationValidity != nil {
+		quotation.QuotationValidity = *req.QuotationValidity
+	}
+	if validityDate != nil {
+		quotation.ValidityDate = validityDate
+	}
+	if req.Status != nil {
+		quotation.Status = *req.Status
+	}
+
+	if req.Routes != nil {
+		routes := make([]models.QuotationRoute, 0, len(req.Routes))
+		for _, r := range req.Routes {
+			rType := r.RouteType
+			if rType == "" {
+				rType = models.RouteDomestic
+			}
+			items := make([]models.QuotationPricingItem, 0, len(r.PricingItems))
+			for _, pi := range r.PricingItems {
+				if pi.ChargeDenom == models.ChargeDenomPercent {
+					if pi.RateAmount == nil || *pi.RateAmount <= 0 || *pi.RateAmount > 100 {
+						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+							"rate_amount": {"RateAmount must be greater than 0 and less than or equal to 100 when charge_denom is Percent"},
+						})
+						return
+					}
+				}
+				cDenom := pi.ChargeDenom
+				if cDenom == "" {
+					cDenom = models.ChargeDenomUSD
+				}
+				cMatrix := pi.ChargeMatrix
+				if cMatrix == "" {
+					cMatrix = models.ChargeMatrixPerShipment
+				}
+				if cMatrix == models.ChargeMatrixPerAdditionalKg {
+					if pi.MaxValueTier != nil {
+						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+							"max_value_tier": {"Charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed"},
+						})
+						return
+					}
+				} else if !cMatrix.SupportsTiering() {
+					if pi.MinValueTier != nil || pi.MaxValueTier != nil {
+						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+							"charge_matrix": {fmt.Sprintf("Tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", cMatrix)},
+						})
+						return
+					}
+				} else {
+					if pi.MinValueTier != nil && pi.MaxValueTier != nil && *pi.MinValueTier > *pi.MaxValueTier {
+						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+							"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
+						})
+						return
+					}
+				}
+				items = append(items, models.QuotationPricingItem{
+					ChargeName:   pi.ChargeName,
+					MinValueTier: pi.MinValueTier,
+					MaxValueTier: pi.MaxValueTier,
+					RateAmount:   pi.RateAmount,
+					ChargeDenom:  cDenom,
+					ChargeMatrix: cMatrix,
+					IsIncludeVAT: pi.IsIncludeVAT,
+					SortOrder:    pi.SortOrder,
+				})
+			}
+
+			routes = append(routes, models.QuotationRoute{
+				RouteName:       r.RouteName,
+				CarrierCode:     r.CarrierCode,
+				RouteType:       rType,
+				OriginName:      r.OriginName,
+				DestinationName: r.DestinationName,
+				SortOrder:       r.SortOrder,
+				PricingItems:    items,
+			})
+		}
+		quotation.Routes = routes
+	}
+
+	updated, err := h.service.Update(ctx, uint(id), &quotation, modifiedBy)
+	if err != nil {
+		if errors.Is(err, services.ErrQuotationNotFound) {
+			response.Error(c, http.StatusNotFound, "Quotation not found", "No quotation found with ID "+idParam)
+			return
+		}
+		if errors.Is(err, services.ErrQuotationNoTaken) {
+			response.ValidationError(c, http.StatusBadRequest, "Duplicate quotation number", map[string][]string{
+				"quotation_no": {"Quotation number is already in use by another quotation"},
+			})
+			return
+		}
+		if errors.Is(err, services.ErrInvalidQuotationData) {
+			response.ValidationError(c, http.StatusBadRequest, "Invalid quotation data", map[string][]string{
+				"quotation": {err.Error()},
+			})
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to update quotation", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Quotation updated successfully", updated)
+}
+
+// Delete handles soft-deleting a quotation record.
+//
+// Params:
+//   - c: *gin.Context HTTP context.
+func (h *QuotationHandler) Delete(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	idParam := c.Param("id")
+	id, err := strconv.ParseUint(idParam, 10, 32)
+	if err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid quotation ID", map[string][]string{
+			"id": {"quotation ID must be a positive integer"},
+		})
+		return
+	}
+
+	deletedBy := c.GetString(middleware.ContextKeyUsername)
+	if deletedBy == "" {
+		deletedBy = "system"
+	}
+
+	if err := h.service.Delete(ctx, uint(id), deletedBy); err != nil {
+		if errors.Is(err, services.ErrQuotationNotFound) {
+			response.Error(c, http.StatusNotFound, "Quotation not found", "No quotation found with ID "+idParam)
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to delete quotation", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Quotation deleted successfully", map[string]any{
+		"quotation_id": uint(id),
+	})
+}
+
+// ListByClient handles retrieving all quotations for a specific client (1 to Many per client).
+//
+// Params:
+//   - c: *gin.Context HTTP context.
+func (h *QuotationHandler) ListByClient(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	clientIDParam := c.Param("clientId")
+	clientID, err := strconv.ParseUint(clientIDParam, 10, 32)
+	if err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid client ID", map[string][]string{
+			"clientId": {"client ID must be a positive integer"},
+		})
+		return
+	}
+
+	items, err := h.service.ListByClient(ctx, uint(clientID))
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Failed to retrieve client quotations", err.Error())
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Client quotations retrieved successfully", items)
+}
+
+// ProgressEvent defines the SSE and Redis state payload for background PDF extraction.
+type ProgressEvent struct {
+	JobID       string      `json:"job_id"`
+	Status      string      `json:"status"`   // QUEUED, PROCESSING, COMPLETED, FAILED
+	Progress    int         `json:"progress"` // 0 - 100
+	Step        string      `json:"step"`     // Deskripsi step aktif
+	Error       string      `json:"error,omitempty"`
+	QuotationID *uint       `json:"quotation_id,omitempty"`
+	Data        interface{} `json:"data,omitempty"`
+	Filename    string      `json:"filename,omitempty"`
+	CreatedAt   string      `json:"created_at,omitempty"`
+}
+
+// ImportPDF handles multipart PDF file upload, initiates background processing, and returns 201 with Location header.
+//
+// Route: POST /api/v1/quotations/import-pdf
+func (h *QuotationHandler) ImportPDF(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	file, err := c.FormFile("file")
+	if err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "File upload failed", map[string][]string{
+			"file": {"File PDF wajib diunggah (multipart form field 'file')"},
+		})
+		return
+	}
+
+	if !strings.HasSuffix(strings.ToLower(file.Filename), ".pdf") {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid file format", map[string][]string{
+			"file": {"Uploaded file must be a PDF (.pdf)"},
+		})
+		return
+	}
+
+	var clientID *uint
+	if cidStr := c.PostForm("client_id"); cidStr != "" {
+		if cid, err := strconv.ParseUint(cidStr, 10, 32); err == nil && cid > 0 {
+			uCid := uint(cid)
+			clientID = &uCid
+		}
+	}
+
+	jobID := uuid.New().String()
+	tempDir := os.TempDir()
+	tempPath := filepath.Join(tempDir, fmt.Sprintf("%s_%s", jobID, filepath.Base(file.Filename)))
+
+	src, err := file.Open()
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Gagal membaca file upload", err.Error())
+		return
+	}
+	defer src.Close()
+
+	out, err := os.Create(tempPath)
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Gagal membuat file temporary", err.Error())
+		return
+	}
+	defer out.Close()
+
+	if _, err := io.Copy(out, src); err != nil {
+		response.Error(c, http.StatusInternalServerError, "Gagal menyimpan file temporary", err.Error())
+		return
+	}
+
+	createdBy := c.GetString(middleware.ContextKeyUsername)
+	if createdBy == "" {
+		createdBy = "admin"
+	}
+
+	nowStr := time.Now().Format(time.RFC3339)
+	rdb := pkgRedis.GetClient()
+	initialEvent := ProgressEvent{
+		JobID:     jobID,
+		Status:    "QUEUED",
+		Progress:  5,
+		Step:      "File uploaded, queuing extraction job",
+		Filename:  file.Filename,
+		CreatedAt: nowStr,
+	}
+	eventJSON, _ := json.Marshal(initialEvent)
+	if rdb != nil {
+		rdb.Set(ctx, "job:"+jobID+":status", eventJSON, 2*time.Hour)
+		rdb.SAdd(ctx, "jobs:active", jobID)
+		rdb.Publish(ctx, "jobs:updates", eventJSON)
+	}
+
+	// Jalankan parsing asynchronous di background goroutine terpisah
+	go h.runPythonExtractorAsync(jobID, tempPath, clientID, createdBy, file.Filename)
+
+	sseURL := fmt.Sprintf("/api/v1/quotations/import-progress/%s", jobID)
+	c.Header("Location", sseURL)
+
+	// Return 201 Created sesuai RESTful specification
+	c.JSON(http.StatusCreated, gin.H{
+		"status":  true,
+		"message": "Import job started",
+		"data": gin.H{
+			"job_id":  jobID,
+			"sse_url": sseURL,
+		},
+	})
+}
+
+// StreamProgress handles SSE stream to frontend for real-time progress bar.
+//
+// Route: GET /api/v1/quotations/import-progress/:jobId
+func (h *QuotationHandler) StreamProgress(c *gin.Context) {
+	jobID := c.Param("jobId")
+	if jobID == "" {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return
+	}
+
+	// Set Header SSE
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	c.Writer.Header().Set("Cache-Control", "no-cache")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Header().Set("X-Accel-Buffering", "no") // Nonaktifkan buffering NGINX/Proxy
+	c.Writer.Flush()
+
+	rdb := pkgRedis.GetClient()
+	if rdb == nil {
+		c.SSEvent("error", "Redis service unavailable")
+		c.Writer.Flush()
+		return
+	}
+
+	ctx := c.Request.Context()
+
+	// 1. Kirim state terakhir jika job sudah selesai sebelum client sempat connect
+	lastStatus, err := rdb.Get(ctx, "job:"+jobID+":status").Result()
+	if err == nil && lastStatus != "" {
+		var pe ProgressEvent
+		if json.Unmarshal([]byte(lastStatus), &pe) == nil {
+			// Auto-fail stale job if reconnecting to a dead worker
+			if (pe.Status == "PROCESSING" || pe.Status == "QUEUED") && pe.CreatedAt != "" {
+				if t, parseErr := time.Parse(time.RFC3339, pe.CreatedAt); parseErr == nil && time.Since(t) > 5*time.Minute {
+					pe.Status = "FAILED"
+					pe.Step = "Proses ekstraksi terhenti (timeout atau server restart)"
+					pe.Error = "Worker process terminated unexpectedly or exceeded 5-minute timeout"
+					b, _ := json.Marshal(pe)
+					_ = rdb.Set(ctx, "job:"+jobID+":status", b, 2*time.Hour).Err()
+					lastStatus = string(b)
+				}
+			}
+
+			if pe.Status == "COMPLETED" {
+				c.SSEvent("complete", lastStatus)
+				c.Writer.Flush()
+				return
+			} else if pe.Status == "FAILED" {
+				c.SSEvent("error", lastStatus)
+				c.Writer.Flush()
+				return
+			}
+		}
+		c.SSEvent("progress", lastStatus)
+		c.Writer.Flush()
+	}
+
+	// 2. Subscribe ke Redis Channel
+	pubsub := rdb.Subscribe(ctx, "job:progress:"+jobID)
+	defer pubsub.Close()
+
+	ch := pubsub.Channel()
+
+	for {
+		select {
+		case <-ctx.Done():
+			// Client disconnect: goroutine keluar dengan bersih (cegah memory leak)
+			return
+		case msg, ok := <-ch:
+			if !ok {
+				return
+			}
+
+			var event ProgressEvent
+			if err := json.Unmarshal([]byte(msg.Payload), &event); err == nil {
+				if event.Status == "COMPLETED" {
+					c.SSEvent("complete", msg.Payload)
+					c.Writer.Flush()
+					return
+				} else if event.Status == "FAILED" {
+					c.SSEvent("error", msg.Payload)
+					c.Writer.Flush()
+					return
+				} else {
+					c.SSEvent("progress", msg.Payload)
+					c.Writer.Flush()
+				}
+			}
+		}
+	}
+}
+
+// runPythonExtractorAsync memanggil python script dan membaca stream stdout
+func (h *QuotationHandler) runPythonExtractorAsync(jobID, pdfPath string, clientID *uint, createdBy string, originalFilename string) {
+	defer os.Remove(pdfPath) // Clean up file temp
+
+	rdb := pkgRedis.GetClient()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+
+	nowStr := time.Now().Format(time.RFC3339)
+	publishProgress := func(prog int, step, status string, qID *uint, errStr string) {
+		ev := ProgressEvent{
+			JobID:       jobID,
+			Status:      status,
+			Progress:    prog,
+			Step:        step,
+			QuotationID: qID,
+			Error:       errStr,
+			Filename:    originalFilename,
+			CreatedAt:   nowStr,
+		}
+		b, _ := json.Marshal(ev)
+		if rdb != nil {
+			rdb.Publish(ctx, "job:progress:"+jobID, b)
+			rdb.Publish(ctx, "jobs:updates", b)
+			rdb.Set(ctx, "job:"+jobID+":status", b, 2*time.Hour)
+		}
+	}
+
+	publishProgress(15, "Menjalankan ekstraksi OCR dan struktur tabel...", "PROCESSING", nil, "")
+
+	// Eksekusi script python
+	pythonBin := services.FindPythonInterpreter()
+	scriptPath := services.FindParserScript()
+	outputPath := filepath.Join(os.TempDir(), fmt.Sprintf("%s_out.json", jobID))
+	// defer os.Remove(outputPath)
+
+	log.Printf("[Warning] %s %s %s %s --stream-progress ", pythonBin, scriptPath, pdfPath, outputPath)
+
+	cmd := exec.CommandContext(ctx, pythonBin, scriptPath, pdfPath, outputPath, "--stream-progress")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		publishProgress(0, "Gagal membuat pipe process", "FAILED", nil, err.Error())
+		return
+	}
+
+	if err := cmd.Start(); err != nil {
+		publishProgress(0, "Gagal menjalankan engine python", "FAILED", nil, err.Error())
+		return
+	}
+
+	// Baca stdout python per baris untuk progres real-time
+	scanner := bufio.NewScanner(stdout)
+	for scanner.Scan() {
+		line := scanner.Text()
+		var pData struct {
+			Progress int    `json:"progress"`
+			Step     string `json:"step"`
+		}
+		if json.Unmarshal([]byte(line), &pData) == nil && pData.Progress > 0 {
+			publishProgress(pData.Progress, pData.Step, "PROCESSING", nil, "")
+		}
+	}
+
+	if err := cmd.Wait(); err != nil {
+		publishProgress(0, "Proses OCR Python terhenti", "FAILED", nil, err.Error())
+		return
+	}
+
+	publishProgress(85, "Menyimpan data quotation ke database...", "PROCESSING", nil, "")
+
+	// Baca output.json hasil python
+	outBytes, err := os.ReadFile(outputPath)
+	if err != nil {
+		publishProgress(0, "Gagal membaca hasil JSON ekstraksi", "FAILED", nil, err.Error())
+		return
+	}
+
+	// Simpan ke PostgreSQL menggunakan QuotationService
+	savedQuotation, err := h.service.SaveQuotationFromRawJSON(ctx, outBytes, clientID, createdBy)
+	if err != nil {
+		publishProgress(0, "Gagal menyimpan ke database: "+err.Error(), "FAILED", nil, err.Error())
+		return
+	}
+
+	// Kirim sinyal complete 100%
+	publishProgress(100, "Import quotation berhasil selesai!", "COMPLETED", &savedQuotation.QuotationID, "")
+}
+
+// ListImportJobs retrieves active and pending PDF import jobs from Redis or streams them via SSE.
+//
+// Route: GET /api/v1/quotations/import-jobs
+func (h *QuotationHandler) ListImportJobs(c *gin.Context) {
+	ctx := c.Request.Context()
+	rdb := pkgRedis.GetClient()
+
+	fetchActiveJobs := func() []ProgressEvent {
+		if rdb == nil {
+			return []ProgressEvent{}
+		}
+		jobIDs, err := rdb.SMembers(ctx, "jobs:active").Result()
+		if err != nil {
+			return []ProgressEvent{}
+		}
+		jobs := make([]ProgressEvent, 0, len(jobIDs))
+		for _, id := range jobIDs {
+			statusJSON, err := rdb.Get(ctx, "job:"+id+":status").Result()
+			if err != nil || statusJSON == "" {
+				rdb.SRem(ctx, "jobs:active", id)
+				continue
+			}
+			var ev ProgressEvent
+			if err := json.Unmarshal([]byte(statusJSON), &ev); err == nil {
+				// Auto-fail stale jobs stuck in PROCESSING or QUEUED for > 5 minutes
+				if (ev.Status == "PROCESSING" || ev.Status == "QUEUED") && ev.CreatedAt != "" {
+					if t, parseErr := time.Parse(time.RFC3339, ev.CreatedAt); parseErr == nil {
+						if time.Since(t) > 5*time.Minute {
+							ev.Status = "FAILED"
+							ev.Step = "Proses ekstraksi terhenti (timeout atau server restart)"
+							ev.Error = "Worker process terminated unexpectedly or exceeded 5-minute timeout"
+							if b, marshalErr := json.Marshal(ev); marshalErr == nil {
+								_ = rdb.Set(ctx, "job:"+id+":status", b, 2*time.Hour).Err()
+							}
+						}
+					}
+				}
+				jobs = append(jobs, ev)
+			}
+		}
+		return jobs
+	}
+
+	isSSE := strings.Contains(c.GetHeader("Accept"), "text/event-stream") || c.Query("stream") == "true"
+	if !isSSE {
+		jobs := fetchActiveJobs()
+		response.Success(c, http.StatusOK, "Active import jobs retrieved", jobs)
+		return
+	}
+
+	// Set Header SSE
+	c.Writer.Header().Set("Content-Type", "text/event-stream")
+	c.Writer.Header().Set("Cache-Control", "no-cache")
+	c.Writer.Header().Set("Connection", "keep-alive")
+	c.Writer.Header().Set("X-Accel-Buffering", "no")
+	c.Writer.Flush()
+
+	// Initial event push
+	initialJobs := fetchActiveJobs()
+	if b, err := json.Marshal(initialJobs); err == nil {
+		c.SSEvent("jobs", string(b))
+		c.Writer.Flush()
+	}
+
+	if rdb == nil {
+		return
+	}
+
+	pubsub := rdb.Subscribe(ctx, "jobs:updates")
+	defer pubsub.Close()
+
+	ch := pubsub.Channel()
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			// Client disconnected cleanly
+			return
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+			jobs := fetchActiveJobs()
+			if b, err := json.Marshal(jobs); err == nil {
+				c.SSEvent("jobs", string(b))
+				c.Writer.Flush()
+			}
+		case <-ticker.C:
+			jobs := fetchActiveJobs()
+			if b, err := json.Marshal(jobs); err == nil {
+				c.SSEvent("jobs", string(b))
+				c.Writer.Flush()
+			}
+		}
+	}
+}
+
+// DeleteImportJob removes a job from the active jobs list in Redis.
+//
+// Route: DELETE /api/v1/quotations/import-jobs/:jobId
+func (h *QuotationHandler) DeleteImportJob(c *gin.Context) {
+	jobID := c.Param("jobId")
+	if jobID == "" {
+		c.AbortWithStatus(http.StatusBadRequest)
+		return
+	}
+
+	rdb := pkgRedis.GetClient()
+	if rdb != nil {
+		ctx := c.Request.Context()
+		_ = rdb.SRem(ctx, "jobs:active", jobID).Err()
+		_ = rdb.Del(ctx, "job:"+jobID+":status").Err()
+		_ = rdb.Publish(ctx, "jobs:updates", `{"deleted":"`+jobID+`"}`).Err()
+	}
+
+	response.Success(c, http.StatusOK, "Job removed successfully", gin.H{"job_id": jobID})
+}

@@ -1,0 +1,1156 @@
+# Changelog
+
+All notable changes to the Logistic BGS project will be documented in this file.
+
+## [Done] - 2026-10-06
+
+### Dynamic BASE_URL Configuration & Routing Prefix Normalization
+- **Backend Routing & Config ([gin/pkg/config/config.go](./gin/pkg/config/config.go), [gin/apps/server/router.go](./gin/apps/server/router.go), [gin/apps/auth/router.go](./gin/apps/auth/router.go), [gin/e2e/router.go](./gin/e2e/router.go))**:
+  - Implemented `GetBasePath()` on `*Config` to dynamically extract path prefixes from `BASE_URL` (e.g., `/api` from `BASE_URL=/api` or `BASE_URL=http://localhost:8080/api`, or `""` for `http://localhost:8080` and `/`).
+  - Mounted `/ping`, `/debug/pprof/*`, and `/v1/*` under dynamic `baseGroup` so `/debug` and `/ping` unified under the configured base URL prefix (e.g. `/api/ping` and `/api/debug/pprof/`).
+  - Added seamless fallback aliases for `/ping` and `/api/ping` so both direct health checks and prefixed probes always resolve to `{"message":"pong"}` regardless of base path setting.
+  - Added backward-compatible fallback alias router group for `/api/v1` when `basePath == ""` to prevent 404s for callers sending explicit `/api/v1` paths.
+  - Added comprehensive unit test coverage in [gin/pkg/config/config_test.go](./gin/pkg/config/config_test.go) and [gin/apps/server/server_test.go](./gin/apps/server/server_test.go).
+- **Frontend Axios Client Normalization ([vue/src/services/api.ts](./vue/src/services/api.ts))**:
+  - Updated Axios request interceptor to automatically normalize duplicate path prefixes when `config.baseURL` ends with `/api` and request url starts with `/api/`, stripping redundant `/api` to avoid `/api/api/...`.
+  - Normalized refresh token path in response interceptor to `${b}/v1/auth/refresh` when `baseURL` includes `/api`.
+- **Environment & Docker Compose Alignment ([docker-compose.yml](./docker-compose.yml), [gin/.env](./gin/.env), [vue/.env](./vue/.env))**:
+  - Aligned default `BASE_URL` and `VITE_API_BASE_URL` to `http://localhost:8080/api`.
+
+
+### Blue/Green Docker Swarm Microservices Deployment & Versioned Traffic Director
+- **Docker Swarm Production Infrastructure ([production/](./production/))**:
+  - Prepared complete production-grade Blue/Green deployment configuration in `./production` directory for Docker Swarm orchestration.
+  - Implemented multi-service separation across stacks:
+    - Shared persistent infrastructure stack `bgs_infra` ([production/docker-stack.infra.yml](./production/docker-stack.infra.yml)) running PostgreSQL 16 (high-concurrency tuning) and Redis 7 cache.
+    - Swarm ingress gateway stack `bgs_gateway` ([production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml)) with high-performance Nginx reverse proxy and dynamic Docker configs.
+    - Dedicated Blue stack `bgs_blue` ([production/docker-stack.blue.yml](./production/docker-stack.blue.yml)) running v1.x microservices (`auth`, `server`, `client`).
+    - Dedicated Green stack `bgs_green` ([production/docker-stack.green.yml](./production/docker-stack.green.yml)) running v2.x microservices (`auth`, `server`, `client`).
+    - Dedicated overlay network `bgs-net` for internal Swarm service discovery and zero external port exposure for microservice backends.
+- **Dynamic Header & Version Routing Gateway ([production/gateway/](./production/gateway/))**:
+  - Implemented header-based routing inspecting `$http_x_client_version` in [production/gateway/conf.d/00_maps.conf](./production/gateway/conf.d/00_maps.conf):
+    - Client major version `1.x` pinned to Blue backend pool.
+    - Client major version `2.x` pinned to Green backend pool.
+    - Browser navigation cookie `client_version` fallback for full page reloads.
+    - Default unversioned traffic directed to configurable active pool ([production/gateway/conf.d/active_pool.conf](./production/gateway/conf.d/active_pool.conf)) or 50/50 canary split via `split_clients`.
+  - Configured microservice reverse proxying in [production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf):
+    - `/api/v1/auth/*` routed to Auth microservice pool (`bgs_auth_blue` / `bgs_auth_green`).
+    - `/api/*` and `/ping` routed to Server microservice pool (`bgs_server_blue` / `bgs_server_green`).
+    - `/` routed to Vue SPA / PWA pool (`bgs_client_blue` / `bgs_client_green`).
+  - Added seamless cross-color fallback for PWA/SPA assets: requests for static chunk hashes (`/assets/`) returning 404 from Green automatically fall back to Blue via `@fallback_asset`, eliminating `ChunkLoadError` for cached web clients.
+- **Go Microservices Versioning & CORS ([gin/apps/server/main.go](./gin/apps/server/main.go), [gin/apps/auth/main.go](./gin/apps/auth/main.go), [gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go))**:
+  - Planted `const AppVersion = "1.0.0"` in both `apps/server/main.go` and `apps/auth/main.go`.
+  - Added `X-Server-Version` response header middleware in `SetupRouter` for both microservices.
+  - Allowed `X-Client-Version` in CORS request headers and exposed `X-Server-Version` in `CORSMiddleware()`.
+  - Updated [gin/Dockerfile](./gin/Dockerfile) with multi-stage targets: `builder`, `server-runtime` (with python/ocr), and `auth-runtime` (ultra-lean alpine).
+- **Vue PWA & SPA Versioning ([vue/package.json](./vue/package.json), [vue/vite.config.ts](./vue/vite.config.ts), [vue/src/services/api.ts](./vue/src/services/api.ts), [vue/src/main.ts](./vue/src/main.ts))**:
+  - Leveraged `package.json` semantic version and injected `__APP_VERSION__` via Vite `define`.
+  - Attached `X-Client-Version` header to all outgoing API requests in Axios request interceptor.
+  - Set `client_version` browser cookie on app initialization to support page reload pool persistence.
+  - Created [vue/nginx.prod.conf](./vue/nginx.prod.conf) with aggressive cache for hashed assets and zero cache for PWA service worker and entrypoint.
+- **Deployment Automation & CLI Tooling ([production/deploy.sh](./production/deploy.sh), [production/Makefile](./production/Makefile), [production/scripts/](./production/scripts/))**:
+  - Created executable orchestration scripts: `init-swarm.sh`, `build-images.sh`, `deploy-infra.sh`, `deploy-gateway.sh`, `deploy-color.sh`, `switch-traffic.sh`, `rollback.sh`, and `status.sh`.
+  - Enhanced [production/scripts/switch-traffic.sh](./production/scripts/switch-traffic.sh) to support arbitrary traffic percentages and both `versioned` and `pure` canary split modes.
+  - Created unified CLI manager [production/deploy.sh](./production/deploy.sh) and [production/Makefile](./production/Makefile).
+  - Authored comprehensive operational playbooks:
+    - [production/ADDSERVICE.md](./production/ADDSERVICE.md): Step-by-step guide for scaffolding, containerizing, mapping, routing, and consuming new microservices.
+    - [production/DEPLOYGREENOCONFLICT.md](./production/DEPLOYGREENOCONFLICT.md): Playbook for backward-compatible Green releases using pure percentage canary splits (e.g. 50/50), 1-week assessment, and finalization/rollback workflows.
+    - [production/DEPLOYGREENCONFLICT.md](./production/DEPLOYGREENCONFLICT.md): Playbook for breaking-change Green releases with version bumping (`package.json`, `main.go`), header/cookie segregation, 1-week migration assessment, and decommissioning.
+  - Authored architecture and operational guide in [production/README.md](./production/README.md) and environment template [production/.env.production.example](./production/.env.production.example).
+
+### Client & ExchangeRate Kurs and WeightType PostgreSQL Enum Migration & Validation
+- **Client & ExchangeRate Enum Models ([gin/pkg/models/client.go](./gin/pkg/models/client.go) & [gin/pkg/models/exchange_rate.go](./gin/pkg/models/exchange_rate.go))**:
+  - Converted `Kurs` (`KursType`) and `WeightType` in `models.Client` to PostgreSQL native enums: `type:kurs_type;not null;default:'kmk'` and `type:weight_type;not null;default:'net'`.
+  - Converted `KursType` in `models.ExchangeRate` to PostgreSQL native enum: `type:kurs_type;not null`.
+  - Added `AllKursTypes` and `AllWeightTypes` slices for programmatic enum migrations.
+  - Implemented `driver.Valuer` and `sql.Scanner` interfaces for `KursType` and `WeightType` to guarantee strict SQL binding, automatic defaults, and runtime validation.
+  - Pruned legacy varchar fallbacks without downgrade baggage.
+- **Database Schema & Native Enum Migrations ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - In `initDatabaseEnums()`, automatically created PostgreSQL enum types `kurs_type` (`kmk`, `jisdor`, `bca`, `ondemand`) and `weight_type` (`net`, `gross`, `tryounce`).
+  - Implemented zero-downtime DDL migration for existing tables:
+    - `clients.kurs`: sanitized invalid/legacy values, dropped default, migrated using `USING kurs::kurs_type`, restored default `'kmk'::kurs_type`, and enforced `NOT NULL`.
+    - `clients.weight_type`: sanitized values, dropped default, migrated using `USING weight_type::weight_type`, restored default `'net'::weight_type`, and enforced `NOT NULL`.
+    - `exchange_rates.kurs_type`: sanitized values, migrated using `USING kurs_type::kurs_type`, and enforced `NOT NULL`.
+- **Validation & Request Handling ([gin/pkg/handlers/client.go](./gin/pkg/handlers/client.go) & [gin/pkg/services/client.go](./gin/pkg/services/client.go))**:
+  - Enforced `go-playground/validator/v10` enum validation tags `oneof=kmk jisdor bca ondemand` and `oneof=net gross tryounce` on creation and partial updates.
+  - Added service-level validation with `models.IsValidKurs` and `models.IsValidWeightType` returning typed validation errors.
+  - Updated Postman collection sample responses for 400 Bad Request to reflect field validation errors.
+- **Frontend & UI Form Rules ([vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue))**:
+  - Added `weight_type` required selection validation rule to Element Plus form rules.
+- **Unit & Integration Tests ([gin/pkg/models/client_test.go](./gin/pkg/models/client_test.go), [gin/apps/server/server_test.go](./gin/apps/server/server_test.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go))**:
+  - Created unit tests verifying `IsValidKurs`, `IsValidWeightType`, `Valuer`, `Scanner`, and GORM persistence.
+  - Verified 100% test pass on server suite, models, services, and E2E lifecycle via `docker compose run --rm test`.
+
+### Docker Compose Watch Infinite Loop Fix & Auto-Reload Optimization
+- **Compose Watch Configuration Refactoring ([docker-compose.sync.yml](./docker-compose.sync.yml))**:
+  - Replaced aggressive `action: rebuild` on the entire `./gin` directory with `action: sync+restart` specifically targeted at source directories (`./gin/pkg` and `./gin/apps`) and `./gin/go.work`.
+  - Resolved infinite restart/rebuild loop caused by VirtioFS bind mount metadata/access events triggering recursive Docker image builds every ~5 seconds.
+  - Retained `action: rebuild` strictly for `./gin/Dockerfile` changes.
+  - Achieved fast, sub-second container restarts where `go run .` automatically re-compiles updated Go source files without rebuilding images.
+  - Truncated overgrown `watch.log`.
+
+### Client Query Optimization, Partial Indexing, & Immediate Setup Fetch
+- **PostgreSQL Active Partial & Search Indexes ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Added mission-critical partial indexes for active client records to `syncDatabaseIndexes()`:
+    - `idx_clients_id_active`: `(client_id DESC) WHERE deleted_at IS NULL` (accelerated paginated sort plan execution to ~0.2ms).
+    - `idx_clients_active`: `(client_id) WHERE deleted_at IS NULL` for instant counting.
+    - `idx_clients_nama_active`: `(nama) WHERE deleted_at IS NULL` and `idx_clients_kurs_active`: `(kurs) WHERE deleted_at IS NULL`.
+    - `idx_clients_lower_nama_active`: `(LOWER(nama)) WHERE deleted_at IS NULL` and `idx_clients_lower_npwp_active`: `(LOWER(npwp)) WHERE deleted_at IS NULL` for case-insensitive search queries.
+- **Goroutine Query Parallelization ([gin/pkg/services/client.go](./gin/pkg/services/client.go))**:
+  - Refactored `clientServiceImpl.List` to run `Count` and `Find` concurrently via `sync.WaitGroup` and connection pooling (per SPECIFICATION lines 22-23 & 29), eliminating sequential query latency.
+  - Reduced backend endpoint response latency to **3.9ms ~ 4.0ms** (direct), **6.8ms ~ 7.0ms** (Vite proxy), and **4.2ms ~ 4.6ms** (Nginx).
+- **Frontend Immediate Setup Fetch & Lazy Dialog ([vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue))**:
+  - Dispatched `loadClients()` immediately during Vue 3 `<script setup>` execution rather than deferring to `onMounted`, initiating network requests concurrently with DOM compilation.
+  - Preserved `destroy-on-close` on dialog to avoid upfront mounting overhead.
+  - Reduced in-browser fetch latency from **120ms ~ 193ms** down to **15ms ~ 24ms** (an 8x–10x improvement).
+
+### Activity Query Optimization, Database Indexes Sync, & Keep-Alive Network Tuning
+- **Database Schema & Index Synchronization ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Added `syncDatabaseIndexes()` invoked during database initialization to systematically ensure all PostgreSQL mission-critical performance indexes are created and kept in sync:
+    - `idx_activities_active`: `(id) WHERE deleted_at IS NULL`
+    - `idx_activities_start_date_active`: `(start_date ASC) WHERE deleted_at IS NULL` (yielding a 55x query execution speedup on sorted date queries from 7.8ms down to 0.14ms)
+    - `idx_activities_due_date_active`: `(due_date ASC) WHERE deleted_at IS NULL`
+    - `idx_activities_id_active`: `(id DESC) WHERE deleted_at IS NULL`
+    - `idx_activities_client_active`: `(client) WHERE deleted_at IS NULL`
+    - All operational indexes across `clients`, `exchange_rates`, `quotations`, `quotation_routes`, `quotation_pricing_items`, and `rbac` tables.
+- **RBAC Permission In-Memory Caching ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Implemented thread-safe `UserHasPermission` cache with TTL and `InvalidateUserPermissionCache()` invalidation, replacing repeated 3-table join queries on every HTTP request with instantaneous (< 0.001ms) in-memory checks.
+- **Goroutine Query Parallelization ([gin/pkg/services/activity.go](./gin/pkg/services/activity.go))**:
+  - Parallelized `Count` and `Find` queries in `activityServiceImpl.List` using `sync.WaitGroup` and connection pooling (per SPECIFICATION lines 22-23), cutting query wait time in half.
+  - Eliminated association preload overhead from the count query.
+- **Proxy Keep-Alive & PWA Network Bypass Tuning ([vue/vite.config.ts](./vue/vite.config.ts) & [vue/nginx.dev.conf](./vue/nginx.dev.conf))**:
+  - Configured persistent `http.Agent({ keepAlive: true, maxSockets: 100 })` in Vite dev server proxy to prevent repeated TCP connection teardowns to the backend.
+  - Added upstream keepalive block (`keepalive 32;`) and `proxy_set_header Connection ""` in Nginx.
+  - Added `navigateFallbackDenylist: [/^\/api/, /^\/ping/]` in VitePWA Workbox options so Service Worker never stalls API requests.
+
+### Restrict Tiering & Thresholds to per_kg, per_value, and progressive per_additional_kg
+- **Quotation Model & Matrix Helpers ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go))**:
+  - Added `SupportsTiering()` helper method on `ChargeMatrix` returning true exclusively for `ChargeMatrixPerKg` and `ChargeMatrixPerValue`.
+  - Added `SupportsProgressiveTier()` for `ChargeMatrixPerAdditionalKg` and `AllowsTierValues()` helper.
+- **Backend Validation ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go) & [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go))**:
+  - Enforced that `min_value_tier` and `max_value_tier` are strictly restricted to `per_kg` and `per_value`.
+  - Enforced that `per_additional_kg` only supports `min_value_tier` (as progressive threshold); `max_value_tier` is rejected.
+  - Enforced that non-tiering matrices (such as `per_shipment`, `per_trip`, `per_day`, etc.) cannot have `min_value_tier` or `max_value_tier`.
+  - Enforced `min_value_tier <= max_value_tier` validation rule.
+  - Sanitized incoming parser payload to automatically strip invalid tier values for non-tiering matrices.
+- **Proforma Invoice Calculation ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Removed weight tier checks from `ChargeMatrixPerShipment`, treating it consistently as a flat per-shipment charge.
+  - Cleaned `ChargeMatrixPerAdditionalKg` progressive calculation using `min_value_tier` as base threshold.
+- **Tests ([gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go))**:
+  - Added unit test `TestQuotationService_TieringValidation` verifying acceptance for `per_kg` / `per_value` / `per_additional_kg` and rejection for `per_shipment` or inverted tiers.
+  - Added e2e test rejecting quotation creation when tiers are specified on `per_shipment`.
+  - All tests passing 100%.
+- **Frontend Quotation Management UI ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Added `isTieringMatrix()` helper and `@change="onChargeMatrixChange"` handler on matrix selector.
+  - Disabled min and max tier inputs when matrix is non-tiering, dynamically updated input labels (e.g. `Min Threshold` for `per_additional_kg`), and auto-cleared tiers when matrix is switched to a non-tiering option.
+  - Added client-side form validation and payload sanitization prior to API submission.
+  - Updated read-only preview table to clearly distinguish between tier brackets and progressive excess thresholds.
+  - Verified bundle build (`npm run build`) passing with 0 errors.
+
+### Performance & High Throughput Tuning: PostgreSQL Async Write & GORM Optimization
+- **PostgreSQL Runtime Parameters ([docker-compose.yml](./docker-compose.yml))**:
+  - Enabled asynchronous commit: `-c synchronous_commit=off` (eliminates disk fsync wait per commit, boosting write throughput 3x–10x).
+  - Configured WAL writer interval: `-c wal_writer_delay=20ms` for frequent and consistent background flushes.
+  - Relaxed checkpoint interval: `-c checkpoint_timeout=15min` and `-c checkpoint_completion_target=0.9` to smooth out I/O write spikes.
+  - Tuned multi-core parallel processing: `-c max_worker_processes=8`, `-c max_parallel_workers=8`, `-c max_parallel_workers_per_gather=2`.
+- **GORM Database Configuration ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Added `SkipDefaultTransaction: true` to `gorm.Config` to disable implicit transaction wrappers around single create/update/delete operations, reducing database round-trip overhead.
+  - Verified regression-free with `docker compose run --rm test` (all unit & integration tests passing 100%).
+
+### Refactor & Full Migration: ChargeMatrix & ChargeDenom (UI Denomination)
+- **Database Schema & Enums ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Renamed PostgreSQL enum `charge_formula` to `charge_matrix` and `charge_unit` to `charge_denom`.
+  - Migrated `quotation_pricing_items`:
+    - Renamed column `charge_formula` to `charge_matrix`, and index `idx_items_formula` to `idx_items_matrix`.
+    - Renamed column `charge_unit` to `charge_denom`, and index `idx_items_unit` to `idx_items_denom`.
+    - Purged legacy backward compatibility fallbacks.
+- **Go Models, Handlers & Services**:
+  - [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go):
+    - Renamed `ChargeFormula` type to `ChargeMatrix`, constants `ChargeMatrixPerShipment`, etc., and `IsValidChargeMatrix`.
+    - Renamed `ChargeUnit` type to `ChargeDenom`, constants `ChargeDenomUSD`, `ChargeDenomIDR`, `ChargeDenomPercent`, and `IsValidChargeDenom`.
+    - Updated `QuotationPricingItem` struct fields to `ChargeDenom` (`column:charge_denom;type:charge_denom`) and `ChargeMatrix` (`column:charge_matrix;type:charge_matrix`).
+  - [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go): Updated `ProformaChargeColumn` with `ChargeDenom` and `ChargeMatrix`.
+  - [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go): Updated request DTOs (`charge_denom` and `charge_matrix`), validations, and error messages.
+  - [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go) & [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go): Updated validation, parsing, calculations, and column mapping.
+  - Unit tests & E2E tests: Updated and verified with `go test` (`pkg/models`, `pkg/services`, `apps/server`, `e2e` all passing 100%).
+- **Frontend Types & UI**:
+  - [vue/src/types/quotation.ts](./vue/src/types/quotation.ts): Renamed `ChargeFormula` to `ChargeMatrix` and `ChargeUnit` to `ChargeDenom`.
+  - [vue/src/types/proforma.ts](./vue/src/types/proforma.ts): Updated `ProformaChargeColumn` with `charge_denom` and `charge_matrix`.
+  - [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue):
+    - Updated UI grid column label to **Denomination** (`pi.charge_denom`) and **Matrix** (`pi.charge_matrix`).
+    - Updated read-only preview table header to **Matrix** and helper to `formatMatrix()`.
+    - Updated form submission, route mapping, and validation messages.
+  - [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue): Updated trip column detection to use `charge_matrix`.
+  - Verified bundle build (`npm run build` / `vue-tsc && vite build`) succeeded with 0 errors.
+
+### Quotation & Proforma Calculation for Untung Bersama Sejahtera, PT
+- **Master Quotation Insertion**:
+  - Inserted master quotation `QUOT/UBS-DOM/2026` for client **Untung Bersama Sejahtera, PT** (`client_id = 55`) into PostgreSQL directly.
+  - Inserted 17 origin-destination pairs (origin: `Surabaya`) along with reverse routes (total 33 routes) covering:
+    - Medan, Batam, Pekanbaru, Lampung, Balikpapan, Jakarta, Bogor, Bandung, Klaten, Yogyakarta, Semarang, Surabaya, Solo, Malang, Bali, Manado, Makassar.
+  - Configured all pricing items across routes:
+    - `Base Charge`: Fixed per shipment (IDR).
+    - `Rate / kg`: Variable per-kg rate (IDR) for routes with weight charges.
+    - `Insurance Charge`: 0.0115% value declaration.
+- **IDR Currency Handling Fix ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Fixed currency multiplier in `proforma.go` when processing `ChargeDenomIDR` items so IDR base charge and per-kg amounts are not erroneously multiplied by the USD exchange rate.
+- **Quotation Insertion for Sampoerna Gold Indonesia, PT**:
+  - Inserted master quotation `QUOT/SGI-DOM/2026` for client **Sampoerna Gold Indonesia, PT** (`client_id = 53`) into PostgreSQL directly.
+  - Added routes `Jakarta - Sidoarjo by Udara` and `Sidoarjo - Jakarta by Udara` with:
+    - `Base Charge`: Rp 2.600.000,- (per shipment / trip, IDR).
+    - `Rate / kg`: Rp 235.000,- (per kg, IDR).
+- **Quotation Insertion for Pusat Emas Indonesia, PT**:
+  - Inserted master quotation `QUOT/PEI-DOM/2026` for client **Pusat Emas Indonesia, PT** (`client_id = 72`) into PostgreSQL directly.
+  - Inserted 25 origin-destination pairs with Origin Jakarta (Vice Versa, total 50 routes):
+    - **Land Trip**: Bandung, Subang, Indramayu.
+    - **Hand Carry**: Jambi, Padang, Pontianak, Kendari, Gorontalo.
+    - **Air Cargo**: Yogyakarta, Semarang, Surabaya, Pati, Pekalongan, Kudus, Lamongan, Denpasar, Medan, Pekanbaru, Batam, Palembang, Balikpapan, Samarinda, Banjarmasin, Makassar, Manado.
+  - Configured pricing items:
+    - `Base Charge`: Fixed per shipment (IDR).
+    - `Rate / kg`: Per-kg rate (IDR) for Air Cargo routes.
+    - `Insurance`: 0.0115% value declaration (named exactly `Insurance`).
+  - Verified proforma invoice calculation matching historical transactions.
+
+## [Done] - 2026-10-05
+
+### Full NPM Packages & Vite 8 Upgrade
+- **NPM Package Upgrades ([vue/package.json](./vue/package.json))**:
+  - Upgraded `vite` to **v8.3.2** (featuring Rolldown bundler engine).
+  - Upgraded `@vitejs/plugin-vue` to **v6.0.9**.
+  - Upgraded `vue` to **v3.5.43**.
+  - Upgraded `vue-router` to **v5.3.1**.
+  - Upgraded `pinia` to **v4.0.3**.
+  - Upgraded `axios` to **v1.20.0**.
+  - Upgraded `element-plus` to **v2.14.7** and `@element-plus/icons-vue` to **v2.3.2**.
+  - Upgraded `vite-plugin-pwa` to **v2.0.0**.
+  - Upgraded `vue-tsc` to **v3.3.12** with `typescript@5.9.3`.
+  - Upgraded `workbox-window` to **v7.4.1**, `unplugin-auto-import` to **v21.1.0**, and `unplugin-vue-components` to **v32.1.0**.
+- **Build & Rolldown Compatibility ([vue/vite.config.ts](./vue/vite.config.ts))**:
+  - Refactored `rollupOptions.output.manualChunks` into function form `manualChunks(id: string)` to support Vite 8 / Rolldown bundling requirements.
+  - Synchronized packages inside host and Docker dev container `logistic_bgs_vite`.
+  - Verified `vue-tsc && vite build` bundle creation and HMR dev server operation.
+
+### PWA Service Worker Dev Mode & ElementPlusResolver Integration
+- **Unplugin Element Plus Resolution ([vue/vite.config.ts](./vue/vite.config.ts))**:
+  - Integrated `unplugin-vue-components` and `unplugin-auto-import` with `ElementPlusResolver()`.
+  - Installed packages in host and Docker container environment.
+  - Automatically resolved Element Plus components and API helpers on-demand.
+- **PWA Service Worker & Assets Resolution**:
+  - Configured `devOptions: { enabled: true }` in `VitePWA` within `vue/vite.config.ts` so Vite generates and serves `/dev-sw.js?dev-sw` during development instead of falling back to `index.html` (which was causing `"The script has an unsupported MIME type ('text/html')"`).
+  - Created `vue/public/vite.svg` icon to satisfy PWA manifest and icon requests.
+  - Added `vue/dev-dist/`, `vue/auto-imports.d.ts`, and `vue/components.d.ts` to [.gitignore](./.gitignore).
+  - Verified production bundle (`npm run build`) and dev server registration.
+- **Service Worker Deferred Update on Page Navigation ([vue/src/pwa.ts](./vue/src/pwa.ts), [vue/vite.config.ts](./vue/vite.config.ts))**:
+  - Configured `registerType: 'prompt'` in `VitePWA` to prevent disruptive automatic reloading while users are actively working on a page.
+  - Created [vue/src/pwa.ts](./vue/src/pwa.ts) with `registerSW`:
+    - Checks for SW updates periodically in the background (every 60s).
+    - When new assets/worker are downloaded (`onNeedRefresh`), marks `hasUpdateWaiting = true` without reloading.
+    - Integrated with `router.beforeEach`: applies the waiting Service Worker update and refreshes to destination route cleanly only when the user navigates between pages (`to.path !== from.path` and `from.name` exists).
+
+
+### Schema Migration: Rename charge_unit to charge_formula & Merge currency / is_percentage into charge_unit ENUM
+- **PostgreSQL Database & Migration ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Created `charge_formula` PostgreSQL enum containing all 14 formulas (`per_shipment`, `per_kg`, `per_additional_kg`, `per_base`, `per_value`, `per_day`, `per_holiday`, `per_holiday_base`, `per_night`, `per_night_d2`, `per_trip`, `per_month`, `per_othour`, `per_day_per_delivery`).
+  - Added `charge_formula` column to `quotation_pricing_items` and migrated existing data.
+  - Recreated `charge_unit` PostgreSQL enum with values `('USD', 'IDR', 'Percent')`.
+  - Migrated legacy data into `charge_unit`: `is_percentage = true` $\rightarrow$ `'Percent'`, `UPPER(currency) = 'IDR'` $\rightarrow$ `'IDR'`, default $\rightarrow$ `'USD'`.
+  - Completely dropped (purged) legacy columns `is_percentage` and `currency` without downgrade compatibility.
+- **Backend Models & Services**:
+  - [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go): Defined `ChargeFormula` and `ChargeUnit` string enums; updated `QuotationPricingItem` struct tags and added helper methods `IsPercentage()` and `Currency()`.
+  - [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go): Added validation for `ChargeUnit` (`oneof=USD IDR Percent`) and `ChargeFormula`, requiring percentage rate $>0$ and $\le 100$ when `ChargeUnit == Percent`.
+  - [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go): Updated quotation validation and payload mapping.
+  - [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go): Updated charge calculation and matrix mapping to use `ChargeFormula` and `item.IsPercentage()`.
+  - [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go): Added `ChargeFormula` field to `ProformaChargeColumn`.
+- **Frontend Types & UI**:
+  - [vue/src/types/quotation.ts](./vue/src/types/quotation.ts): Updated `ChargeUnit` (`'USD' | 'IDR' | 'Percent'`) and `ChargeFormula`.
+  - [vue/src/types/proforma.ts](./vue/src/types/proforma.ts) & [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue): Added `charge_formula` support.
+  - [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue):
+    - Updated pricing item edit grid into 5 columns: Tier Range, Rate Amount, Charge Unit (`USD`, `IDR`, `Percent`), Charge Formula (`per_shipment`, `per_kg`, etc.), and Tax Option (`1.1% VAT`).
+    - Purged percentage checkbox and currency dropdown.
+    - Updated read-only pricing table, `openCreateDialog`, `openEditDialog`, `addPricingItem`, `submitForm`, and responsive grid CSS.
+- **Verification**:
+  - All unit tests (`pkg/models`, `pkg/services`) and `e2e` tests passing with 0 failures.
+  - Frontend TypeScript compilation and production build (`vue-tsc && vite build`) succeeded with 0 errors.
+
+
+
+### Fix Quotation Update for Soft-Deleted Historical Clients
+- **Backend Quotation Update Validation ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go))**:
+  - Fixed issue where updating an existing quotation linked to a soft-deleted client (e.g. `client_id` 105 on quotation 19) failed with `"client_id 105 does not exist"` even when no changes were made.
+  - Allowed `tx.Unscoped()` query when `existing.ClientID != nil && *existing.ClientID == *q.ClientID` so existing quotations with archived/soft-deleted clients can be saved and edited without breaking historical references.
+  - Enforced that switching to a *new* client still strictly requires an active (non-deleted) client (`tx.First`).
+  - Fixed pointer comparison bug in `clientChanged` evaluation for quotation number / client uniqueness check.
+  - Enabled unscoped `Client` preloading in `preloadQuotationQuery` and `List` so soft-deleted clients are preserved on retrieval.
+  - Added unit test `TestQuotationService_Update_SoftDeletedClient` in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go).
+- **Frontend Client State Preservation ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Ensured the current quotation's client is always retained in `clientOptions` during remote search or pagination in `loadClientsList`.
+  - Added fallback client option insertion when loading full quotation details in `openEditDialog`.
+  - Updated `handleClientSelectChange` to handle clearing client selection safely.
+
+
+### Pricing Items Currency Dropdown & Commodity Options Expansion
+- **Pricing Items Currency Dropdown ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Replaced free-text currency input with a controlled dropdown select restricted strictly to `USD` and `IDR`.
+  - Added automatic uppercase normalization on quotation detail load and safe defaulting to `USD` when toggling percentage off.
+- **Expanded Commodity Options ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Added requested commodities to `COMMODITY_OPTIONS`: `Dore`, `Jewelery`, `Diamond`, `Sapphire`, `Pearls`, `Luxury Watch`, `Luxury Goods`, `Credit Card`, `Tax Stamp`, `Hologram`, `Document`, `Security Items`, `Crucible`, `Slag/Sample`, `Bag / Pouch`, and `Blue Box` alongside existing `Silver`, `Gold`, `Valas`, and `General Cargo`.
+  - Enabled `filterable` search on both table filter dropdown and quotation creation/edit dialog dropdowns for rapid selection.
+
+### Quotation Route Expand / Collapse Performance & Stop/Cancel Feature
+- **Interactive Stop / Cancel Controls ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Added real-time ability to stop / cancel expanding or collapsing operations at any time during execution via `stopRouteBatch()`.
+  - Replaced static loading state with an interactive `el-button` of `type="warning"` featuring dynamic progress feedback: `Stop Expanding (current/total)` and `Stop Collapsing (current/total)`.
+  - Clicking the stop button immediately terminates the scheduled idle callbacks, clears background queues, restores normal button state, and notifies the user with feedback.
+- **Deep CPU & Virtual Window Optimization**:
+  - Switched from rapid-fire `requestAnimationFrame` chaining to cooperative idle scheduling (`requestIdleCallback` / `scheduleCooperative` with 100ms timeout budget).
+  - Reduced expand batch size to **2 routes per idle tick** (~10–12ms work per tick), allowing the main thread to yield and breathe between chunks so CPU never spikes to 100%.
+  - Non-displayed routes beyond `displayedRoutes` are updated in data memory only (0ms DOM rendering time), preserving the virtual windowing architecture.
+  - Added `contain-intrinsic-size` dynamic styling (`auto 380px` for expanded, `auto 55px` for collapsed) and pricing item `content-visibility: auto` to prevent Chrome layout thrashing and scroll jank.
+
+### URL Query Sync & State Restoration for Lists, Filters, and Pagination
+- **Reusable Composable ([vue/src/composables/useQuerySync.ts](./vue/src/composables/useQuerySync.ts))**:
+  - Implemented `useQuerySync` composable to synchronize table filters and pagination state with URL query parameters via `router.replace` without polluting browser history.
+  - Automatically preserves foreign query params, strips default / empty parameters for clean URLs, and provides type-safe helpers `getQueryString` and `getQueryNumber`.
+- **Component Integrations & Page Restoration**:
+  - **User Management ([vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue))**: Synced `search`, `role`, `page`, and `limit` to URL query; restored on reload and handled browser back/forward navigation.
+  - **Role Management ([vue/src/components/RoleManagement.vue](./vue/src/components/RoleManagement.vue))**: Added table pagination (`pagedRoles`) with page sizes and synced `search`, `page`, and `limit` to URL query.
+  - **RBAC Management ([vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue))**: Synced `section` sub-tabs (`users`, `roles`, `role_permissions`), `role_id` filter, and role permission pagination (`perm_page`, `perm_limit`).
+  - **Quotation Management ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**: Synced `search`, `client_id`, `shipping_method`, `commodity`, `status`, `sort_by`, `sort_order`, `page`, and `limit`; automatically loaded and prepended selected client options if `client_id` is supplied in URL.
+  - **Proforma Invoice ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))**: Synced `client_id`, `client_name`, `start_date`, `due_date`, `exchange_rate`, and `view_mode`; auto-generated proforma and restored selected client on reload.
+  - **Client Management ([vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue))**: Synced `search`, `kurs`, `page`, and `limit` to URL query; added jumper and size controls to pagination.
+  - **Cargo Activities ([vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue))**: Synced `client`, `instruction_no`, `or_number`, `start`, `due`, `from`, `to`, `sort_by`, `sort_order`, `page`, and `limit`; restored full filter and pagination state on reload and browser navigation.
+  - **Date Range Picker Modernization ([vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))**:
+    - Replaced separate individual Start Date and Due Date pickers with unified `el-date-picker` of `type="daterange"` across both Cargo Activities and Proforma Invoice.
+    - Integrated quick preset date shortcuts (*This Month*, *Last Month*, *Last 7 Days*, *Last 30 Days*).
+    - Preserved seamless synchronization with `start`/`start_date` and `due`/`due_date` URL parameters and automated report execution.
+
+### ChargeUnit per_holiday_base and per_additional_kg Implementation
+- **New Charge Units ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts))**:
+  - Added `ChargeUnitPerHolidayBase` (`"per_holiday_base"`): combines holiday/weekend day calculation with percentage base charge (`holidays * rateFactor * baseCharge`). When activities do not span any holiday/weekend dates (e.g. Monday-to-Monday shipments), the charge evaluates to `0`.
+  - Added `ChargeUnitPerAdditionalKg` (`"per_additional_kg"`): calculates additional weight beyond `MinValueTier` (`math.Max(0.0, weight - MinValueTier) * rate`). If weight is less than or equal to `MinValueTier`, the billable additional weight evaluates to `0`.
+- **Validation & Frontend Dropdowns ([gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Updated validator tag in `QuotationPricingItemRequest` to permit `per_holiday_base` and `per_additional_kg`.
+  - Added options for `per holiday base` and `per additional kg` in Quotation Management UI dropdown.
+- **Proforma Engine Calculation Fixes ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Refactored `calculatePricingItem` to accept `baseCharge` and support `per_holiday_base`, `per_additional_kg`, and `per_base`.
+  - Properly isolated Insurance calculation logic so other percentage base charges are evaluated via pricing item rules instead of being treated as insurance.
+  - Adjusted Bank Notes pricing items to keep amounts in IDR rather than erroneously multiplying IDR rates by exchange rate.
+- **Database Quotation Updates**:
+  - Updated Quotation 20 (Bank CIMB Niaga) pricing items in PostgreSQL:
+    - `"Holiday Charge"` updated to `charge_unit = 'per_holiday_base'`.
+    - `"Additional per kg"` updated to `charge_unit = 'per_additional_kg'`.
+    - `"Insurance"` updated to `charge_unit = 'per_value'`.
+  - Resolved erroneous 2.5 billion IDR holiday charge and 3.8 billion IDR additional kg charge on Monday shipment `CGO71260706001` (2026-07-06 to 2026-07-06), which now correctly evaluates to 0 IDR for both lines while Insurance cleanly computes on cargo declaration value at `0.005%` via KMK kurs.
+
+## [Done] - 2026-10-03
+
+### Custom Proprietary License & IP Agreement ([LICENSE.md](./LICENSE.md))
+- **Proprietary Software License & Intellectual Property Agreement**:
+  - Authored custom proprietary license granting non-exclusive, single-client usage rights exclusively to Brink's for internal operations.
+  - Specified retention of foundational Intellectual Property (IP) rights by the original Developer.
+  - Prohibited transfer, deployment, or sublicensing to any third-party client by either party.
+  - Permitted Brink's to re-develop, fork, and maintain the source code internally while requiring developer attribution and commit history preservation.
+  - Granted dual rights over code developments and enhancements to both parties.
+
+### Quotation Pricing Items Breakdown Form Redesign & Responsiveness
+- **Structured Responsive Card Layout ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Resolved squeezed Charge Name and running away columns by replacing cramped horizontal flex row with a two-tier structured responsive card layout:
+    - **Row 1**: Dedicated full-width Charge Name input (`flex: 1; min-width: 0`), item index badge (`#1`), and action buttons (Duplicate, Remove) with tooltips. Long charge descriptions (e.g., "Handling Charge 500Kgs-2000Kgs") are never squeezed.
+    - **Row 2**: Grid tray with distinct column sublabels for **Tier Range (Min – Max)**, **Rate / Amount** with currency or `%` badge, **Charge Unit** dropdown, and **Tax & Options** (`Percentage (%)`, `1.1% VAT`).
+  - **Padding & Margin Tightening**:
+    - Tightened dialog padding and reduced redundant form item spacing from `18px-22px` down to `10px-12px`.
+    - Compacted `.route-builder-card` and `.pricing-item-card` with streamlined padding (`8px 10px`) and subtle borders.
+    - Adjusted general quotation form grid from `form-grid-4` to balanced `form-grid-3` for Shipping Method, Commodity, and Status.
+  - **Mobile and Tablet Adaptation**:
+    - Replaced hardcoded `width="960px"` on `<el-dialog>` with responsive `:width="'min(980px, 95vw)'"` and max-height scrolling.
+    - **Tablet (<= 960px)**: Pricing item details smoothly flow into a balanced 2x2 grid (Tier Range + Rate, Unit + Flags). Route header inputs switch to a 2-column grid.
+    - **Mobile (<= 640px)**: Details stack into clean full-width touch-friendly rows, preventing horizontal overflow or clipped text.
+
+### Quotation Management Frontend Performance Optimization (LCP & INP)
+- **Largest Contentful Paint (LCP) Optimization ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Reduced LCP from 2.83s down to 1.40s (~50% improvement) and First Contentful Paint (FCP) to 816ms.
+  - Implemented immediate data fetching (`loadQuotations()`) during Vue 3 setup, dispatching API requests before DOM completion and eliminating ~500ms startup delay.
+  - Deferred non-critical tasks (`loadClientsList`, `listenJobsSSE`) to browser idle time using `scheduleIdle` (`requestIdleCallback` with fallback).
+  - Code-split dashboard tab components in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue) using `defineAsyncComponent`, shrinking bundle size and parse time.
+  - Reduced initial DOM elements by >91% (from 8,318 to 710 nodes) by lazily mounting dialogs and drawer (`v-if="editDialogMounted"`, `previewDialogMounted`, `importPdfMounted`, `jobsDrawerMounted`).
+- **Interaction to Next Paint (INP) Optimization for Dialog Open & Close**:
+  - Reduced **Open Dialog INP** from 432ms - 1935ms down to **~59ms** (Good, 86%+ faster).
+  - Reduced **Close Dialog INP** from 712ms - 767ms down to **~93ms - 108ms** (Good, 85%+ faster).
+  - **Eliminated Backdrop-Filter Compositing Bottleneck**: Removed `glass-panel` (`backdrop-filter: blur(12px)`) from `.route-builder-card` inside modals, eliminating 200+ GPU render passes during dialog opacity transitions.
+  - **Progressive Route Virtual Batching**: Loaded routes progressively in initial batches of 15 using `requestIdleCallback` / `requestAnimationFrame`, avoiding synchronous creation of 7,000+ DOM nodes for quotations with large route sets.
+  - **CSS Rendering Containment**: Added `content-visibility: auto` and `contain-intrinsic-size: auto 60px` to `.route-builder-card` to skip off-screen layout and paint passes.
+  - **Memory Leak Prevention & Idle Cleanup**: Implemented `@closed="handleEditDialogClosed"` to clear reactive route arrays and cancel timers during browser idle time, preventing long tasks on close and releasing memory.
+  - **Idle Pre-warming**: Pre-warmed dialog component trees during idle time (400ms after FCP) to prevent cold-start compilation stutter when clicking Edit.
+
+### Hierarchical Wildcard Role-Based Access Control (RBAC) System
+- **Hierarchical Permission Resolution ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Implemented multi-tier hierarchical wildcard matching for RBAC authorization in `CheckUserHasPermission`:
+    - Tier 1 (Exact Match): Checks if the user holds the precise permission slug (e.g., `proforma:read`).
+    - Tier 2 (Resource Wildcard): Checks if the user holds a resource-level wildcard permission (e.g., `proforma:*` matches any `proforma:<action>`).
+    - Tier 3 (Global Superadmin Wildcard): Checks if the user holds the global wildcard permission `*`.
+    - Role Wildcards: Supports matching role names such as `*` or `resource:*` against required permissions.
+- **Middleware Integration ([gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go))**:
+  - `RequirePermission` seamlessly leverages `CheckUserHasPermission` to grant or deny access dynamically based on granular permissions or hierarchical wildcards.
+- **Integration & Unit Testing ([gin/apps/server/server_test.go](./gin/apps/server/server_test.go))**:
+  - Added comprehensive automated test suite `TestHierarchicalWildcardPermissions_Integration` asserting:
+    - User with `proforma:*` has access to `proforma:read` and `proforma:generate`, but gets HTTP 403 on other domains (e.g. `client:read`).
+    - User with `*` has superadmin access to any resource endpoint.
+    - User without required permissions receives HTTP 403 Forbidden.
+  - Verified 100% test pass rate across all server and e2e test suites.
+
+### Dynamic Exchange Rate Scraper & Async Coroutine Engine for KMK & JISDOR
+- **Eager Prefetch & Await Architecture ([gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go) & [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Replaced hit-and-run fallback with a two-phase Eager Prefetch & Await pattern:
+    - Pre-scans all activities to collect distinct `StartDate` entries required for exchange rates.
+    - Launches a concurrent background scraping task (`PrefetchRates`) for all missing dates across KMK or JISDOR.
+    - Awaits (`prefetchWg.Wait()`) completion before calculating charges that depend on exchange rates (USD to IDR conversion, Bank Notes Insurance from `cur_amount`).
+    - Ensures that first-time requests immediately receive the real scraped exchange rates rather than arbitrary fallback rates.
+- **Exchange Rate Scraper Service ([gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go))**:
+  - Implemented reusable `ExchangeRateService` interface with `ScrapeKMK`, `ScrapeJISDOR`, `PrefetchRates`, `GetRate`, `GetOrFetchAsync`, and `SaveRates`.
+  - **KMK Scraper (`https://fiskal.kemenkeu.go.id/informasi-publik/kurs-pajak?date=YYYY-MM-DD`)**:
+    - Uses Go standard `net/http` + `github.com/PuerkitoBio/goquery`.
+    - Automatically parses all currency rates (`USD`, `AUD`, `CNY`, `EUR`, `JPY`, `SGD`, `THB`, etc.) from `.informasi-data-table` and saves to `exchange_rates` database.
+  - **JISDOR Scraper (`https://www.bi.go.id/id/statistik/informasi-kurs/jisdor/default.aspx`)**:
+    - Implemented Multi-Step Request: Step 1 GET with browser User-Agent and cookie jar to extract ASP.NET `__VIEWSTATE`, `__VIEWSTATEGENERATOR`, and `__EVENTVALIDATION`. Step 2 POST with date range (`TextBoxFrom`, `TextBoxDateTo`, and `ButtonCari`) to retrieve and parse historical JISDOR rate rows.
+  - **SaveRates Database Persistence**:
+    - Ensures newly scraped exchange rates are properly upserted into `exchange_rates` table with standardized UTC start-of-day timestamps.
+- **Unit Testing ([gin/pkg/services/exchange_rate_test.go](./gin/pkg/services/exchange_rate_test.go))**:
+  - Added test cases `TestExchangeRateService_ParseKMKHTML`, `TestExchangeRateService_ParseJISDORHTML`, `TestExchangeRateService_GetOrFetchAsync`, and `TestExchangeRateService_PrefetchRates` with 100% pass rate.
+
+
+### Proforma Generation: Category Bank Notes Calculation Engine & Cur Amount Form Integration
+- **Frontend `cur_amount` Form Integration ([vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue))**:
+  - Added multiline textarea for `cur_amount` in the create/edit modal dialog across both Tab 1 (Basic Info) when category is "Bank Notes" or "Valas" and Tab 3 (Cargo & Precious Metals) with formatted monospace placeholder examples.
+  - Added `Cur Val` tooltip tag in the Activity data table's "Weight / Value" column to preview foreign currency breakdowns without opening the dialog.
+- **Proforma Invoice UI Upgrades ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))**:
+  - Added warning banner in the proforma view to alert users if any foreign currencies in `cur_amount` do not have a matching exchange rate entry for the activity start date.
+  - Added `Valas` badge and tooltip on `Value USD` cell in both USD and IDR preview tables to inspect `cur_amount` breakdowns.
+  - Maintained horizontal matrix dynamic charge columns with per-instruction row total, column total summaries, and grand total.
+- **Backend Golang Proforma Calculation Service ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Implemented category-specific switch-case for `Category: Bank Notes`:
+    - **Base Charge**: Fixed price per shipment (`per_shipment`, no min/max tier) and saved as base reference for dependent charges.
+    - **Additional per kg**: Multiplier is `(Gross Weight - Min Tier) * rate_amount` when Gross Weight exceeds Min Tier bracket.
+    - **Holiday Charge**: Uses `charge_unit: per_holiday_base`, calculated as 35% of `Base Charge` multiplied by the number of weekend days (Saturday & Sunday) between `StartDate` and `DueDate`.
+    - **Insurance**: `charge_unit: percentage`, recalculates `Value in USD` by parsing multiline `cur_amount` (`[CURRENCY_CODE] [AMOUNT]`), querying `ExchangeRate` table where `kurs_type = client.Kurs` and `date_validity = Activity.StartDate`, summing to IDR, converting to USD, and applying `rate_amount %`. Emits informative warnings if any currency exchange rate is missing.
+    - **Vaulting**: Fixed at 0 for Bank Notes.
+  - Added `per_base` to `ChargeUnit` enum in [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go) and [vue/src/types/quotation.ts](./vue/src/types/quotation.ts).
+  - Added `cur_amount` and `warnings` to `ProformaResult` model.
+  - Added comprehensive unit tests in [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go) verifying exact Bank Notes calculations and warning generation.
+
+
+### Real-Time Server-Sent Events (SSE) for Quotation Import Jobs & Clean Unsubscription
+- **Backend Golang SSE Endpoint (`GET /api/v1/quotations/import-jobs`)**:
+  - Transformed `/api/v1/quotations/import-jobs` in [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go) into a real-time Server-Sent Events (SSE) streaming endpoint when requested with `Accept: text/event-stream` or `stream=true`.
+  - Maintains dual-mode backward compatibility for standard JSON callers.
+  - Implemented SSE response headers (`Content-Type: text/event-stream`, `Cache-Control: no-cache`, `Connection: keep-alive`, `X-Accel-Buffering: no`).
+  - Integrated Redis Pub/Sub (`jobs:updates`) to immediately push updates to connected clients whenever a job is queued (`ImportPDF`), updated in progress (`publishProgress`), or deleted (`DeleteImportJob`).
+  - Implemented client disconnect handling via `<-ctx.Done()` with automated unsubscribing and cleanup.
+  - Added periodic heartbeat ticker (every 3 seconds) for background stale job auto-recovery without client-side polling.
+- **Frontend Vue Real-Time Subscription & Clean Page Lifecycle Teardown ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Replaced interval-based polling (`setInterval(..., 8000)`) with persistent `jobsEventSource` via native `EventSource`.
+  - Authentication support for SSE using URL query token `?stream=true&token=...`.
+  - Centralized `closeAllSSE()` helper to cleanly disconnect all active SSE streams (`eventSource` for individual extraction progress, and `jobsEventSource` for active jobs stream).
+  - Added lifecycle unsubscription hooks:
+    - `onBeforeUnmount` calls `closeAllSSE()` to ensure zero persistent connections or memory leaks when leaving the Quotations view/tab.
+    - Added `beforeunload` window event listener calling `closeAllSSE()`.
+    - Added reactive watcher on `canImportQuotation` to automatically connect or disconnect SSE when permissions change.
+    - Updated `openJobsDrawer` to re-establish SSE if closed.
+- **Verification**:
+  - Ran `npm run build` (`vue-tsc && vite build`) with zero errors.
+
+### Environment Configuration Separation: Dedicated `.env.test` for Unit & E2E Tests
+- **Dedicated `.env.test` & `.env.test.example`**:
+  - Created [gin/.env.test](./gin/.env.test) and [gin/.env.test.example](./gin/.env.test.example) specifying dedicated isolated configuration for testing:
+    - Isolated database settings (`DB_DRIVER=sqlite`, `DB_NAME=test.db`).
+    - Test-specific connection pooling (`DB_MAX_OPEN_CONNS=10`, `DB_MAX_IDLE_CONNS=5`).
+    - Higher rate-limiting limits (`RATE_LIMIT_REQUESTS=100`, `RATE_LIMIT_WINDOW_SECONDS=60`) to prevent false rate-limit throttling in rapid concurrent test suites.
+    - Test-isolated Redis database index (`REDIS_DB=1`).
+- **Configuration Loader Updates ([gin/pkg/config/config.go](./gin/pkg/config/config.go))**:
+  - Added `LoadTestConfig()` helper which prioritizes `.env.test` over default `.env`.
+  - Added `LoadConfigWithEnvFile(envFile string)` to support loading specific environment files.
+  - Implemented automatic upward relative path resolution (`resolveFilePath`) for JWT secret paths, certs, and quotation python script paths across varying package test execution directories (`apps/server`, `pkg/services`, `e2e`).
+- **Test Harness Integration**:
+  - Refactored [gin/pkg/services/activity_test.go](./gin/pkg/services/activity_test.go) (`setupTestDB`), [gin/apps/server/server_test.go](./gin/apps/server/server_test.go) (`setupTestServerWithDB`), and [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go) (`TestEndToEndApiFlow`) to use `config.LoadTestConfig()`.
+  - Verified 100% test pass rate both locally (`go test ./...`) and inside Docker (`docker compose run --rm test`).
+
+
+### Quotation Header-Only Listing & On-Demand Detail Fetching
+- **Backend Golang Optimization (`GET /api/v1/quotations`)**:
+  - Modified `List` method in [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go) to omit preloading child relations (`Routes` and `Routes.PricingItems`), preloading only the `Client` header association.
+  - Returns lightweight header payloads for the master table list, dramatically minimizing memory footprint, serialization overhead, database join load, and Golang GC pressure.
+  - Preserved complete detail preloading (`preloadQuotationQuery`) on `GetByID`, `GetByQuotationNo`, `Create`, and `Update`.
+- **Frontend Vue Asynchronous On-Demand Detail Fetching (`QuotationManagement.vue`)**:
+  - Updated `openPreviewDialog(row)` in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue) to display headers immediately and asynchronously fetch full route and pricing item details via `quotationService.get(row.quotation_id)` with `previewLoading` state and `v-loading` feedback.
+  - Updated `openEditDialog(row)` in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue) to open the form modal and fetch complete routes and pricing items on-demand with `editDialogLoading` state, disabling the submit button while loading.
+  - Updated the Quotations table "Routes" badge column to safely display route count when present or `-` for header-only items without displaying misleading 0 values.
+
+
+### Navigation Menu Group Restructuring: New Admin Group
+- **New Admin Menu Group**:
+  - Moved **User Management** (`/users`) and **Role & Permissions** (`/rbac`) out of Master into a new dedicated **Admin** group submenu with `<Setting />` icon in both desktop and mobile sidebars in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue).
+  - Added `canAccessAdmin` computed permission guard in [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts) (`canAccessUserManagement || canAccessRbac`) to control visibility of the Admin menu group.
+  - Refined `canAccessMaster` in [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts) to strictly guard **Client** (`/clients`) and **Quotations** (`/quotations`).
+  - Updated breadcrumbs hierarchy in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue):
+    - `Admin / User Management` and `Admin / Role & Permissions`
+    - `Master / Client` and `Master / Quotations`
+    - `Transactions / Cargo Activities` and `Transactions / Proforma Invoice`
+  - Verified full TypeScript compilation and Vite production build (`vue-tsc && vite build`) with zero errors.
+
+### Permission Level Action Mode Dependencies (`generate` -> `write` -> `read`, `import` -> `write`)
+- **Backend Hierarchical Permission & Action Implication Engine**:
+  - Implemented permission level mode dependencies in [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go):
+    - `if can :generate, can :write` (and transitively `can :read`).
+    - `if can :import, can :write` (and transitively `can :read`).
+    - `if can :write, can :read`.
+  - Updated [`MatchPermission`](./gin/pkg/models/rbac.go):
+    - When checking granted permission pattern vs target required slug:
+      - Pattern with `:generate` satisfies `:write` and `:read` for that resource.
+      - Pattern with `:import` satisfies `:write` and `:read` for that resource.
+      - Pattern with `:write` satisfies `:read` for that resource.
+      - Preserved bidirectional `customer` <-> `client` compatibility.
+  - Updated [`GetHierarchicalPermissionCandidates`](./gin/pkg/models/rbac.go):
+    - When checking target action `:read`: adds `:write`, `:generate`, and `:import` candidate slugs to database queries.
+    - When checking target action `:write`: adds `:generate` and `:import` candidate slugs to database queries.
+    - Preserved reverse restrictions: `:read` does NOT grant `:write`, and `:write` does NOT grant `:import` or `:generate`.
+  - Configured router permission guards in [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go):
+    - Dedicated `/api/v1/quotations/import-pdf`, `GET /import-jobs`, and `DELETE /import-jobs/:jobId` strictly to `PermQuotationImport`.
+    - Users with `quotation:import` automatically inherit `quotation:write` (create/update quotations) and `quotation:read` (read/list quotations).
+- **Frontend Vue Composable Permission Mode Dependencies**:
+  - Updated `matchPermission` in [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts) with the identical mode dependency logic:
+    - User with `:generate` can write and read.
+    - User with `:import` can write and read.
+    - User with `:write` can read.
+  - Verified `canCreate`, `canUpdate`, and `canRead` dynamically resolve through the dependency chain.
+- **Automated Test Validation**:
+  - Comprehensive unit test assertions in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go) verifying `MatchPermission`, `GetHierarchicalPermissionCandidates`, and database `UserHasPermission` across all mode dependency paths and isolation constraints.
+  - Server integration tests (`go test -v ./apps/server/...`) and end-to-end tests (`go test -v ./e2e/...`) passing with 100% PASS rate.
+  - Frontend production build (`vue-tsc && vite build`) passing with zero errors.
+
+### Granular RBAC Wildcard Roles, Permissions, & Quotation Import Visibility
+- **New Wildcard Roles & Permissions Seeding**:
+  - Added permission constants in [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go): `PermClientAll` (`client:*`), `PermUserLoginAll` (`user_login:*`), `PermReportAll` (`report:*`), `PermActivityAll` (`activity:*`), `PermCustomerAll` (`customer:*`), and `PermQuotationImport` (`quotation:import`).
+  - Implemented automatic database seeding in [gin/pkg/database/database.go](./gin/pkg/database/database.go):
+    - Seeded permissions: `client:*`, `activity:*`, `report:*`, `user_login:*`, `customer:*`, `quotation:import`, and backward-compatible `customer:read/write/delete`.
+    - Seeded roles: `client:*`, `activity:*`, `report:*`, `user_login:*`, and `customer:*` with automated role-permission mappings.
+    - Updated `Admin` role to automatically receive all seeded permissions including `quotation:import` and wildcards.
+  - Enhanced `MatchPermission` and `GetHierarchicalPermissionCandidates` in [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go) with bidirectional alias support between `customer:*` and `client:*`.
+  - Updated [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go) to protect `/api/v1/quotations/import-pdf`, `GET /import-jobs`, and `DELETE /import-jobs/:jobId` using `PermQuotationImport`.
+- **Frontend Quotation Import Visibility & Job Polling Guards**:
+  - In [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts):
+    - Added `canImportQuotation` computed property (`isAdmin || hasPermission('quotation:import') || hasPermission('quotation:*')`).
+    - Extended `canAccessClient` to recognize both `customer:*` and `client:*`.
+    - Supported bidirectional `customer:*` <-> `client:*` matching in `matchPermission`.
+  - In [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue):
+    - Added `v-if="canImportQuotation"` to the **Import PDF** button and **Import Jobs** badge button.
+    - Guarded `openImportPdfDialog` and `openJobsDrawer` actions.
+    - In `onMounted()`, conditionally invoked `fetchImportJobs()` and started the 8-second jobs polling interval only when `canImportQuotation` is true.
+  - Validated with unit tests in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go), server integration tests, and production build (`vue-tsc && vite build`) with zero errors.
+
+### Navigation Menu Group Restructuring & Fleet / Shipments Purge
+- **New Transactions Menu Group**:
+  - Moved **Cargo Activities** (`/activities`) and **Proforma Invoice** (`/proforma`) out of Master into a dedicated **Transactions** submenu group in both desktop and mobile sidebars in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue).
+  - Added `canAccessTransactions` computed permission guard in [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts) to control visibility of the Transactions menu group.
+  - Updated breadcrumbs hierarchy to display `Transactions / Cargo Activities` and `Transactions / Proforma Invoice` while retaining `Master / ...` for User Management, Clients, RBAC, and Quotations.
+- **Fleet & Shipments Complete Purge**:
+  - Removed Fleet & Shipments menu items from desktop and mobile sidebar drawers.
+  - Purged dummy shipments table tab section (`<section v-else-if="activeTab === 'shipments'"`) and mock dataset (`shipmentsData`).
+  - Removed `/shipments` route from [vue/src/router/index.ts](./vue/src/router/index.ts) and cleaned `shipments` from `validTabs` and active tab labels.
+  - Verified full TypeScript compilation and Vite production build (`vue-tsc && vite build`) with zero errors.
+
+### Quotation Add Route Top Ordering, Activity StartDate Sorting, & ExchangeRate Model
+- **Quotation Form Add Route Ordering**:
+  - In [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), changed route addition to `form.routes.unshift(...)` so newly added route forms appear immediately at the top of the routes list.
+  - Automatically re-indexes `sort_order` across all routes sequentially upon adding or removing routes.
+- **Activity Management Default Sorting by StartDate ASC**:
+  - In [vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue), set default filter sorting to `sort_by: 'start_date'` and `sort_order: 'asc'`.
+  - Configured `<el-table>` `:default-sort="{ prop: 'start_date', order: 'ascending' }"`, enabled `sortable="custom"` on the Dates column, and added `@sort-change` handler supporting interactive ascending/descending column sorting.
+- **ExchangeRate Model & Database Constraints**:
+  - Created Go model [gin/pkg/models/exchange_rate.go](./gin/pkg/models/exchange_rate.go) with fields `ID`, `KursType` (enum: `kmk`, `jisdor`, `bca`, `ondemand`), `DateValidity` (date), `Rate` (decimal 18,4), `CurrencyCode`, `CreatedAt`, `UpdatedAt`, and `DeletedAt`.
+  - Implemented composite unique index on `(KursType, dateValidity, CurrencyCode, DeletedAt)`.
+  - Registered `ExchangeRate` in GORM `AutoMigrate` and added active partial unique index on `(kurs_type, date_validity, currency_code) WHERE deleted_at IS NULL` in [gin/pkg/database/database.go](./gin/pkg/database/database.go).
+  - Added unit test in [gin/pkg/models/exchange_rate_test.go](./gin/pkg/models/exchange_rate_test.go) verifying constraint enforcement, duplicate detection, and soft delete re-creation (100% PASS).
+
+### Client Pagination Limit Clamping & Vue Paginated Dropdowns with Search
+- **Backend Limit Clamping & Expansion**:
+  - Identified root cause in [gin/pkg/services/client.go](./gin/pkg/services/client.go): `if limit < 1 || limit > 100 { limit = 10 }` reset `limit=200` back down to `limit=10`, returning only 10 items instead of honoring the requested batch or total 104 clients.
+  - Upgraded limit validation across [gin/pkg/services/client.go](./gin/pkg/services/client.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), and [gin/pkg/services/user.go](./gin/pkg/services/user.go) to clamp between 1 and 500 (`if limit < 1 { limit = 10 } else if limit > 500 { limit = 500 }`) rather than resetting to 10.
+- **Vue Quotations & Proforma Paginated Client Dropdowns**:
+  - Updated client filter dropdown in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue) and client selector in [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) to 10 items per page (`limit: 10`).
+  - Implemented remote search by client name (`:remote="true"` with debounced/remote method) triggering `/api/v1/clients?search=...&limit=10`.
+  - Added dropdown footer pagination controls featuring Previous/Next navigation, page counter (`Page X / Y`), and total records count.
+  - Preserved active selected client entity in dropdown options to prevent label loss during search or pagination navigation.
+
+### Dynamic Proforma Invoice Generation from Cargo Activities
+- **Golang Proforma Calculation Engine & Temp View Table**:
+  - Added `IsIncludeVAT` boolean field to `QuotationPricingItem` ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go)), handler request payloads, and service mapping.
+  - Implemented `ProformaService` in [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go) with `Generate(ctx, filter)`:
+    - Filters cargo activities by client and date span (`start_date` and `due_date`).
+    - Maps each activity's shipment type to `QuotationRoute.RouteType` (domestic, export, import).
+    - Matches routes by `FromLocation`/`ToLocation` to `OriginName`/`DestinationName`; for domestic routes without exact location match, automatically retries against default routes with empty origin and destination; for export routes, maps `Client.CarrierCode` and `QuotationRoute.CarrierCode`.
+    - Computes charges across all supported pricing units: `per_kg` (resolving weight basis from `Client.WeightType`: gross, net, tryounce), `per_value`, `percentage`, `per_day`, `per_night`, `per_holiday` (counting Saturday and Sunday weekend dates), `per_month` (rounding up to 1-month minimum), and flat `per_shipment`.
+    - Enforces ceiling round up on all charges and computes IDR conversions using the exchange rate.
+    - Dynamically partitions all encountered charges into two VAT group headers matching user specifications: `INVOICE (exclude 1,1% VAT)` (`is_include_vat = false`) and `INVOICE (exclude 1.1% VAT)` (`is_include_vat = true`).
+    - Composes a PostgreSQL session temporary table (`temp_proforma_<timestamp>`) materializing all computed activity charge rows for downstream reporting.
+  - Added comprehensive unit tests in [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go) verifying domestic tiering, export carrier matching, and subtotal/grand total calculations.
+- **RESTful Endpoints, RBAC, & E2E Verification**:
+  - Added [gin/pkg/handlers/proforma.go](./gin/pkg/handlers/proforma.go) with `GET /api/v1/proforma/generate` and `POST /api/v1/proforma/generate`.
+  - Registered routes in [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go) protected with RBAC permissions `proforma:read` and `proforma:generate` seeded in [gin/pkg/database/database.go](./gin/pkg/database/database.go).
+  - Added E2E integration test in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go) and updated [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json) with sample 200/400 responses and login pre-scripts.
+- **Frontend Vue Proforma Invoice UI & Activity Flow**:
+  - Created TypeScript definitions in [vue/src/types/proforma.ts](./vue/src/types/proforma.ts) and API client in [vue/src/services/proforma.service.ts](./vue/src/services/proforma.service.ts).
+  - Developed [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) matching the user's spreadsheet screenshot: dual tables (USD and IDR), distinctive yellow styling for 1.1% VAT columns, grey styling for 1.1% VAT columns, activity details on the left, horizontal charge columns on the right, tax category subtotals, grand totals, and CSV/Excel export.
+  - Added quick-action "Generate Proforma" button to the toolbar in [vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue), forwarding active client, start date, and due date filters directly to the Proforma tab.
+  - Added dedicated "Proforma Invoice" menu item, route (`/proforma`), and breadcrumbs in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue), [vue/src/router/index.ts](./vue/src/router/index.ts), and [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts).
+  - Added `is_include_vat` toggle and preview badges in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue).
+  - Verified full TypeScript compilation and Vite production build (`npm run build`) with zero errors.
+
+## [Done] - 2026-10-01
+
+### Activity Date Filter Range Fix (SQLSTATE 22008)
+- **Resolved `date/time field value out of range: "2026-08-31 3112:09:09"`**:
+  - Identified root cause in [gin/pkg/services/activity.go](./gin/pkg/services/activity.go): `dueDate.Format("2006-01-02 23:59:59")` misused Go's reference time tokens (`2` is day of month, `3` is 12-hour hour, `5` is second), which replaced `23` with `3112` for any end-of-month date `31`, producing an invalid timestamp string rejected by PostgreSQL with SQLSTATE 22008.
+  - Corrected date formatting to `dueDate.Format("2006-01-02") + " 23:59:59"` and `startDate.Format("2006-01-02") + " 00:00:00"`.
+  - Added unit test coverage for end-of-month date queries (such as August 31) in [gin/pkg/services/activity_test.go](./gin/pkg/services/activity_test.go).
+
+### QuotationRoute Description Removal & Pricing Item Precision / Null Currency Support
+- **Removed `Description` from `QuotationRoute`**:
+  - Removed `Description` field from `QuotationRoute` in Go models ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go)), handler requests and logic ([gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go)), service ingestion ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go)), and automated schema migrations ([gin/pkg/database/database.go](./gin/pkg/database/database.go)).
+  - Executed database migration dropping `description` column from `quotation_routes` table in PostgreSQL.
+  - Removed `description` from TypeScript interface ([vue/src/types/quotation.ts](./vue/src/types/quotation.ts)) and route display cards / forms in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue).
+  - Cleaned all emissions of `description` in [python/parse_quotation.py](./python/parse_quotation.py) and output JSON artifacts ([python/output_niaga.json](./python/output_niaga.json), [python/output_domestic.json](./python/output_domestic.json), [python/output_international.json](./python/output_international.json), [python/output.json](./python/output.json)).
+- **QuotationPricingItem Precision & Nullable Currency**:
+  - Supported `charge_name: "Secure Transport Asuransi"` with `rate_amount: 0.005` and `is_percentage: true`.
+  - Upgraded `RateAmount` column type to `decimal(15,4)` / `numeric(15,4)` to prevent decimal truncation of rates with up to 4 decimal places (such as `0.005`).
+  - Allowed `currency` to be `null` when `is_percentage: true` by updating Go model `Currency` to `*string` (`gorm:"type:varchar(8)" json:"currency,omitempty"`), dropping default constraint in PostgreSQL, and updating Vue TypeScript interface to `currency?: string | null`.
+  - Updated Vue UI `el-input-number` precision dynamically to `:precision="pi.is_percentage ? 4 : 2"` and `:step="pi.is_percentage ? 0.001 : 1"` so users can easily input rates like `0.005`.
+  - Added unit test cases in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go) and [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go) validating creation, retrieval, and persistence of `Secure Transport Asuransi` with `rate_amount: 0.005`, `is_percentage: true`, and `currency: null`.
+
+### Client, Route, and Pricing Item Schema Refactoring & Validations
+- **Client Model & UI Enhancements**:
+  - Added nullable `CarrierCode` (`*string`, `varchar(32)`) and `WeightType` (`enum('net', 'gross', 'tryounce')`) to [gin/pkg/models/client.go](./gin/pkg/models/client.go) and [vue/src/types/client.ts](./vue/src/types/client.ts).
+  - Added validation helper `IsValidWeightType` and request binding in [gin/pkg/handlers/client.go](./gin/pkg/handlers/client.go).
+  - Updated [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue) with carrier code input, weight type dropdown selector with colored tags, and responsive table columns.
+- **Quotation Route Schema Modernization**:
+  - Added `RouteType` (`enum('domestic', 'export', 'import', 'vaulting')`) with validation helper `IsValidRouteType` in [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go).
+  - Renamed `OriginCode` and `DestinationCode` -> `OriginName` (`varchar(64)`) and `DestinationName` (`varchar(64)`) to persist human-readable location names directly.
+  - Updated route validation in [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), handler requests, and [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue).
+- **Quotation Pricing Item Schema & Validation Overhaul**:
+  - Standardized `ChargeUnit` to 8 strict enum values (`per_shipment`, `per_kg`, `percentage`, `per_value`, `per_day`, `per_holiday`, `per_night`, `per_month`) with `IsValidChargeUnit` validator.
+  - Removed deprecated `Remarks` and `IsOptional` fields across backend models, service payloads, and frontend templates.
+  - Combined `ChargeCategory` and `ChargeVariable` into single `ChargeName` (`varchar(255)`).
+  - Renamed `MinWeight` and `MaxWeight` to `MinValueTier` and `MaxValueTier` (`decimal(15,2)`).
+  - Replaced `RateFormula` with `IsPercentage` (boolean). Implemented strict validation rule across handlers and services: if `IsPercentage == true`, then `RateAmount` must be strictly `> 0` and `<= 100`.
+- **Database Migration & Auto-Cleanup for Deprecated Columns**:
+  - Identified root cause of `null value in column "service_term" of relation "quotations" violates not-null constraint (SQLSTATE 23502)`: GORM `AutoMigrate` only adds columns/tables and never drops removed columns or modifies existing NOT NULL constraints.
+  - Implemented `runSchemaMigrations` in [gin/pkg/database/database.go](./gin/pkg/database/database.go) to automatically detect and safely clean up removed columns (`service_term`, `charge_category`, `charge_variable`, `min_weight`, `max_weight`, `rate_formula`, `is_optional`, `remarks`, `origin_code`, `destination_code`) while backfilling newly structured columns (`charge_name`, `min_value_tier`, `max_value_tier`, `origin_name`, `destination_name`).
+  - Executed safe database migration on PostgreSQL container to drop obsolete NOT NULL constraints and align live tables with GORM models.
+- **Valas & CIMB Niaga Proposal Parser Support**:
+  - Resolved parsing failure on `1178  - Proposal BRINK'S_CIMB Niaga Secure Logistic Valas_2025.PDF`:
+    - **Embedded Table OCR Detection**: Page 2 contained table data as embedded images rather than vector text, while returning 33 characters ("Biaya Jasa Pengiriman Cargo Valas"). Upgraded `extract_pdf_pages_text` to automatically detect pages containing image tables and trigger high-resolution (300dpi) OCR.
+    - **Quotation Metadata Extraction**: Added regex patterns for `Ref. No. <number>`, `Kepada Yth <Client>`, Valas commodity/shipping method detection, and Indonesian date parsing (`01 Desember 2024 sampai dengan 31 Desember 2025` -> `2025-12-31`).
+    - **Multi-Route Valas Table Parsing**: Extracted all 40 domestic route items across Darat, Handcarry, and Udara transports, resolving multi-line wrapped destination names (`Pematang Siantar`, `Tanjung Pinang`), base charges (Base 15kg), incremental charges (`Add Charge per kg`), and asuransi percentages (`0.0050%`).
+    - **Unit Test Coverage**: Added `TestQuotationService_ImportPDF_CIMBNiaga` in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go) verifying end-to-end database import and validation.
+- **Python PDF Parser & SaveQuotationFromRawJSON Synchronization**:
+  - Updated [python/parse_quotation.py](./python/parse_quotation.py) domestic and international extractors to emit new route and pricing item schema (`route_type`, `origin_name`, `destination_name`, `charge_name`, `min_value_tier`, `max_value_tier`, `is_percentage`, `charge_unit`) with dynamic regex-based percentage extraction.
+  - Added backward-compatible fallback mapping in `SaveQuotationFromRawJSON` ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go)) allowing transparent ingestion of both legacy keys (`origin_code`, `destination_code`, `charge_category`, `charge_variable`, `min_weight`, `max_weight`, `rate_formula`) and modern keys.
+  - Synchronized [python/output_domestic.json](./python/output_domestic.json), [python/output_international.json](./python/output_international.json), [python/output_niaga.json](./python/output_niaga.json), [gin/apps/server/server_test.go](./gin/apps/server/server_test.go), and [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go).
+  - Updated [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json) Client and Quotation request/response schemas.
+
+### Quotation Re-import Cleanup & Route + Carrier Uniqueness Enforcement
+- **Root Cause Resolution for Shifted & Duplicate Pricing Items ("Pricing Pindah-Pindah / Dobel")**:
+  - **Child Item ID Zeroing**: When updating quotations or recreating routes in [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), child `PricingItems[j].ItemID` was previously retained from existing records while `RouteID` was set to 0. GORM interpreted non-zero `ItemID` as existing records, triggering SQL `UPDATE` that re-assigned old pricing items to different route IDs, causing pricing items to shift and duplicate across routes. Fixed by explicitly zeroing all `ItemID = 0` and `RouteID = 0`.
+  - **Complete Slate Hard Purge on Re-import**: In `SaveQuotationFromRawJSON`, replaced client-scoped lookup with a global `quotation_no` purge using `tx.Unscoped()`. Automatically deletes all previous pricing items, routes, and quotation headers belonging to that quotation number via cascading SQL execution before inserting newly extracted data.
+  - **Hard Deletion on Route Update**: In `Update`, replaced soft-deletion of old routes with unscoped hard deletion of all child pricing items and routes belonging to the quotation to guarantee clean state without orphan rows.
+- **Route + Carrier Composite Uniqueness**:
+  - **Database Index**: Added composite unique index `idx_quotation_route_carrier` on `(quotation_id, route_name, COALESCE(carrier_code, ''))` in [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go) and PostgreSQL schema, ensuring a quotation cannot contain duplicate routes for the same carrier (while allowing same route on different carriers, e.g. `Jakarta - Hongkong by SQ` vs `Jakarta - Hongkong by CX`).
+  - **Backend Validation & Deduplication**:
+    - Added duplicate route validation in `Create` and `Update` methods in `quotation.go`, rejecting requests containing duplicate route + carrier pairs with descriptive HTTP 400 validation error.
+    - Added automatic route deduplication in `SaveQuotationFromRawJSON` to protect against duplicate headers across multi-page PDF extractions.
+  - **Parser Header Deduplication**: Updated [python/parse_quotation.py](./python/parse_quotation.py) to deduplicate multi-page `route_headers` by `(origin, destination, carrier)` and modernized tier matching regex patterns.
+  - **Frontend Form Validation**: In [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), added pre-submit validation in `submitForm()` preventing form submission if any duplicate route + carrier combination or empty route name exists.
+
+### Stale Background Import Job Auto-Recovery & Dismiss Endpoint
+- **Stale Job Auto-Detection & Recovery**:
+  - Enhanced `ListImportJobs` and `StreamProgress` in [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go) to automatically detect jobs that remain in `PROCESSING` or `QUEUED` state beyond the 5-minute worker timeout (e.g. caused by backend restart or killed container processes).
+  - Automatically transitions stale jobs to `FAILED` with descriptive error messages (`Worker process terminated unexpectedly or exceeded 5-minute timeout`), preventing UI progress bars from staying stuck forever.
+- **Job Dismiss Endpoint & UI Action**:
+  - Implemented `DELETE /api/v1/quotations/import-jobs/:jobId` in backend router and [vue/src/services/quotation.service.ts](./vue/src/services/quotation.service.ts).
+  - Added a dismiss / delete button (`btn-dismiss-job`) on background job cards in the Active Jobs drawer in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), enabling users to clean up stuck or old jobs with a single click.
+
+### Quotation Air International Tiering OCR & Rate Extraction Fix
+- **Image Preprocessing & Contrast Enhancement**:
+  - Enhanced OCR fallback in [python/parse_quotation.py](./python/parse_quotation.py) by converting raster pages to grayscale (`L`) and applying 1.8x contrast enhancement (`ImageEnhance.Contrast`) prior to `pytesseract.image_to_string`.
+  - Resolved character distortion and missed table lines on scanned international multi-route pages.
+- **Table OCR Anomaly Cleaning & Normalization**:
+  - Added robust regex normalizations in `clean_ocr_text`:
+    - Resolved Linux Tesseract misrecognition of `USD` as `usb`, `usD`, `Usb`, and `Uusb` in scanned tables, which previously caused regex searches to miss rates on Docker/Linux environments.
+    - Resolved split digit spaces e.g. `1 00Kg` -> `100Kg`.
+    - Resolved `S000Kgs` / `S[O0]+Kg` / `?OOKg` misrecognitions e.g. `3000Kgs-S000Kgs` -> `3000Kgs-5000Kgs`, `?OOKg` / `SOO0Kg` -> `500Kg`.
+    - Resolved missing line boundaries between rates and next row brackets (both decimal and integer rates e.g. `USD 5,782000Kgs` and `usb 5782000Kgs` -> `\1 \n \2`).
+    - Resolved OCR fee anomalies e.g. `MAWB Fee USD S259` -> `MAWB Fee USD 52.59`.
+    - Updated international route rate matching regex to flexibly match amounts with or without currency prefixes (`(?:USD|IDR|usb|usD|Uusb)?\s*([\d.,]+)`).
+- **Decimal & Rate Formatting Resilience**:
+  - Enhanced `parse_decimal_rate` to handle:
+    - Dot dropped between thousand and decimal separators e.g. `5.32764` -> `5327.64`.
+    - Double commas e.g. `4,037,73` -> `4037.73`.
+    - Auto-correcting airfreight per-kg rates missing decimal points (e.g. `578` -> `5.78`, `414` -> `4.14`, `876` -> `8.76`, `913` -> `9.13`).
+  - Successfully verified 100% complete extraction of all 9 routes and all 83 pricing items from `quotation_447.pdf` (Air International) directly inside Docker container runtime and PostgreSQL database.
+
+### Asynchronous Background Job & SSE Progress Streaming for PDF Import
+- **Python Streaming Progress**:
+  - Implemented `report_progress(percent: int, step: str, stream_mode: bool)` in [python/parse_quotation.py](./python/parse_quotation.py).
+  - Emits real-time milestone JSON objects to `stdout` (`{"progress": percent, "step": step}`) across PDF opening, per-page OCR analysis, route extraction, and JSON file export.
+- **Gin Asynchronous Worker & SSE Endpoint**:
+  - Refactored `POST /api/v1/quotations/import-pdf` in [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go):
+    - Generates unique UUID `job_id`, records `QUEUED` state in Redis, registers into `jobs:active` set.
+    - Spawns background goroutine `runPythonExtractorAsync`.
+    - Responds immediately with HTTP 201 Created and `Location: /api/v1/quotations/import-progress/:jobId`.
+  - Implemented `GET /api/v1/quotations/import-progress/:jobId`:
+    - Streams Server-Sent Events (`text/event-stream`, `Connection: keep-alive`, `X-Accel-Buffering: no`).
+    - Flushes last known state from Redis, subscribes to Redis channel `job:progress:<jobId>`, and cleans up on context cancel.
+  - Implemented `GET /api/v1/quotations/import-jobs` to retrieve active/pending jobs for the UI.
+  - Updated [gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go) to support query token fallback (`?token=`) for browser `EventSource` authentication and exposed `Location` in CORS headers.
+- **Vue 3 Real-Time Progress & Active Jobs Drawer**:
+  - Updated [vue/src/services/quotation.service.ts](./vue/src/services/quotation.service.ts) and [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue):
+    - Submits upload asynchronously, connects to SSE via `EventSource`, displays live progress bar (`el-progress`) with percent and active step description.
+    - Added background import jobs badge and drawer showing in-progress import tasks, allowing users to run imports in the background and reconnect to watch progress anytime.
+
+### Quotations PDF Import & Client Renaming
+- **Customer to Client Unification**:
+  - Renamed all remaining quotation fields from `customer` / `customer_id` / `customer_name` to `client` / `client_id` / `client_name`:
+    - GORM model `Quotation`: `ClientID *uint`, `ClientName string`, relation `Client *Client`.
+    - Added composite unique index `idx_quotations_no_client` on `(quotation_no, client_id)`.
+    - Handlers and requests updated to accept `client_id` / `client_name` with backward-compatible aliases for `customer_id` / `customer_name`.
+    - Frontend TypeScript types, services, and Vue management component updated to display and submit client identifiers.
+- **Python PDF Parser & Environment Optimization**:
+  - Cleaned virtual environment (`python/venv`), removed heavy unused packages (`pandas`, `numpy`, `openpyxl`, `xlrd`). Saved clean [python/requirements.txt](./python/requirements.txt).
+  - Implemented dynamic parser in [python/parse_quotation.py](./python/parse_quotation.py) and [python/parse_quotation_domestic.py](./python/parse_quotation_domestic.py):
+    - Uses `pdfplumber` for text extraction; automatically falls back to Tesseract OCR (`pytesseract`) if scanned.
+    - Zero hardcoded pricing or route entries; extracts metadata, domestic/international routes, and charge breakdown.
+- **Backend PDF Import Endpoint & Replace Semantics**:
+  - Implemented `POST /api/v1/quotations/import-pdf` in [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go) and [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go).
+  - Resolves Python runtime and parser script, streams uploaded PDF, parses to structured JSON.
+  - Idempotent replace semantics: if a quotation with the same `(quotation_no, client_id)` already exists, purges previous active/soft-deleted records and associations before inserting new records.
+- **Docker Container Python & OCR Integration**:
+  - Updated [gin/Dockerfile](./gin/Dockerfile): installed `python3`, `py3-pip`, `tesseract-ocr`, `tesseract-ocr-data-eng`, `py3-pillow`, `pdfplumber`, and `pytesseract` into both `builder` and `runtime` stages.
+  - Updated [docker-compose.sync.yml](./docker-compose.sync.yml) and [docker-compose.yml](./docker-compose.yml): mounted `./python:/workspace/python` and configured `PYTHON_BIN: /usr/bin/python3` and `QUOTATION_PARSER_SCRIPT: /workspace/python/parse_quotation.py`.
+  - Configured `findPythonInterpreter()` and `findParserScript()` with `exec.LookPath()` and container-aware paths.
+  - Adjusted server `WriteTimeout` (300s) and Vite proxy `timeout` (120s) to handle OCR processing times without dropping connections.
+- **Frontend PDF Import & Preview**:
+  - Added "Import PDF" button and upload dialog with client selector in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue).
+  - Direct import preview: opens quotation preview dialog upon successful import.
+- **Testing & Postman**:
+  - Added unit test in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go), integration test in [gin/apps/server/server_test.go](./gin/apps/server/server_test.go), and E2E test in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go).
+  - Added `[POST] Import PDF Quotation` to [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json).
+
+### Quotations Feature & Hierarchical Wildcard RBAC Permissions
+- **Data Models & Database Migration**:
+  - Implemented [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go):
+    - `Quotation`: Master header with 1-to-many relationship to `Client` (`ClientID`, `CustomerName`, `QuotationNo`, `ShippingMethod`, `Commodity`, `QuotationValidity`, `ValidityDate`, `CreatedBy`, Soft Delete).
+    - `QuotationRoute`: Route breakdown per quotation (`QuotationID`, `RouteName`, `CarrierCode`, `OriginCode`, `DestinationCode`, `SortOrder`, cascade delete).
+    - `QuotationPricingItem`: Granular charge breakdown per route (`RouteID`, `ChargeCategory`, `ChargeVariable`, `MinWeight`, `MaxWeight`, `RateAmount`, `RateFormula`, `Currency`, `ChargeUnit`, `IsOptional`, `Remarks`, cascade delete).
+  - Updated [gin/pkg/models/client.go](./gin/pkg/models/client.go) with 1-to-many relation: `Quotations []Quotation`.
+  - Added models to `AutoMigrate` in [gin/pkg/database/database.go](./gin/pkg/database/database.go).
+- **Hierarchical / Wildcard RBAC Permissions**:
+  - Added permission slugs in [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go): `quotation:read`, `quotation:write`, `quotation:delete`, `quotation:*`, and `*`.
+  - Implemented `MatchPermission(pattern, target string) bool` and `GetHierarchicalPermissionCandidates(slug string) []string` supporting hierarchical wildcards (e.g. `*`, `quotation:*`, `report:*`).
+  - Enhanced `database.UserHasPermission` to match candidate permissions (`["*", "quotation:*", "quotation:read"]`) utilizing index query on `permissions.slug`.
+  - Seeded quotation permissions and assigned them to roles (`admin` gets `*`, `manager` gets `quotation:*`).
+- **Backend Service, Handlers & Routing**:
+  - Implemented `QuotationService` in [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go) (`Create`, `GetByID`, `GetByQuotationNo`, `List`, `ListByClient`, `Update`, `Delete`) handling full nested routes and pricing items updates with context cancellation checks.
+  - Implemented `QuotationHandler` in [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go) with request validation, structured standard response formatting, and client existence validation.
+  - Registered `/api/v1/quotations` route group with RBAC permission middleware in [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go).
+- **Frontend (Vue 3, TypeScript & Element Plus)**:
+  - Created [vue/src/types/quotation.ts](./vue/src/types/quotation.ts) with full TypeScript interfaces for Quotations, Routes, PricingItems, and DTOs.
+  - Created [vue/src/services/quotation.service.ts](./vue/src/services/quotation.service.ts) wrapping REST endpoints.
+  - Updated [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts) with wildcard matcher and `canAccessQuotation`.
+  - Implemented [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue):
+    - Multi-filter search (search query, shipping method, commodity, client).
+    - Dynamic route and pricing item editor dialog with live calculations.
+    - printable PDF preview dialog matching official specification.
+    - Strict role/permission-based button authorization (`canRead`, `canCreate`, `canUpdate`, `canDelete`).
+  - Integrated into [vue/src/router/index.ts](./vue/src/router/index.ts) (`/quotations`) and [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue) (desktop sidebar, mobile drawer, and tabs).
+- **Testing & Postman Collection**:
+  - Unit tests in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go) (CRUD, duplicate validation, client lookup, context cancellation, hierarchical permission logic).
+  - Integration tests in [gin/apps/server/server_test.go](./gin/apps/server/server_test.go) (endpoints, auth, hierarchical permissions).
+  - E2E tests in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go) (`Quotations_E2E_&_Hierarchical_Wildcard_Permissions_Flow`).
+  - Updated [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json) with `Quotations CRUD` requests and test assertions.
+
+### Client Extraction, Seeding & Activity Remapping from Excel
+- **Client Extraction & Seeding**:
+  - Implemented `ExtractClientsFromExcel(buf []byte)` and `SeedClientsFromExcel(ctx, buf, modifiedBy)` in [gin/pkg/services/client.go](./gin/pkg/services/client.go) to parse and extract all unique client candidates across columns (Client, Sub Client, Bill To 1, Bill To 2).
+  - Seeded 102 unique clients into PostgreSQL `clients` table with:
+    - `npwp`: `"1234567890123456"`
+    - `kurs`: `"kmk"` (`models.KursKMK`)
+    - `alamat`: generated realistic Indonesian corporate business address
+    - `modified_by`: `"admin"`
+  - Registered `POST /api/v1/clients/seed-from-excel` endpoint in [gin/pkg/handlers/client.go](./gin/pkg/handlers/client.go) and [gin/apps/server/router.go](./gin/apps/server/router.go).
+- **Activity Re-import & Remapping**:
+  - Re-imported all 825 rows from `data/Cargo Activity (Ops) 7_2026 (8).xls`.
+  - Verified UPSERT on `instruction_no`: zero duplicate activities were created, total count remained 825.
+  - Successfully remapped `client_id` for 100% of rows (825/825 mapped, 0 unmapped).
+- **Frontend Integration**:
+  - Added `seedFromExcel(file?: File)` to [vue/src/services/client.service.ts](./vue/src/services/client.service.ts).
+  - Added "Seed from Excel" toolbar action button in [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue) with confirmation dialog and automatic table refresh.
+- **Automated Tests**:
+  - Created [gin/pkg/services/client_test.go](./gin/pkg/services/client_test.go) (`TestClientServiceSeedAndRemapActivities`) verifying client extraction, seeding, deduplication on repeat calls, and 100% activity `client_id` remapping. All server, services, and e2e test suites passing.
+
+### Full Project Refactoring: Customer to Client
+- **Database & GORM Models**:
+  - Renamed database table from `customers` to `clients` with primary key `client_id`.
+  - Renamed model file from `gin/pkg/models/customer.go` to [gin/pkg/models/client.go](./gin/pkg/models/client.go) (`Client` model, `ClientID` primary key `client_id`, `TableName() "clients"`, `KursType`, `idx_clients_*`).
+  - Updated [gin/pkg/models/activity.go](./gin/pkg/models/activity.go):
+    - Replaced `CustomerID *uint` with `ClientID *uint` (`gorm:"column:client_id"`).
+    - Replaced `Customer *Customer` relation with `ClientDetail *Client` (`gorm:"foreignKey:ClientID;references:ClientID;constraint:-" json:"client_detail,omitempty"`).
+    - Updated `CreateActivityRequest` and `UpdateActivityRequest` to accept `client_id`.
+  - Updated [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go):
+    - Added primary permission slugs `PermClientRead = "client:read"`, `PermClientWrite = "client:write"`, `PermClientDelete = "client:delete"`.
+    - Maintained deprecated aliases `PermCustomer*` for backward compatibility.
+  - Updated [gin/pkg/database/database.go](./gin/pkg/database/database.go):
+    - Replaced `AutoMigrate(&models.Customer{})` with `AutoMigrate(&models.Client{})`.
+    - Seeded core permissions with `client` resource (`client:read`, `client:write`, `client:delete`).
+- **Backend Services & Handlers**:
+  - Created [gin/pkg/services/client.go](./gin/pkg/services/client.go) (`ClientService`, `clientServiceImpl`, `ClientFilter`, `ClientPagination`) and removed `customer.go`.
+  - Created [gin/pkg/handlers/client.go](./gin/pkg/handlers/client.go) (`ClientHandler`, `CreateClientRequest`, `UpdateClientRequest`) and removed `customer.go`.
+  - Updated [gin/pkg/services/activity.go](./gin/pkg/services/activity.go):
+    - Updated client lookup logic (`matchClient`), caching `Client` records.
+    - Updated GORM query preloads (`Preload("ClientDetail")`).
+    - Fixed UPSERT `clause.AssignmentColumns` mapping to `"client_id"`.
+- **Router & Tests**:
+  - Mounted client endpoints at `/api/v1/clients` in [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go).
+  - Updated all unit and server acceptance tests in [gin/apps/server/server_test.go](./gin/apps/server/server_test.go) and [gin/pkg/services/activity_test.go](./gin/pkg/services/activity_test.go).
+  - Updated end-to-end test suite in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go) to test complete client CRUD and activity client lookup lifecycle.
+- **Frontend (Vue 3, TypeScript & Element Plus)**:
+  - Created [vue/src/types/client.ts](./vue/src/types/client.ts) (`Client`, `ClientFilter`, `ClientPagination`, `CreateClientDTO`, `UpdateClientDTO`) and removed `customer.ts`.
+  - Created [vue/src/services/client.service.ts](./vue/src/services/client.service.ts) (`clientService`) and removed `customer.service.ts`.
+  - Updated [vue/src/types/activity.ts](./vue/src/types/activity.ts) (`client_id`, `client_detail`).
+  - Created [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue) with client UI semantics, filters, tables, and dialogs; removed `CustomerManagement.vue`.
+  - Updated [vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue) to import `clientService`, `Client`, display "Client Linked" badges, and support Client Lookup in activity forms.
+  - Updated [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts) to provide `canAccessClient` checking `canRead('client')`.
+  - Updated [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue) to use `ClientManagement`, sidebar item `clients`, and tab routing.
+  - Updated [vue/src/router/index.ts](./vue/src/router/index.ts) with `/clients` route and redirect from `/customers`.
+- **Postman Collections & Environment**:
+  - Renamed "Customer CRUD" to "Client CRUD" in [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json).
+  - Updated endpoints from `/api/v1/customers` to `/api/v1/clients`.
+  - Updated collection/environment variables and parameters from `customerId` to `clientId`.
+  - Updated permission claims to `client:read`, `client:write`, `client:delete`.
+
+## [Done] - 2026-09-30
+
+### Backend (Gin Gonic RESTful API & Excelize)
+- **Activity Module CRUD & Customer Association**:
+  - Implemented GORM model [gin/pkg/models/activity.go](./gin/pkg/models/activity.go) with `CustomerID` nullable, `Customer` relation with `constraint:-` for migration compatibility, `ModifiedBy`, `ModifiedAt` (`autoUpdateTime`), and `DeletedAt` soft delete.
+  - Added RBAC permissions `activity:read`, `activity:write`, `activity:delete` in [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go) and seeded in [gin/pkg/database/database.go](./gin/pkg/database/database.go).
+  - Implemented [gin/pkg/services/activity.go](./gin/pkg/services/activity.go) (`ActivityService`):
+    - Full CRUD with filters for `client`, `instruction_no`, `or_number`, `start`, `due`, `from`, `to`.
+    - Customer lookup matching by client name (case-insensitive & trimmed): if client matches customer name, links `customer_id` and sets `client` to customer's registered `nama`.
+    - If no customer matches, retains original client name and leaves `customer_id` null.
+    - Inclusive date range querying (`start` and `due` with end-of-day boundary handling).
+- **Excel Import with Excelize & Pure Go BIFF8 Reader**:
+  - Implemented `POST /api/v1/activities/import` endpoint supporting Excel import using `excelize/v2` for modern `.xlsx` workbooks and custom pure Go BIFF8 parser in [gin/pkg/services/biff8.go](./gin/pkg/services/biff8.go) for legacy binary `.xls` files.
+  - **Instruction No. Uniqueness & Excel Upsert**:
+    - Added unique constraint and index `idx_activities_instruction_no` on `activities(instruction_no)`.
+    - Handled manual create and update collisions via `services.ErrInstructionNoTaken`, returning standard validation error `{status: false, errors: {"instruction_no": ["instruction_no already exists"]}}` (HTTP 400).
+    - Added in-memory deduplication preserving the latest row state per `instruction_no` within the same Excel workbook.
+    - Implemented database-level `clause.OnConflict` upsert: re-uploading an Excel file containing existing `instruction_no` values automatically updates the existing activity records in-place rather than failing or duplicating.
+  - Resolved critical column shift bug where third-party `extrame/xls` misparsed Shared String Table (SST) records spanning `CONTINUE` (0x003C) blocks, which had caused cell offsets to desynchronize (OR number shifting into instruction_no, destination shifting into instruction numbers, and amounts into client names for rows 790+).
+  - Implemented token-sorted fuzzy matching in `normalizeCompanyName` to robustly pair clients regardless of word order variations (e.g. "Nojorono Tobacco International, PT" and "PT. Nojorono International Tobacco").
+  - In-memory customer caching for O(1) row-level customer resolution across large datasets.
+  - Null-byte (`\x00`) and invalid UTF-8 sanitization ensuring PostgreSQL string compatibility.
+  - Collects row errors and unmatched client warnings per `instruction_no`, returning detailed `warnings: [{row, instruction_no, reason}]` along with import statistics.
+- **Unit, Acceptance & E2E Tests**:
+  - Comprehensive unit tests in [gin/pkg/services/activity_test.go](./gin/pkg/services/activity_test.go) covering CRUD, filtering, customer matching, unmatched fallback, and Excel import with warnings.
+  - Server acceptance tests in [gin/apps/server/server_test.go](./gin/apps/server/server_test.go) (`TestActivityEndpoints`).
+  - E2E flow in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go) covering full lifecycle: create customer, import activities, list/filter, get, update, delete, and soft-delete verification.
+- **Postman Collection**:
+  - Added `Activity CRUD` folder to [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json) with automated assertions, collection variable `activityId`, and sample 200/201/400/404 responses.
+
+### Frontend (Vue 3, Element Plus, @vueuse/core, Tailwind Breakpoints)
+- **Activity Management UI & Filters**:
+  - Created [vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue) featuring:
+    - Dedicated filter bar for `client`, `instruction_no`, `or_number`, `start`, `due`, `from`, `to` with debounced search and reset actions.
+    - Table sequence index numbers (`(page - 1) * limit + i + 1`) per SPECIFICATION.md guidelines.
+    - Status badges, detail drawer with customer info popup, and CRUD modal dialogs.
+    - Excel import dialog with file upload, live progress, and detailed warnings table displaying row and `instruction_no`.
+    - Fixed pagination event bindings where `@current-change` previously triggered `handleSearch` (which forced `filter.page = 1`), preventing navigation past page 1. Added dedicated `handleCurrentChange` and `handleSizeChange` handlers and showing total summary.
+    - Expanded Activity Create/Edit Dialog and Detail Drawer to include all 36 model attributes organized into 4 categorized tabs: General & Client, Shipment & Operations (including `shipment_no`, `cash_advance_no`, `req_form`), Cargo & Precious Metals (including `troy_ounce`, `metal_type`, `metal_price`, `metal_value_idr`), and Expenses & Billing (`expenses_ticket`, `expenses_freight`, `expenses_others`, `expenses_non_recovery`, `expenses_total`).
+  - Added TypeScript definitions [vue/src/types/activity.ts](./vue/src/types/activity.ts) and API service [vue/src/services/activity.service.ts](./vue/src/services/activity.service.ts).
+  - Integrated into navigation sidebar, mobile drawer, and breadcrumbs in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue).
+  - Added route `/activities` and legacy redirect `/dashboard/master/activities` in [vue/src/router/index.ts](./vue/src/router/index.ts).
+  - Added permission helper `canAccessActivity` in [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts).
+- **Table Freeze / Fixed Column Transparency Fix**:
+  - Resolved transparent background on frozen/fixed columns (`fixed="right"` Actions column) in Element Plus tables where horizontal scrolling caused content to pass under and overlap with action buttons.
+  - Added theme-aware CSS variables `--bg-table-fixed`, `--bg-table-fixed-header`, and `--bg-table-fixed-hover` across dark and light themes in [vue/src/assets/styles/main.css](./vue/src/assets/styles/main.css).
+  - Explicitly styled `.el-table th.el-table-fixed-column--right`, `.el-table td.el-table-fixed-column--right`, hover row synchronization, top-right patch, and subtle divider border shadows while scrolling.
+
+- **Mobile Responsive Layout via `@vueuse/core`**:
+  - Implemented [vue/src/composables/useResponsive.ts](./vue/src/composables/useResponsive.ts) wrapping `@vueuse/core`'s `useBreakpoints(breakpointsTailwind)` (`sm: 640px`, `md: 768px`, `lg: 1024px`, `xl: 1280px`, `2xl: 1536px`) replacing custom hooks or manual resize listeners.
+  - Enhanced [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue):
+    - Added responsive `<el-drawer>` navigation for mobile viewports (`< 768px`) with auto-closing on route navigation.
+    - Responsive header adapting hamburger trigger to desktop sidebar collapse vs mobile drawer opener.
+    - Breadcrumb truncation and user badge compacting on small screens (`< 640px`).
+    - Added responsive Tailwind breakpoint styles (`@media (max-width: 768px)` and `@media (max-width: 640px)`).
+  - Enhanced [vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue), [vue/src/components/CustomerManagement.vue](./vue/src/components/CustomerManagement.vue), and [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue) with responsive filter bars, dynamic modal dialog sizing (`:width="isMobile ? '92%' : '...'"`), and adaptive form columns.
+  - Responsive login card padding and branding header in [vue/src/views/LoginView.vue](./vue/src/views/LoginView.vue).
+- **Table Sequence Index Numbers (SPECIFICATION.md)**:
+  - Adhered to SPECIFICATION.md ("use element plus table sequence index instead of show ID auto increment").
+  - Replaced ID badge columns with sequence number index in [vue/src/components/CustomerManagement.vue](./vue/src/components/CustomerManagement.vue) and [vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue):
+    - `<el-table-column type="index" :index="(i: number) => (page - 1) * limit + i + 1" label="No." width="65" align="center" />`
+  - Added sequence index column `<el-table-column type="index" label="No." width="60" align="center" />` to Role-Permission mappings, User-Role mappings in [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue), and Live Shipments tracking table in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue).
+- **Collapsed Sidebar Menu Icon Alignment & Balance**:
+  - Fixed unbalanced padding and icon offset in collapsed sidebar mode (`.is-collapsed` / `.el-menu--collapse`) in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue).
+  - Centered brand logo header (`padding: 0; justify-content: center;`) preventing logo badge cut-off.
+  - Symmetrically centered menu items and submenu titles in 44px rounded squares with `margin: 4px auto !important` and `padding: 0 !important`.
+  - Override Element Plus collapsed CSS variables (`--el-menu-base-level-padding: 0px !important`, `--el-menu-icon-width: 20px !important`) and reset `.el-menu-tooltip__trigger` padding (`padding: 0 !important`) eliminating hidden 20px left-offset on tooltip-wrapped menu items.
+  - Centered SVG icons with `margin: 0 !important; font-size: 20px` eliminating Element Plus default right-margin shift.
+  - Eliminated submenu arrow overlap (`.el-sub-menu__icon-arrow`) on nested Master menu by assigning dedicated `.sub-menu-main-icon` and strictly hiding arrow icon in folded mode.
+  - Wrapped hover states in `@media (hover: hover)` adhering to SPECIFICATION.md ("mobile cannot hover").
+- **URL Route & Breadcrumb Refactoring**:
+  - Removed `dashboard/` prefix from all module URLs:
+    - Overview: `/dashboard` (now exclusively representing Dashboard/Overview).
+    - User Management: `/users`
+    - Customer Management: `/customers`
+    - Role & Permissions: `/rbac`
+    - Fleet & Shipments: `/shipments`
+    - Diagnostics: `/diagnostics`
+    - Profile: `/profile`
+  - Added legacy redirect support in [vue/src/router/index.ts](./vue/src/router/index.ts) from `/dashboard/:tab` and `/dashboard/overview` to new clean URLs without `dashboard/` prefix.
+  - Refactored header breadcrumb in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue):
+    - Removed redundant leading "Dashboard" breadcrumb item on module pages (e.g. `/users` now cleanly displays `Master / User Management`).
+    - Overview page displays a single clean `Dashboard` breadcrumb item without "Overview" or "Dashboard / Overview".
+  - Updated default authenticated redirect in [vue/src/views/LoginView.vue](./vue/src/views/LoginView.vue) to `/dashboard`.
+- **Granular Permission Mapping & Dynamic Menu Visibility**:
+  - Implemented comprehensive permission action helper rules in [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts):
+    - `read`: Can read/list all (`${resource}:read`, `${resource}:write`, `${resource}:create`, `${resource}:update`, `${resource}:delete`).
+    - `write`: Can create and update (`${resource}:write` grants both create and update operations).
+    - `create`: Can create (`${resource}:create` or `${resource}:write`).
+    - `update`: Can update (`${resource}:update` or `${resource}:write`).
+    - `delete`: Can delete (`${resource}:delete`).
+  - Mapped menu visibility across desktop sidebar and mobile drawer navigation in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue):
+    - `Master User Management` => mapped to `user_login` resource (`canAccessUserManagement`).
+    - `Master Customer` => mapped to `customer` resource (`canAccessCustomer`).
+    - `Master RBAC` => mapped specifically to `user_login:write` (`canAccessRbac`).
+    - `Master` parent submenu hides completely if user has no access to any master sub-items.
+    - Added route & tab authorization guard: unauthorized direct URL access (e.g. `/dashboard/users` or `/dashboard/rbac`) automatically falls back and redirects to `/dashboard/overview`.
+  - Mapped page action controls with granular permission checks:
+    - [vue/src/components/CustomerManagement.vue](./vue/src/components/CustomerManagement.vue): Create customer button (`canCreate('customer')`), Edit action (`canUpdate('customer')`), Delete action (`canDelete('customer')`), and Actions column visibility.
+    - [vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue): New User button (`canCreate('user_login')`), Edit & Assign Roles actions (`canUpdate('user_login')`), and Delete user (`canDelete('user_login')`).
+    - [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue): User Management sub-tab guarded by `canAccessUserManagement` with default fallback to `role_permissions`.
+
+## [Done] - 2026-09-29
+
+### Backend (Gin Gonic RESTful API)
+- **User Management Service & Protected CRUD Endpoints**:
+  - Implemented [gin/pkg/services/user.go](./gin/pkg/services/user.go) (`UserService`) with `List` (pagination, username/name search, role filtering, preloading assigned roles), `GetByID`, `Create` (with password hashing and optional role assignments), `Update`, `Delete` (soft-delete with system `admin` account deletion protection), and `AssignRoles` (atomic transaction role synchronization).
+  - Implemented [gin/pkg/handlers/user.go](./gin/pkg/handlers/user.go) (`UserHandler`) with `validator/v10` validation formatting `{status: false, errors: {field: [...]}}`, context cancellation checking, and standardized response envelope.
+  - Mounted protected `/api/v1/users` routes in [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go) with `RequirePermission` guards (`user_login:read`, `user_login:write`, `user_login:delete`).
+  - Added unit test suite `TestUserEndpoints` in [gin/apps/server/server_test.go](./gin/apps/server/server_test.go) and E2E test `E2E User Management CRUD` in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go).
+  - Synchronized [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json) with `User Management CRUD` folder containing automated assertions and sample response schemas.
+
+### Frontend (Vue 3, Element Plus, TypeScript)
+- **RbacManagement Permission Dropdown & User Selection Fixes**:
+  - Resolved `undefined` in Select Permission dropdown and batch sync in [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue) caused by referencing non-existent `permission.description` (the model provides `slug`, `resource`, `action`). Formatted permission options as `${perm.slug} (${perm.resource} - ${perm.action})` and updated table column.
+  - Enhanced User Roles tab in [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue) by replacing manual numeric User ID inputs with searchable `<el-select>` user dropdowns.
+- **User Management CRUD & Role Assignment**:
+  - Created [vue/src/services/user.service.ts](./vue/src/services/user.service.ts) and exported in [vue/src/services/index.ts](./vue/src/services/index.ts).
+  - Created [vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue) featuring glassmorphism design, pagination, search by username/name, role filtering, user creation with role assignments, user edit with optional password reset, admin account protection from deletion, and quick modal role assignment per user.
+  - Added `User Management` menu item under Master navigation submenu and breadcrumb in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue).
+  - Added route redirect `/dashboard/master/users` -> `/dashboard/users` in [vue/src/router/index.ts](./vue/src/router/index.ts).
+  - Embedded User Management as an integrated sub-tab within [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue).
+- **Nginx Reverse Proxy & Vite Live Sync Architecture**:
+  - Implemented dedicated development Nginx reverse proxy in [vue/nginx.dev.conf](./vue/nginx.dev.conf) and [docker-compose.sync.yml](./docker-compose.sync.yml) listening on port 80.
+  - Proxies root (`/`) to Vite development server (`http://vite:5173`) with full WebSocket (`ws://`) HMR connection upgrade support.
+  - Proxies `/api/`, `/ping`, and `/debug/pprof/` directly to Gin RESTful backend (`http://api:8080`).
+  - Isolated production static SPA hosting in [vue/Dockerfile](./vue/Dockerfile) while providing instant live development sync on `http://localhost/`.
+- **PostgreSQL Where Query Fix**:
+  - Fixed duplicate parameter in [gin/pkg/handlers/auth.go](./gin/pkg/handlers/auth.go) login query preventing PostgreSQL `SQLSTATE 42P18` data type mismatch.
+- **RBAC Association Models & Protected CRUD Endpoints**:
+  - Enhanced [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go) with `Role` and `Permission` foreign key associations on `RolePermission` and `UserRole`.
+  - Added request DTOs: `CreateRolePermissionRequest`, `SyncRolePermissionsRequest`, `CreateUserRoleRequest`, and `SyncUserRolesRequest` with `validator/v10` validation tags.
+  - Implemented [gin/pkg/services/rbac.go](./gin/pkg/services/rbac.go) supporting atomic transaction batch syncing (`SyncRolePermissions` and `SyncUserRoles`) and full CRUD operations.
+  - Implemented [gin/pkg/handlers/rbac.go](./gin/pkg/handlers/rbac.go) adhering to SPECIFICATION.md guidelines: context cancellation checking, validator v10 error formatting `{status: false, errors: {...}}`, and standardized response helpers.
+  - Mounted protected endpoints in [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go):
+    - `/api/v1/role-permissions` (GET, POST, POST /sync, DELETE /:role_id/:permission_id)
+    - `/api/v1/user-roles` (GET, POST, POST /sync, DELETE /:user_id/:role_id)
+    - `/api/v1/roles` (GET), `/api/v1/permissions` (GET)
+  - Added unit test suite `TestRBACEndpoints` in [gin/apps/server/server_test.go](./gin/apps/server/server_test.go) and integration test `TestRBACE2EFlow` in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go).
+  - Synchronized [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json) with `Role Permissions CRUD (RBAC)` and `User Roles CRUD (RBAC)` folders containing automated assertions and response schemas.
+  - Created [vue/src/services/rbac.service.ts](./vue/src/services/rbac.service.ts) and Vue component [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue) mounted under the Master sidebar navigation group in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue).
+- **Granular Role-Based Access Control (RBAC)**:
+  - Created RBAC GORM models in [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go): `roles`, `permissions`, `role_permissions` (pivot), and `user_roles` (pivot) with composite primary keys and dedicated performance indexes (`idx_user_roles_user_id`, `idx_role_permissions_role_id`).
+  - Added `Roles []Role` many-to-many relationship on [gin/pkg/models/user.go](./gin/pkg/models/user.go).
+  - Implemented automatic database seeding in [gin/pkg/database/database.go](./gin/pkg/database/database.go): seeds core permissions (`customer:read`, `customer:write`, `customer:delete`, `user_login:read`, `user_login:write`, `user_login:delete`, `report:read`, `report:generate`, `report:delete`), creates `Admin` role, assigns all permissions to `Admin`, and links `Admin` role to default administrator `admin`.
+  - Implemented `GetUserPermissions` executing cross-database join query (`users` -> `user_roles` -> `role_permissions` -> `permissions`) appending distinct permission slugs to `LoginResponseData` and `UserDTO` across `/login`, `/refresh`, and `/me`.
+  - Built [gin/pkg/middleware/rbac.go](./gin/pkg/middleware/rbac.go) (`RequirePermission`, `RequireAnyPermission`) returning 403 Forbidden on unauthorized resource operations.
+  - Attached granular permission checks to customer routes in [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go).
+- **Protected Change Password Endpoint & Removed GetPublicKey**:
+  - Removed `GetPublicKey` endpoint from [gin/pkg/handlers/auth.go](./gin/pkg/handlers/auth.go) and unmounted `GET /api/v1/auth/public-key` from [apps/server/router.go](./gin/apps/server/router.go), [apps/auth/router.go](./gin/apps/auth/router.go), and [e2e/router.go](./gin/e2e/router.go).
+  - Implemented protected `POST /api/v1/auth/change-password` in [gin/pkg/handlers/auth.go](./gin/pkg/handlers/auth.go) (`ChangePasswordRequest`: `old_password`, `new_password`, `confirm_password`), validating current password check with bcrypt and updating `password_hash` with standardized validation error format `{status: false, errors: {...}}`.
+  - Added unit test `TestChangePassword` in [gin/apps/server/server_test.go](./gin/apps/server/server_test.go) and end-to-end integration test `E2E Change Password Flow` in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go).
+  - Implemented `authService.changePassword` in [vue/src/services/auth.service.ts](./vue/src/services/auth.service.ts) and exported type `ChangePasswordPayload`.
+  - Added dedicated Change Password glassmorphism card with password toggle visibility and reactive feedback in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue) Profile tab.
+  - Added `[POST] Change Password` endpoint to [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json) with automated test assertions, sample 200 OK, and 400 Bad Request responses.
+- **User Model Refactoring (Removed Email Field)**:
+  - Removed `Email` field from [gin/pkg/models/user.go](./gin/pkg/models/user.go) `User` struct and database schema.
+  - Updated [gin/pkg/database/database.go](./gin/pkg/database/database.go) admin seed removing email attribute.
+  - Refactored [gin/pkg/handlers/auth.go](./gin/pkg/handlers/auth.go) removing `Email` from `UserDTO` and `UpdateProfileRequest`.
+  - Updated frontend [vue/src/types/auth.ts](./vue/src/types/auth.ts), [vue/src/services/auth.service.ts](./vue/src/services/auth.service.ts), [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue), and [vue/src/views/LoginView.vue](./vue/src/views/LoginView.vue).
+  - Updated Postman collection payload & response schemas in [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json).
+- **Customer Model, Service & Protected CRUD Endpoints**:
+  - Created [gin/pkg/models/customer.go](./gin/pkg/models/customer.go) with auto-increment primary key `customer_id`, `nama`, `npwp`, `kurs` (`enum: kmk, jisdor, bca, ondemand`), `alamat`, `modified_by`, `created_at`, `updated_at`, and `gorm.DeletedAt` soft-deletion.
+  - Implemented [gin/pkg/services/customer.go](./gin/pkg/services/customer.go) adhering to SPECIFICATION.md guidelines: `WithContext(ctx)` cancellation propagation, slice capacity pre-allocation, cross-database search compatibility (`LOWER(nama) LIKE ?`), and selective `.Updates()` tracking modifier.
+  - Added [gin/pkg/handlers/customer.go](./gin/pkg/handlers/customer.go) with `validator/v10` validation and standardized error formatting returning `{status: false, errors: {fieldname: [error1, ...]}}`.
+  - Added `&models.Customer{}` to GORM `AutoMigrate` in [gin/pkg/database/database.go](./gin/pkg/database/database.go).
+  - Mounted protected customer routes in [gin/apps/server/router.go](./gin/apps/server/router.go) and [gin/e2e/router.go](./gin/e2e/router.go) under `/api/v1/customers` with `middleware.AuthMiddleware`.
+- **Go Workspace (`go.work`) Architecture**: Modular structure dividing code into reusable packages (`/gin/pkg`) and standalone microservice apps (`/gin/apps/server`). Compatible with Go toolchains `>=1.26.8+`.
+- **Asymmetric Password Encryption & OpenSSL RSA JWT**:
+  - Generated RS256 private and public keys (`jwt_access_private.pem`, `jwt_access_public.pem`, `jwt_refresh_private.pem`, `jwt_refresh_public.pem`).
+  - Implemented asymmetric password decryption (`DecryptAsymmetricPassword`) supporting both RSA-OAEP (SHA-256) and PKCS#1 v1.5 with client-side public key encryption.
+  - Implemented `GET /api/v1/auth/public-key` endpoint to export the RSA public key for client encryption.
+  - Access token issuance (15 min TTL) and refresh token issuance (7 days TTL).
+  - Bearer token authentication middleware with context cancellation propagation.
+- **Database & GORM Index Optimization**:
+  - Implemented `gorm.DeletedAt` soft-delete on `User` and `RefreshToken` models.
+  - Tuned composite indexes: `(username)`, `(email)`, `(is_active, deleted_at)` on `User`; `(token_hash, revoked, expires_at)` on `RefreshToken` for ultra-fast active token queries.
+  - Implemented `WhereHasActiveRefreshToken` subquery helper utilizing `WHERE EXISTS` to avoid N+1 preloads and expensive outer joins.
+  - Connection pooling optimization (`SetMaxOpenConns`, `SetMaxIdleConns`, `SetConnMaxLifetime`).
+  - Context propagation (`db.WithContext(ctx)`) across all queries and transactions.
+  - Automatic database seed of default administrator (`admin` / `password`).
+  - Support for PostgreSQL and SQLite fallback.
+- **Redis Singleton & Rate Limiting**:
+  - Thread-safe singleton Redis client (`sync.Once`) with connection pooling.
+  - Built atomic `INCR` + `EXPIRE` login rate limiter middleware preventing brute-force attacks with `Retry-After` headers.
+- **Router Separation, CRUD Endpoints & Pprof**:
+  - Isolated routing definitions into [pkg/router/router.go](./gin/pkg/router/router.go) and [apps/server/router.go](./gin/apps/server/router.go).
+  - Integrated `net/http/pprof` profiling endpoints under `/debug/pprof/*` when running in development mode.
+  - `GET /ping`: Public health check returning `{"message":"pong"}`.
+  - `GET /api/v1/auth/public-key`: Public RSA public key retrieval.
+  - `POST /api/v1/auth/login`: Authentication endpoint with Redis rate limiting and asymmetric password support.
+  - `POST /api/v1/auth/refresh`: Refresh token rotation endpoint with database transaction.
+  - `GET /api/v1/auth/me`: Authenticated profile read.
+  - `PATCH /api/v1/auth/me`: Profile update endpoint.
+  - `DELETE /api/v1/auth/me`: Account soft-delete endpoint.
+  - `POST /api/v1/auth/logout`: Active session revocation.
+- **Performance & Low GC Pressure**:
+  - `sync.Pool` for reusable API response structs.
+  - Slice pre-allocation with capacity.
+  - Runtime GC and memory tuning (`GOGC`, `GOMEMLIMIT`).
+- **GORM Models Separation & Table Organization**:
+  - Replaced monolithic `models.go` with dedicated model files per database table name: [gin/pkg/models/user.go](./gin/pkg/models/user.go) for `users` table and [gin/pkg/models/refresh_token.go](./gin/pkg/models/refresh_token.go) for `refresh_tokens` table.
+  - Added explicit `TableName()` methods (`"users"`, `"refresh_tokens"`) on each model.
+  - Implemented `EagerLoadUserWithTokens` (eager preload) and `LazyLoadTokens` (dynamic association loading) in [gin/pkg/models/user.go](./gin/pkg/models/user.go).
+- **Strict OpenSSL .pem Validation for JWT_SECRET & REFRESH_SECRET**:
+  - Added direct resolution for `JWT_SECRET` and `REFRESH_SECRET` environment variables in [gin/pkg/config/config.go](./gin/pkg/config/config.go).
+  - Enforced strict `.pem` file extension validation and OpenSSL PEM block verification (`pem.Decode`) in [gin/pkg/jwt/jwt.go](./gin/pkg/jwt/jwt.go), prohibiting non-pem formats.
+- **DocBlock Documentation & Struct Method Params**:
+  - Added comprehensive, idiomatic Go docBlock comments to all structs, methods, and functions across `pkg/config`, `pkg/models`, `pkg/database`, `pkg/jwt`, `pkg/response`, `pkg/middleware`, `pkg/handlers`, `pkg/redis`, `apps/server`, `apps/auth`, and `e2e`.
+  - Added explicit parameter (`Params:`) and return value (`Returns:`) docBlocks to all struct receiver methods in [handlers/auth.go](./gin/pkg/handlers/auth.go), [jwt/jwt.go](./gin/pkg/jwt/jwt.go), [models/user.go](./gin/pkg/models/user.go), and [database/database.go](./gin/pkg/database/database.go).
+- **Tests**:
+  - Unit and functional tests in [server_test.go](./gin/apps/server/server_test.go), including full `TestCustomerCRUD` suite validating authentication, creation with auto-increment ID, pagination, search, kurs filtering, partial updates, soft deletion, and validation error format `{status: false, errors: {...}}`.
+  - Dedicated End-to-End (E2E) integration test module in [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go) verifying live HTTP server requests, development pprof endpoints, asymmetric login, context cancellation, token revocation, profile updates, account soft-delete, and customer CRUD lifecycle.
+
+### Frontend (Vue 3 + TypeScript + Element Plus + PWA Workbox)
+- **Vite 6 + Vue 3 + TypeScript Setup**: Fast build system with path aliases and proxy configuration.
+- **ESM-Compliant Path Aliases & TypeScript Definitions**:
+  - Installed `@types/node` in `devDependencies` to supply Node type definitions for Vite config.
+  - Refactored `vite.config.ts` to standard, idiomatic Vite ES Module path resolution using `fileURLToPath(new URL('./src', import.meta.url))`, resolving `node:path` and non-standard `__dirname` TypeScript red underlines.
+- **Strict TypeScript Typing (Zero `any` Types)**:
+  - Eliminated all occurrences of `any` across the entire Vue application (`src/types/auth.ts`, `src/services/api.ts`, `src/stores/auth.ts`, `src/views/DashboardView.vue`, `src/views/PingView.vue`, `src/env.d.ts`).
+  - Implemented typed `ApiResponse<T = unknown>`, typed `processQueue(error: unknown)`, and type-safe Axios error narrowing with `axios.isAxiosError(err)`.
+- **Client-Side RBAC Composable (`usePermissions`) & Pinia Stores**:
+  - Implemented typed TypeScript composable [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts) providing `hasPermission(slug: string)`, `hasAnyPermission(slugs: string[])`, and `hasAllPermissions(slugs: string[])`.
+  - Created [vue/src/stores/user.ts](./vue/src/stores/user.ts) exposing reactive `user`, `permissions`, and `roles`.
+  - Updated [vue/src/stores/auth.ts](./vue/src/stores/auth.ts) to store and expose active permissions from login and profile responses.
+  - Added button-level permission guards in [vue/src/components/CustomerManagement.vue](./vue/src/components/CustomerManagement.vue): Create/Edit buttons guarded by `customer:write`, Delete button guarded by `customer:delete`.
+  - Added active RBAC permissions inspection card in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue) Security tab.
+- **Client-Side Crypto Cleanup**:
+  - Removed client-side `jsencrypt` package and deleted `src/services/crypto.ts`.
+  - Cleaned up [DashboardView.vue](./vue/src/views/DashboardView.vue) to query `/api/v1/auth/public-key` directly through the typed API service for RS256 token verification display.
+  - Replaced Rollup `vendor-crypto` manual chunk with `vendor-axios`.
+- **PWA with Workbox Integration**:
+  - Integrated `vite-plugin-pwa` with Workbox service worker generation (`generateSW`) and auto-update registration in [vue/src/main.ts](./vue/src/main.ts).
+  - Web App Manifest (`manifest.webmanifest`) configured with theme color `#0f172a`, background `#0f172a`, and maskable icons.
+  - Workbox runtime caching configured for Google Fonts (CacheFirst 1 year TTL) and API public keys (StaleWhileRevalidate).
+- **Performance Optimizations (LCP, FCP, Speed & Memory Footprint)**:
+  - Inlined critical CSS and splash loader directly in `<head>` of [vue/index.html](./vue/index.html) for instant First Contentful Paint (<100ms) with zero layout shift.
+  - Resource hints (`dns-prefetch`, `preconnect`, stylesheet preloads) for Google Fonts.
+  - Route-level code splitting using dynamic `import()` in [vue/src/router/index.ts](./vue/src/router/index.ts).
+  - Optimized Rollup manual chunks (`vendor-vue`, `vendor-element`, `vendor-axios`) in [vue/vite.config.ts](./vue/vite.config.ts) for optimal caching and browser memory footprint.
+  - Reduced icon registry memory footprint in [vue/src/main.ts](./vue/src/main.ts) to strictly needed components.
+- **Sidebar Navigation Layout (Master Group & Collapsible Menu)**:
+  - Transferred navigation to a responsive left sidebar (`<aside class="dashboard-sidebar">`) in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue).
+  - Grouped Customer under `<el-sub-menu index="master">` with dedicated Management icon.
+  - Added collapse toggle (`Expand` / `Fold`) with dynamic breadcrumb navigation (`Dashboard > Master > Customer`).
+  - Modular views for **Overview**, **Master > Customer** (full CRUD management), **Fleet & Shipments**, **Diagnostics**, and **Profile**.
+- **Modular Services Architecture (Endpoint Grouping)**:
+  - Created [vue/src/services/auth.service.ts](./vue/src/services/auth.service.ts) grouping authentication and user account endpoints (`login`, `refreshToken`, `getProfile`, `updateProfile`, `logout`).
+  - Created [vue/src/services/system.service.ts](./vue/src/services/system.service.ts) grouping gateway probe endpoints (`ping`).
+  - Unified exports through [vue/src/services/index.ts](./vue/src/services/index.ts), decoupling UI views and stores from raw HTTP paths.
+- **Light & Dark Theme System Overhaul**:
+  - Resolved light theme contrast and color issues across [vue/src/assets/styles/main.css](./vue/src/assets/styles/main.css), [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue), [vue/src/components/CustomerManagement.vue](./vue/src/components/CustomerManagement.vue), and [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue).
+  - Replaced hardcoded dark backgrounds and borders (`rgba(17, 24, 39, 0.8)`, `rgba(0, 0, 0, 0.25)`, `rgba(255, 255, 255, 0.05)`) with adaptive CSS variables: `--bg-primary`, `--bg-secondary`, `--bg-card`, `--bg-card-hover`, `--bg-input`, `--bg-box`, `--bg-pill`, `--bg-table-header`, `--bg-tag`, `--border-color`, `--border-hover`, `--border-focus`, `--token-preview-color`, `--welcome-gradient`, and `--card-shadow`.
+  - Fixed input text contrast in light mode where input wrappers had black text inside dark containers.
+  - Added comprehensive theme overrides for Element Plus input wrappers, select wrappers, textareas, dialogs, breadcrumbs, tables, and pagination.
+  - Added vertical sidebar menu styles with high-contrast active states (`rgba(99, 102, 241, 0.12)`), hover pills, and submenu styling.
+- **Deep-Linked Tabbed Dashboard Routing & Menu URL Synchronization**:
+  - Implemented `/dashboard/:tab` routing in [vue/src/router/index.ts](./vue/src/router/index.ts) allowing each sidebar navigation item (`overview`, `customers`, `rbac`, `shipments`, `diagnostics`, `profile`) to update and reflect the browser URL.
+  - Added aliases and automatic redirects: `/dashboard` -> `/dashboard/overview`, `/dashboard/master/customers` -> `/dashboard/customers`, `/dashboard/master/rbac` -> `/dashboard/rbac`, and invalid tab normalization fallback to `/dashboard/overview`.
+  - Connected `activeTab` to `route.params.tab` in [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue) with reactive watching and router navigation on menu click (`router.push('/dashboard/' + index)`).
+  - Enhanced breadcrumb navigation with clickable link to `/dashboard/overview`.
+- **Theme Switcher (Light, Dark, System Default)**:
+  - Created [vue/src/stores/theme.ts](./vue/src/stores/theme.ts) handling `'light'`, `'dark'`, and `'auto'` (system default via `window.matchMedia`).
+  - Added CSS variables for light theme in [vue/src/assets/styles/main.css](./vue/src/assets/styles/main.css) with high contrast and smooth transitions.
+  - Implemented dropdown theme switchers with Sunny, Moon, and Monitor icons in [DashboardView.vue](./vue/src/views/DashboardView.vue) and [LoginView.vue](./vue/src/views/LoginView.vue).
+- **UI & Design System**:
+  - Integrated Element Plus with custom dark mode glassmorphism theme in [main.css](./vue/src/assets/styles/main.css).
+  - Modern typography using Plus Jakarta Sans and JetBrains Mono.
+- **State Management & Router**:
+  - Pinia authentication store ([auth.ts](./vue/src/stores/auth.ts)) with persistent session state and typed login action.
+  - Vue Router ([index.ts](./vue/src/router/index.ts)) with navigation guards (`requiresAuth` and `guestOnly`).
+- **Axios HTTP Client Interceptors**:
+  - Automatic Bearer token header attachment.
+  - Automatic 401 token refresh queue and retry mechanism without race conditions.
+- **Views & Components**:
+  - [CustomerManagement.vue](./vue/src/components/CustomerManagement.vue): Full-featured customer management view with keyword search, kurs classification filter, auto-increment ID badge, color-coded kurs tags (`kmk`, `jisdor`, `bca`, `ondemand`), add/edit dialog with real-time validation, soft delete confirmation, and pagination.
+  - [DashboardView.vue](./vue/src/views/DashboardView.vue): Integrated first-class "Customers" navigation menu item, theme switcher (Light, Dark, Auto), and modular tab sections.
+  - [LoginView.vue](./vue/src/views/LoginView.vue): Glassmorphic login card with validation, password toggle, demo credentials auto-fill, theme switcher, and error alerts.
+  - [PingView.vue](./vue/src/views/PingView.vue): Public gateway health test with latency measurement.
+
+### Repository & DevOps
+- **CGO-Free Pure Go SQLite Migration**:
+  - Migrated SQLite driver in [gin/pkg/database/database.go](./gin/pkg/database/database.go) to `github.com/glebarez/sqlite` (pure Go implementation via `modernc.org/sqlite`), eliminating CGO and GCC toolchain requirements on Alpine.
+  - Resolved `docker compose run --rm test` stalling caused by emulated C compiler builds in Alpine. Test tool now finishes cleanly in ~3 seconds with `CGO_ENABLED=0`.
+- **Compiler & Module Caching Volumes**:
+  - Configured `go-compiler-cache` (`GOCACHE=/go-cache`) and `go-modules-cache` (`GOMODCACHE=/go-mod-cache`) named volumes in [docker-compose.yml](./docker-compose.yml) for instant repeat builds.
+- Added comprehensive root [.gitignore](./.gitignore) filtering Go binaries, distribution directories (`gin/dist`, `vue/dist`), SQLite databases, Node dependencies, environment configs (`.env`), test coverage files, and Docker volumes.
+- Multi-stage [Dockerfile](./gin/Dockerfile) for Gin Linux Alpine runtime and Windows cross-compilation.
+- Production [vue/Dockerfile](./vue/Dockerfile) serving Vue with Nginx Alpine and SPA proxy routing.
+- [docker-compose.yml](./docker-compose.yml) orchestrating `postgres`, `redis`, `api`, `client`, on-demand `compiler` tool, and manual `test` tool (`go vet`, `go test -coverprofile`).
+- **PostgreSQL Database Tuning for Huge Concurrency**:
+  - Configured PostgreSQL flags: `max_connections=500`, `shared_buffers=512MB`, `effective_cache_size=1536MB`, `work_mem=16MB`, `maintenance_work_mem=128MB`, `min_wal_size=1GB`, `max_wal_size=4GB`, `checkpoint_completion_target=0.9`, `wal_buffers=16MB`, `random_page_cost=1.1`, and `effective_io_concurrency=200`.
+  - Scaled Gin server database connection pool to `DB_MAX_OPEN_CONNS=200` and `DB_MAX_IDLE_CONNS=50`.
+- [docker-compose.sync.yml](./docker-compose.sync.yml) providing host-to-container live volume mounts for local development.
+- **Client Dev Stage Docker Separation**:
+  - Restructured [vue/Dockerfile](./vue/Dockerfile) into 4 distinct stages: `deps` (`npm ci`), `development` (`Vite dev server`), `builder` (`npm run build`), and `runtime` (`Nginx production`).
+  - Configured [docker-compose.sync.yml](./docker-compose.sync.yml) `client` to target `development`, completely bypassing `npm run build` during development compose startups.
+  - Configured Vite file polling (`usePolling: true`) and HMR client port in [vue/vite.config.ts](./vue/vite.config.ts) for instant hot reload inside Docker on macOS.
+
+### Documentation & API Testing
+- **Postman Local Environment**:
+  - Created [./gin/docs/postman/environment.json](././gin/docs/postman/environment.json) ready for 1-click import into Postman.
+  - Defined local environment variables: `baseUrl` (`http://localhost:8080`), `clientUrl` (`http://localhost:3000`), `adminUsername` (`admin`), `adminPassword` (`password` masked as secret), `accessToken` (secret), `refreshToken` (secret), `customerId` (`1`), and `request_timestamp`.
+  - Configured bidirectional token & parameter persistence across both `pm.collectionVariables` and `pm.environment` in [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json) (`/login`, `/refresh`, and `/customers`).
+- **Postman Collection**:
+  - Updated [./gin/docs/postman/collection.json](././gin/docs/postman/collection.json).
+  - Added new **Customer CRUD** collection folder with 5 complete endpoints:
+    - `[POST] Create Customer`: Auto-increment ID creation, payload validation.
+    - `[GET] List Customers`: Pagination, search by name/NPWP, and kurs filter.
+    - `[GET] Read Customer by ID`: Retrieval by primary key.
+    - `[PATCH] Update Customer`: Selective field modification.
+    - `[DELETE] Soft-Delete Customer`: GORM soft deletion.
+  - Automated pre-request login script for automatic token acquisition using default credentials `admin` / `password`.
+  - Integrated automated test assertions (`pm.test(...)`) verifying HTTP status codes and response bodies for **every single endpoint**.
+  - Full sample responses for 200/201 OK and 400 Bad Request with standardized `{status: false, errors: {...}}` envelopes across all customer endpoints.
+
+
+

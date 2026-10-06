@@ -1,0 +1,172 @@
+version: "3.8"
+
+services:
+  # Green Auth Microservice (Dedicated Authentication & JWT)
+  auth:
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/auth:${VERSION_GREEN:-2.0.0}
+    environment:
+      PORT: 8080
+      APP_ENV: ${APP_ENV:-production}
+      BASE_URL: ${BASE_URL:-http://localhost}
+      DB_DRIVER: postgres
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${DB_USER:-bgs_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-SuperSecretSecureDBPassword2026!}
+      DB_NAME: ${DB_NAME:-logistic_bgs_prod}
+      DB_SSLMODE: ${DB_SSLMODE:-disable}
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-300}
+      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-100}
+      DB_CONN_MAX_LIFETIME_MINUTES: ${DB_CONN_MAX_LIFETIME_MINUTES:-30}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB: ${REDIS_DB:-0}
+      RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-100}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      JWT_ACCESS_PRIVATE_KEY_PATH: ${JWT_ACCESS_PRIVATE_KEY_PATH:-/app/certs/jwt_access_private.pem}
+      JWT_ACCESS_PUBLIC_KEY_PATH: ${JWT_ACCESS_PUBLIC_KEY_PATH:-/app/certs/jwt_access_public.pem}
+      JWT_REFRESH_PRIVATE_KEY_PATH: ${JWT_REFRESH_PRIVATE_KEY_PATH:-/app/certs/jwt_refresh_private.pem}
+      JWT_REFRESH_PUBLIC_KEY_PATH: ${JWT_REFRESH_PUBLIC_KEY_PATH:-/app/certs/jwt_refresh_public.pem}
+      GOGC: ${GOGC:-100}
+      GOMEMLIMIT: ${GOMEMLIMIT:-512MiB}
+    networks:
+      bgs-net:
+        aliases:
+          - bgs_auth_green
+    deploy:
+      mode: replicated
+      replicas: ${REPLICAS_AUTH:-2}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        failure_action: rollback
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 60s
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+        reservations:
+          cpus: "0.2"
+          memory: 128M
+    healthcheck:
+      test: [ "CMD", "/app/healthcheck" ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  # Green Server Microservice (Business Logic, Quotations, Proformas, Clients, RBAC)
+  server:
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/server:${VERSION_GREEN:-2.0.0}
+    environment:
+      PORT: 8080
+      APP_ENV: ${APP_ENV:-production}
+      BASE_URL: ${BASE_URL:-http://localhost}
+      DB_DRIVER: postgres
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${DB_USER:-bgs_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-SuperSecretSecureDBPassword2026!}
+      DB_NAME: ${DB_NAME:-logistic_bgs_prod}
+      DB_SSLMODE: ${DB_SSLMODE:-disable}
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-300}
+      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-100}
+      DB_CONN_MAX_LIFETIME_MINUTES: ${DB_CONN_MAX_LIFETIME_MINUTES:-30}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB: ${REDIS_DB:-0}
+      JWT_ACCESS_PRIVATE_KEY_PATH: ${JWT_ACCESS_PRIVATE_KEY_PATH:-/app/certs/jwt_access_private.pem}
+      JWT_ACCESS_PUBLIC_KEY_PATH: ${JWT_ACCESS_PUBLIC_KEY_PATH:-/app/certs/jwt_access_public.pem}
+      JWT_REFRESH_PRIVATE_KEY_PATH: ${JWT_REFRESH_PRIVATE_KEY_PATH:-/app/certs/jwt_refresh_private.pem}
+      JWT_REFRESH_PUBLIC_KEY_PATH: ${JWT_REFRESH_PUBLIC_KEY_PATH:-/app/certs/jwt_refresh_public.pem}
+      GOGC: ${GOGC:-100}
+      GOMEMLIMIT: ${GOMEMLIMIT:-512MiB}
+      PYTHON_BIN: /usr/bin/python3
+      QUOTATION_PARSER_SCRIPT: /app/python/parse_quotation.py
+    networks:
+      bgs-net:
+        aliases:
+          - bgs_server_green
+    deploy:
+      mode: replicated
+      replicas: ${REPLICAS_SERVER:-3}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        failure_action: rollback
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 60s
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1024M
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+    healthcheck:
+      test: [ "CMD", "/app/healthcheck" ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+
+  # Green Client Microservice (Vue 3 SPA & PWA)
+  client:
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/client:${VERSION_GREEN:-2.0.0}
+    networks:
+      bgs-net:
+        aliases:
+          - bgs_client_green
+    deploy:
+      mode: replicated
+      replicas: ${REPLICAS_CLIENT:-2}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        failure_action: rollback
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 60s
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+    healthcheck:
+      test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1/healthz || exit 1" ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+networks:
+  bgs-net:
+    external: true

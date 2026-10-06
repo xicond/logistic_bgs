@@ -1,0 +1,697 @@
+<template>
+  <div class="client-management">
+    <!-- Action / Filter Header -->
+    <div class="glass-panel filter-panel">
+      <div class="filter-left">
+        <el-input v-model="filter.search" placeholder="Search by client name or NPWP..." clearable class="search-input"
+          @clear="handleSearch" @keyup.enter="handleSearch">
+          <template #prefix>
+            <el-icon>
+              <Search />
+            </el-icon>
+          </template>
+        </el-input>
+
+        <el-select v-model="filter.kurs" placeholder="Filter by Kurs" clearable class="kurs-select"
+          @change="handleSearch">
+          <el-option label="All Kurs Rates" value="" />
+          <el-option label="KMK (Kementerian Keuangan)" value="kmk" />
+          <el-option label="JISDOR (Bank Indonesia)" value="jisdor" />
+          <el-option label="BCA (Bank Central Asia)" value="bca" />
+          <el-option label="On Demand (Negotiated)" value="ondemand" />
+        </el-select>
+
+        <el-button type="primary" plain @click="handleSearch">
+          <el-icon>
+            <Filter />
+          </el-icon> Filter
+        </el-button>
+
+        <el-button plain @click="resetFilter">
+          <el-icon>
+            <Refresh />
+          </el-icon> Reset
+        </el-button>
+      </div>
+
+      <div class="filter-right">
+        <!-- <el-button
+          v-if="canCreate('client')"
+          type="success"
+          plain
+          class="seed-btn"
+          :loading="seedLoading"
+          @click="handleSeedFromExcel"
+        >
+          <el-icon><Upload /></el-icon> Seed from Excel
+        </el-button> -->
+        <el-button v-if="canCreate('client')" type="primary" class="add-btn" @click="openCreateDialog">
+          <el-icon>
+            <Plus />
+          </el-icon> New Client
+        </el-button>
+      </div>
+    </div>
+
+    <!-- Data Table Panel -->
+    <div class="glass-panel table-panel">
+      <el-table v-loading="loading" :data="clients" style="width: 100%"
+        empty-text="No clients found matching the criteria" class="custom-table">
+        <el-table-column type="index" :index="(i: number) => (filter.page - 1) * filter.limit + i + 1" label="No."
+          width="65" align="center" />
+
+        <el-table-column prop="nama" label="Client Name" min-width="200">
+          <template #default="{ row }">
+            <div class="name-cell">
+              <div class="avatar-icon">
+                <el-icon>
+                  <OfficeBuilding />
+                </el-icon>
+              </div>
+              <div class="name-info">
+                <span class="client-name">{{ row.nama }}</span>
+                <span class="meta-sub">Modified by: {{ row.modified_by || 'system' }}</span>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="npwp" label="NPWP" width="180">
+          <template #default="{ row }">
+            <span v-if="row.npwp" class="npwp-tag">{{ row.npwp }}</span>
+            <span v-else class="text-muted">-</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="kurs" label="Exchange Rate (Kurs)" width="150" align="center">
+          <template #default="{ row }">
+            <el-tag :type="getKursTagType(row.kurs)" effect="dark" round class="kurs-tag">
+              {{ row.kurs.toUpperCase() }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="carrier_code" label="Carrier Code" width="130" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.carrier_code" size="small" effect="plain">{{ row.carrier_code }}</el-tag>
+            <span v-else class="text-muted">-</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="weight_type" label="Weight Basis" width="130" align="center">
+          <template #default="{ row }">
+            <el-tag :type="getWeightTagType(row.weight_type)" size="small" effect="light">
+              {{ (row.weight_type || 'net').toUpperCase() }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="alamat" label="Address" min-width="220" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span>{{ row.alamat || '-' }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="created_at" label="Created At" width="160">
+          <template #default="{ row }">
+            <span class="date-text">{{ formatDate(row.created_at) }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="Actions" width="140" align="center" fixed="right">
+          <template #default="{ row }">
+            <div class="action-buttons">
+              <el-button v-if="canUpdate('client')" type="primary" link size="small" @click="openEditDialog(row)">
+                <el-icon>
+                  <Edit />
+                </el-icon> Edit
+              </el-button>
+              <el-button v-if="canDelete('client')" type="danger" link size="small" @click="confirmDelete(row)">
+                <el-icon>
+                  <Delete />
+                </el-icon> Delete
+              </el-button>
+              <span v-if="!canUpdate('client') && !canDelete('client')" class="text-muted">
+                Read-only
+              </span>
+            </div>
+          </template>
+        </el-table-column>
+      </el-table>
+
+      <!-- Pagination -->
+      <div class="pagination-footer">
+        <span class="total-text">Showing {{ clients.length }} of {{ total }} clients</span>
+        <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit" :page-sizes="[10, 20, 50]"
+          :total="total" layout="sizes, prev, pager, next, jumper" background @size-change="handleSizeChange"
+          @current-change="handlePageChange" />
+      </div>
+    </div>
+
+    <!-- Create / Edit Dialog -->
+    <el-dialog v-model="dialogVisible" :title="isEditing ? 'Edit Client Profile' : 'Register New Client'"
+      :width="isMobile ? '92%' : '540px'" destroy-on-close class="client-modal">
+      <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="client-form">
+        <el-form-item label="Company / Client Name" prop="nama">
+          <el-input v-model="form.nama" placeholder="e.g. PT Mitra Logistik Utama" maxlength="255" show-word-limit />
+        </el-form-item>
+
+        <el-form-item label="NPWP (Tax Identification)" prop="npwp">
+          <el-input v-model="form.npwp" placeholder="e.g. 01.234.567.8-901.000" maxlength="64" />
+        </el-form-item>
+
+        <el-form-item label="Default Kurs (Exchange Rate Basis)" prop="kurs">
+          <el-select v-model="form.kurs" placeholder="Select Kurs classification" style="width: 100%">
+            <el-option label="KMK (Kementerian Keuangan)" value="kmk" />
+            <el-option label="JISDOR (Bank Indonesia)" value="jisdor" />
+            <el-option label="BCA (Bank Central Asia)" value="bca" />
+            <el-option label="On Demand (Negotiated Rate)" value="ondemand" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="Carrier Code (Optional)" prop="carrier_code">
+          <el-input v-model="form.carrier_code" placeholder="e.g. SQ, GA, CX (leave empty if not applicable)"
+            maxlength="32" />
+        </el-form-item>
+
+        <el-form-item label="Weight Type Basis" prop="weight_type">
+          <el-select v-model="form.weight_type" placeholder="Select Weight Basis" style="width: 100%">
+            <el-option label="Net Weight (net)" value="net" />
+            <el-option label="Gross Weight (gross)" value="gross" />
+            <el-option label="Troy Ounce (tryounce)" value="tryounce" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item label="Address" prop="alamat">
+          <el-input v-model="form.alamat" type="textarea" :rows="3"
+            placeholder="Complete warehouse or office address..." maxlength="1000" show-word-limit />
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <span class="dialog-footer">
+          <el-button @click="dialogVisible = false">Cancel</el-button>
+          <el-button type="primary" :loading="submitLoading" @click="submitForm">
+            {{ isEditing ? 'Save Changes' : 'Create Client' }}
+          </el-button>
+        </span>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, reactive, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import type { FormInstance, FormRules } from 'element-plus'
+import {
+  Search,
+  Filter,
+  Refresh,
+  Plus,
+  Edit,
+  Delete,
+  OfficeBuilding,
+  // Upload,
+} from '@element-plus/icons-vue'
+import { clientService } from '@/services/client.service'
+import { usePermissions } from '@/composables/usePermissions'
+import { useResponsive } from '@/composables/useResponsive'
+import { useQuerySync } from '@/composables/useQuerySync'
+import type { Client, KursType, WeightType } from '@/types/client'
+
+const { canCreate, canUpdate, canDelete } = usePermissions()
+const { isMobile } = useResponsive()
+const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+
+const loading = ref(false)
+const submitLoading = ref(false)
+const dialogVisible = ref(false)
+const isEditing = ref(false)
+const editingId = ref<number | null>(null)
+const formRef = ref<FormInstance>()
+
+const clients = ref<Client[]>([])
+const total = ref(0)
+
+const filter = reactive({
+  search: getQueryString('search', ''),
+  kurs: getQueryString('kurs', ''),
+  page: getQueryNumber('page', 1) || 1,
+  limit: getQueryNumber('limit', 10) || 10,
+})
+
+const syncUrl = () => {
+  syncQuery(
+    {
+      search: filter.search,
+      kurs: filter.kurs,
+      page: filter.page,
+      limit: filter.limit,
+    },
+    {
+      page: 1,
+      limit: 10,
+    }
+  )
+}
+
+const form = reactive<{
+  nama: string
+  npwp: string
+  kurs: KursType
+  carrier_code: string
+  weight_type: WeightType
+  alamat: string
+}>({
+  nama: '',
+  npwp: '',
+  kurs: 'kmk',
+  carrier_code: '',
+  weight_type: 'net',
+  alamat: '',
+})
+
+const rules: FormRules = {
+  nama: [
+    { required: true, message: 'Client name is required', trigger: 'blur' },
+    { min: 2, max: 255, message: 'Name must be between 2 and 255 characters', trigger: 'blur' },
+  ],
+  kurs: [
+    { required: true, message: 'Kurs selection is required', trigger: 'change' },
+  ],
+  weight_type: [
+    { required: true, message: 'Weight basis is required', trigger: 'change' },
+  ],
+}
+
+function getKursTagType(kurs: KursType): 'primary' | 'success' | 'warning' | 'info' {
+  switch (kurs) {
+    case 'kmk':
+      return 'primary'
+    case 'jisdor':
+      return 'success'
+    case 'bca':
+      return 'warning'
+    case 'ondemand':
+      return 'info'
+    default:
+      return 'info'
+  }
+}
+
+function getWeightTagType(w: WeightType): 'primary' | 'success' | 'warning' | 'info' {
+  switch (w) {
+    case 'net':
+      return 'primary'
+    case 'gross':
+      return 'success'
+    case 'tryounce':
+      return 'warning'
+    default:
+      return 'info'
+  }
+}
+
+function formatDate(isoString: string): string {
+  if (!isoString) return '-'
+  try {
+    const d = new Date(isoString)
+    return d.toLocaleDateString('id-ID', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
+  } catch {
+    return isoString
+  }
+}
+
+async function loadClients() {
+  loading.value = true
+  try {
+    const res = await clientService.list({
+      search: filter.search || undefined,
+      kurs: filter.kurs || undefined,
+      page: filter.page,
+      limit: filter.limit,
+    })
+
+    if (res.data) {
+      clients.value = res.data.items || []
+      total.value = res.data.total || 0
+    }
+  } catch (err: unknown) {
+    ElMessage.error('Failed to load clients')
+  } finally {
+    loading.value = false
+  }
+}
+
+function handleSearch() {
+  filter.page = 1
+  syncUrl()
+  loadClients()
+}
+
+function resetFilter() {
+  filter.search = ''
+  filter.kurs = ''
+  filter.page = 1
+  syncUrl()
+  loadClients()
+}
+
+function handlePageChange(newPage: number) {
+  filter.page = newPage
+  syncUrl()
+  loadClients()
+}
+
+function handleSizeChange(newLimit: number) {
+  filter.limit = newLimit
+  filter.page = 1
+  syncUrl()
+  loadClients()
+}
+
+watch(
+  () => [route.query.search, route.query.kurs, route.query.page, route.query.limit],
+  () => {
+    const s = getQueryString('search', '')
+    const k = getQueryString('kurs', '')
+    const p = getQueryNumber('page', 1) || 1
+    const l = getQueryNumber('limit', 10) || 10
+
+    if (
+      filter.search !== s ||
+      filter.kurs !== k ||
+      filter.page !== p ||
+      filter.limit !== l
+    ) {
+      filter.search = s
+      filter.kurs = k
+      filter.page = p
+      filter.limit = l
+      loadClients()
+    }
+  }
+)
+
+// const seedLoading = ref(false)
+// async function handleSeedFromExcel() {
+//   try {
+//     await ElMessageBox.confirm(
+//       'Extract and seed all possible clients from the Excel dataset with fake NPWP 1234567890123456, KMK kurs, and generated addresses?',
+//       'Seed Clients from Excel',
+//       {
+//         confirmButtonText: 'Proceed Seed',
+//         cancelButtonText: 'Cancel',
+//         type: 'info',
+//       }
+//     )
+//     seedLoading.value = true
+//     const res = await clientService.seedFromExcel()
+//     ElMessage.success(res.message || `Successfully processed: ${res.data?.seeded_count || 0} clients seeded`)
+//     await loadClients()
+//   } catch (err: unknown) {
+//     if (err !== 'cancel') {
+//       const errorMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Failed to seed clients'
+//       ElMessage.error(errorMsg)
+//     }
+//   } finally {
+//     seedLoading.value = false
+//   }
+// }
+
+function openCreateDialog() {
+  isEditing.value = false
+  editingId.value = null
+  form.nama = ''
+  form.npwp = ''
+  form.kurs = 'kmk'
+  form.carrier_code = ''
+  form.weight_type = 'net'
+  form.alamat = ''
+  dialogVisible.value = true
+}
+
+function openEditDialog(row: Client) {
+  isEditing.value = true
+  editingId.value = row.client_id
+  form.nama = row.nama
+  form.npwp = row.npwp || ''
+  form.kurs = row.kurs
+  form.carrier_code = row.carrier_code || ''
+  form.weight_type = row.weight_type || 'net'
+  form.alamat = row.alamat || ''
+  dialogVisible.value = true
+}
+
+async function submitForm() {
+  if (!formRef.value) return
+  await formRef.value.validate(async (valid) => {
+    if (!valid) return
+
+    submitLoading.value = true
+    try {
+      if (isEditing.value && editingId.value) {
+        await clientService.update(editingId.value, {
+          nama: form.nama,
+          npwp: form.npwp,
+          kurs: form.kurs,
+          carrier_code: form.carrier_code || null,
+          weight_type: form.weight_type,
+          alamat: form.alamat,
+        })
+        ElMessage.success('Client profile updated successfully')
+      } else {
+        await clientService.create({
+          nama: form.nama,
+          npwp: form.npwp,
+          kurs: form.kurs,
+          carrier_code: form.carrier_code || null,
+          weight_type: form.weight_type,
+          alamat: form.alamat,
+        })
+        ElMessage.success('Client registered successfully')
+      }
+      dialogVisible.value = false
+      loadClients()
+    } catch (err: unknown) {
+      const errorMsg = (err as { response?: { data?: { errors?: Record<string, string[]> | string; message?: string } } })?.response?.data
+      if (errorMsg?.errors && typeof errorMsg.errors === 'object') {
+        const firstField = Object.keys(errorMsg.errors)[0]
+        const detail = errorMsg.errors[firstField]?.[0] || 'Validation failed'
+        ElMessage.error(`${firstField}: ${detail}`)
+      } else {
+        ElMessage.error(errorMsg?.message || 'Operation failed')
+      }
+    } finally {
+      submitLoading.value = false
+    }
+  })
+}
+
+function confirmDelete(row: Client) {
+  ElMessageBox.confirm(
+    `Are you sure you want to delete client "${row.nama}"? This action can be reversed via audit records.`,
+    'Confirm Client Deletion',
+    {
+      confirmButtonText: 'Delete Client',
+      cancelButtonText: 'Cancel',
+      type: 'warning',
+      confirmButtonClass: 'el-button--danger',
+    }
+  )
+    .then(async () => {
+      try {
+        await clientService.delete(row.client_id)
+        ElMessage.success('Client deleted successfully')
+        loadClients()
+      } catch (err) {
+        ElMessage.error('Failed to delete client')
+      }
+    })
+    .catch(() => {
+      // User cancelled
+    })
+}
+
+// Immediate data fetch during Vue setup for fastest TTI
+loadClients()
+</script>
+
+<style scoped>
+.client-management {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.filter-panel {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  padding: 18px 24px;
+  border-radius: 16px;
+}
+
+.filter-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.search-input {
+  width: 280px;
+}
+
+.kurs-select {
+  width: 220px;
+}
+
+.add-btn {
+  background: linear-gradient(135deg, #3b82f6, #6366f1);
+  border: none;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.3);
+}
+
+.table-panel {
+  padding: 24px;
+  border-radius: 16px;
+}
+
+.id-badge {
+  font-family: monospace;
+  font-weight: 700;
+  color: var(--el-color-primary);
+  background: rgba(59, 130, 246, 0.1);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.avatar-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: rgba(99, 102, 241, 0.15);
+  color: #6366f1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+}
+
+.name-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.client-name {
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.meta-sub {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+}
+
+.npwp-tag {
+  font-family: monospace;
+  font-size: 12px;
+  padding: 2px 6px;
+  background: var(--bg-tag);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+}
+
+.kurs-tag {
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.date-text {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.action-buttons {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+
+.pagination-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-color);
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.total-text {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+
+/* Responsive Media Queries utilizing Tailwind Breakpoint sizes */
+/* Tailwind md: 768px (Mobile < 768px) */
+@media (max-width: 767px) {
+  .filter-panel {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .filter-left {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: 10px;
+  }
+
+  .filter-right {
+    width: 100%;
+  }
+
+  .search-input,
+  .kurs-select {
+    width: 100% !important;
+  }
+
+  .add-btn {
+    width: 100%;
+  }
+
+  .table-panel {
+    padding: 12px;
+    border-radius: 12px;
+    overflow-x: auto;
+  }
+
+  .pagination-footer {
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+}
+</style>

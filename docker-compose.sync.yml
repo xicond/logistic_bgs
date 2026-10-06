@@ -1,0 +1,30 @@
+# Docker Compose Watch configuration for Gin/API auto-reload
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.sync.yml up --watch api
+#   atau jalankan ./docker.sh
+services:
+  api:
+    develop:
+      watch:
+        # Re-sync & restart cepat (~1 detik) saat source code Go berubah
+        - action: sync+restart
+          path: ./gin/pkg
+          target: /workspace/pkg
+          ignore:
+            - "**/*_test.go"
+            - "**/.*"
+
+        - action: sync+restart
+          path: ./gin/apps
+          target: /workspace/apps
+          ignore:
+            - "**/*_test.go"
+            - "**/.*"
+
+        - action: sync+restart
+          path: ./gin/go.work
+          target: /workspace/go.work
+
+        # Rebuild image hanya jika Dockerfile mengalami perubahan
+        - action: rebuild
+          path: ./gin/Dockerfile
