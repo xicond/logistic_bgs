@@ -118,7 +118,8 @@
             </div>
             <span class="brand-name">Logistic <span class="gradient-text">BGS</span></span>
           </div>
-          <el-button class="collapse-toggle-btn drawer-fold-btn" text title="Close navigation" @click="mobileDrawerOpen = false">
+          <el-button class="collapse-toggle-btn drawer-fold-btn" text title="Close navigation"
+            @click="mobileDrawerOpen = false">
             <el-icon :size="18">
               <Fold />
             </el-icon>
@@ -297,7 +298,7 @@
           <div class="welcome-card glass-panel">
             <div class="welcome-text">
               <h2>Welcome back, <span class="gradient-text">{{ authStore.user?.full_name || authStore.user?.username
-                  }}</span>!</h2>
+              }}</span>!</h2>
             </div>
             <div class="welcome-badge">
               <el-tag type="success" effect="dark" round>
@@ -411,7 +412,8 @@
                 <h3>Gateway Ping Latency Test</h3>
               </div>
               <div class="card-body">
-                <p class="description-text">Tests roundtrip HTTP latency to <code>GET /ping</code>.</p>
+                <p class="description-text">Tests roundtrip HTTP latency to <code class="success">/ping</code> Endpoint.
+                </p>
                 <div class="ping-status-box" :class="{ 'is-ok': pingStatus === 'pong' }">
                   <div class="ping-label">Server Response:</div>
                   <div class="ping-val font-mono">{{ pingStatus || 'Not tested' }}</div>
@@ -820,7 +822,7 @@ onMounted(() => {
   } else {
     editForm.fullName = authStore.user.full_name || ''
   }
-  // runPingTest()
+  runPingTest()
 })
 
 onUnmounted(() => {

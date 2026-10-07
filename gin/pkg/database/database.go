@@ -11,6 +11,7 @@ import (
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/glebarez/sqlite"
 	"gorm.io/driver/postgres"
@@ -105,6 +106,7 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 	}
 
 	instance := &DBInstance{DB: db}
+	validator.SetDefaultDB(db)
 	instance.SeedDefaultUser(context.Background())
 	instance.SeedRBAC(context.Background())
 
@@ -448,6 +450,21 @@ func runSchemaMigrations(db *gorm.DB) error {
 		_ = m.DropColumn(&models.User{}, "email")
 	}
 
+	// 6. Activities: ensure from_address, to_address exist, awbsmu is text, and prune line_no/period
+	if m.HasTable(&models.Activity{}) {
+		if db.Dialector.Name() == "postgres" {
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_address text`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_address text`)
+		} else {
+			if m.HasColumn(&models.Activity{}, "line_no") {
+				_ = m.DropColumn(&models.Activity{}, "line_no")
+			}
+			if m.HasColumn(&models.Activity{}, "period") {
+				_ = m.DropColumn(&models.Activity{}, "period")
+			}
+		}
+	}
+
 	return nil
 }
 
@@ -751,4 +768,3 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 
 	return nil
 }
-

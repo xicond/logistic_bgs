@@ -48,9 +48,9 @@
         </div>
 
         <div class="filter-item filter-item-daterange">
-          <label class="filter-label">Period Date Range <span class="required">*</span></label>
+          <label class="filter-label">Period Due Date Range <span class="required">*</span></label>
           <el-date-picker v-model="dateRange" type="daterange" :unlink-panels="true" :single-panel="isMobile"
-            range-separator="to" start-placeholder="Start date" end-placeholder="Due date" value-format="YYYY-MM-DD"
+            range-separator="to" start-placeholder="Start due date" end-placeholder="End due date" value-format="YYYY-MM-DD"
             format="YYYY-MM-DD" :shortcuts="isMobile ? [] : dateShortcuts" style="width: 100%" tabindex="2"
             @change="handleDateRangeChange" />
         </div>
@@ -86,7 +86,7 @@
           <span class="meta-val font-bold">{{ proformaResult.client_name }}</span>
         </div>
         <div class="meta-item">
-          <span class="meta-label">Period:</span>
+          <span class="meta-label">Due Date Period:</span>
           <span class="meta-val font-mono">{{ proformaResult.start_date }} &rarr; {{ proformaResult.due_date }}</span>
         </div>
         <div class="meta-item">
@@ -1135,7 +1135,7 @@ function handleClientChange(clientId: number | null) {
 
 async function handleGenerate() {
   if (!filter.value.start_date || !filter.value.due_date) {
-    ElMessage.warning('Please select both Start Date and Due Date')
+    ElMessage.warning('Please select Due Date Range')
     return
   }
   if (!filter.value.client_id && !filter.value.client_name) {

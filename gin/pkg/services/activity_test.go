@@ -18,9 +18,8 @@ import (
 
 func setupTestDB(t *testing.T) *database.DBInstance {
 	cfg := config.LoadTestConfig()
-	if cfg.DBDriver == "sqlite" {
-		cfg.DBName = filepath.Join(t.TempDir(), "service_test.db")
-	}
+	cfg.DBDriver = "sqlite"
+	cfg.DBName = filepath.Join(t.TempDir(), "service_test.db")
 
 	dbInstance, err := database.Connect(cfg)
 	if err != nil {
@@ -34,6 +33,10 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	ctx := context.Background()
 	dbInstance := setupTestDB(t)
 	svc := services.NewActivityService(dbInstance)
+
+	// Clean up existing test records if any
+	dbInstance.DB.WithContext(ctx).Unscoped().Where("instruction_no IN (?, ?, ?, ?)", "CGO01260712002", "CGO99999999999", "CGO01260706070", "CGO08260710002").Delete(&models.Activity{})
+	dbInstance.DB.WithContext(ctx).Unscoped().Where("nama IN (?, ?)", "PT. Luvitasindo", "Unregistered Corporation").Delete(&models.Client{})
 
 	// Seed client
 	client := models.Client{
@@ -58,6 +61,8 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 		ORNumber:      "106300360827",
 		FromLocation:  "Jakarta",
 		ToLocation:    "Medan",
+		FromAddress:   "Jl. Sudirman No. 1, Jakarta",
+		ToAddress:     "Jl. Gatot Subroto No. 2, Medan",
 		Method:        "Air Cargo",
 		Shipment:      "Domestic",
 		Start:         "2026-07-13",
@@ -82,8 +87,14 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 		t.Errorf("Expected ModifiedBy=admin, got %v", act1.ModifiedBy)
 	}
 
+	if act1.FromAddress != "Jl. Sudirman No. 1, Jakarta" {
+		t.Errorf("Expected FromAddress='Jl. Sudirman No. 1, Jakarta', got %s", act1.FromAddress)
+	}
+	if act1.ToAddress != "Jl. Gatot Subroto No. 2, Medan" {
+		t.Errorf("Expected ToAddress='Jl. Gatot Subroto No. 2, Medan', got %s", act1.ToAddress)
+	}
+
 	// 2. Create activity where client does NOT match any registered client
-	// "jika saat import, tidak ada client dan client name yg match, tetap di import, di kosongkan clientId nya"
 	actReq2 := models.CreateActivityRequest{
 		Client:        "Unknown Unregistered Client",
 		InstructionNo: "CGO99999999999",
@@ -98,9 +109,8 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Create unmatched activity failed: %v", err)
 	}
-
 	if act2.ClientID != nil {
-		t.Errorf("Expected ClientID=nil, got %v", act2.ClientID)
+		t.Errorf("Expected ClientID=nil for manually created unknown client, got %v", act2.ClientID)
 	}
 	if act2.Client != "Unknown Unregistered Client" {
 		t.Errorf("Expected Client='Unknown Unregistered Client', got %s", act2.Client)
@@ -305,8 +315,9 @@ func TestActivityServiceExcelizeImport(t *testing.T) {
 	if err := dbInstance.DB.WithContext(ctx).First(&actUnmatched, "instruction_no = ?", "CGO08260710002").Error; err != nil {
 		t.Fatalf("Failed to find unmatched activity: %v", err)
 	}
-	if actUnmatched.ClientID != nil {
-		t.Errorf("Expected ClientID=nil for unmatched client, got %v", actUnmatched.ClientID)
+	// Missing client is automatically created during Excel import
+	if actUnmatched.ClientID == nil {
+		t.Errorf("Expected ClientID to be auto-populated for missing client, got nil")
 	}
 	if actUnmatched.Client != "Unregistered Corporation" {
 		t.Errorf("Expected Client='Unregistered Corporation', got %s", actUnmatched.Client)
@@ -361,6 +372,68 @@ func TestActivityServiceExcelizeImport(t *testing.T) {
 	if actUpserted.ModifiedBy == nil || *actUpserted.ModifiedBy != "updater_user" {
 		t.Errorf("Expected ModifiedBy='updater_user', got %v", actUpserted.ModifiedBy)
 	}
+
+	// Cleanup test records
+	dbInstance.DB.WithContext(ctx).Unscoped().Where("instruction_no IN (?, ?, ?, ?)", "CGO01260712002", "CGO99999999999", "CGO01260706070", "CGO08260710002").Delete(&models.Activity{})
+	dbInstance.DB.WithContext(ctx).Unscoped().Where("nama IN (?, ?)", "PT. Luvitasindo", "Unregistered Corporation").Delete(&models.Client{})
+}
+
+func TestExtractCityAndAddressUnit(t *testing.T) {
+	testCases := []struct {
+		name         string
+		input        string
+		expectedCity string
+		expectedAddr string
+	}{
+		{
+			name:         "Pure city name",
+			input:        "Jakarta",
+			expectedCity: "Jakarta",
+			expectedAddr: "",
+		},
+		{
+			name:         "Multi-word city name",
+			input:        "Pematang Siantar",
+			expectedCity: "Pematang Siantar",
+			expectedAddr: "",
+		},
+		{
+			name:         "Full address with Gedung and Jl",
+			input:        "Gedung BRI II Lt. 17 Jl. Jend. Sudirman Kav. 44-46 Jakarta Pusat",
+			expectedCity: "Jakarta",
+			expectedAddr: "Gedung BRI II Lt. 17 Jl. Jend. Sudirman Kav. 44-46 Jakarta Pusat",
+		},
+		{
+			name:         "Full address with PT and street number",
+			input:        "PT ANTAM UBPP LM JL. PEMUDA NO.1 JAKARTA TIMUR",
+			expectedCity: "Jakarta",
+			expectedAddr: "PT ANTAM UBPP LM JL. PEMUDA NO.1 JAKARTA TIMUR",
+		},
+		{
+			name:         "Address with Kudus destination",
+			input:        "Jl. Raya Kudus - Pati Km. 5, Kudus",
+			expectedCity: "Kudus",
+			expectedAddr: "Jl. Raya Kudus - Pati Km. 5, Kudus",
+		},
+		{
+			name:         "Empty input",
+			input:        "  ",
+			expectedCity: "",
+			expectedAddr: "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			city, addr := services.ExtractCityAndAddress(tc.input)
+			if city != tc.expectedCity {
+				t.Errorf("ExtractCityAndAddress(%q) city = %q, expected %q", tc.input, city, tc.expectedCity)
+			}
+			if addr != tc.expectedAddr {
+				t.Errorf("ExtractCityAndAddress(%q) address = %q, expected %q", tc.input, addr, tc.expectedAddr)
+			}
+		})
+	}
 }
 
 func TestActivityServiceLegacyXLSImport(t *testing.T) {
@@ -368,7 +441,10 @@ func TestActivityServiceLegacyXLSImport(t *testing.T) {
 	dbInstance := setupTestDB(t)
 	svc := services.NewActivityService(dbInstance)
 
-	// Seed one matching client: "Nojorono Tobacco  International, PT"
+	// Clean up potential colliding activity
+	dbInstance.DB.WithContext(ctx).Unscoped().Where("instruction_no IN (?, ?)", "CGO01260708010", "CGO01260708011").Delete(&models.Activity{})
+
+	// Seed one matching client: "Nojorono Tobacco International, PT"
 	client := models.Client{
 		Nama:   "PT. Nojorono International Tobacco",
 		NPWP:   "02.222.333.4-555.000",

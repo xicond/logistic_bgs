@@ -450,6 +450,26 @@ func (s *clientServiceImpl) SeedClientsFromExcel(ctx context.Context, buf []byte
 		"Sentra Tower Lt. %d",
 	}
 
+	// Build map of client name -> address from rows if present
+	clientAddrs := make(map[string]string)
+	if rawRows, errRead := ReadExcelData(buf); errRead == nil {
+		for _, row := range rawRows {
+			cName := getCell(row, 1)
+			if cName != "" {
+				k := strings.ToLower(strings.TrimSpace(cName))
+				if _, ok := clientAddrs[k]; !ok {
+					addr := getCell(row, 8)
+					if addr == "" {
+						addr = getCell(row, 9)
+					}
+					if addr != "" {
+						clientAddrs[k] = addr
+					}
+				}
+			}
+		}
+	}
+
 	seededCount := 0
 	for i, clientName := range extracted {
 		lower := strings.ToLower(strings.TrimSpace(clientName))
@@ -459,17 +479,20 @@ func (s *clientServiceImpl) SeedClientsFromExcel(ctx context.Context, buf []byte
 			continue
 		}
 
-		fakeAddress := fmt.Sprintf("%s, %s",
+		address := fmt.Sprintf("%s, %s",
 			fmt.Sprintf(buildings[i%len(buildings)], (i%15)+2),
 			fmt.Sprintf(corporateStreets[i%len(corporateStreets)], (i%30)+1),
 		)
+		if realAddr, ok := clientAddrs[lower]; ok && realAddr != "" {
+			address = realAddr
+		}
 
 		newClient := models.Client{
 			Nama:       clientName,
 			NPWP:       "1234567890123456",
 			Kurs:       models.KursKMK,
 			WeightType: models.WeightNet,
-			Alamat:     fakeAddress,
+			Alamat:     address,
 			ModifiedBy: modifiedBy,
 		}
 

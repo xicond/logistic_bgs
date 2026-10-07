@@ -6,11 +6,11 @@ import (
 
 // ProformaFilter defines criteria for generating a proforma invoice from cargo activities.
 type ProformaFilter struct {
-	ClientID     *uint   `form:"client_id" json:"client_id"`
-	ClientName   string  `form:"client_name" json:"client_name"`
-	StartDate    string  `form:"start_date" json:"start_date" binding:"required"`
-	DueDate      string  `form:"due_date" json:"due_date" binding:"required"`
-	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
+	ClientID     *uint   `form:"client_id" json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
+	ClientName   string  `form:"client_name" json:"client_name" validate:"omitempty,max=255"`
+	StartDate    string  `form:"start_date" json:"start_date" validate:"required,date"`
+	DueDate      string  `form:"due_date" json:"due_date" validate:"required,date,date_gte_field=StartDate"`
+	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate" validate:"omitempty,gte=0"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
 }
 
 // ProformaChargeColumn represents a distinct dynamic charge column in the horizontal pricing matrix.

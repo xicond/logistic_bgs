@@ -9,6 +9,7 @@ import (
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/response"
 	"logistic_bgs/pkg/services"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/gin-gonic/gin"
 )
@@ -72,8 +73,8 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 	filter.StartDate = strings.TrimSpace(filter.StartDate)
 	filter.DueDate = strings.TrimSpace(filter.DueDate)
 
-	if filter.StartDate == "" || filter.DueDate == "" {
-		response.Error(c, http.StatusBadRequest, "start_date and due_date query parameters are required (YYYY-MM-DD)", nil)
+	if valErrors := validator.ValidateStruct(ctx, &filter); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 

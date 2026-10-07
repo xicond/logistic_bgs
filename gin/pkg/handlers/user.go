@@ -3,53 +3,14 @@ package handlers
 import (
 	"errors"
 	"net/http"
-	"reflect"
 	"strconv"
-	"strings"
 
 	"logistic_bgs/pkg/response"
 	"logistic_bgs/pkg/services"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 )
-
-var userValidator = func() *validator.Validate {
-	v := validator.New()
-	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
-		name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
-		if name == "-" {
-			return ""
-		}
-		return name
-	})
-	return v
-}()
-
-// formatUserValidationErrors converts validator.ValidationErrors into map[string][]string.
-func formatUserValidationErrors(err error) map[string][]string {
-	errMap := make(map[string][]string)
-	var valErrors validator.ValidationErrors
-	if errors.As(err, &valErrors) {
-		for _, v := range valErrors {
-			fieldName := v.Field()
-			var msg string
-			switch v.Tag() {
-			case "required":
-				msg = fieldName + " is required"
-			case "min":
-				msg = fieldName + " must be at least " + v.Param() + " characters"
-			case "max":
-				msg = fieldName + " must not exceed " + v.Param() + " characters"
-			default:
-				msg = fieldName + " is invalid (" + v.Tag() + ")"
-			}
-			errMap[fieldName] = append(errMap[fieldName], msg)
-		}
-		return errMap
-	}
-	return map[string][]string{"body": {err.Error()}}
-}
 
 // UserHandler provides HTTP handlers for managing users and role assignments.
 type UserHandler struct {
@@ -76,7 +37,7 @@ type CreateUserRequest struct {
 	FullName string `json:"full_name" validate:"omitempty,max=128"`
 	Role     string `json:"role" validate:"omitempty,max=32"`
 	IsActive *bool  `json:"is_active" validate:"omitempty"`
-	RoleIDs  []uint `json:"role_ids" validate:"omitempty"`
+	RoleIDs  []uint `json:"role_ids" validate:"omitempty,dive,db_exists=roles.id"`
 }
 
 // UpdateUserRequest defines payload validation for modifying an existing user account.
@@ -85,12 +46,12 @@ type UpdateUserRequest struct {
 	Password *string `json:"password" validate:"omitempty,min=6,max=72"`
 	Role     *string `json:"role" validate:"omitempty,max=32"`
 	IsActive *bool   `json:"is_active" validate:"omitempty"`
-	RoleIDs  *[]uint `json:"role_ids" validate:"omitempty"`
+	RoleIDs  *[]uint `json:"role_ids" validate:"omitempty,dive,db_exists=roles.id"`
 }
 
 // AssignUserRolesRequest defines payload validation for synchronizing user roles.
 type AssignUserRolesRequest struct {
-	RoleIDs []uint `json:"role_ids" validate:"required"`
+	RoleIDs []uint `json:"role_ids" validate:"required,min=1,dive,db_exists=roles.id"`
 }
 
 // List handles querying users with search, role filtering, and pagination.
@@ -177,8 +138,8 @@ func (h *UserHandler) Create(c *gin.Context) {
 		return
 	}
 
-	if err := userValidator.Struct(req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Validation failed", formatUserValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -241,8 +202,8 @@ func (h *UserHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if err := userValidator.Struct(req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Validation failed", formatUserValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -338,8 +299,8 @@ func (h *UserHandler) AssignRoles(c *gin.Context) {
 		return
 	}
 
-	if err := userValidator.Struct(req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Validation failed", formatUserValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 

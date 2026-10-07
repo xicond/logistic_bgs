@@ -16,6 +16,7 @@ COPY gin/go.work.sum* ./
 COPY gin/pkg ./pkg
 COPY gin/apps ./apps
 COPY gin/e2e ./e2e
+COPY gin/certs ./certs
 COPY python /workspace/python
 
 # Build Server binary

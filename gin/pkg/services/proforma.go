@@ -87,9 +87,9 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		}
 	}
 
-	// 2. Fetch Cargo Activities within date range
+	// 2. Fetch Cargo Activities within due date range
 	actQuery := s.dbInstance.DB.WithContext(ctx).Model(&models.Activity{}).
-		Where("start_date >= ?", trimmedStart+" 00:00:00").
+		Where("due_date >= ?", trimmedStart+" 00:00:00").
 		Where("due_date <= ?", trimmedDue+" 23:59:59")
 
 	if client != nil {
@@ -152,11 +152,15 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	distinctDates := make([]time.Time, 0)
 	dateSet := make(map[string]bool)
 	for _, act := range activities {
-		if act.StartDate != nil {
-			dateKey := act.StartDate.Format("2006-01-02")
+		targetDate := act.StartDate
+		if targetDate == nil {
+			targetDate = act.DueDate
+		}
+		if targetDate != nil {
+			dateKey := targetDate.Format("2006-01-02")
 			if !dateSet[dateKey] {
 				dateSet[dateKey] = true
-				distinctDates = append(distinctDates, *act.StartDate)
+				distinctDates = append(distinctDates, *targetDate)
 			}
 		}
 	}
@@ -190,16 +194,20 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		// Exchange rate per instruction:
 		// Eager prefetch has already resolved rates into exchange_rates table.
 		exchangeRate := defaultFallbackExchangeRate
+		actRateDate := act.StartDate
+		if actRateDate == nil {
+			actRateDate = act.DueDate
+		}
 		if client != nil {
 			kursLower := strings.ToLower(string(client.Kurs))
 			if kursLower == string(models.KursKMK) || kursLower == string(models.KursJisdor) {
-				rateObj, err := s.exchangeRateService.GetRate(ctx, client.Kurs, "USD", act.StartDate)
+				rateObj, err := s.exchangeRateService.GetRate(ctx, client.Kurs, "USD", actRateDate)
 				if err == nil && rateObj != nil && rateObj.Rate > 0 {
 					exchangeRate = rateObj.Rate
 				} else {
 					dateStr := "unknown date"
-					if act.StartDate != nil {
-						dateStr = act.StartDate.Format("2006-01-02")
+					if actRateDate != nil {
+						dateStr = actRateDate.Format("2006-01-02")
 					}
 					warnings = append(warnings, fmt.Sprintf("Instruction %s: Kurs %s untuk tanggal %s tidak ditemukan di database. Menggunakan kurs fallback Rp %.2f.",
 						act.InstructionNo, strings.ToUpper(string(client.Kurs)), dateStr, exchangeRate))
@@ -301,8 +309,25 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 
 				if matrix == models.ChargeMatrixPerShipment || strings.Contains(strings.ToLower(chargeName), "base") {
 					// Charge Name: Base Charge -> fixed price per shipment
-					chargeIDR = baseChargeIDR
-					chargeUSD = baseChargeUSD
+					switch item.ChargeDenom {
+					case models.ChargeDenomUSD:
+						chargeUSD = *item.RateAmount
+						if exchangeRate > 0 {
+							chargeIDR = math.Round(chargeUSD * exchangeRate)
+						} else {
+							chargeIDR = 0.0
+						}
+					case models.ChargeDenomIDR:
+						chargeIDR = *item.RateAmount
+						if exchangeRate > 0 {
+							chargeUSD = math.Round(math.Ceil((chargeIDR/exchangeRate)*100.0) / 100.0)
+						} else {
+							chargeUSD = 0.0
+						}
+					case models.ChargeDenomPercent:
+						chargeUSD = math.Round(math.Ceil(baseChargeUSD**item.RateAmount*100) / 100)
+						chargeIDR = math.Round(math.Ceil(baseChargeIDR**item.RateAmount*100) / 100)
+					}
 				} else if matrix == models.ChargeMatrixPerTrip {
 					// Charge Formula: per_trip -> branches into (Collect, Delivery)
 					rate := 0.0
@@ -362,8 +387,7 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 						chargesUSD[chargeName] = map[string]float64{"Collect": singleUSD, "Delivery": singleUSD}
 						chargesIDR[chargeName] = map[string]float64{"Collect": singleIDR, "Delivery": singleIDR}
 					}
-				} else if strings.Contains(strings.ToLower(chargeName), "insurance") && item.RateAmount != nil && *item.RateAmount > 0 {
-
+				} else if (matrix == models.ChargeMatrixPercentageBase || matrix == models.ChargeMatrixPerValue) && item.ChargeDenom == models.ChargeDenomPercent {
 					switch {
 					case isBankNotes:
 						// Specialized calculation for Category: Bank Notes

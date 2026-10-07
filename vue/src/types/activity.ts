@@ -4,7 +4,6 @@ export interface Activity {
   id: number
   client_id?: number | null
   client_detail?: Client
-  line_no?: number
   client: string
   sub_client?: string
   category?: string
@@ -13,6 +12,8 @@ export interface Activity {
   ref_no?: string
   from?: string
   to?: string
+  from_address?: string
+  to_address?: string
   method?: string
   shipment?: string
   shipment_no?: string
@@ -80,6 +81,8 @@ export interface CreateActivityDTO {
   ref_no?: string
   from?: string
   to?: string
+  from_address?: string
+  to_address?: string
   method?: string
   shipment?: string
   shipment_no?: string

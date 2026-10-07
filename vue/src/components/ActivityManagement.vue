@@ -150,14 +150,30 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="Route" width="190">
+        <el-table-column label="Route & Address" min-width="220">
           <template #default="{ row }">
-            <div class="route-badge">
-              <span class="loc origin">{{ row.from || '-' }}</span>
-              <el-icon class="arrow-icon">
-                <Right />
-              </el-icon>
-              <span class="loc dest">{{ row.to || '-' }}</span>
+            <div class="route-cell">
+              <div class="route-badge">
+                <span class="loc origin">{{ row.from || '-' }}</span>
+                <el-icon class="arrow-icon">
+                  <Right />
+                </el-icon>
+                <span class="loc dest">{{ row.to || '-' }}</span>
+              </div>
+              <div v-if="row.from_address || row.to_address" class="route-address-details">
+                <el-tooltip v-if="row.from_address" :content="'Origin: ' + row.from_address" placement="top">
+                  <div class="address-snippet">
+                    <span class="addr-label">From:</span>
+                    <span class="addr-val">{{ row.from_address }}</span>
+                  </div>
+                </el-tooltip>
+                <el-tooltip v-if="row.to_address" :content="'Destination: ' + row.to_address" placement="bottom">
+                  <div class="address-snippet">
+                    <span class="addr-label">To:</span>
+                    <span class="addr-val">{{ row.to_address }}</span>
+                  </div>
+                </el-tooltip>
+              </div>
             </div>
           </template>
         </el-table-column>
@@ -427,13 +443,26 @@
 
             <el-row :gutter="16">
               <el-col :xs="24" :sm="12">
-                <el-form-item label="From (Origin)" prop="from">
-                  <el-input v-model="form.from" placeholder="Origin city or branch" tabindex="25" />
+                <el-form-item label="From (Origin City)" prop="from">
+                  <el-input v-model="form.from" placeholder="Origin city (e.g. Jakarta)" tabindex="25" />
                 </el-form-item>
               </el-col>
               <el-col :xs="24" :sm="12">
-                <el-form-item label="To (Destination)" prop="to">
-                  <el-input v-model="form.to" placeholder="Destination city or branch" tabindex="26" />
+                <el-form-item label="To (Destination City)" prop="to">
+                  <el-input v-model="form.to" placeholder="Destination city (e.g. Medan)" tabindex="26" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+
+            <el-row :gutter="16">
+              <el-col :xs="24" :sm="12">
+                <el-form-item label="From Address (Full Address)" prop="from_address">
+                  <el-input v-model="form.from_address" type="textarea" :rows="2" placeholder="Full street address of origin..." />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :sm="12">
+                <el-form-item label="To Address (Full Address)" prop="to_address">
+                  <el-input v-model="form.to_address" type="textarea" :rows="2" placeholder="Full street address of destination..." />
                 </el-form-item>
               </el-col>
             </el-row>
@@ -683,9 +712,16 @@
             <div class="kv-item"><span class="k">Req Form:</span><span class="v font-mono">{{ selectedActivity.req_form
               ||
               '-' }}</span></div>
-            <div class="kv-item"><span class="k">From:</span><span class="v">{{ selectedActivity.from || '-' }}</span>
+            <div class="kv-item"><span class="k">From (City):</span><span class="v">{{ selectedActivity.from || '-' }}</span></div>
+            <div class="kv-item"><span class="k">To (City):</span><span class="v">{{ selectedActivity.to || '-' }}</span></div>
+            <div v-if="selectedActivity.from_address" class="kv-item full-width">
+              <span class="k">From Address:</span>
+              <span class="v text-muted">{{ selectedActivity.from_address }}</span>
             </div>
-            <div class="kv-item"><span class="k">To:</span><span class="v">{{ selectedActivity.to || '-' }}</span></div>
+            <div v-if="selectedActivity.to_address" class="kv-item full-width">
+              <span class="k">To Address:</span>
+              <span class="v text-muted">{{ selectedActivity.to_address }}</span>
+            </div>
             <div class="kv-item"><span class="k">Start Date:</span><span class="v">{{ formatDate(selectedActivity.start)
                 }}</span></div>
             <div class="kv-item"><span class="k">Due Date:</span><span class="v">{{ formatDate(selectedActivity.due)
@@ -966,6 +1002,8 @@ const form = reactive<CreateActivityDTO>({
   ref_no: '',
   from: '',
   to: '',
+  from_address: '',
+  to_address: '',
   method: 'Air Cargo',
   shipment: 'Domestic',
   shipment_no: '',
@@ -1184,6 +1222,8 @@ const openCreateDialog = () => {
     ref_no: '',
     from: '',
     to: '',
+    from_address: '',
+    to_address: '',
     method: 'Air Cargo',
     shipment: 'Domestic',
     shipment_no: '',
@@ -1233,6 +1273,8 @@ const openEditDialog = (row: Activity) => {
     ref_no: row.ref_no || '',
     from: row.from || '',
     to: row.to || '',
+    from_address: row.from_address || '',
+    to_address: row.to_address || '',
     method: row.method || 'Air Cargo',
     shipment: row.shipment || 'Domestic',
     shipment_no: row.shipment_no || '',
@@ -1474,11 +1516,48 @@ onUnmounted(() => {
   gap: 6px;
 }
 
+.route-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .route-badge {
   display: flex;
   align-items: center;
   gap: 6px;
   font-size: 0.85rem;
+}
+
+.route-address-details {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.address-snippet {
+  font-size: 0.72rem;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.address-snippet:hover {
+  color: var(--el-color-primary);
+}
+
+.addr-label {
+  font-weight: 600;
+  color: var(--el-text-color-placeholder);
+  margin-right: 2px;
+}
+
+.addr-val {
+  color: inherit;
 }
 
 .loc.origin {

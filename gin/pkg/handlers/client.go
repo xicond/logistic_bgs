@@ -5,30 +5,16 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"reflect"
 	"strconv"
-	"strings"
 
 	"logistic_bgs/pkg/middleware"
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/response"
 	"logistic_bgs/pkg/services"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 )
-
-var clientValidator = func() *validator.Validate {
-	v := validator.New()
-	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
-		name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
-		if name == "-" {
-			return ""
-		}
-		return name
-	})
-	return v
-}()
 
 // ClientHandler provides HTTP endpoint handlers for managing clients.
 type ClientHandler struct {
@@ -66,34 +52,6 @@ type UpdateClientRequest struct {
 	Alamat      *string            `json:"alamat" validate:"omitempty,max=1000"`
 	CarrierCode *string            `json:"carrier_code" validate:"omitempty,max=32"`
 	WeightType  *models.WeightType `json:"weight_type" validate:"omitempty,oneof=net gross tryounce"`
-}
-
-// formatClientValidationErrors groups validator.ValidationErrors into map[string][]string.
-func formatClientValidationErrors(err error) map[string][]string {
-	errMap := make(map[string][]string)
-	var valErrors validator.ValidationErrors
-	if errors.As(err, &valErrors) {
-		for _, v := range valErrors {
-			fieldName := v.Field()
-			var msg string
-			switch v.Tag() {
-			case "required":
-				msg = fieldName + " is required"
-			case "min":
-				msg = fieldName + " must be at least " + v.Param() + " characters"
-			case "max":
-				msg = fieldName + " must not exceed " + v.Param() + " characters"
-			case "oneof":
-				msg = fieldName + " must be one of: " + v.Param()
-			default:
-				msg = fieldName + " failed validation on " + v.Tag()
-			}
-			errMap[fieldName] = append(errMap[fieldName], msg)
-		}
-		return errMap
-	}
-	errMap["request"] = []string{err.Error()}
-	return errMap
 }
 
 // List handles paginated retrieval of clients with optional search and kurs filtering.
@@ -184,8 +142,8 @@ func (h *ClientHandler) Create(c *gin.Context) {
 		return
 	}
 
-	if err := clientValidator.StructCtx(ctx, &req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatClientValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -251,8 +209,8 @@ func (h *ClientHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if err := clientValidator.StructCtx(ctx, &req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatClientValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 

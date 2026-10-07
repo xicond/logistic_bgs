@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 
@@ -13,22 +12,10 @@ import (
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/response"
 	"logistic_bgs/pkg/services"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 )
-
-var activityValidator = func() *validator.Validate {
-	v := validator.New()
-	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
-		name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
-		if name == "-" {
-			return ""
-		}
-		return name
-	})
-	return v
-}()
 
 // ActivityHandler provides HTTP endpoint handlers for managing cargo activities and Excel imports.
 type ActivityHandler struct {
@@ -46,32 +33,6 @@ func NewActivityHandler(service services.ActivityService) *ActivityHandler {
 	return &ActivityHandler{
 		service: service,
 	}
-}
-
-// formatActivityValidationErrors groups validator.ValidationErrors into map[string][]string.
-func formatActivityValidationErrors(err error) map[string][]string {
-	errMap := make(map[string][]string)
-	var valErrors validator.ValidationErrors
-	if errors.As(err, &valErrors) {
-		for _, v := range valErrors {
-			fieldName := v.Field()
-			var msg string
-			switch v.Tag() {
-			case "required":
-				msg = fieldName + " is required"
-			case "min":
-				msg = fieldName + " must be at least " + v.Param() + " characters"
-			case "max":
-				msg = fieldName + " must not exceed " + v.Param() + " characters"
-			default:
-				msg = fieldName + " failed validation on " + v.Tag()
-			}
-			errMap[fieldName] = append(errMap[fieldName], msg)
-		}
-		return errMap
-	}
-	errMap["request"] = []string{err.Error()}
-	return errMap
 }
 
 // List handles paginated retrieval of activities with filtering for client, Instruction No., OR Number, Start, Due, From, To.
@@ -171,8 +132,8 @@ func (h *ActivityHandler) Create(c *gin.Context) {
 		return
 	}
 
-	if err := activityValidator.Struct(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatActivityValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -226,8 +187,8 @@ func (h *ActivityHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if err := activityValidator.Struct(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatActivityValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 

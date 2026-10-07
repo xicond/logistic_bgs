@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -22,31 +21,19 @@ import (
 	pkgRedis "logistic_bgs/pkg/redis"
 	"logistic_bgs/pkg/response"
 	"logistic_bgs/pkg/services"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 	"gorm.io/datatypes"
 )
 
-var quotationValidator = func() *validator.Validate {
-	v := validator.New()
-	v.RegisterTagNameFunc(func(fld reflect.StructField) string {
-		name := strings.SplitN(fld.Tag.Get("json"), ",", 2)[0]
-		if name == "-" {
-			return ""
-		}
-		return name
-	})
-	return v
-}()
-
 // QuotationPricingItemRequest defines payload for a single pricing line breakdown.
 type QuotationPricingItemRequest struct {
-	ChargeName    string               `json:"charge_name" validate:"required,max=255"`
-	MinValueTier  *float64             `json:"min_value_tier"`
-	MaxValueTier  *float64             `json:"max_value_tier"`
-	RateAmount   *float64            `json:"rate_amount"`
+	ChargeName    string               `json:"charge_name" validate:"required,min=1,max=255"`
+	MinValueTier  *float64             `json:"min_value_tier" validate:"omitempty,gte=0"`
+	MaxValueTier  *float64             `json:"max_value_tier" validate:"omitempty,gte=0"`
+	RateAmount   *float64            `json:"rate_amount" validate:"omitempty,gte=0"`
 	ChargeDenom  models.ChargeDenom  `json:"charge_denom" validate:"required,oneof=USD IDR Percent"`
 	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg per_base per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
 	IsIncludeVAT bool                `json:"is_include_vat"`
@@ -55,39 +42,39 @@ type QuotationPricingItemRequest struct {
 
 // QuotationRouteRequest defines payload for a single flight/transit route on quotation.
 type QuotationRouteRequest struct {
-	RouteName       string                        `json:"route_name" validate:"required,max=255"`
+	RouteName       string                        `json:"route_name" validate:"required,min=1,max=255"`
 	CarrierCode     string                        `json:"carrier_code" validate:"omitempty,max=32"`
 	RouteType       models.RouteType              `json:"route_type" validate:"omitempty,oneof=domestic export import vaulting"`
 	OriginName      string                        `json:"origin_name" validate:"omitempty,max=64"`
 	DestinationName string                        `json:"destination_name" validate:"omitempty,max=64"`
 	SortOrder       int                           `json:"sort_order"`
-	PricingItems    []QuotationPricingItemRequest `json:"pricing_items"`
+	PricingItems    []QuotationPricingItemRequest `json:"pricing_items" validate:"omitempty,dive"`
 }
 
 // CreateQuotationRequest defines validation rules for quotation creation payload.
 type CreateQuotationRequest struct {
-	ClientID          *uint                   `json:"client_id"`
+	ClientID          *uint                   `json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
 	ClientName        string                  `json:"client_name"`
 	QuotationNo       string                  `json:"quotation_no" validate:"required,min=2,max=128"`
 	ShippingMethod    string                  `json:"shipping_method" validate:"required,max=64"`
 	Commodity         string                  `json:"commodity" validate:"required,max=128"`
 	QuotationValidity string                  `json:"quotation_validity" validate:"omitempty,max=64"`
-	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,datetime=2006-01-02"`
+	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,date"`
 	Status            string                  `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
-	Routes            []QuotationRouteRequest `json:"routes"`
+	Routes            []QuotationRouteRequest `json:"routes" validate:"omitempty,dive"`
 }
 
 // UpdateQuotationRequest defines validation rules for quotation update payload.
 type UpdateQuotationRequest struct {
-	ClientID          *uint                   `json:"client_id"`
+	ClientID          *uint                   `json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
 	ClientName        *string                 `json:"client_name" validate:"omitempty,min=2,max=255"`
 	QuotationNo       *string                 `json:"quotation_no" validate:"omitempty,min=2,max=128"`
 	ShippingMethod    *string                 `json:"shipping_method" validate:"omitempty,max=64"`
 	Commodity         *string                 `json:"commodity" validate:"omitempty,max=128"`
 	QuotationValidity *string                 `json:"quotation_validity" validate:"omitempty,max=64"`
-	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,datetime=2006-01-02"`
+	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,date"`
 	Status            *string                 `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
-	Routes            []QuotationRouteRequest `json:"routes"`
+	Routes            []QuotationRouteRequest `json:"routes" validate:"omitempty,dive"`
 }
 
 // QuotationHandler provides HTTP endpoint handlers for managing quotation pricing entities.
@@ -106,36 +93,6 @@ func NewQuotationHandler(service services.QuotationService) *QuotationHandler {
 	return &QuotationHandler{
 		service: service,
 	}
-}
-
-// formatQuotationValidationErrors groups validator.ValidationErrors into map[string][]string.
-func formatQuotationValidationErrors(err error) map[string][]string {
-	errMap := make(map[string][]string)
-	var valErrors validator.ValidationErrors
-	if errors.As(err, &valErrors) {
-		for _, v := range valErrors {
-			fieldName := v.Field()
-			var msg string
-			switch v.Tag() {
-			case "required":
-				msg = fieldName + " is required"
-			case "min":
-				msg = fieldName + " must be at least " + v.Param() + " characters"
-			case "max":
-				msg = fieldName + " must not exceed " + v.Param() + " characters"
-			case "oneof":
-				msg = fieldName + " must be one of: " + v.Param()
-			case "datetime":
-				msg = fieldName + " must be a valid date formatted as YYYY-MM-DD"
-			default:
-				msg = fieldName + " failed validation on " + v.Tag()
-			}
-			errMap[fieldName] = append(errMap[fieldName], msg)
-		}
-		return errMap
-	}
-	errMap["request"] = []string{err.Error()}
-	return errMap
 }
 
 // parseJSONToDatatypes converts generic interface values to datatypes.JSON bytes.
@@ -254,8 +211,8 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 		return
 	}
 
-	if err := quotationValidator.StructCtx(ctx, &req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatQuotationValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -416,8 +373,8 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 		return
 	}
 
-	if err := quotationValidator.StructCtx(ctx, &req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatQuotationValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 

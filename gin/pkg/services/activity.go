@@ -46,6 +46,156 @@ type activityServiceImpl struct {
 	dbInstance *database.DBInstance
 }
 
+// knownRouteCities contains all logistics route locations, sorted by length descending for greedy matching.
+var knownRouteCities = []string{
+	"Pematang Siantar", "Tanjung Pinang", "Bandar Lampung", "Lubuk Linggau",
+	"Kuala Tungkal", "Pangkal Pinang", "Rantau Prapat", "Tebing Tinggi",
+	"Bukit Tinggi", "Lhokseumawe", "Banda Aceh", "Banjarbaru", "Banjarmasin",
+	"Balikpapan", "Purwokerto", "Pekalongan", "Probolinggo", "Tasikmalaya",
+	"Singkawang", "Samarinda", "Yogyakarta", "Pekanbaru", "Palembang",
+	"Semarang", "Surabaya", "Denpasar", "Makassar", "Pontianak", "Sukabumi",
+	"Gorontalo", "Bengkulu", "Kendari", "Manado", "Jakarta", "Bandung",
+	"Cirebon", "Magelang", "Cilacap", "Jember", "Kediri", "Madiun", "Malang",
+	"Pasuruan", "Sidoarjo", "Subang", "Kupang", "Mataram", "Ambon",
+	"Jayapura", "Timika", "Cikarang", "Bekasi", "Tangerang", "Depok", "Bogor",
+	"Batam", "Padang", "Medan", "Kudus", "Tegal", "Solo", "Bali", "Aceh",
+	"Jambi", "Palu", "Sampit", "Benete", "Biak", "Tuban", "Karawang",
+	"Klaten", "Lamongan", "Jombang", "Palopo", "Pemalang", "Gresik",
+	"Banjarnegara", "Tabalong", "Cianjur", "Garut", "Indramayu", "Pati",
+	"Lampung", "Siantar", "Makasar", "Dumai", "Duri", "Sei Panas",
+	"Hong Kong", "Hongkong", "Singapore", "London", "Dubai", "Zurich", "Sydney", "New Delhi",
+	"Mendrisio", "Chennai", "Seoul", "Tokyo", "Bangkok",
+}
+
+var districtCityMap = map[string]string{
+	"sunter":         "Jakarta",
+	"podomoro":       "Jakarta",
+	"pulogadung":     "Jakarta",
+	"pulo gadung":    "Jakarta",
+	"rawamangun":     "Jakarta",
+	"rawa mangun":    "Jakarta",
+	"kebayoran":      "Jakarta",
+	"kemayoran":      "Jakarta",
+	"kelapa gading":  "Jakarta",
+	"pluit":          "Jakarta",
+	"cengkareng":     "Jakarta",
+	"soekarno-hatta": "Jakarta",
+	"halim":          "Jakarta",
+	"lebak bulus":    "Jakarta",
+	"pasar jum'at":   "Jakarta",
+	"pasar jumat":    "Jakarta",
+	"senayan":        "Jakarta",
+	"scbd":           "Jakarta",
+	"thamrin":        "Jakarta",
+	"sudirman":       "Jakarta",
+	"kuningan":       "Jakarta",
+	"pondok indah":   "Jakarta",
+	"jak-sel":        "Jakarta",
+	"jaksel":         "Jakarta",
+	"jak-tim":        "Jakarta",
+	"jaktim":         "Jakarta",
+	"jak-bar":        "Jakarta",
+	"jakbar":         "Jakarta",
+	"jak-ut":         "Jakarta",
+	"jakut":          "Jakarta",
+	"jak-pus":        "Jakarta",
+	"jakpus":         "Jakarta",
+	"serpong":        "Tangerang",
+	"bsd":            "Tangerang",
+	"karawaci":       "Tangerang",
+	"sentul":         "Bogor",
+	"pte ltd":        "Singapore",
+	"amman":          "Benete",
+	"mantun":         "Benete",
+	"maluk":          "Benete",
+	"sumbawa":        "Benete",
+}
+
+var addressKeywordRegex = regexp.MustCompile(`(?i)\b(jl|jln|jalan|kav|blok|no|lt|gedung|ruko|komp|komplek|kec|kab|kel|desa|kawasan|mall|boutique|butik|tower|building|branch|plaza|raya|timur|barat|selatan|utara|pusat|unit|suite)\b`)
+var nonAlphaRegex = regexp.MustCompile(`[^a-zA-Z\s]`)
+
+// ExtractCityAndAddress automatically detects if a location value contains an address.
+// If it is long (>20 chars) and contains non-alphabetic characters, or contains address keywords:
+// - address receives the full original string
+// - city receives the extracted city name (matched against known route cities for pricing lookup)
+// If it is already just a city name, city receives the value and address remains empty.
+func ExtractCityAndAddress(val string) (city string, address string) {
+	trimmed := strings.TrimSpace(val)
+	if trimmed == "" {
+		return "", ""
+	}
+
+	// Detect if it is an address:
+	// 1. Long (> 20 chars) and contains non-alphabetic characters (numbers, punctuation, symbols)
+	// 2. Contains address keywords (jl, kav, blok, no, lt, etc.)
+	// 3. Very long (> 35 chars)
+	isLongWithNonAlpha := len(trimmed) > 20 && nonAlphaRegex.MatchString(trimmed)
+	hasKeywords := addressKeywordRegex.MatchString(trimmed)
+	isVeryLong := len(trimmed) > 35
+
+	if !isLongWithNonAlpha && !hasKeywords && !isVeryLong {
+		// Just a simple city name
+		return trimmed, ""
+	}
+
+	address = trimmed
+
+	// 1. Try matching known route cities (word boundary matching, ordered by length descending)
+	for _, c := range knownRouteCities {
+		re := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(c) + `\b`)
+		if re.MatchString(trimmed) {
+			city = c
+			break
+		}
+	}
+
+	// 2. Try district and area keywords mapping to parent city/hub
+	if city == "" {
+		for district, parentCity := range districtCityMap {
+			re := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(district) + `\b`)
+			if re.MatchString(trimmed) {
+				city = parentCity
+				break
+			}
+		}
+	}
+
+	// 3. Fallback: extract last segment after comma or dash if no known city matched
+	if city == "" {
+		parts := regexp.MustCompile(`[,–—\-]`).Split(trimmed, -1)
+		for i := len(parts) - 1; i >= 0; i-- {
+			p := strings.TrimSpace(parts[i])
+			// remove postal codes
+			p = regexp.MustCompile(`\b\d{5}\b`).ReplaceAllString(p, "")
+			p = strings.TrimSpace(p)
+			if p != "" && !regexp.MustCompile(`\d`).MatchString(p) && len(p) < 30 {
+				city = p
+				break
+			}
+		}
+	}
+
+	// 4. Ensure city is never empty and never exceeds varchar(100)
+	if city == "" {
+		city = trimmed
+	}
+	if len(city) > 50 {
+		parts := regexp.MustCompile(`[,–—\-\s]`).Split(city, -1)
+		for i := len(parts) - 1; i >= 0; i-- {
+			p := strings.TrimSpace(parts[i])
+			if len(p) >= 3 && len(p) <= 30 && !regexp.MustCompile(`\d`).MatchString(p) {
+				city = p
+				break
+			}
+		}
+		if len(city) > 50 {
+			city = city[:50]
+		}
+	}
+
+	return city, address
+}
+
 // NewActivityService constructs a new ActivityService instance.
 //
 // Params:
@@ -341,6 +491,15 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 		dueDate, _ = parseExcelDate(req.Due)
 	}
 
+	fromCity, fromAddr := ExtractCityAndAddress(req.FromLocation)
+	if req.FromAddress != "" {
+		fromAddr = req.FromAddress
+	}
+	toCity, toAddr := ExtractCityAndAddress(req.ToLocation)
+	if req.ToAddress != "" {
+		toAddr = req.ToAddress
+	}
+
 	act := models.Activity{
 		ClientID:            matchedClientID,
 		Client:              clientName,
@@ -349,8 +508,10 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 		BillTo1:             req.BillTo1,
 		BillTo2:             req.BillTo2,
 		RefNo:               req.RefNo,
-		FromLocation:        req.FromLocation,
-		ToLocation:          req.ToLocation,
+		FromLocation:        fromCity,
+		ToLocation:          toCity,
+		FromAddress:         fromAddr,
+		ToAddress:           toAddr,
 		Method:              req.Method,
 		Shipment:            req.Shipment,
 		ShipmentNo:          req.ShipmentNo,
@@ -457,11 +618,29 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.U
 		updates["ref_no"] = *req.RefNo
 	}
 	if req.FromLocation != nil {
-		updates["from_location"] = *req.FromLocation
+		fromCity, fromAddr := ExtractCityAndAddress(*req.FromLocation)
+		updates["from_location"] = fromCity
+		if req.FromAddress != nil {
+			updates["from_address"] = *req.FromAddress
+		} else if fromAddr != "" {
+			updates["from_address"] = fromAddr
+		}
+	} else if req.FromAddress != nil {
+		updates["from_address"] = *req.FromAddress
 	}
+
 	if req.ToLocation != nil {
-		updates["to_location"] = *req.ToLocation
+		toCity, toAddr := ExtractCityAndAddress(*req.ToLocation)
+		updates["to_location"] = toCity
+		if req.ToAddress != nil {
+			updates["to_address"] = *req.ToAddress
+		} else if toAddr != "" {
+			updates["to_address"] = toAddr
+		}
+	} else if req.ToAddress != nil {
+		updates["to_address"] = *req.ToAddress
 	}
+
 	if req.Method != nil {
 		updates["method"] = *req.Method
 	}
@@ -750,18 +929,48 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 			continue
 		}
 
-		// Client lookup rule:
-		// "clientId adalah lookup ke table client, jika client dan client name match,
-		//  column client tetap di buat ambil dari client name.
-		//  jika saat import, tidak ada client dan client name yg match, tetap di import,
-		//  di kosongkan clientId nya"
+		rawFrom := getCell(row, 8)
+		fromCity, fromAddr := ExtractCityAndAddress(rawFrom)
+		rawTo := getCell(row, 9)
+		toCity, toAddr := ExtractCityAndAddress(rawTo)
+
+		// Client lookup and auto-create rule:
+		// Look up in cache. If missing, automatically add new client to clients table
+		// with address extracted from From (col 8) or To (col 9).
 		var clientID *uint
-		matchedClient := matchClientFromCache(client)
-		if matchedClient != nil {
-			clientID = &matchedClient.ClientID
-			client = matchedClient.Nama
-		} else {
-			clientID = nil
+		if client != "" {
+			matchedClient := matchClientFromCache(client)
+			if matchedClient != nil {
+				clientID = &matchedClient.ClientID
+				client = matchedClient.Nama
+			} else {
+				bestAddr := fromAddr
+				if bestAddr == "" {
+					bestAddr = toAddr
+				}
+				if bestAddr == "" {
+					bestAddr = rawFrom
+					if bestAddr == "" {
+						bestAddr = rawTo
+					}
+				}
+				newClient := models.Client{
+					Nama:       strings.TrimSpace(client),
+					Alamat:     strings.TrimSpace(bestAddr),
+					Kurs:       models.KursKMK,
+					WeightType: models.WeightNet,
+					ModifiedBy: importedBy,
+				}
+				if errCreate := s.dbInstance.DB.WithContext(ctx).Create(&newClient).Error; errCreate == nil {
+					clientID = &newClient.ClientID
+					client = newClient.Nama
+					clientExactMap[strings.ToLower(strings.TrimSpace(newClient.Nama))] = &newClient
+					norm := normalizeCompanyName(newClient.Nama)
+					if norm != "" {
+						clientNormMap[norm] = &newClient
+					}
+				}
+			}
 		}
 
 		startDate, errStart := parseExcelDate(getCell(row, 31))
@@ -790,8 +999,10 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 			BillTo1:             getCell(row, 5),
 			BillTo2:             getCell(row, 6),
 			RefNo:               getCell(row, 7),
-			FromLocation:        getCell(row, 8),
-			ToLocation:          getCell(row, 9),
+			FromLocation:        fromCity,
+			ToLocation:          toCity,
+			FromAddress:         fromAddr,
+			ToAddress:           toAddr,
 			Method:              getCell(row, 10),
 			Shipment:            getCell(row, 11),
 			ShipmentNo:          getCell(row, 12),
@@ -849,7 +1060,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 		Columns: []clause.Column{{Name: "instruction_no"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"client_id", "client", "sub_client", "category", "bill_to1", "bill_to2",
-			"ref_no", "from_location", "to_location", "method", "shipment", "shipment_no",
+			"ref_no", "from_location", "to_location", "from_address", "to_address", "method", "shipment", "shipment_no",
 			"cash_advance_no", "req_form", "or_number", "uo_m", "crews_outgoing", "crews_incoming",
 			"weight_netto", "weight_gross", "box", "cur_amount", "value_usd", "metal_type",
 			"troy_ounce", "metal_cur", "metal_price", "metal_value_id_r", "awbsmu", "start_date",

@@ -74,7 +74,7 @@ services:
       PYTHON_BIN: /usr/bin/python3
       QUOTATION_PARSER_SCRIPT: /workspace/python/parse_quotation.py
     volumes:
-      - ./gin:/workspace
+      - ./gin/certs:/workspace/certs
       - ./gin/certs:/app/certs
       - ./python:/workspace/python
       - go-compiler-cache:/go-cache

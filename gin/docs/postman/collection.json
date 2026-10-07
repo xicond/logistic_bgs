@@ -2547,7 +2547,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n    \"instruction_no\": \"INS-2026-001\",\n    \"client\": \"PT Berkah Jaya Logistics\",\n    \"client_id\": 1,\n    \"or_number\": \"OR-99881\",\n    \"start_date\": \"2026-07-01T08:00:00Z\",\n    \"due_date\": \"2026-07-05T17:00:00Z\",\n    \"from_location\": \"Jakarta Port\",\n    \"to_location\": \"Surabaya Warehouse\",\n    \"status\": \"In Progress\"\n}"
+							"raw": "{\n    \"instruction_no\": \"INS-2026-001\",\n    \"client\": \"PT Berkah Jaya Logistics\",\n    \"client_id\": 1,\n    \"or_number\": \"OR-99881\",\n    \"start\": \"2026-07-01\",\n    \"due\": \"2026-07-05\",\n    \"from\": \"Jakarta\",\n    \"to\": \"Surabaya\",\n    \"from_address\": \"Jl. Raya Pelabuhan No. 1, Tanjung Priok, Jakarta\",\n    \"to_address\": \"Jl. Margomulyo No. 44, Tandes, Surabaya\",\n    \"status\": \"In Progress\"\n}"
 						},
 						"url": {
 							"raw": "{{baseUrl}}/api/v1/activities",
@@ -2573,7 +2573,7 @@
 									"value": "application/json; charset=utf-8"
 								}
 							],
-							"body": "{\n    \"success\": true,\n    \"message\": \"Activity created successfully\",\n    \"data\": {\n        \"id\": 1,\n        \"instruction_no\": \"INS-2026-001\",\n        \"client\": \"PT Berkah Jaya Logistics\",\n        \"client_id\": 1,\n        \"or_number\": \"OR-99881\",\n        \"start_date\": \"2026-07-01T08:00:00Z\",\n        \"due_date\": \"2026-07-05T17:00:00Z\",\n        \"from_location\": \"Jakarta Port\",\n        \"to_location\": \"Surabaya Warehouse\",\n        \"status\": \"In Progress\",\n        \"modified_by\": \"admin\",\n        \"modified_at\": \"2026-09-30T10:00:00Z\",\n        \"created_at\": \"2026-09-30T10:00:00Z\"\n    }\n}"
+							"body": "{\n    \"success\": true,\n    \"message\": \"Activity created successfully\",\n    \"data\": {\n        \"id\": 1,\n        \"instruction_no\": \"INS-2026-001\",\n        \"client\": \"PT Berkah Jaya Logistics\",\n        \"client_id\": 1,\n        \"or_number\": \"OR-99881\",\n        \"start\": \"2026-07-01\",\n        \"due\": \"2026-07-05\",\n        \"from\": \"Jakarta\",\n        \"to\": \"Surabaya\",\n        \"from_address\": \"Jl. Raya Pelabuhan No. 1, Tanjung Priok, Jakarta\",\n        \"to_address\": \"Jl. Margomulyo No. 44, Tandes, Surabaya\",\n        \"status\": \"In Progress\",\n        \"modified_by\": \"admin\",\n        \"modified_at\": \"2026-09-30T10:00:00Z\",\n        \"created_at\": \"2026-09-30T10:00:00Z\"\n    }\n}"
 						},
 						{
 							"name": "400 Bad Request - Validation Error",

@@ -1405,5 +1405,132 @@ func TestRBACE2EFlow(t *testing.T) {
 				t.Fatalf("Expected response status true, got %v", res["status"])
 			}
 		})
+
+		// 9. Validator Rules E2E Validation (linked table ID, type date, min/max date, numbers/strings)
+		t.Run("Validator Comprehensive Rules", func(t *testing.T) {
+			// 9.a Linked table ID validation: non-existent client_id on Activity
+			badClientActPayload := map[string]any{
+				"client_id":      999999, // Non-existent client ID
+				"client":         "Non Existent Client Corp",
+				"instruction_no": fmt.Sprintf("CGO-VAL-CLIENT-%d", time.Now().UnixNano()),
+				"start":          "2026-08-01",
+				"due":            "2026-08-05",
+			}
+			actBody, _ := json.Marshal(badClientActPayload)
+			req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/activities", bytes.NewBuffer(actBody))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("Request failed: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("Expected 400 for non-existent client_id, got %d", resp.StatusCode)
+			}
+			var valErr struct {
+				Status bool                `json:"status"`
+				Errors map[string][]string `json:"errors"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&valErr)
+			if len(valErr.Errors["client_id"]) == 0 {
+				t.Errorf("Expected validation error for 'client_id', got: %v", valErr.Errors)
+			}
+
+			// 9.b Type date validation: invalid date string
+			badDateActPayload := map[string]any{
+				"client":         "PT Amman Mineral",
+				"instruction_no": fmt.Sprintf("CGO-VAL-DATE-%d", time.Now().UnixNano()),
+				"start":          "invalid-date-format",
+				"due":            "2026-08-05",
+			}
+			actBody, _ = json.Marshal(badDateActPayload)
+			req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/activities", bytes.NewBuffer(actBody))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err = client.Do(req)
+			if err != nil {
+				t.Fatalf("Request failed: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("Expected 400 for invalid date format, got %d", resp.StatusCode)
+			}
+			var valDateErr struct {
+				Errors map[string][]string `json:"errors"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&valDateErr)
+			if len(valDateErr.Errors["start"]) == 0 {
+				t.Errorf("Expected validation error for 'start', got: %v", valDateErr.Errors)
+			}
+
+			// 9.c Min/max date range validation: due date before start date
+			badRangeActPayload := map[string]any{
+				"client":         "PT Amman Mineral",
+				"instruction_no": fmt.Sprintf("CGO-VAL-RANGE-%d", time.Now().UnixNano()),
+				"start":          "2026-08-10",
+				"due":            "2026-08-05", // Due is before Start!
+			}
+			actBody, _ = json.Marshal(badRangeActPayload)
+			req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/activities", bytes.NewBuffer(actBody))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err = client.Do(req)
+			if err != nil {
+				t.Fatalf("Request failed: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("Expected 400 for due before start, got %d", resp.StatusCode)
+			}
+			var valRangeErr struct {
+				Errors map[string][]string `json:"errors"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&valRangeErr)
+			if len(valRangeErr.Errors["due"]) == 0 {
+				t.Errorf("Expected validation error for 'due', got: %v", valRangeErr.Errors)
+			}
+
+			// 9.d Number min/max validation: negative weight
+			badNumActPayload := map[string]any{
+				"client":         "PT Amman Mineral",
+				"instruction_no": fmt.Sprintf("CGO-VAL-NUM-%d", time.Now().UnixNano()),
+				"start":          "2026-08-01",
+				"due":            "2026-08-05",
+				"weight_netto":   -50.0, // Negative weight not allowed
+			}
+			actBody, _ = json.Marshal(badNumActPayload)
+			req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/activities", bytes.NewBuffer(actBody))
+			req.Header.Set("Authorization", "Bearer "+token)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err = client.Do(req)
+			if err != nil {
+				t.Fatalf("Request failed: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("Expected 400 for negative weight, got %d", resp.StatusCode)
+			}
+			var valNumErr struct {
+				Errors map[string][]string `json:"errors"`
+			}
+			_ = json.NewDecoder(resp.Body).Decode(&valNumErr)
+			if len(valNumErr.Errors["weight_netto"]) == 0 {
+				t.Errorf("Expected validation error for 'weight_netto', got: %v", valNumErr.Errors)
+			}
+
+			// 9.e Proforma date range validation: due_date before start_date
+			badProfURL := fmt.Sprintf("%s/api/v1/proforma/generate?client_id=%d&start_date=2026-08-15&due_date=2026-08-10&exchange_rate=17000", ts.URL, clientID)
+			req, _ = http.NewRequest(http.MethodGet, badProfURL, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err = client.Do(req)
+			if err != nil {
+				t.Fatalf("Request failed: %v", err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("Expected 400 for proforma due_date before start_date, got %d", resp.StatusCode)
+			}
+		})
 	})
 }

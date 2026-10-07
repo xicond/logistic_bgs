@@ -221,9 +221,39 @@
     </div>
 
     <!-- Quotation Document View / Preview Modal -->
-    <el-dialog v-if="previewDialogMounted" v-model="previewDialogVisible" title="Quotation Document View" width="900px"
-      class="quotation-preview-dialog">
-      <div v-if="previewItem" v-loading="previewLoading" class="document-container printable-area">
+    <el-dialog v-if="previewDialogMounted" v-model="previewDialogVisible" title="Quotation Document View"
+      :width="isMobile ? '96vw' : '900px'" class="quotation-preview-dialog" @opened="handlePreviewOpened"
+      @closed="handlePreviewClosed">
+      <!-- Mobile Zoom / Scale Controls -->
+      <div v-if="isMobile" class="doc-zoom-toolbar">
+        <span class="zoom-badge">
+          Scale: {{ Math.round(effectiveScale * 100) }}%
+        </span>
+        <el-button-group size="small">
+          <el-button :disabled="effectiveScale <= 0.3" @click="zoomOut">
+            <el-icon>
+              <ZoomOut />
+            </el-icon>
+          </el-button>
+          <el-button :type="manualScale === null ? 'primary' : 'default'" @click="resetToFit">
+            Fit
+          </el-button>
+          <el-button :type="effectiveScale === 1 && manualScale === 1 ? 'primary' : 'default'" @click="zoom100">
+            100%
+          </el-button>
+          <el-button :disabled="effectiveScale >= 1.5" @click="zoomIn">
+            <el-icon>
+              <ZoomIn />
+            </el-icon>
+          </el-button>
+        </el-button-group>
+      </div>
+
+      <div ref="docViewportRef" class="document-viewport" :class="{ 'is-mobile-view': isMobile }">
+        <div class="document-scale-sizer" :style="docSizerStyle">
+          <div class="document-scale-wrapper" :style="docScaleWrapperStyle">
+            <div v-if="previewItem" v-loading="previewLoading" class="document-container printable-area"
+              ref="docContainerRef">
         <!-- Document Header -->
         <div class="doc-header">
           <div class="doc-brand">
@@ -280,7 +310,7 @@
                 {{ route.origin_name || '-' }} &rarr; {{ route.destination_name || '-' }}
               </span>
               <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-              }}</span>
+                }}</span>
             </div>
 
             <table class="doc-price-table">
@@ -337,6 +367,9 @@
         </div>
 
 
+            </div>
+          </div>
+        </div>
       </div>
       <template #footer>
         <el-button @click="previewDialogVisible = false">Close</el-button>
@@ -609,20 +642,15 @@
 
                 <!-- Line 2: Attributes Grid (Tier, Rate Amount, Denomination, Matrix, Tax Option) -->
                 <div class="pi-details-grid">
-                  <!-- Col 1: Tier Range -->
-                  <div class="pi-col pi-tier-col">
-                    <div class="pi-col-label">
-                      {{ pi.charge_matrix === 'per_additional_kg' ? 'Min Threshold' : 'Tier Range (Min – Max)' }}
-                    </div>
-                    <div class="pi-tier-inputs">
-                      <el-input-number v-model="pi.min_value_tier"
-                        :placeholder="pi.charge_matrix === 'per_additional_kg' ? 'Min Kg' : 'Min'" :min="0" size="small"
-                        controls-position="right" class="pi-input-num"
-                        :disabled="!isTieringMatrix(pi.charge_matrix) && pi.charge_matrix !== 'per_additional_kg'" />
-                      <span class="pi-range-sep">–</span>
-                      <el-input-number v-model="pi.max_value_tier" placeholder="Max" :min="0" size="small"
-                        controls-position="right" class="pi-input-num" :disabled="!isTieringMatrix(pi.charge_matrix)" />
-                    </div>
+                  <!-- Col 1: Denomination (USD, IDR, Percent) -->
+                  <div class="pi-col pi-unit-col">
+                    <div class="pi-col-label">Denomination</div>
+                    <el-select v-model="pi.charge_denom" placeholder="Select Denomination" size="small"
+                      class="pi-unit-select">
+                      <el-option label="USD" value="USD" />
+                      <el-option label="IDR" value="IDR" />
+                      <el-option label="Percent (%)" value="Percent" />
+                    </el-select>
                   </div>
 
                   <!-- Col 2: Rate Amount -->
@@ -638,18 +666,7 @@
                     </div>
                   </div>
 
-                  <!-- Col 3: Denomination (USD, IDR, Percent) -->
-                  <div class="pi-col pi-unit-col">
-                    <div class="pi-col-label">Denomination</div>
-                    <el-select v-model="pi.charge_denom" placeholder="Select Denomination" size="small"
-                      class="pi-unit-select">
-                      <el-option label="USD" value="USD" />
-                      <el-option label="IDR" value="IDR" />
-                      <el-option label="Percent (%)" value="Percent" />
-                    </el-select>
-                  </div>
-
-                  <!-- Col 4: Charge Matrix -->
+                  <!-- Col 3: Charge Matrix -->
                   <div class="pi-col pi-formula-col">
                     <div class="pi-col-label">Matrix</div>
                     <el-select v-model="pi.charge_matrix" @change="onChargeMatrixChange(pi)" placeholder="Select Matrix"
@@ -666,6 +683,22 @@
                       <el-option label="per trip" value="per_trip" />
                       <el-option label="per month" value="per_month" />
                     </el-select>
+                  </div>
+
+                  <!-- Col 4: Tier Range -->
+                  <div class="pi-col pi-tier-col">
+                    <div class="pi-col-label">
+                      {{ pi.charge_matrix === 'per_additional_kg' ? 'Min Threshold' : 'Tier Range (Min – Max)' }}
+                    </div>
+                    <div class="pi-tier-inputs">
+                      <el-input-number v-model="pi.min_value_tier"
+                        :placeholder="pi.charge_matrix === 'per_additional_kg' ? 'Min Kg' : 'Min'" :min="0" size="small"
+                        controls-position="right" class="pi-input-num"
+                        :disabled="!isTieringMatrix(pi.charge_matrix) && pi.charge_matrix !== 'per_additional_kg'" />
+                      <span class="pi-range-sep">–</span>
+                      <el-input-number v-model="pi.max_value_tier" placeholder="Max" :min="0" size="small"
+                        controls-position="right" class="pi-input-num" :disabled="!isTieringMatrix(pi.charge_matrix)" />
+                    </div>
                   </div>
 
                   <!-- Col 5: Tax Option -->
@@ -878,6 +911,8 @@ import {
   ArrowDown,
   Top,
   Bottom,
+  ZoomIn,
+  ZoomOut,
 } from '@element-plus/icons-vue'
 import { quotationService } from '@/services/quotation.service'
 import { clientService } from '@/services/client.service'
@@ -1220,6 +1255,10 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  if (docResizeObserver) {
+    docResizeObserver.disconnect()
+    docResizeObserver = null
+  }
   closeAllSSE()
   window.removeEventListener('beforeunload', closeAllSSE)
   if (currentAbortController) currentAbortController.abort()
@@ -1425,6 +1464,115 @@ watch(
   }
 )
 
+// Document Preview Mobile CSS Transform Scaling
+const docViewportRef = ref<HTMLElement | null>(null)
+const docContainerRef = ref<HTMLElement | null>(null)
+const BASE_DOC_WIDTH = 800
+const autoScale = ref(1)
+const manualScale = ref<number | null>(null)
+const docHeight = ref(0)
+let docResizeObserver: ResizeObserver | null = null
+
+const effectiveScale = computed(() => {
+  if (!isMobile.value) return 1
+  return manualScale.value !== null ? manualScale.value : autoScale.value
+})
+
+function calculateDocScale() {
+  if (!docViewportRef.value) return
+  const clientWidth = docViewportRef.value.clientWidth
+  if (clientWidth > 0 && isMobile.value) {
+    const s = Math.min(1, Math.max(0.2, clientWidth / BASE_DOC_WIDTH))
+    autoScale.value = Number(s.toFixed(3))
+  } else {
+    autoScale.value = 1
+  }
+  if (docContainerRef.value) {
+    docHeight.value = docContainerRef.value.offsetHeight
+  }
+}
+
+function zoomIn() {
+  const current = effectiveScale.value
+  manualScale.value = Math.min(1.5, Number((current + 0.1).toFixed(2)))
+}
+
+function zoomOut() {
+  const current = effectiveScale.value
+  manualScale.value = Math.max(0.3, Number((current - 0.1).toFixed(2)))
+}
+
+function resetToFit() {
+  manualScale.value = null
+  calculateDocScale()
+}
+
+function zoom100() {
+  manualScale.value = 1
+}
+
+function handlePreviewOpened() {
+  nextTick(() => {
+    manualScale.value = null
+    calculateDocScale()
+    observeDocResize()
+  })
+}
+
+function handlePreviewClosed() {
+  if (docResizeObserver) {
+    docResizeObserver.disconnect()
+    docResizeObserver = null
+  }
+  manualScale.value = null
+}
+
+function observeDocResize() {
+  if (typeof ResizeObserver === 'undefined') return
+  if (docResizeObserver) {
+    docResizeObserver.disconnect()
+  }
+  docResizeObserver = new ResizeObserver(() => {
+    calculateDocScale()
+  })
+  if (docContainerRef.value) {
+    docResizeObserver.observe(docContainerRef.value)
+  }
+  if (docViewportRef.value) {
+    docResizeObserver.observe(docViewportRef.value)
+  }
+}
+
+const docSizerStyle = computed(() => {
+  if (!isMobile.value) return {}
+  const s = effectiveScale.value
+  const w = Math.ceil(BASE_DOC_WIDTH * s)
+  const h = docHeight.value > 0 ? Math.ceil(docHeight.value * s) : undefined
+  return {
+    width: `${w}px`,
+    height: h ? `${h}px` : 'auto',
+  }
+})
+
+const docScaleWrapperStyle = computed(() => {
+  if (!isMobile.value) return {}
+  const s = effectiveScale.value
+  return {
+    width: `${BASE_DOC_WIDTH}px`,
+    transform: `scale(${s})`,
+    transformOrigin: 'top left',
+    '--doc-scale': `${s}`,
+  }
+})
+
+watch(isMobile, () => {
+  if (previewDialogVisible.value) {
+    nextTick(() => {
+      calculateDocScale()
+    })
+  }
+})
+
 async function openPreviewDialog(row: Quotation) {
   previewDialogMounted.value = true
   previewItem.value = { ...row }
@@ -1442,6 +1590,9 @@ async function openPreviewDialog(row: Quotation) {
       ElMessage.error(err.response?.data?.message || 'Failed to load quotation details')
     } finally {
       previewLoading.value = false
+      nextTick(() => {
+        calculateDocScale()
+      })
     }
   }
 }
@@ -2434,6 +2585,62 @@ function getStatusTagType(status: string): string {
   border-top: 1px solid var(--border-color, #ebeef5);
 }
 
+/* Quotation Document View Modal & Scaling Styling */
+:deep(.quotation-preview-dialog) {
+  width: min(900px, 96vw) !important;
+  max-width: 900px !important;
+  margin: 2vh auto !important;
+  border-radius: 12px;
+}
+
+:deep(.quotation-preview-dialog .el-dialog__header) {
+  padding: 14px 18px 10px;
+  margin-right: 0;
+  border-bottom: 1px solid var(--border-color, #e4e7ed);
+}
+
+:deep(.quotation-preview-dialog .el-dialog__body) {
+  padding: 16px 20px !important;
+  max-height: calc(88vh - 110px);
+  overflow-y: auto;
+}
+
+.document-viewport {
+  width: 100%;
+  position: relative;
+}
+
+.document-viewport.is-mobile-view {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.document-scale-sizer {
+  width: 100%;
+}
+
+.document-scale-wrapper {
+  width: 100%;
+}
+
+.doc-zoom-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  margin-bottom: 10px;
+  background: var(--bg-card, #f8fafc);
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 8px;
+}
+
+.zoom-badge {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary, #64748b);
+  font-family: monospace;
+}
+
 /* Document Preview Styling */
 .document-container {
   background: #ffffff;
@@ -2900,7 +3107,7 @@ function getStatusTagType(status: string): string {
 
 .pi-details-grid {
   display: grid;
-  grid-template-columns: minmax(160px, 1.2fr) minmax(110px, 0.9fr) minmax(95px, 0.8fr) minmax(140px, 1.1fr) auto;
+  grid-template-columns: minmax(90px, 0.5fr) minmax(95px, 0.8fr) minmax(85px, 0.7fr) minmax(160px, 1.5fr) auto;
   gap: 8px 12px;
   align-items: end;
   background: var(--el-fill-color-lighter, #fafafa);
@@ -3024,6 +3231,39 @@ function getStatusTagType(status: string): string {
   .action-toolbar {
     justify-content: flex-start;
     width: 100%;
+  }
+
+  /* Document Scaling on Mobile */
+  :deep(.quotation-preview-dialog) {
+    width: 96vw !important;
+    margin: 1vh auto !important;
+  }
+
+  :deep(.quotation-preview-dialog .el-dialog__body) {
+    padding: 8px 6px !important;
+    max-height: calc(90vh - 100px);
+    overflow-x: hidden;
+  }
+
+  .document-scale-sizer {
+    position: relative;
+    margin: 0 auto;
+  }
+
+  .document-scale-wrapper {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 800px;
+    transform-origin: top left;
+    transition: transform 0.15s ease-out;
+  }
+
+  .document-container {
+    width: 800px;
+    box-sizing: border-box;
+    padding: 20px;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
   }
 }
 
@@ -3228,5 +3468,29 @@ function getStatusTagType(status: string): string {
 .pagination-info {
   font-weight: 500;
   user-select: none;
+}
+
+/* Print Styles for Quotation Document */
+@media print {
+  .doc-zoom-toolbar {
+    display: none !important;
+  }
+
+  .document-viewport,
+  .document-scale-sizer,
+  .document-scale-wrapper {
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    transform: none !important;
+    overflow: visible !important;
+  }
+
+  .document-container {
+    width: 100% !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+  }
 }
 </style>

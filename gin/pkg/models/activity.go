@@ -21,6 +21,8 @@ type Activity struct {
 	RefNo               string         `gorm:"type:varchar(100)" json:"ref_no"`
 	FromLocation        string         `gorm:"column:from_location;type:varchar(100);index:idx_activities_from" json:"from"`
 	ToLocation          string         `gorm:"column:to_location;type:varchar(100);index:idx_activities_to" json:"to"`
+	FromAddress         string         `gorm:"column:from_address;type:text" json:"from_address"`
+	ToAddress           string         `gorm:"column:to_address;type:text" json:"to_address"`
 	Method              string         `gorm:"type:varchar(100)" json:"method"`
 	Shipment            string         `gorm:"type:varchar(100)" json:"shipment"`
 	ShipmentNo          string         `gorm:"type:varchar(100)" json:"shipment_no"`
@@ -80,90 +82,94 @@ type ActivityFilter struct {
 
 // CreateActivityRequest defines the schema for creating a new activity record manually.
 type CreateActivityRequest struct {
-	ClientID            *uint    `json:"client_id"`
-	Client              string   `json:"client" binding:"required"`
-	SubClient           string   `json:"sub_client"`
-	Category            string   `json:"category"`
-	BillTo1             string   `json:"bill_to_1"`
-	BillTo2             string   `json:"bill_to_2"`
-	RefNo               string   `json:"ref_no"`
-	FromLocation        string   `json:"from"`
-	ToLocation          string   `json:"to"`
-	Method              string   `json:"method"`
-	Shipment            string   `json:"shipment"`
-	ShipmentNo          string   `json:"shipment_no"`
-	CashAdvanceNo       string   `json:"cash_advance_no"`
-	ReqForm             string   `json:"req_form"`
-	InstructionNo       string   `json:"instruction_no" binding:"required"`
-	ORNumber            string   `json:"or_number"`
-	UoM                 string   `json:"uom"`
-	CrewsOutgoing       string   `json:"crews_outgoing"`
-	CrewsIncoming       string   `json:"crews_incoming"`
-	WeightNetto         *float64 `json:"weight_netto"`
-	WeightGross         *float64 `json:"weight_gross"`
-	Box                 *float64 `json:"box"`
-	CurAmount           string   `json:"cur_amount"`
-	ValueUSD            *float64 `json:"value_usd"`
-	MetalType           string   `json:"metal_type"`
-	TroyOunce           string   `json:"troy_ounce"`
-	MetalCur            string   `json:"metal_cur"`
-	MetalPrice          string   `json:"metal_price"`
-	MetalValueIDR       string   `json:"metal_value_idr"`
-	AWBSMU              string   `json:"awb_smu"`
-	Start               string   `json:"start"`
-	Due                 string   `json:"due"`
-	ExpensesTicket      string   `json:"expenses_ticket"`
-	ExpensesFreight     string   `json:"expenses_freight"`
-	ExpensesOthers      string   `json:"expenses_others"`
-	ExpensesNonRecovery string   `json:"expenses_non_recovery"`
-	ExpensesTotal       string   `json:"expenses_total"`
-	BranchOutgoing      string   `json:"branch_outgoing"`
-	BranchIncoming      string   `json:"branch_incoming"`
-	VehicleList         string   `json:"vehicle_list"`
+	ClientID            *uint    `json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
+	Client              string   `json:"client" validate:"required,min=1,max=255"`
+	SubClient           string   `json:"sub_client" validate:"omitempty,max=255"`
+	Category            string   `json:"category" validate:"omitempty,max=100"`
+	BillTo1             string   `json:"bill_to_1" validate:"omitempty,max=255"`
+	BillTo2             string   `json:"bill_to_2" validate:"omitempty,max=255"`
+	RefNo               string   `json:"ref_no" validate:"omitempty,max=100"`
+	FromLocation        string   `json:"from" validate:"omitempty,max=100"`
+	ToLocation          string   `json:"to" validate:"omitempty,max=100"`
+	FromAddress         string   `json:"from_address" validate:"omitempty"`
+	ToAddress           string   `json:"to_address" validate:"omitempty"`
+	Method              string   `json:"method" validate:"omitempty,max=100"`
+	Shipment            string   `json:"shipment" validate:"omitempty,max=100"`
+	ShipmentNo          string   `json:"shipment_no" validate:"omitempty,max=100"`
+	CashAdvanceNo       string   `json:"cash_advance_no" validate:"omitempty,max=100"`
+	ReqForm             string   `json:"req_form" validate:"omitempty,max=100"`
+	InstructionNo       string   `json:"instruction_no" validate:"required,min=1,max=255"`
+	ORNumber            string   `json:"or_number" validate:"omitempty"`
+	UoM                 string   `json:"uom" validate:"omitempty,max=50"`
+	CrewsOutgoing       string   `json:"crews_outgoing" validate:"omitempty,max=255"`
+	CrewsIncoming       string   `json:"crews_incoming" validate:"omitempty,max=255"`
+	WeightNetto         *float64 `json:"weight_netto" validate:"omitempty,gte=0"`
+	WeightGross         *float64 `json:"weight_gross" validate:"omitempty,gte=0"`
+	Box                 *float64 `json:"box" validate:"omitempty,gte=0"`
+	CurAmount           string   `json:"cur_amount" validate:"omitempty"`
+	ValueUSD            *float64 `json:"value_usd" validate:"omitempty,gte=0"`
+	MetalType           string   `json:"metal_type" validate:"omitempty,max=100"`
+	TroyOunce           string   `json:"troy_ounce" validate:"omitempty,max=100"`
+	MetalCur            string   `json:"metal_cur" validate:"omitempty,max=50"`
+	MetalPrice          string   `json:"metal_price" validate:"omitempty,max=100"`
+	MetalValueIDR       string   `json:"metal_value_idr" validate:"omitempty,max=100"`
+	AWBSMU              string   `json:"awb_smu" validate:"omitempty,max=100"`
+	Start               string   `json:"start" validate:"omitempty,date"`
+	Due                 string   `json:"due" validate:"omitempty,date,date_gte_field=Start"`
+	ExpensesTicket      string   `json:"expenses_ticket" validate:"omitempty,max=100"`
+	ExpensesFreight     string   `json:"expenses_freight" validate:"omitempty,max=100"`
+	ExpensesOthers      string   `json:"expenses_others" validate:"omitempty,max=100"`
+	ExpensesNonRecovery string   `json:"expenses_non_recovery" validate:"omitempty,max=100"`
+	ExpensesTotal       string   `json:"expenses_total" validate:"omitempty,max=100"`
+	BranchOutgoing      string   `json:"branch_outgoing" validate:"omitempty,max=100"`
+	BranchIncoming      string   `json:"branch_incoming" validate:"omitempty,max=100"`
+	VehicleList         string   `json:"vehicle_list" validate:"omitempty"`
 }
 
 // UpdateActivityRequest defines the schema for updating an existing activity record.
 type UpdateActivityRequest struct {
-	ClientID            *uint    `json:"client_id"`
-	Client              *string  `json:"client"`
-	SubClient           *string  `json:"sub_client"`
-	Category            *string  `json:"category"`
-	BillTo1             *string  `json:"bill_to_1"`
-	BillTo2             *string  `json:"bill_to_2"`
-	RefNo               *string  `json:"ref_no"`
-	FromLocation        *string  `json:"from"`
-	ToLocation          *string  `json:"to"`
-	Method              *string  `json:"method"`
-	Shipment            *string  `json:"shipment"`
-	ShipmentNo          *string  `json:"shipment_no"`
-	CashAdvanceNo       *string  `json:"cash_advance_no"`
-	ReqForm             *string  `json:"req_form"`
-	InstructionNo       *string  `json:"instruction_no"`
-	ORNumber            *string  `json:"or_number"`
-	UoM                 *string  `json:"uom"`
-	CrewsOutgoing       *string  `json:"crews_outgoing"`
-	CrewsIncoming       *string  `json:"crews_incoming"`
-	WeightNetto         *float64 `json:"weight_netto"`
-	WeightGross         *float64 `json:"weight_gross"`
-	Box                 *float64 `json:"box"`
-	CurAmount           *string  `json:"cur_amount"`
-	ValueUSD            *float64 `json:"value_usd"`
-	MetalType           *string  `json:"metal_type"`
-	TroyOunce           *string  `json:"troy_ounce"`
-	MetalCur            *string  `json:"metal_cur"`
-	MetalPrice          *string  `json:"metal_price"`
-	MetalValueIDR       *string  `json:"metal_value_idr"`
-	AWBSMU              *string  `json:"awb_smu"`
-	Start               *string  `json:"start"`
-	Due                 *string  `json:"due"`
-	ExpensesTicket      *string  `json:"expenses_ticket"`
-	ExpensesFreight     *string  `json:"expenses_freight"`
-	ExpensesOthers      *string  `json:"expenses_others"`
-	ExpensesNonRecovery *string  `json:"expenses_non_recovery"`
-	ExpensesTotal       *string  `json:"expenses_total"`
-	BranchOutgoing      *string  `json:"branch_outgoing"`
-	BranchIncoming      *string  `json:"branch_incoming"`
-	VehicleList         *string  `json:"vehicle_list"`
+	ClientID            *uint    `json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
+	Client              *string  `json:"client" validate:"omitempty,min=1,max=255"`
+	SubClient           *string  `json:"sub_client" validate:"omitempty,max=255"`
+	Category            *string  `json:"category" validate:"omitempty,max=100"`
+	BillTo1             *string  `json:"bill_to_1" validate:"omitempty,max=255"`
+	BillTo2             *string  `json:"bill_to_2" validate:"omitempty,max=255"`
+	RefNo               *string  `json:"ref_no" validate:"omitempty,max=100"`
+	FromLocation        *string  `json:"from" validate:"omitempty,max=100"`
+	ToLocation          *string  `json:"to" validate:"omitempty,max=100"`
+	FromAddress         *string  `json:"from_address" validate:"omitempty"`
+	ToAddress           *string  `json:"to_address" validate:"omitempty"`
+	Method              *string  `json:"method" validate:"omitempty,max=100"`
+	Shipment            *string  `json:"shipment" validate:"omitempty,max=100"`
+	ShipmentNo          *string  `json:"shipment_no" validate:"omitempty,max=100"`
+	CashAdvanceNo       *string  `json:"cash_advance_no" validate:"omitempty,max=100"`
+	ReqForm             *string  `json:"req_form" validate:"omitempty,max=100"`
+	InstructionNo       *string  `json:"instruction_no" validate:"omitempty,min=1,max=255"`
+	ORNumber            *string  `json:"or_number" validate:"omitempty"`
+	UoM                 *string  `json:"uom" validate:"omitempty,max=50"`
+	CrewsOutgoing       *string  `json:"crews_outgoing" validate:"omitempty,max=255"`
+	CrewsIncoming       *string  `json:"crews_incoming" validate:"omitempty,max=255"`
+	WeightNetto         *float64 `json:"weight_netto" validate:"omitempty,gte=0"`
+	WeightGross         *float64 `json:"weight_gross" validate:"omitempty,gte=0"`
+	Box                 *float64 `json:"box" validate:"omitempty,gte=0"`
+	CurAmount           *string  `json:"cur_amount" validate:"omitempty"`
+	ValueUSD            *float64 `json:"value_usd" validate:"omitempty,gte=0"`
+	MetalType           *string  `json:"metal_type" validate:"omitempty,max=100"`
+	TroyOunce           *string  `json:"troy_ounce" validate:"omitempty,max=100"`
+	MetalCur            *string  `json:"metal_cur" validate:"omitempty,max=50"`
+	MetalPrice          *string  `json:"metal_price" validate:"omitempty,max=100"`
+	MetalValueIDR       *string  `json:"metal_value_idr" validate:"omitempty,max=100"`
+	AWBSMU              *string  `json:"awb_smu" validate:"omitempty,max=100"`
+	Start               *string  `json:"start" validate:"omitempty,date"`
+	Due                 *string  `json:"due" validate:"omitempty,date,date_gte_field=Start"`
+	ExpensesTicket      *string  `json:"expenses_ticket" validate:"omitempty,max=100"`
+	ExpensesFreight     *string  `json:"expenses_freight" validate:"omitempty,max=100"`
+	ExpensesOthers      *string  `json:"expenses_others" validate:"omitempty,max=100"`
+	ExpensesNonRecovery *string  `json:"expenses_non_recovery" validate:"omitempty,max=100"`
+	ExpensesTotal       *string  `json:"expenses_total" validate:"omitempty,max=100"`
+	BranchOutgoing      *string  `json:"branch_outgoing" validate:"omitempty,max=100"`
+	BranchIncoming      *string  `json:"branch_incoming" validate:"omitempty,max=100"`
+	VehicleList         *string  `json:"vehicle_list" validate:"omitempty"`
 }
 
 // ActivityPagination wraps paginated results for activities query.

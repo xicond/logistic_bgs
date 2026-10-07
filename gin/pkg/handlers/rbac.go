@@ -8,12 +8,10 @@ import (
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/response"
 	"logistic_bgs/pkg/services"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/gin-gonic/gin"
-	"github.com/go-playground/validator/v10"
 )
-
-var rbacValidate = validator.New()
 
 // RBACHandler provides HTTP handlers for managing role_permissions and user_roles.
 type RBACHandler struct {
@@ -31,29 +29,6 @@ func NewRBACHandler(service services.RBACService) *RBACHandler {
 	return &RBACHandler{
 		service: service,
 	}
-}
-
-// formatRBACValidationErrors groups validator.ValidationErrors into map[string][]string.
-func formatRBACValidationErrors(err error) map[string][]string {
-	errMap := make(map[string][]string)
-	var valErrors validator.ValidationErrors
-	if errors.As(err, &valErrors) {
-		for _, v := range valErrors {
-			fieldName := v.Field()
-			var msg string
-			switch v.Tag() {
-			case "required":
-				msg = fieldName + " is required"
-			case "gt":
-				msg = fieldName + " must be greater than " + v.Param()
-			default:
-				msg = fieldName + " is invalid (" + v.Tag() + ")"
-			}
-			errMap[fieldName] = append(errMap[fieldName], msg)
-		}
-		return errMap
-	}
-	return map[string][]string{"body": {err.Error()}}
 }
 
 // ListRolePermissions handles listing all role-permission associations with optional filters.
@@ -101,12 +76,14 @@ func (h *RBACHandler) AssignRolePermission(c *gin.Context) {
 
 	var req models.CreateRolePermissionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", formatRBACValidationErrors(err))
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
+			"body": {"failed to parse request body: " + err.Error()},
+		})
 		return
 	}
 
-	if err := rbacValidate.Struct(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatRBACValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -140,12 +117,14 @@ func (h *RBACHandler) SyncRolePermissions(c *gin.Context) {
 
 	var req models.SyncRolePermissionsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", formatRBACValidationErrors(err))
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
+			"body": {"failed to parse request body: " + err.Error()},
+		})
 		return
 	}
 
-	if err := rbacValidate.Struct(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatRBACValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -241,12 +220,14 @@ func (h *RBACHandler) AssignUserRole(c *gin.Context) {
 
 	var req models.CreateUserRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", formatRBACValidationErrors(err))
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
+			"body": {"failed to parse request body: " + err.Error()},
+		})
 		return
 	}
 
-	if err := rbacValidate.Struct(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatRBACValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -278,12 +259,14 @@ func (h *RBACHandler) SyncUserRoles(c *gin.Context) {
 
 	var req models.SyncUserRolesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", formatRBACValidationErrors(err))
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
+			"body": {"failed to parse request body: " + err.Error()},
+		})
 		return
 	}
 
-	if err := rbacValidate.Struct(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatRBACValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -359,12 +342,14 @@ func (h *RBACHandler) CreateRole(c *gin.Context) {
 
 	var req models.CreateRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", formatRBACValidationErrors(err))
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
+			"body": {"failed to parse request body: " + err.Error()},
+		})
 		return
 	}
 
-	if err := rbacValidate.Struct(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatRBACValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
@@ -401,12 +386,14 @@ func (h *RBACHandler) UpdateRole(c *gin.Context) {
 
 	var req models.UpdateRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", formatRBACValidationErrors(err))
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
+			"body": {"failed to parse request body: " + err.Error()},
+		})
 		return
 	}
 
-	if err := rbacValidate.Struct(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", formatRBACValidationErrors(err))
+	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
 
