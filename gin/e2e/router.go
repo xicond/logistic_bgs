@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"net/http/pprof"
 
 	"logistic_bgs/pkg/config"
@@ -9,10 +10,13 @@ import (
 	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/middleware"
 	"logistic_bgs/pkg/models"
+	v1 "logistic_bgs/pkg/proto/v1"
 	"logistic_bgs/pkg/services"
 
 	"github.com/gin-gonic/gin"
+	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"github.com/redis/go-redis/v9"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // SetupRouter initializes and configures the Gin engine for E2E testing
@@ -90,8 +94,28 @@ func registerV1Routes(
 	quotationHandler *handlers.QuotationHandler,
 	proformaHandler *handlers.ProformaHandler,
 ) {
+	// gRPC-Gateway ServeMux for auth token validation
+	gwMux := runtime.NewServeMux(
+		runtime.WithMarshalerOption(runtime.MIMEWildcard, &runtime.JSONPb{
+			MarshalOptions: protojson.MarshalOptions{
+				UseProtoNames:   true,
+				EmitUnpopulated: true,
+			},
+			UnmarshalOptions: protojson.UnmarshalOptions{
+				DiscardUnknown: true,
+			},
+		}),
+	)
+	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, rdb)
+	_ = v1.RegisterAuthServiceHandlerServer(context.Background(), gwMux, authGRPCServer)
+
 	authGroup := apiV1.Group("/auth")
 	{
+		authGroup.POST("/validate", func(c *gin.Context) {
+			req := c.Request.Clone(c.Request.Context())
+			req.URL.Path = "/v1/auth/validate"
+			gwMux.ServeHTTP(c.Writer, req)
+		})
 		authGroup.POST("/login", middleware.LoginRateLimiter(rdb, cfg), authHandler.Login)
 		authGroup.POST("/refresh", authHandler.RefreshToken)
 

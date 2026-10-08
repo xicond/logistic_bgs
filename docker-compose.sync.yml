@@ -31,4 +31,4 @@ services:
 
         # Rebuild image hanya jika Dockerfile mengalami perubahan
         - action: rebuild
-          path: ./gin/Dockerfile
+          path: ./gin/Dockerfile.runner

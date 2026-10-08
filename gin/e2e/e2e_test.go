@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,8 +20,12 @@ import (
 	"logistic_bgs/pkg/handlers"
 	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/models"
+	v1 "logistic_bgs/pkg/proto/v1"
+	"logistic_bgs/pkg/services"
 
 	"github.com/xuri/excelize/v2"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func TestEndToEndApiFlow(t *testing.T) {
@@ -137,6 +142,173 @@ func TestEndToEndApiFlow(t *testing.T) {
 
 		accessToken = loginRes.Data.AccessToken
 		refreshToken = loginRes.Data.RefreshToken
+	})
+
+	// 4.1 E2E Validate Token (gRPC-Gateway REST endpoint) - Valid Token
+	t.Run("E2E Validate Token - Valid Token", func(t *testing.T) {
+		payload, _ := json.Marshal(map[string]string{
+			"access_token": accessToken,
+		})
+		resp, err := client.Post(ts.URL+"/api/v1/auth/validate", "application/json", bytes.NewBuffer(payload))
+		if err != nil {
+			t.Fatalf("Validate request failed: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("Expected 200, got %d", resp.StatusCode)
+		}
+
+		var validateRes struct {
+			Valid       bool           `json:"valid"`
+			UserID      string         `json:"user_id"`
+			Permissions []string       `json:"permissions"`
+			ExpiresIn   string         `json:"expires_in"`
+			Errors      map[string]any `json:"errors"`
+		}
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		if err := json.Unmarshal(bodyBytes, &validateRes); err != nil {
+			t.Fatalf("Parse validate response failed: %v", err)
+		}
+
+		if !validateRes.Valid {
+			t.Fatalf("Expected valid=true, got false")
+		}
+		if validateRes.UserID != "1" {
+			t.Errorf("Expected user_id='1', got '%s'", validateRes.UserID)
+		}
+		if validateRes.ExpiresIn == "" || validateRes.ExpiresIn == "0" {
+			t.Errorf("Expected expires_in > 0, got '%s'", validateRes.ExpiresIn)
+		}
+		if len(validateRes.Permissions) == 0 {
+			t.Errorf("Expected permissions slice to contain elements, got empty")
+		}
+	})
+
+	// 4.2 E2E Validate Token - Bearer prefix
+	t.Run("E2E Validate Token - Bearer prefix", func(t *testing.T) {
+		payload, _ := json.Marshal(map[string]string{
+			"access_token": "Bearer " + accessToken,
+		})
+		resp, err := client.Post(ts.URL+"/api/v1/auth/validate", "application/json", bytes.NewBuffer(payload))
+		if err != nil {
+			t.Fatalf("Validate request failed: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("Expected 200, got %d", resp.StatusCode)
+		}
+
+		var validateRes struct {
+			Valid  bool   `json:"valid"`
+			UserID string `json:"user_id"`
+		}
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		_ = json.Unmarshal(bodyBytes, &validateRes)
+		if !validateRes.Valid || validateRes.UserID != "1" {
+			t.Errorf("Expected valid=true and user_id='1', got valid=%v user_id=%s", validateRes.Valid, validateRes.UserID)
+		}
+	})
+
+	// 4.3 E2E Validate Token - Invalid Token
+	t.Run("E2E Validate Token - Invalid Token", func(t *testing.T) {
+		payload, _ := json.Marshal(map[string]string{
+			"access_token": "invalid.jwt.token",
+		})
+		resp, err := client.Post(ts.URL+"/api/v1/auth/validate", "application/json", bytes.NewBuffer(payload))
+		if err != nil {
+			t.Fatalf("Validate request failed: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("Expected 200, got %d", resp.StatusCode)
+		}
+
+		var validateRes struct {
+			Valid  bool           `json:"valid"`
+			Errors map[string]any `json:"errors"`
+		}
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		_ = json.Unmarshal(bodyBytes, &validateRes)
+		if validateRes.Valid {
+			t.Errorf("Expected valid=false for bad token, got true")
+		}
+		if validateRes.Errors == nil || validateRes.Errors["access_token"] == nil {
+			t.Errorf("Expected access_token structured error, got %v", validateRes.Errors)
+		}
+	})
+
+	// 4.4 E2E Validate Token - Missing Token
+	t.Run("E2E Validate Token - Missing Token", func(t *testing.T) {
+		payload, _ := json.Marshal(map[string]string{
+			"access_token": "",
+		})
+		resp, err := client.Post(ts.URL+"/api/v1/auth/validate", "application/json", bytes.NewBuffer(payload))
+		if err != nil {
+			t.Fatalf("Validate request failed: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("Expected 200, got %d", resp.StatusCode)
+		}
+
+		var validateRes struct {
+			Valid  bool           `json:"valid"`
+			Errors map[string]any `json:"errors"`
+		}
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		_ = json.Unmarshal(bodyBytes, &validateRes)
+		if validateRes.Valid {
+			t.Errorf("Expected valid=false for empty token, got true")
+		}
+	})
+
+	// 4.5 E2E Direct gRPC Transport Validate Flow
+	t.Run("E2E Direct gRPC Validate Transport", func(t *testing.T) {
+		grpcLis, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("Failed to start test gRPC listener: %v", err)
+		}
+		defer grpcLis.Close()
+
+		grpcServer := grpc.NewServer()
+		authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, nil)
+		v1.RegisterAuthServiceServer(grpcServer, authGRPCServer)
+
+		go func() {
+			_ = grpcServer.Serve(grpcLis)
+		}()
+		defer grpcServer.Stop()
+
+		conn, err := grpc.Dial(grpcLis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			t.Fatalf("Failed to dial test gRPC server: %v", err)
+		}
+		defer conn.Close()
+
+		grpcClient := v1.NewAuthServiceClient(conn)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+
+		grpcResp, err := grpcClient.Validate(ctx, &v1.ValidateRequest{
+			AccessToken: accessToken,
+		})
+		if err != nil {
+			t.Fatalf("Direct gRPC Validate failed: %v", err)
+		}
+
+		if !grpcResp.Valid {
+			t.Fatalf("Expected gRPC valid=true, got false")
+		}
+		if grpcResp.UserId != 1 {
+			t.Errorf("Expected gRPC user_id=1, got %d", grpcResp.UserId)
+		}
+		if len(grpcResp.Permissions) == 0 {
+			t.Errorf("Expected gRPC permissions > 0, got empty")
+		}
 	})
 
 	// 5. E2E Protected Profile /me

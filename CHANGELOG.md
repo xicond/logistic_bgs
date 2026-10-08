@@ -2,7 +2,312 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## [Done] - 2026-10-08
+
+### Nginx Gateway Resilience & Dynamic DNS Resolver ([vue/nginx.dev.conf](./vue/nginx.dev.conf))
+- **Decoupled Backend Startup Dependency with Docker DNS Resolver**:
+  - Replaced static `upstream` definitions in `vue/nginx.dev.conf` with dynamic runtime resolution via Docker internal DNS `resolver 127.0.0.11 valid=10s ipv6=off;` and proxy variables (`set $auth_backend`, `set $auth_grpc`, `set $api_backend`, `set $vite_host`).
+  - Nginx can now start and stay UP independently even when backend services (`auth`, `api`, or `vite`) are stopped or not yet running, returning `502 Bad Gateway` gracefully per request instead of crashing at container boot.
+
+### Ultra-Low Latency gRPC & gRPC-Gateway AuthService.Validate ([gin/proto](./gin/proto), [gin/apps/auth](./gin/apps/auth), [gin/pkg](./gin/pkg))
+- **Protobuf & gRPC Service Definition ([gin/proto/v1/auth.proto](./gin/proto/v1/auth.proto))**:
+  - Defined `package v1;` with `service AuthService` and RPC `rpc Validate(ValidateRequest) returns (ValidateResponse)`.
+  - Configured gRPC-Gateway HTTP mapping to `POST /v1/auth/validate`.
+  - Defined request `access_token` and response fields `valid`, `user_id`, `permissions`, `expires_in`, and structured field errors `errors` (`map<string, ErrorList>`).
+- **Generated Protobuf & Gateway Stubs ([gin/pkg/proto/v1](./gin/pkg/proto/v1))**:
+  - Generated `auth.pb.go`, `auth_grpc.pb.go`, and `auth.pb.gw.go` using `protoc` (v31.1).
+- **Two-Tier Low-Latency Token Verification ([gin/pkg/services/auth_grpc.go](./gin/pkg/services/auth_grpc.go))**:
+  - Implemented `AuthGRPCServer` with RS256 token verification.
+  - Implemented two-tier permission caching: L1 in-memory `sync.Map` (<1 microsecond retrieval) and L2 Redis cache (`user:perms:<user_id>`), falling back to DB query.
+  - Returns `valid=false` with structured errors `{"access_token": ["access_token is required"]}` or `{"access_token": ["invalid or expired token"]}` on invalid requests.
+- **Microservice Dual-Listener & gRPC-Gateway Mux ([gin/apps/auth/main.go](./gin/apps/auth/main.go), [gin/apps/auth/router.go](./gin/apps/auth/router.go))**:
+  - `apps/auth` runs concurrent gRPC server on `GRPC_PORT` (default `:50051`) and HTTP REST server on `REST_PORT` (default `:8080`).
+  - Mounted gRPC-Gateway reverse proxy into Gin router (`/v1/auth/validate` and `/api/v1/auth/validate`) with in-process server registration for maximum throughput.
+- **Docker Compose & Swarm Support ([docker-compose.yml](./docker-compose.yml), [gin/Dockerfile](./gin/Dockerfile))**:
+  - Added dedicated `auth` service in `docker-compose.yml` exposing ports `8081` (REST) and `50051` (gRPC).
+  - Exposed `50051` in `auth-runtime` distroless and alpine stages.
+  - Included `dist/auth` compilation in `compiler` service profile.
+- **Postman Documentation ([gin/docs/postman/collection.json](./gin/docs/postman/collection.json))**:
+  - Added `[POST] Validate Token (gRPC-Gateway)` request with sample responses 200 (valid) and 200 (invalid error map).
+- **Nginx Gateway & Documentation Hub ([vue/nginx.dev.conf](./vue/nginx.dev.conf), [gin/docs](./gin/docs))**:
+  - Added reverse proxy routes for `/v1/auth/` and `/api/v1/auth/` to `auth:8081` (REST/Gateway).
+  - Added gRPC proxy route for `/v1.AuthService/` to `auth:50051` via `grpc_pass`.
+  - Authored comprehensive documentation in [`gin/docs/AUTH_GRPC_SERVICE.md`](./gin/docs/AUTH_GRPC_SERVICE.md) including multi-language integration (Go, Rust, Zig, cURL) and architecture diagrams.
+  - Authored [`gin/docs/README.md`](./gin/docs/README.md) as the main documentation index.
+- **Unit, Functional & E2E Test Coverage ([gin/pkg/services/auth_grpc_test.go](./gin/pkg/services/auth_grpc_test.go), [gin/apps/auth/router_test.go](./gin/apps/auth/router_test.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go))**:
+  - Unit tests covering 100% of gRPC Validate logic (valid token, bearer prefix, empty, invalid, context cancellation, L1 cache).
+  - Functional integration tests for `apps/auth` router handling `/v1/auth/validate` and `/api/v1/auth/validate`.
+  - Comprehensive E2E tests (`net/http/httptest`) in `gin/e2e/e2e_test.go` covering live HTTP gRPC-Gateway endpoints as well as direct native gRPC transport calls.
+
+### Proforma Service Currency Refactor & Unified Charge Matrix ([gin/pkg](./gin/pkg), [vue/src](./vue/src))
+- **Currency Detection & Selective Exchange Rate Prefetching ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Implemented upfront scanning of all activities and matching quotation routes/pricing items to detect currency presence (`hasIDR`, `hasUSD`). If both are true, breaks early.
+  - `needExchangeRate` is strictly computed: exchange rates are only prefetched and scraped if foreign currency or bank notes exist; otherwise skips exchange rate queries entirely.
+  - Determined active currency per invoice: if any activity/route has IDR, active currency is `"IDR"` and any USD pricing item is converted directly to IDR; otherwise active currency is `"USD"`.
+  - For bank notes (`isBankNotes`), currency amounts are parsed directly into IDR (`valueIDR`), automatically setting `hasIDR = true`.
+- **Centralized Pricing Calculation (`calculatePricingItem`)**:
+  - Centralized all charge matrix calculations (`per_shipment`, `per_kg`, `percentage_base`, `per_trip`, `per_holiday`, `per_holiday_base`) into `calculatePricingItem`, eliminating redundant branching in `Generate`.
+  - Added support for weight tier limits (`MinValueTier`, `MaxValueTier`) on `per_shipment` pricing items.
+  - Centralized percentage calculation for insurance (`percentage_base`) to dynamically calculate against cargo value (`charges["value"]`), while non-insurance charges use `baseCharge`.
+  - Unified output rows to a single `Charges map[string]any` containing `{"currency": activeCurrency, "value": nominal, [chargeName]: nominal...}`, pruning obsolete separate `ChargesUSD` and `ChargesIDR`.
+  - Guaranteed exact rounding alignment between subtotal parts and totals to prevent 1 IDR rounding variances.
+- **Frontend Unified Table & Dual Footers ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [vue/src/types/proforma.ts](./vue/src/types/proforma.ts))**:
+  - Refactored invoice table into a single dynamic table bound to unified `row.charges`.
+  - Implemented dual footer: if active currency is USD, displays both USD summary (subtotal, VAT 1.1%, total) and converted IDR equivalent (subtotal, VAT, total) based on exchange rate.
+  - Updated CSV/Excel export to adapt automatically to active currency and unified charge map.
+  - Verified 100% type check and build passing via `vue-tsc && vite build` and all backend unit tests pass.
+
+## [Done] - 2026-10-07
+
+### Activities UoM Migration to Nullable PostgreSQL ENUM ('Kg', 'Gram') & Proforma Unit Conversion ([gin/pkg](./gin/pkg), [vue/src](./vue/src))
+- **Database Architecture & Data Migration ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Created PostgreSQL enum type `activity_uom AS ENUM ('Kg', 'Gram')`.
+  - Migrated `activities.uo_m` column to `activity_uom` type and removed legacy varchar constraint.
+  - Executed clean data migration: converted case-variants (`kg`, `kgs`, `kilogram`) to `'Kg'`, (`gr`, `gram`, `grams`, `g`) to `'Gram'`, and converted legacy empty strings or invalid values to `NULL`.
+  - Added partial performance index `idx_activities_uom` on `activities (uo_m) WHERE deleted_at IS NULL`.
+- **Backend Model & Validation ([gin/pkg/models/activity.go](./gin/pkg/models/activity.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go))**:
+  - Defined `type ActivityUoM string` with constants `ActivityUoMKg = "Kg"` and `ActivityUoMGram = "Gram"`.
+  - Implemented `driver.Valuer` (`Value`), `sql.Scanner` (`Scan`), `IsValidActivityUoM`, and `ParseActivityUoM`.
+  - Updated `Activity.UoM`, `CreateActivityRequest.UoM`, and `UpdateActivityRequest.UoM` to `*ActivityUoM` with strict validator tag `validate:"omitempty,oneof=Kg Gram"`.
+  - Pruned legacy free-text handling, ensuring no backward downgrade compatibility code remains.
+  - Normalizing Excel import column 17 to valid enum pointer or null via `models.ParseActivityUoM`.
+- **Proforma Calculation & Unit Conversion ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Implemented automatic metric unit normalization before chargeable weight resolution, tiering comparisons (`MinValueTier`, `MaxValueTier`), and pricing calculations: if `act.UoM` is `Gram`, `weightNet` and `weightGross` are divided by `1000.0` to convert to kilograms.
+  - Populated normalized `weight_netto`, `weight_gross`, and `chargeable_weight` in kilograms in `ProformaActivityRow`.
+  - Added comprehensive unit tests in `activity_test.go` and `proforma_test.go` covering enum persistence, scanners, and proforma Gram calculation.
+- **Frontend Dropdown & Type Safety ([vue/src](./vue/src))**:
+  - Updated TypeScript definition `export type ActivityUoM = 'Kg' | 'Gram'` and updated `Activity.uom` / `CreateActivityDTO.uom` to `ActivityUoM | null`.
+  - Replaced free-text input with clean `<el-select>` dropdown containing options `Kg` and `Gram` (filterable and clearable).
+  - Verified 100% type safety and production build via `vue-tsc && vite build`.
+
+### Mobile & Tablet CSS Transform Scaling for Quotation Document View ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **CSS Transform Scale & Layout Fixes**:
+  - Implemented CSS `transform: scale(var(--doc-scale, 1))` with `transform-origin: top left` for Quotation Document Preview Modal on mobile & tablet devices (`isTabletOrMobile`).
+  - Fixed tablet layout issue where the document collapsed to 0 height or was squished to the top: replaced static `@media` CSS absolute positioning with dynamic Vue-driven `.is-scaled` class ensuring 100% natural DOM in-flow rendering when unscaled.
+  - Added `align-center` to `<el-dialog>` and removed restrictive `margin: 1vh/2vh auto !important`, ensuring proper vertical and horizontal centering across mobile, tablet, and desktop viewports.
+  - Maintained crisp desktop/print layout fidelity for BRINKS document headers, metadata tables, and pricing tables with fixed 800px base geometry (`BASE_DOC_WIDTH = 800px`).
+  - Added dedicated `.document-scale-sizer` with exact scaled width and height (`Math.ceil(BASE_DOC_WIDTH * scale)` by `Math.ceil(docHeight * scale)`), eliminating layout gaps, empty whitespace, and unneeded overflow jitter.
+- **Dynamic Resize & Zoom Controls**:
+  - Added native `ResizeObserver` listener to automatically calculate and update `autoScale = clientWidth / 800` on window resize, device orientation change, and asynchronous quotation pricing data loading.
+  - Implemented interactive zoom toolbar with real-time scale percentage display, `Fit` auto-scale mode, `100%` full-size mode (with smooth horizontal touch scrolling), and granular zoom in/out buttons (`ZoomIn` / `ZoomOut`).
+  - Preserved 100% unscaled dimensions in `@media print` for high-quality printing and export.
+  - Verified 100% type safety and production compilation via `vue-tsc && vite build`.
+
+### Proforma Invoice Filter Date Range Refactored to Exclusively Filter Due Date ([gin/pkg/services](./gin/pkg/services), [vue/src](./vue/src))
+- **Backend Proforma Activity Query Refactor ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Refactored `actQuery` in `proformaServiceImpl.Generate` to filter activities solely by their completion `due_date`: `Where("due_date >= ?", trimmedStart+" 00:00:00").Where("due_date <= ?", trimmedDue+" 23:59:59")` (removing the restrictive `start_date >= ...` filter).
+  - Enhanced exchange rate prefetch and currency lookup logic to safely fallback to `act.DueDate` if `act.StartDate` is nil, ensuring zero-missing-rate warnings even for activities without explicit start dates.
+- **Frontend UI & Validation Updates ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))**:
+  - Updated filter label to `Period Due Date Range` with intuitive placeholders (`start-placeholder="Start due date"`, `end-placeholder="End due date"`).
+  - Updated validation warning message in `handleGenerate()` to `'Please select Due Date Range'`.
+  - Updated active metadata toolbar chip to display `Due Date Period: {{ start_date }} -> {{ due_date }}`.
+  - Verified 100% build type safety with `vue-tsc && vite build` and verified all backend e2e and unit tests pass.
+
+### Comprehensive go-playground/validator/v10 Integration with Custom DB & Date Rules ([gin/pkg/validator](./gin/pkg/validator), [gin/pkg/models](./gin/pkg/models), [gin/pkg/handlers](./gin/pkg/handlers), [gin/e2e](./gin/e2e))
+- **Centralized Validation Engine (`pkg/validator`)**:
+  - Initialized dedicated singleton validator with JSON and Form tag name extraction (`RegisterTagNameFunc`), mapping error keys to client request field names.
+  - Custom Rule `date`: Validates strict ISO `YYYY-MM-DD` date formatting and calendar validity.
+  - Custom Rule `date_gte_field`, `date_gt_field`, `date_lte_field`: Relative date cross-field comparisons (e.g. `due_date >= start_date`) supporting struct field names, json keys, and form tag keys.
+  - Custom Rule `date_min`, `date_max`: Absolute date limit validations (`YYYY-MM-DD`).
+  - Custom Rule `db_exists=table.column`: High-performance database foreign key existence verification for uint IDs, pointer uints, and slices (`dive,db_exists=...`), with cached soft-delete check (`tableHasDeletedAt`) respecting GORM `deleted_at IS NULL`.
+  - Normalized error response builder adhering strictly to [SPECIFICATION.md](file:///Users/xicond/Workspace/www/logistic_bgs/SPECIFICATION.md) format: `{"status": false, "message": "Validation failed", "errors": {"field": ["msg"]}}`.
+  - Context DB propagation (`WithDB(ctx, db)`) and automatic database connection hookup in `pkg/database/database.go`.
+- **Model & Handler Rules Migration**:
+  - **Activity Module**: Tagged `CreateActivityRequest` and `UpdateActivityRequest` with `min=1,max=100` string lengths, `gte=0` numeric weights/quantities, `date`, `date_gte_field=Start`, and `omitempty,db_exists=clients.client_id` allowing null/empty client IDs when unassigned. Replaced manual checks in `pkg/handlers/activity.go` with `validator.ValidateStruct`.
+  - **Client Module**: Tagged `CreateClientRequest` and `UpdateClientRequest` with required strings, valid email (`omitempty,email`), telephone numbers, and applied `validator.ValidateStruct` in `pkg/handlers/client.go`.
+  - **Quotation Module**: Tagged `CreateQuotationRequest` with `db_exists=clients.client_id`, strict `date` validity, numeric bounds on tiers and pricing (`gte=0`). Migrated `pkg/handlers/quotation.go`.
+  - **Proforma Module**: Added date range bounds (`date`, `date_gte_field=StartDate`), client existence check (`omitempty,db_exists=clients.client_id`), and numeric constraints (`gte=0`) to `ProformaFilter`.
+  - **User & RBAC Modules**: Added role verification (`dive,db_exists=roles.id`) on user creation/updates, and foreign key verification on role-permission (`db_exists=permissions.id`, `db_exists=roles.id`) and user-role assignments (`db_exists=users.id`).
+- **Comprehensive Unit & E2E Testing**:
+  - Added unit test suite in `pkg/validator/validator_test.go` covering dates, comparative bounds, database existence, and error response formatting.
+  - Added full HTTP E2E tests in `e2e/e2e_test.go` verifying 400 rejection on non-existent `client_id`, invalid date strings, start after due date, and negative weights.
+
+### Activity Route City & Detailed Address Separation with Excel Auto-Detection ([gin/pkg/models](./gin/pkg/models), [gin/pkg/services](./gin/pkg/services), [vue/src](./vue/src))
+- **Model & Database Architecture**:
+  - Maintained `FromLocation` (`from_location varchar(100)`) and `ToLocation` (`to_location varchar(100)`) strictly as standard city names, preserving exact compatibility with quotation route pricing lookups.
+  - Added dedicated `FromAddress` (`from_address text`) and `ToAddress` (`to_address text`) fields on `Activity` model to store complete detailed street addresses.
+  - Widened `AWBSMU` (`awbsmu`) to `type:text` to safely support long comma-separated AWB identifiers (>120 characters) without SQLSTATE 22001 errors.
+  - Completely pruned and cleaned up deprecated `LineNo` and `Period` columns from models, requests, database tables, and Vue types.
+- **Intelligent City & Address Extraction in Excel Import (`ExtractCityAndAddress`)**:
+  - Implemented automatic address detection: detects values longer than 20 characters with non-alphabetic characters/symbols, street numbers, or address keywords (`jl`, `kav`, `blok`, `no`, `lt`, etc.).
+  - Extracts the full string into `FromAddress` / `ToAddress`, while extracting the standard route city name into `FromLocation` / `ToLocation`.
+  - Supports 90+ route cities, airport hubs, international destinations (London, Hong Kong, Singapore, Dubai, Zurich), and Jabodetabek/regional district-to-city aliases (Sunter, Lebak Bulus, SCBD, Senayan, Mantun/Amman -> Benete).
+- **Missing Clients Auto-Detection & Linking**:
+  - Automatically identifies missing clients during Excel import, creates new client profiles in the `clients` table with addresses derived from row data, and links `ClientID` to 100% of imported rows (0 unlinked rows).
+- **End-to-End Excel Import Validation**:
+  - Successfully imported 100% of rows from both `Cargo Activity (Ops) 7_2026 (With Address).xls` (825/825 rows) and `Cargo Activity (Ops) 8_2026 (With Address).xls` (1,452/1,452 rows) with zero errors and zero warnings.
+- **Frontend UI Display & Form Enhancements ([ActivityManagement.vue](./vue/src/components/ActivityManagement.vue))**:
+  - Enhanced Route column to display city route badges alongside subtle hoverable address snippets with full tooltips for origin and destination.
+  - Added `From Address` and `To Address` textarea fields in the Activity Create/Edit dialog and full breakdown drawer.
+  - Verified 100% type safety via `vue-tsc --noEmit` and updated Postman collections.
+
 ## [Done] - 2026-10-06
+
+### Mobile Responsive Optimization: Tables, Date Range, Pagination & Button Wrapping ([vue/src](./vue/src))
+- **Table Optimization (No Column Freezing on Tablet & Mobile, Preserve Sequence Index on Tablet)**:
+  - Configured action columns across all management tables with `:fixed="isDesktop ? 'right' : false"`: column freezing is disabled on tablet (768px - 1023px) and mobile (< 768px), and only frozen on desktop (>= 1024px).
+  - Maintained `v-if="!isMobile"` on index/sequence number columns (`type="index"`): index columns remain fully visible and preserved on tablet and desktop, and only hidden on small mobile screens.
+  - Enforced CSS fallback override in [vue/src/assets/styles/main.css](./vue/src/assets/styles/main.css) under `@media (max-width: 1023px)` (`.el-table .el-table__fixed, .el-table__fixed-right, .el-table-fixed-column--left, .el-table-fixed-column--right { position: static !important; box-shadow: none !important; }`) ensuring smooth horizontal scrolling on both mobile and tablet devices.
+  - Applied across:
+    - [ActivityManagement.vue](./vue/src/components/ActivityManagement.vue)
+    - [ClientManagement.vue](./vue/src/components/ClientManagement.vue)
+    - [QuotationManagement.vue](./vue/src/components/QuotationManagement.vue)
+    - [UserManagement.vue](./vue/src/components/UserManagement.vue)
+    - [RoleManagement.vue](./vue/src/components/RoleManagement.vue)
+    - [RbacManagement.vue](./vue/src/components/RbacManagement.vue) (both Role-Permissions and User-Roles tables)
+- **Fix Initial Data Load in QuotationManagement ([QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))**:
+  - Resolved `ReferenceError: Cannot access 'currentAbortController' before initialization` caused by `loadQuotations()` being called during setup script execution before `let currentAbortController` was declared (Temporal Dead Zone - TDZ).
+  - Hoisted `currentAbortController`, `clientLookupAbortController`, and `jobsAbortController` declarations above all lifecycle hooks and moved initial `loadQuotations()` execution safely inside `onMounted()`, ensuring quotations are fetched reliably upon initial page load.
+- **Date Range Picker Mobile Fixes**:
+  - Reverted custom CSS column-stacking overrides on `.el-date-range-picker` in [main.css](./vue/src/assets/styles/main.css) to eliminate awkward vertical stacking.
+  - Implemented Element Plus native `:single-panel="isMobile"` alongside `:unlink-panels="true"` on `el-date-picker` range inputs in [ActivityManagement.vue](./vue/src/components/ActivityManagement.vue) and [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), cleanly displaying a single month calendar panel on mobile screens without clipping or overflow.
+- **Pagination Tablet & Mobile Fixes**:
+  - Dynamically configured `el-pagination` with `:layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"`: removes screen-overflowing `jumper` inputs on tablet while keeping full controls on desktop.
+  - Optimized compact touch mode on tablet and mobile with `:small="!isDesktop"` and `:pager-count="isDesktop ? 7 : 5"`.
+  - Added global `@media (max-width: 1024px)` styles in [main.css](./vue/src/assets/styles/main.css) for `.pagination-footer` (`flex-direction: column !important; align-items: center !important; justify-content: center !important; gap: 10px !important;`) ensuring `.total-text` and pagination controls stack neatly without horizontal cut-off.
+- **ProformaInvoice Filter Grid & Button Fixes on 1024px / Tablet ([ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))**:
+  - Re-architected `.filter-grid` at `@media (max-width: 1024px)`:
+    - Row 1: Client Name and Exchange Rate (each 50% width).
+    - Row 2: Period Date Range spans full width (`grid-column: 1 / -1`).
+    - Row 3: `.filter-actions` spans full width (`grid-column: 1 / -1`) with a clean dashed top separator and generous spacing, allowing `Generate Proforma` and `Reset` buttons to sit side-by-side gracefully without collapsing or wrapping into broken multi-row boxes.
+  - Fixed `.meta-toolbar` and `.toolbar-actions` on 1024px by stacking meta-chips and actions cleanly instead of colliding sideways.
+- **Button & Toolbar Wrap Down Fixes**:
+  - Expanded `@media (max-width: 1024px)` media query in [main.css](./vue/src/assets/styles/main.css) to apply across tablet and mobile displays:
+    - Added `flex-wrap: wrap !important` and `gap: 8px !important` across `.action-toolbar`, `.filter-actions`, `.toolbar-actions`, `.dialog-footer`, `.meta-toolbar`, and `.action-buttons`.
+    - Reset Element Plus sibling margins (`.el-button + .el-button { margin-left: 0 !important; }`) inside wrapping toolbars to prevent awkward 12px indentation when buttons wrap onto new lines.
+- **Refactor Navigation Guards Deprecated `next()` Callbacks ([vue/src](./vue/src))**:
+  - Replaced deprecated `next()` callback pattern with modern Vue Router return values in [router/index.ts](./vue/src/router/index.ts) and [pwa.ts](./vue/src/pwa.ts) (`next()` -> implicit `return`, `next({ name: ... })` -> `return { name: ... }`, `next(false)` -> `return false`), avoiding potential guard deadlock and deprecation warnings.
+- **Sidebar Header Squeeze & Menu Scroll Fix on Short Viewports ([DashboardView.vue](./vue/src/views/DashboardView.vue))**:
+  - Fixed `.sidebar-header` getting vertically compressed/squeezed when viewport height is short and all sub-menus are expanded by locking `.sidebar-header` dimensions with `flex-shrink: 0; min-height: 64px; max-height: 64px;`.
+  - Added `flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;` to `.sidebar-menu` with custom subtle scrollbars, ensuring the navigation menu scrolls cleanly without pushing or distorting the header in both desktop sidebar and mobile drawer.
+- **RBAC Pagination Layout & Safari Card Icon SVG Fixes ([RbacManagement.vue](./vue/src/components/RbacManagement.vue), [DashboardView.vue](./vue/src/views/DashboardView.vue), [main.css](./vue/src/assets/styles/main.css))**:
+  - Fixed messy pagination layout on `/rbac?section=role_permissions` by establishing canonical `.pagination-footer` rules (`display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border-color);`) and removing disruptive `el-pager { flex-wrap: wrap !important; }` CSS overrides from [main.css](./vue/src/assets/styles/main.css).
+  - Resolved SVG rendering failure in Safari on `.card-icon.blue` (`<User />`, `<Monitor />`), `.card-icon.cyan` (`<Connection />`), and `.card-icon.purple` (`<Lock />`) by enclosing all raw icon elements inside `<el-icon :size="20">` and assigning explicit dimensions (`width: 20px !important; height: 20px !important; display: block;`) preventing WebKit flexbox 0x0 collapse.
+
+### Comprehensive Abortable Request Implementation across Vue Frontend ([vue/src](./vue/src))
+- **Service Layer AbortSignal Integration ([vue/src/services](./vue/src/services))**:
+  - Added optional `signal?: AbortSignal` parameter across all data-fetching methods in services:
+    - [activityService.list](./vue/src/services/activity.service.ts), `activityService.get`
+    - [clientService.list](./vue/src/services/client.service.ts), `clientService.get`
+    - [quotationService.list](./vue/src/services/quotation.service.ts), `quotationService.get`, `quotationService.listByClient`, `quotationService.listImportJobs`
+    - [proformaService.generate](./vue/src/services/proforma.service.ts)
+    - [userService.list](./vue/src/services/user.service.ts), `userService.get`
+    - [rbacService.listRoles](./vue/src/services/rbac.service.ts), `rbacService.listPermissions`, `rbacService.listRolePermissions`, `rbacService.listUserRoles`
+    - [systemService.ping](./vue/src/services/system.service.ts)
+    - [authService.getProfile](./vue/src/services/auth.service.ts)
+  - Passed `{ signal }` into Axios request configuration for zero-overhead native request cancellation.
+- **Component & View AbortController Lifecycle Management**:
+  - Implemented the pattern `if (currentAbortController) currentAbortController.abort(); currentAbortController = new AbortController()` across all data-fetching functions to automatically cancel stale in-flight requests whenever search queries, filters, or paginations change rapidly.
+  - Added cancellation error suppression (`if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return`) to prevent spurious error notifications.
+  - Protected loading indicators (`finally { if (currentAbortController === controller) loading.value = false }`) to avoid race conditions from aborted previous requests prematurely clearing active spinners.
+  - Hooked `onUnmounted` / `onBeforeUnmount` lifecycle handlers to cleanly abort any pending requests when navigating away from views and components:
+    - [ActivityManagement.vue](./vue/src/components/ActivityManagement.vue): `fetchActivities`, `loadClients`
+    - [ClientManagement.vue](./vue/src/components/ClientManagement.vue): `loadClients`
+    - [QuotationManagement.vue](./vue/src/components/QuotationManagement.vue): `loadQuotations`, `loadClientsList`, `fetchImportJobs`
+    - [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue): `handleGenerate`, `fetchClients`
+    - [UserManagement.vue](./vue/src/components/UserManagement.vue): `fetchUsers`, `fetchRolesLookup`
+    - [RoleManagement.vue](./vue/src/components/RoleManagement.vue): `fetchRolesAndPermissions`
+    - [RbacManagement.vue](./vue/src/components/RbacManagement.vue): `fetchLookups`, `fetchRolePermissions`, `fetchUserRoles`
+    - [DashboardView.vue](./vue/src/views/DashboardView.vue): `runPingTest`
+    - [PingView.vue](./vue/src/views/PingView.vue): `testPing`
+    - [stores/auth.ts](./vue/src/stores/auth.ts): `fetchProfile`
+
+
+### Standalone SPA FastHTTP Ultra-Throughput Static Asset Server (apps/spa-fasthttp & Docker Compose spa-go-fasthttp)
+- **Standalone Go Workspace Microservice ([gin/apps/spa-fasthttp](./gin/apps/spa-fasthttp), [gin/go.work](./gin/go.work))**:
+  - Registered `logistic_bgs/apps/spa-fasthttp` module in [gin/go.work](./gin/go.work).
+  - Utilized `github.com/valyala/fasthttp` for maximum RPS throughput and zero-allocation HTTP request handling.
+- **Zero-Copy Memory File Serving ([gin/apps/spa-fasthttp/server.go](./gin/apps/spa-fasthttp/server.go))**:
+  - Leveraged `ctx.SendFile(filePath)` which triggers kernel `sendfile(2)` zero-copy file transfer directly to the network socket.
+  - Used `valyala/bytebufferpool` and `sync.Pool` for `gzip.Writer` and `gzip.Reader` to prevent GC pressure during on-the-fly compression and decompression.
+- **Environment COMPRESSED (true / false / auto) & Magic-Byte Detection**:
+  - `COMPRESSED=false`: Serves files uncompressed via `ctx.SendFile` zero-copy.
+  - `COMPRESSED=true`: Dynamically compresses compressible assets with gzip when requested by client.
+  - `COMPRESSED=auto`: Inspects magic bytes (`0x1F, 0x8B`). If file is already gzip-compressed on disk (even as `index.html` without `.gz`), serves with `Content-Encoding: gzip` directly via zero-copy without double-compression. If companion `.gz` exists, serves it zero-copy. If not compressed, dynamically compresses on the fly. If client lacks gzip support, decompresses on the fly.
+- **Standard Static Caching & Security Headers**:
+  - Same standard headers: immutable 1-year cache for hashed assets, no-store for service worker/manifest, no-cache for index.html, ETag & 304 conditional request handling, nosniff, SAMEORIGIN, strict-origin-when-cross-origin, Vary: Accept-Encoding.
+- **Docker Compose & Multi-stage Image Tool ([docker-compose.yml](./docker-compose.yml), [gin/apps/spa-fasthttp/Dockerfile](./gin/apps/spa-fasthttp/Dockerfile))**:
+  - Added `spa-go-fasthttp` tool service in [docker-compose.yml](./docker-compose.yml) under profile `tools`.
+  - Added binary compilation in `compiler` service to `./gin/dist/spa-fasthttp`.
+  - Added `spa-fasthttp-runtime` in [gin/Dockerfile](./gin/Dockerfile) and registered in [production/scripts/build-images.sh](./production/scripts/build-images.sh).
+- **Unit Test Suite ([gin/apps/spa-fasthttp/server_test.go](./gin/apps/spa-fasthttp/server_test.go))**:
+  - 8 comprehensive test cases covering healthchecks, SPA route fallback, 404s on missing assets, Cache-Control, ETag/304, and all compression modes.
+
+
+### Standalone SPA Go Ultra-Low Latency Static Asset Server (apps/spa & Docker Compose spa-go)
+- **Standalone Go Workspace Microservice ([gin/apps/spa](./gin/apps/spa), [gin/go.work](./gin/go.work))**:
+  - Registered `logistic_bgs/apps/spa` as an independent microservice module in [gin/go.work](./gin/go.work).
+  - Built purely with Go standard library (`net/http`) to eliminate framework overhead, resulting in microsecond response latency and minimal binary size.
+- **Zero-Copy Memory File Serving ([gin/apps/spa/server.go](./gin/apps/spa/server.go))**:
+  - Direct file descriptor streaming via `http.ServeContent(w, r, name, modtime, f)` with `*os.File`, which delegates directly to Linux/Darwin `sendfile(2)` kernel syscall for zero user-space memory copies and zero GC allocations.
+- **Environment COMPRESSED (true / false / auto) & Magic-Byte Detection**:
+  - `COMPRESSED=false`: Serves static files directly without dynamic compression.
+  - `COMPRESSED=true`: Dynamically compresses compressible assets on the fly using `sync.Pool` of `gzip.Writer` when client sends `Accept-Encoding: gzip`.
+  - `COMPRESSED=auto`: Automatically checks the first 2 bytes (`0x1F, 0x8B`) of files on disk. If already gzip-compressed (e.g. Vite pre-compressed directly into files without `.gz`), serves with `Content-Encoding: gzip` directly via zero-copy without double-compression. If not compressed, dynamically compresses using `sync.Pool` or checks for companion `.gz` file (`<file>.gz`). If client does not accept gzip, decompresses on the fly via `sync.Pool` `gzip.Reader`.
+- **Standard Static Caching & Security Headers**:
+  - Hashed static assets (`/assets/*` or filenames matching `.[0-9a-fA-F]{8,}.`): `Cache-Control: public, max-age=31536000, immutable`.
+  - PWA service worker and manifest (`sw.js`, `registerSW.js`, `manifest.webmanifest`, `manifest.json`, `workbox-*.js`): `Cache-Control: no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0`.
+  - SPA HTML entrypoint (`index.html` or non-asset routes): `Cache-Control: no-cache, must-revalidate`.
+  - Other static files: `Cache-Control: public, max-age=86400`.
+  - ETag calculation (`W/"<modtime_nano>-<size>"`) and conditional request handling (`If-None-Match`, `If-Modified-Since` -> `304 Not Modified`).
+  - Standard headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin`, `Vary: Accept-Encoding`.
+  - Health check endpoints: `/healthz` and `/ping` returning `200 OK`.
+- **Docker & Docker Compose Tool ([docker-compose.yml](./docker-compose.yml), [gin/apps/spa/Dockerfile](./gin/apps/spa/Dockerfile), [gin/Dockerfile](./gin/Dockerfile))**:
+  - Added `spa-go` tool service to [docker-compose.yml](./docker-compose.yml) under profile `tools`, ready for building (`docker compose build spa-go`) and pushing to registry/hub (`docker compose push spa-go`).
+  - Added multi-stage build in [gin/apps/spa/Dockerfile](./gin/apps/spa/Dockerfile) compiling Vue Vite assets and Go SPA binary into an ultra-lean Alpine runtime with volume mount support for local development.
+  - Added `spa` build step to `compiler` service in [docker-compose.yml](./docker-compose.yml) producing `./gin/dist/spa`.
+  - Added `spa-runtime` target in [gin/Dockerfile](./gin/Dockerfile) and registered in [production/scripts/build-images.sh](./production/scripts/build-images.sh).
+- **Unit Test Suite ([gin/apps/spa/server_test.go](./gin/apps/spa/server_test.go))**:
+  - Comprehensive unit tests covering health checks, SPA routing/fallback, missing asset 404s, Cache-Control headers, ETag & 304 conditional responses, and all four compression modes (`false`, `true`, `auto` magic byte detection, and companion `.gz`).
+
+
+### Exchange Rate PostgreSQL Enum Query Fix & Proforma Scrape Cache Synchronization
+- **PostgreSQL Enum Query Normalization ([gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go))**:
+  - Replaced `LOWER(kurs_type) = LOWER(?)` with `kurs_type = ?` using cleaned lowercase `models.KursType` parameter across `GetRate`, `PrefetchRates`, and `SaveRates`.
+  - Resolved PostgreSQL error `ERROR: function lower(kurs_type) does not exist (SQLSTATE 42883)` caused by calling text function `lower()` directly on PostgreSQL custom enum `kurs_type`.
+  - Allowed all existing cached rates (USD, AUD, CNY, EUR, JPY, SGD, THB, etc.) to be retrieved from `exchange_rates` table instantly ($<1\text{ms}$).
+- **Proforma Scrape & Cache Await Logic ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Cleaned up synchronous prefetch await: `_ = s.exchangeRateService.PrefetchRates(ctx, clientKurs, distinctDates)` executes concurrently with internal `sync.WaitGroup` and blocks until all missing rates are fetched and cached in DB.
+  - Ensured warnings are only appended if a rate genuinely does not exist in the database after prefetching and scraping attempt.
+
+### Lean & Optimized Holiday Model, Database Table, and Ultra-Low Latency Proforma Matrix Calculation
+- **Lean Holiday Model & Soft-Delete ([gin/pkg/models/holiday.go](./gin/pkg/models/holiday.go))**:
+  - Implemented compact `Holiday` model with `Date` (`type:date;not null;index:idx_holidays_date`), `Description` (`varchar(255)`), timestamps, and `DeletedAt` (`gorm.DeletedAt` soft-deletion).
+  - Implemented allocation-free integer date conversion helper `TimeToDateInt(t time.Time) int` and `h.DateInt() int` (formatting dates to `YYYYMMDD`, e.g. `20260706`) for sub-nanosecond integer map lookup.
+  - Added unit test `TestHoliday_UniqueConstraintAndSoftDelete` in [gin/pkg/models/holiday_test.go](./gin/pkg/models/holiday_test.go).
+- **PostgreSQL Database Schema & Indexes ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
+  - Registered `&models.Holiday{}` in `AutoMigrate()`.
+  - Added partial unique index `idx_holidays_date_active` (`CREATE UNIQUE INDEX IF NOT EXISTS idx_holidays_date_active ON holidays (date) WHERE deleted_at IS NULL`) in both `runSchemaMigrations()` and `syncDatabaseIndexes()`, guaranteeing date uniqueness for active holidays while accommodating soft-deleted records.
+  - Added index `idx_holidays_deleted` on `deleted_at`.
+- **In-Memory Caching & Service ([gin/pkg/services/holiday.go](./gin/pkg/services/holiday.go))**:
+  - Implemented thread-safe `GetHolidayDateMap(ctx, db)` using `sync.RWMutex` and 5-minute TTL caching `map[int]struct{}`.
+  - Added `InvalidateHolidayCache()` called on create/update/delete to ensure real-time cache consistency.
+  - Implemented `HolidayService` interface supporting `GetHolidayMap`, `Create`, `List`, and `Delete`.
+- **Ultra-Low Latency Proforma Matrix Holiday Calculation ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Pre-resolved cached `holidayMap` ONCE in `proformaServiceImpl.Generate` prior to iterating cargo activities, eliminating repeated database queries (reducing query count from $N$ activity queries to **0 queries** on cache hits).
+  - Implemented `countHolidays(start, due *time.Time, holidayMap map[int]struct{}) float64`:
+    - Evaluates weekends (`Saturday` and `Sunday`) immediately without string formatting or map lookup.
+    - For weekdays, checks `holidayMap[models.TimeToDateInt(curr)]` using pure integer arithmetic (zero heap memory allocations, $O(1)$ lookup time $< 10\text{ns}$).
+  - Connected `countHolidays` to both `ChargeMatrixPerHolidayBase` and `ChargeMatrixPerHoliday`.
+  - Added integration test `TestProformaService_HolidayTableIntegration` in [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go) verifying weekend detection, weekday holiday inclusion, soft-deletion exclusion, and cache invalidation.
+
+
+### Environment Initialization Automation & Windows Cert Generator Tool (init.sh & init.bash)
+- **Standalone RSA Cert Generator Microservice ([gin/apps/generate_cert/main.go](./gin/apps/generate_cert/main.go), [gin/apps/generate_cert/go.mod](./gin/apps/generate_cert/go.mod), [gin/go.work](./gin/go.work))**:
+  - Implemented standalone Go workspace app `apps/generate_cert` using Go standard library (`crypto/rsa`, `crypto/x509`, `encoding/pem`) to generate RSA 2048-bit key pairs with zero external system dependencies.
+  - Registered `./apps/generate_cert` in [gin/go.work](./gin/go.work).
+  - Flags support `-dir` (output destination, default `certs`), `-force` (overwrite existing), and `-bits` (default 2048).
+- **Docker Compose Windows Compilation Tool ([docker-compose.yml](./docker-compose.yml))**:
+  - Added on-demand tool service `compile_cert_generator` (`profiles: ["tools"]`) cross-compiling `CGO_ENABLED=0 GOOS=windows GOARCH=amd64` to `./gin/bin/generate_cert.exe`.
+- **Cross-Platform Initialization Scripts ([init.sh](./init.sh), [init.bash](./init.bash))**:
+  - Automatically copies `gin/.env.example` to `gin/.env` and `vue/.env.example` to `vue/.env` (skips if existing unless `--force` / `-f` is passed).
+  - Automatically detects Windows OS environment (`CYGWIN*`, `MINGW*`, `MSYS*`, or `Windows_NT`):
+    - **Windows**: Uses `./gin/bin/generate_cert.exe` (with automatic fallback build via host `go` or `docker compose run --rm compile_cert_generator`).
+    - **Non-Windows (Linux/macOS)**: Uses system `openssl genrsa` & `openssl rsa -pubout`.
+  - Generates secure 2048-bit RSA key pairs (`jwt_access_private.pem`, `jwt_access_public.pem`, `jwt_refresh_private.pem`, `jwt_refresh_public.pem`) in `gin/certs/`.
+  - Added `--force` (`-f`) flag support to safely regenerate keys and overwrite `.env` files on demand.
+- **Documentation ([README.md](./README.md))**:
+  - Updated Quick Start guide and Production Binaries section with `init.sh`/`init.bash` workflow and `compile_cert_generator` tool usage.
 
 ### Dynamic BASE_URL Configuration & Routing Prefix Normalization
 - **Backend Routing & Config ([gin/pkg/config/config.go](./gin/pkg/config/config.go), [gin/apps/server/router.go](./gin/apps/server/router.go), [gin/apps/auth/router.go](./gin/apps/auth/router.go), [gin/e2e/router.go](./gin/e2e/router.go))**:
@@ -42,7 +347,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Planted `const AppVersion = "1.0.0"` in both `apps/server/main.go` and `apps/auth/main.go`.
   - Added `X-Server-Version` response header middleware in `SetupRouter` for both microservices.
   - Allowed `X-Client-Version` in CORS request headers and exposed `X-Server-Version` in `CORSMiddleware()`.
-  - Updated [gin/Dockerfile](./gin/Dockerfile) with multi-stage targets: `builder`, `server-runtime` (with python/ocr), and `auth-runtime` (ultra-lean alpine).
+  - Updated [gin/Dockerfile](./gin/Dockerfile) with multi-stage targets: `builder`, distroless runtimes without Python (`server-runtime`, `auth-runtime` using `gcr.io/distroless/static-debian12`), and Alpine runtimes with Python 3 & OCR (`server-runtime-py`, `auth-runtime-py` using `alpine:3.20`), plus compiled static `/app/healthcheck` binary for non-shell container health monitoring.
 - **Vue PWA & SPA Versioning ([vue/package.json](./vue/package.json), [vue/vite.config.ts](./vue/vite.config.ts), [vue/src/services/api.ts](./vue/src/services/api.ts), [vue/src/main.ts](./vue/src/main.ts))**:
   - Leveraged `package.json` semantic version and injected `__APP_VERSION__` via Vite `define`.
   - Attached `X-Client-Version` header to all outgoing API requests in Axios request interceptor.

@@ -1,0 +1,19 @@
+# Development Runner for Go Microservices (API & Auth)
+# Fast startup without pre-compiling binaries for "go run ." development workflow
+FROM golang:1.27.1-alpine3.24
+
+WORKDIR /workspace
+
+# Install Python & OCR tools needed for PDF quotation parsing
+RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
+    apk add --no-cache python3 py3-pip py3-pillow py3-cryptography py3-cffi tesseract-ocr tesseract-ocr-data-eng && \
+    pip install --no-cache-dir --break-system-packages pdfplumber pytesseract pypdfium2
+
+# Copy Go workspace files and Python scripts
+COPY gin/go.work ./
+COPY gin/go.work.sum* ./
+COPY gin/pkg ./pkg
+COPY gin/apps ./apps
+COPY gin/e2e ./e2e
+COPY gin/certs ./certs
+COPY python /workspace/python
