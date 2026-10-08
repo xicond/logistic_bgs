@@ -43,7 +43,7 @@ ENV TZ=Asia/Jakarta \
 WORKDIR /app
 
 # Copy binary from go-builder
-COPY --from=go-builder /workspace/bin/spa-fasthttp /app/spa-fasthttp
+COPY --from=go-builder /workspace/bin/spa /app/spa
 
 # Copy compiled Vue static assets from vue-builder
 COPY --from=vue-builder /app/dist /app/dist
@@ -51,7 +51,7 @@ COPY --from=vue-builder /app/dist /app/dist
 EXPOSE 80
 
 # WAJIB: Karena Distroless tidak punya shell (/bin/sh)
-# ENTRYPOINT ["/app/spa-fasthttp"]
+# ENTRYPOINT ["/app/spa"]
 
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:80/healthz || exit 1

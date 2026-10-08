@@ -56,14 +56,28 @@ var standardMimeTypes = map[string]string{
 // SPAServer implements the ultra-low latency, zero-copy static asset and SPA router.
 type SPAServer struct {
 	cfg            *Config
+	cleanStaticDir string
+	cleanIndexFile string
 	gzipWriterPool sync.Pool
 	gzipReaderPool sync.Pool
 }
 
 // NewSPAServer initializes a new SPAServer with pre-warmed object pools for zero GC overhead.
 func NewSPAServer(cfg *Config) *SPAServer {
+	cleanDir, err := filepath.Abs(cfg.StaticDir)
+	if err != nil {
+		cleanDir = filepath.Clean(cfg.StaticDir)
+	}
+
+	indexFile := filepath.Base(cfg.IndexFile)
+	if indexFile == "" || indexFile == "." || indexFile == "/" {
+		indexFile = "index.html"
+	}
+
 	s := &SPAServer{
-		cfg: cfg,
+		cfg:            cfg,
+		cleanStaticDir: cleanDir,
+		cleanIndexFile: indexFile,
 	}
 
 	// sync.Pool for on-the-fly gzip writers to minimize GC pressure
@@ -87,8 +101,57 @@ func NewSPAServer(cfg *Config) *SPAServer {
 	return s
 }
 
+// getStaticDir returns the canonical absolute/cleaned static directory.
+func (s *SPAServer) getStaticDir() string {
+	if s.cleanStaticDir != "" {
+		return s.cleanStaticDir
+	}
+	if s.cfg != nil && s.cfg.StaticDir != "" {
+		if abs, err := filepath.Abs(s.cfg.StaticDir); err == nil {
+			return abs
+		}
+		return filepath.Clean(s.cfg.StaticDir)
+	}
+	return "."
+}
+
+// getIndexFile returns the safe base filename of the index file.
+func (s *SPAServer) getIndexFile() string {
+	if s.cleanIndexFile != "" {
+		return s.cleanIndexFile
+	}
+	if s.cfg != nil && s.cfg.IndexFile != "" {
+		idx := filepath.Base(s.cfg.IndexFile)
+		if idx != "" && idx != "." && idx != "/" {
+			return idx
+		}
+	}
+	return "index.html"
+}
+
+// isPathWithinDir validates that candidatePath resides strictly within baseDir.
+// It guards against directory traversal (CWE-22) on both POSIX and Windows filesystems.
+func (s *SPAServer) isPathWithinDir(candidatePath string) bool {
+	baseDir := s.getStaticDir()
+	cleanCandidate := filepath.Clean(candidatePath)
+	rel, err := filepath.Rel(baseDir, cleanCandidate)
+	if err != nil {
+		return false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
 // ServeHTTP handles every incoming HTTP request.
 func (s *SPAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Reject null bytes immediately
+	if strings.ContainsRune(r.URL.Path, 0) || strings.Contains(r.URL.Path, "%00") || strings.Contains(r.RequestURI, "%00") {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
 	// 1. Healthcheck / Ping endpoints
 	cleanPath := path.Clean("/" + r.URL.Path)
 	if cleanPath == "/healthz" || cleanPath == "/ping" {
@@ -111,24 +174,41 @@ func (s *SPAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		unescapedPath = cleanPath
 	}
+	if strings.ContainsRune(unescapedPath, 0) {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
+	// Normalize Windows backslashes in URL paths
+	unescapedPath = strings.ReplaceAll(unescapedPath, "\\", "/")
 	relPath := strings.TrimPrefix(path.Clean("/"+unescapedPath), "/")
-	targetPath := filepath.Join(s.cfg.StaticDir, relPath)
+
+	baseDir := s.getStaticDir()
+	targetPath := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(relPath)))
+
+	// Strict boundary check: ensure targetPath is within static directory
+	if !s.isPathWithinDir(targetPath) {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
 
 	fi, err := os.Stat(targetPath)
 	isDir := err == nil && fi.IsDir()
 
 	// If target is directory, look for index.html inside
 	if isDir {
-		idxPath := filepath.Join(targetPath, s.cfg.IndexFile)
-		if idxFi, idxErr := os.Stat(idxPath); idxErr == nil && !idxFi.IsDir() {
-			s.serveFile(w, r, idxPath, idxFi, cleanPath, true)
-			return
+		idxPath := filepath.Clean(filepath.Join(targetPath, s.getIndexFile()))
+		if s.isPathWithinDir(idxPath) {
+			if idxFi, idxErr := os.Stat(idxPath); idxErr == nil && !idxFi.IsDir() {
+				s.serveFile(w, r, idxPath, idxFi, cleanPath, true)
+				return
+			}
 		}
 	}
 
 	// If file exists and is regular file, serve it directly
 	if err == nil && !isDir {
-		isIndex := filepath.Base(targetPath) == s.cfg.IndexFile
+		isIndex := filepath.Base(targetPath) == s.getIndexFile()
 		s.serveFile(w, r, targetPath, fi, cleanPath, isIndex)
 		return
 	}
@@ -142,10 +222,12 @@ func (s *SPAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Otherwise, route is a SPA client-side route -> Fallback to root index.html
-	rootIndexPath := filepath.Join(s.cfg.StaticDir, s.cfg.IndexFile)
-	if rootFi, rootErr := os.Stat(rootIndexPath); rootErr == nil && !rootFi.IsDir() {
-		s.serveFile(w, r, rootIndexPath, rootFi, "/", true)
-		return
+	rootIndexPath := filepath.Clean(filepath.Join(baseDir, s.getIndexFile()))
+	if s.isPathWithinDir(rootIndexPath) {
+		if rootFi, rootErr := os.Stat(rootIndexPath); rootErr == nil && !rootFi.IsDir() {
+			s.serveFile(w, r, rootIndexPath, rootFi, "/", true)
+			return
+		}
 	}
 
 	// Neither file nor root index.html found
@@ -154,6 +236,12 @@ func (s *SPAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // serveFile performs zero-copy serving, compression detection, caching headers, and ETag handling.
 func (s *SPAServer) serveFile(w http.ResponseWriter, r *http.Request, filePath string, fi os.FileInfo, reqPath string, isIndex bool) {
+	cleanFilePath := filepath.Clean(filePath)
+	if !s.isPathWithinDir(cleanFilePath) {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
 	// Apply standard security headers
 	header := w.Header()
 	header.Set("X-Content-Type-Options", "nosniff")
@@ -162,7 +250,7 @@ func (s *SPAServer) serveFile(w http.ResponseWriter, r *http.Request, filePath s
 	header.Set("X-Server-Version", AppVersion)
 
 	// Determine Content-Type based on extension
-	mimeType := s.detectContentType(filePath)
+	mimeType := s.detectContentType(cleanFilePath)
 	header.Set("Content-Type", mimeType)
 
 	// Determine Cache-Control header
@@ -190,7 +278,7 @@ func (s *SPAServer) serveFile(w http.ResponseWriter, r *http.Request, filePath s
 	}
 
 	// Open underlying file descriptor
-	f, err := os.Open(filePath)
+	f, err := os.Open(cleanFilePath)
 	if err != nil {
 		http.NotFound(w, r)
 		return
@@ -201,10 +289,10 @@ func (s *SPAServer) serveFile(w http.ResponseWriter, r *http.Request, filePath s
 	fileIsGzip := s.isGzipCompressed(f)
 
 	// Check if companion .gz exists (e.g. index.html.gz)
-	companionGzPath := filePath + ".gz"
+	companionGzPath := cleanFilePath + ".gz"
 	var companionGzFile *os.File
 	var companionGzFi os.FileInfo
-	if !fileIsGzip {
+	if !fileIsGzip && s.isPathWithinDir(companionGzPath) {
 		if gzFi, gzErr := os.Stat(companionGzPath); gzErr == nil && !gzFi.IsDir() {
 			if gzF, openErr := os.Open(companionGzPath); openErr == nil {
 				companionGzFile = gzF

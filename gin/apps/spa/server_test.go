@@ -476,3 +476,102 @@ func TestCompressionModes(t *testing.T) {
 		}
 	})
 }
+
+func TestSecurityPathTraversal(t *testing.T) {
+	dist := setupTestDist(t)
+
+	// Create an external secret file outside of dist directory
+	parentDir := filepath.Dir(dist)
+	secretFile := filepath.Join(parentDir, "outside_secret.txt")
+	secretContent := "CLASSIFIED_HOST_SECRET_12345"
+	if err := os.WriteFile(secretFile, []byte(secretContent), 0644); err != nil {
+		t.Fatalf("Failed to create outside secret file: %v", err)
+	}
+	defer os.Remove(secretFile)
+
+	cfg := &Config{
+		StaticDir:       dist,
+		IndexFile:       "index.html",
+		CompressionMode: CompressionAuto,
+		GzipLevel:       6,
+		CacheMaxAge:     3600,
+	}
+	srv := NewSPAServer(cfg)
+
+	traversalVectors := []string{
+		"/../outside_secret.txt",
+		"/../../outside_secret.txt",
+		"/../../../outside_secret.txt",
+		"/..%2foutside_secret.txt",
+		"/%2e%2e/%2e%2e/outside_secret.txt",
+		"/..\\outside_secret.txt",
+		"/..\\..\\outside_secret.txt",
+		"\\..\\..\\outside_secret.txt",
+		"/assets/../../outside_secret.txt",
+		"/assets/%2e%2e/%2e%2e/outside_secret.txt",
+		"/....//....//outside_secret.txt",
+	}
+
+	for _, vector := range traversalVectors {
+		t.Run("Vector_"+vector, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.URL.Path = vector
+			req.RequestURI = vector
+			rec := httptest.NewRecorder()
+			srv.ServeHTTP(rec, req)
+			body := rec.Body.String()
+			if strings.Contains(body, secretContent) {
+				t.Fatalf("CRITICAL SECURITY FAILURE: Directory traversal leaked outside file for URI: %s", vector)
+			}
+			if rec.Code != http.StatusBadRequest &&
+				rec.Code != http.StatusNotFound &&
+				rec.Code != http.StatusOK {
+				t.Errorf("Unexpected status code %d for vector %s", rec.Code, vector)
+			}
+		})
+	}
+
+	t.Run("NullByteRejection", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/assets/app.a1b2c3d4.js%00.evil", nil)
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("Expected 400 for null byte in path, got %d", rec.Code)
+		}
+
+		reqRaw := httptest.NewRequest(http.MethodGet, "/", nil)
+		reqRaw.URL.Path = "/assets/app.a1b2c3d4.js\x00.evil"
+		recRaw := httptest.NewRecorder()
+		srv.ServeHTTP(recRaw, reqRaw)
+		if recRaw.Code != http.StatusBadRequest {
+			t.Errorf("Expected 400 for raw null byte in path, got %d", recRaw.Code)
+		}
+	})
+
+	t.Run("DirectBoundaryValidation", func(t *testing.T) {
+		if !srv.isPathWithinDir(dist) {
+			t.Error("Base directory itself should be valid")
+		}
+		if !srv.isPathWithinDir(filepath.Join(dist, "index.html")) {
+			t.Error("File inside base directory should be valid")
+		}
+		if srv.isPathWithinDir(filepath.Join(parentDir, "outside_secret.txt")) {
+			t.Error("Path outside base directory MUST be rejected")
+		}
+		if srv.isPathWithinDir("/etc/passwd") {
+			t.Error("/etc/passwd MUST be rejected")
+		}
+	})
+
+	t.Run("IndexFileConfigSanitization", func(t *testing.T) {
+		badCfg := &Config{
+			StaticDir: dist,
+			IndexFile: "../../etc/passwd",
+		}
+		badSrv := NewSPAServer(badCfg)
+		if badSrv.getIndexFile() != "passwd" {
+			t.Errorf("Expected IndexFile to be base name only, got: %s", badSrv.getIndexFile())
+		}
+	})
+}
+
