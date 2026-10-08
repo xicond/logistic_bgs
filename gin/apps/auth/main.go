@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,16 +17,20 @@ import (
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/jwt"
+	v1 "logistic_bgs/pkg/proto/v1"
 	"logistic_bgs/pkg/redis"
+	"logistic_bgs/pkg/services"
 
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc"
 )
 
 // AppVersion defines the release version of the auth microservice.
 const AppVersion = "1.0.0"
 
 // main initializes configuration, runtime GC limits, database connection,
-// JWT services, Redis client, and runs the auth microservice with graceful shutdown.
+// JWT services, Redis client, runs both gRPC server and HTTP REST (grpc-gateway + Gin)
+// server with graceful shutdown.
 func main() {
 	cfg := config.LoadConfig()
 	log.Printf("[Auth] Initializing Logistic BGS Auth Microservice v%s (env: %s)", AppVersion, cfg.AppEnv)
@@ -55,12 +60,42 @@ func main() {
 	rdb := redis.GetRedisClient(cfg)
 	defer redis.CloseGracefully()
 
-	// Setup dedicated Auth Router
-	router := SetupRouter(cfg, dbInstance, jwtService, rdb)
+	// 1. Initialize and start gRPC Server (AuthService.Validate)
+	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, rdb)
+	grpcPort := cfg.GRPCPort
+	if grpcPort == "" {
+		grpcPort = "50051"
+	}
+	grpcAddr := fmt.Sprintf(":%s", grpcPort)
 
-	serverAddr := fmt.Sprintf(":%s", cfg.ServerPort)
+	lis, err := net.Listen("tcp", grpcAddr)
+	if err != nil {
+		log.Fatalf("Failed to listen on gRPC port %s: %v", grpcPort, err)
+	}
+
+	grpcServer := grpc.NewServer()
+	v1.RegisterAuthServiceServer(grpcServer, authGRPCServer)
+
+	go func() {
+		log.Printf("[Auth gRPC Server] listening on %s (env: %s)", grpcAddr, cfg.AppEnv)
+		if err := grpcServer.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+			log.Fatalf("gRPC server error: %v", err)
+		}
+	}()
+
+	// 2. Initialize and start HTTP REST Server (grpc-gateway + Gin)
+	restPort := cfg.RESTPort
+	if restPort == "" {
+		restPort = cfg.ServerPort
+	}
+	if restPort == "" {
+		restPort = "8080"
+	}
+
+	router := SetupRouter(cfg, dbInstance, jwtService, rdb, authGRPCServer)
+	httpAddr := fmt.Sprintf(":%s", restPort)
 	srv := &http.Server{
-		Addr:              serverAddr,
+		Addr:              httpAddr,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -69,22 +104,28 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("[Auth Microservice] listening on %s (env: %s)", serverAddr, cfg.AppEnv)
+		log.Printf("[Auth REST/HTTP Server] listening on %s (env: %s)", httpAddr, cfg.AppEnv)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("Listen error: %v", err)
+			log.Fatalf("HTTP listen error: %v", err)
 		}
 	}()
 
+	// Graceful shutdown handling
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 	log.Println("Shutting down auth microservice...")
 
+	// Gracefully stop gRPC server
+	grpcServer.GracefulStop()
+	log.Println("gRPC server stopped")
+
+	// Gracefully stop HTTP server
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatalf("Server forced to shutdown: %v", err)
+		log.Fatalf("HTTP server forced to shutdown: %v", err)
 	}
 
 	log.Println("Auth microservice exited cleanly")

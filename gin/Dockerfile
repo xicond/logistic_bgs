@@ -78,7 +78,7 @@ COPY --from=builder /workspace/bin/auth /app/auth
 COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
 COPY gin/certs /app/certs
 
-EXPOSE 8080
+EXPOSE 8080 50051
 
 CMD ["/app/auth"]
 
@@ -157,7 +157,7 @@ COPY --from=builder /workspace/bin/auth /app/auth
 COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
 COPY gin/certs /app/certs
 
-EXPOSE 8080
+EXPOSE 8080 50051
 
 CMD ["/app/auth"]
 

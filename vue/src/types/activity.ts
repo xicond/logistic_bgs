@@ -1,5 +1,7 @@
 import type { Client } from '@/types/client'
 
+export type ActivityUoM = 'Kg' | 'Gram'
+
 export interface Activity {
   id: number
   client_id?: number | null
@@ -21,7 +23,7 @@ export interface Activity {
   req_form?: string
   instruction_no: string
   or_number?: string
-  uom?: string
+  uom?: ActivityUoM | null
   crews_outgoing?: string
   crews_incoming?: string
   weight_netto?: number
@@ -90,7 +92,7 @@ export interface CreateActivityDTO {
   req_form?: string
   instruction_no: string
   or_number?: string
-  uom?: string
+  uom?: ActivityUoM | null
   crews_outgoing?: string
   crews_incoming?: string
   weight_netto?: number

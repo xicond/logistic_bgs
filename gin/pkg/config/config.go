@@ -40,6 +40,8 @@ type Config struct {
 	RedisDB                    int
 	RateLimitRequests          int
 	RateLimitWindowSeconds     int
+	GRPCPort                   string
+	RESTPort                   string
 	PythonBin                  string
 	QuotationParserScript      string
 }
@@ -115,6 +117,8 @@ func LoadConfigWithEnvFile(envFile string) *Config {
 		RedisDB:                    getEnvAsInt("REDIS_DB", 0),
 		RateLimitRequests:          getEnvAsInt("RATE_LIMIT_REQUESTS", 5),
 		RateLimitWindowSeconds:     getEnvAsInt("RATE_LIMIT_WINDOW_SECONDS", 60),
+		GRPCPort:                   getEnv("GRPC_PORT", "50051"),
+		RESTPort:                   getEnv("REST_PORT", getEnv("PORT", "8080")),
 		PythonBin:                  resolvePythonBin(getEnv("PYTHON_BIN", "python3")),
 		QuotationParserScript:      resolveFilePath(getEnv("QUOTATION_PARSER_SCRIPT", "python/parse_quotation.py")),
 	}

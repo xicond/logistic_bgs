@@ -55,10 +55,12 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	weight := 19.0
 	box := 1.0
 	valUSD := 109847.22
+	uomKg := models.ActivityUoMKg
 	actReq1 := models.CreateActivityRequest{
 		Client:        "Luvitasindo, PT", // normalized should match PT. Luvitasindo
 		InstructionNo: "CGO01260712002",
 		ORNumber:      "106300360827",
+		UoM:           &uomKg,
 		FromLocation:  "Jakarta",
 		ToLocation:    "Medan",
 		FromAddress:   "Jl. Sudirman No. 1, Jakarta",
@@ -82,6 +84,9 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	}
 	if act1.Client != client.Nama {
 		t.Errorf("Expected Client=%s, got %s", client.Nama, act1.Client)
+	}
+	if act1.UoM == nil || *act1.UoM != models.ActivityUoMKg {
+		t.Errorf("Expected UoM=Kg, got %v", act1.UoM)
 	}
 	if act1.ModifiedBy == nil || *act1.ModifiedBy != "admin" {
 		t.Errorf("Expected ModifiedBy=admin, got %v", act1.ModifiedBy)
@@ -147,14 +152,19 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 
 	// 6. Update
 	newCategory := "Valuable Cargo"
+	newUoM := models.ActivityUoMGram
 	updAct, err := svc.Update(ctx, act1.ID, &models.UpdateActivityRequest{
 		Category: &newCategory,
+		UoM:      &newUoM,
 	}, "editor_user")
 	if err != nil {
 		t.Fatalf("Update failed: %v", err)
 	}
 	if updAct.Category != newCategory {
 		t.Errorf("Expected Category=%s, got %s", newCategory, updAct.Category)
+	}
+	if updAct.UoM == nil || *updAct.UoM != models.ActivityUoMGram {
+		t.Errorf("Expected UoM=Gram, got %v", updAct.UoM)
 	}
 	if updAct.ModifiedBy == nil || *updAct.ModifiedBy != "editor_user" {
 		t.Errorf("Expected ModifiedBy=editor_user, got %v", updAct.ModifiedBy)
@@ -259,6 +269,7 @@ func TestActivityServiceExcelizeImport(t *testing.T) {
 	f.SetCellValue(sheet, "J6", "Medan")
 	f.SetCellValue(sheet, "P6", "CGO01260706070")
 	f.SetCellValue(sheet, "Q6", "106300335771")
+	f.SetCellValue(sheet, "R6", "kg")
 	f.SetCellValue(sheet, "AF6", "2026-07-06")
 	f.SetCellValue(sheet, "AG6", "2026-07-07")
 
@@ -269,6 +280,7 @@ func TestActivityServiceExcelizeImport(t *testing.T) {
 	f.SetCellValue(sheet, "J7", "Denpasar")
 	f.SetCellValue(sheet, "P7", "CGO08260710002")
 	f.SetCellValue(sheet, "Q7", "106733123464")
+	f.SetCellValue(sheet, "R7", "Gram")
 	f.SetCellValue(sheet, "AF7", "2026-07-10")
 	f.SetCellValue(sheet, "AG7", "2026-07-11")
 
@@ -310,6 +322,9 @@ func TestActivityServiceExcelizeImport(t *testing.T) {
 	if actMatched.Client != client.Nama {
 		t.Errorf("Expected Client=%s, got %s", client.Nama, actMatched.Client)
 	}
+	if actMatched.UoM == nil || *actMatched.UoM != models.ActivityUoMKg {
+		t.Errorf("Expected actMatched.UoM=Kg, got %v", actMatched.UoM)
+	}
 
 	var actUnmatched models.Activity
 	if err := dbInstance.DB.WithContext(ctx).First(&actUnmatched, "instruction_no = ?", "CGO08260710002").Error; err != nil {
@@ -318,6 +333,9 @@ func TestActivityServiceExcelizeImport(t *testing.T) {
 	// Missing client is automatically created during Excel import
 	if actUnmatched.ClientID == nil {
 		t.Errorf("Expected ClientID to be auto-populated for missing client, got nil")
+	}
+	if actUnmatched.UoM == nil || *actUnmatched.UoM != models.ActivityUoMGram {
+		t.Errorf("Expected actUnmatched.UoM=Gram, got %v", actUnmatched.UoM)
 	}
 	if actUnmatched.Client != "Unregistered Corporation" {
 		t.Errorf("Expected Client='Unregistered Corporation', got %s", actUnmatched.Client)
@@ -414,6 +432,12 @@ func TestExtractCityAndAddressUnit(t *testing.T) {
 			input:        "Jl. Raya Kudus - Pati Km. 5, Kudus",
 			expectedCity: "Kudus",
 			expectedAddr: "Jl. Raya Kudus - Pati Km. 5, Kudus",
+		},
+		{
+			name:         "Amman Mineral NTB",
+			input:        "PT. Amman Mineral Industri - Desa Mantun, Desa/ Keluranan Mantun, Kec. Maluk, Kab. Sumbawa Barat, Provinsi Nusa Tenggara Barat, 84459",
+			expectedCity: "Nusa Tenggara Barat",
+			expectedAddr: "PT. Amman Mineral Industri - Desa Mantun, Desa/ Keluranan Mantun, Kec. Maluk, Kab. Sumbawa Barat, Provinsi Nusa Tenggara Barat, 84459",
 		},
 		{
 			name:         "Empty input",

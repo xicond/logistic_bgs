@@ -1,10 +1,102 @@
 package models
 
 import (
+	"database/sql/driver"
+	"fmt"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
 )
+
+// ActivityUoM represents the unit of measurement enum for activities ('Kg', 'Gram').
+type ActivityUoM string
+
+const (
+	ActivityUoMKg   ActivityUoM = "Kg"
+	ActivityUoMGram ActivityUoM = "Gram"
+)
+
+// AllActivityUoMs lists all valid ActivityUoM values for enum migrations and schema definitions.
+var AllActivityUoMs = []ActivityUoM{
+	ActivityUoMKg,
+	ActivityUoMGram,
+}
+
+// IsValidActivityUoM checks if a given string matches one of the valid ActivityUoM enum values.
+func IsValidActivityUoM(u ActivityUoM) bool {
+	switch u {
+	case ActivityUoMKg, ActivityUoMGram:
+		return true
+	default:
+		return false
+	}
+}
+
+// Value implements the database/sql/driver.Valuer interface for ActivityUoM.
+func (u ActivityUoM) Value() (driver.Value, error) {
+	if u == "" {
+		return nil, nil
+	}
+	if !IsValidActivityUoM(u) {
+		return nil, fmt.Errorf("invalid ActivityUoM: %s", u)
+	}
+	return string(u), nil
+}
+
+// Scan implements the database/sql.Scanner interface for ActivityUoM.
+func (u *ActivityUoM) Scan(value any) error {
+	if value == nil {
+		*u = ""
+		return nil
+	}
+	var strVal string
+	switch v := value.(type) {
+	case string:
+		strVal = v
+	case []byte:
+		strVal = string(v)
+	default:
+		return fmt.Errorf("cannot scan %T into ActivityUoM", value)
+	}
+	strVal = strings.TrimSpace(strVal)
+	if strVal == "" {
+		*u = ""
+		return nil
+	}
+	parsed := ActivityUoM(strVal)
+	if !IsValidActivityUoM(parsed) {
+		switch strings.ToLower(strVal) {
+		case "kg", "kgs", "kilogram", "kilograms":
+			*u = ActivityUoMKg
+			return nil
+		case "gram", "grams", "gr", "g":
+			*u = ActivityUoMGram
+			return nil
+		}
+		return fmt.Errorf("invalid ActivityUoM: %s", strVal)
+	}
+	*u = parsed
+	return nil
+}
+
+// ParseActivityUoM parses and normalizes a string into a valid *ActivityUoM, or returns nil if empty or unrecognized.
+func ParseActivityUoM(s string) *ActivityUoM {
+	clean := strings.TrimSpace(s)
+	if clean == "" {
+		return nil
+	}
+	switch strings.ToLower(clean) {
+	case "kg", "kgs", "kilogram", "kilograms":
+		v := ActivityUoMKg
+		return &v
+	case "gram", "grams", "gr", "g":
+		v := ActivityUoMGram
+		return &v
+	default:
+		return nil
+	}
+}
 
 // Activity represents an operational cargo activity record corresponding to the "activities" table.
 // Supports client relation lookup, detailed logistics/customs fields, audit tracking (ModifiedBy, ModifiedAt),
@@ -30,7 +122,7 @@ type Activity struct {
 	ReqForm             string         `gorm:"type:varchar(100)" json:"req_form"`
 	InstructionNo       string         `gorm:"type:varchar(255);not null;uniqueIndex:idx_activities_instruction_no" json:"instruction_no"`
 	ORNumber            string         `gorm:"type:text;index:idx_activities_or_number" json:"or_number"`
-	UoM                 string         `gorm:"type:varchar(50)" json:"uom"`
+	UoM                 *ActivityUoM   `gorm:"type:activity_uom;column:uo_m" json:"uom"`
 	CrewsOutgoing       string         `gorm:"type:varchar(255)" json:"crews_outgoing"`
 	CrewsIncoming       string         `gorm:"type:varchar(255)" json:"crews_incoming"`
 	WeightNetto         float64        `gorm:"type:numeric(15,2)" json:"weight_netto"`
@@ -43,7 +135,7 @@ type Activity struct {
 	MetalCur            string         `gorm:"type:varchar(50)" json:"metal_cur"`
 	MetalPrice          string         `gorm:"type:varchar(100)" json:"metal_price"`
 	MetalValueIDR       string         `gorm:"type:varchar(100)" json:"metal_value_idr"`
-	AWBSMU              string         `gorm:"type:varchar(100)" json:"awb_smu"`
+	AWBSMU              string         `gorm:"type:text" json:"awb_smu"`
 	StartDate           *time.Time     `gorm:"type:date;index:idx_activities_start" json:"start"`
 	DueDate             *time.Time     `gorm:"type:date;index:idx_activities_due" json:"due"`
 	ExpensesTicket      string         `gorm:"type:varchar(100)" json:"expenses_ticket"`
@@ -99,9 +191,9 @@ type CreateActivityRequest struct {
 	CashAdvanceNo       string   `json:"cash_advance_no" validate:"omitempty,max=100"`
 	ReqForm             string   `json:"req_form" validate:"omitempty,max=100"`
 	InstructionNo       string   `json:"instruction_no" validate:"required,min=1,max=255"`
-	ORNumber            string   `json:"or_number" validate:"omitempty"`
-	UoM                 string   `json:"uom" validate:"omitempty,max=50"`
-	CrewsOutgoing       string   `json:"crews_outgoing" validate:"omitempty,max=255"`
+	ORNumber            string       `json:"or_number" validate:"omitempty"`
+	UoM                 *ActivityUoM `json:"uom" validate:"omitempty,oneof=Kg Gram"`
+	CrewsOutgoing       string       `json:"crews_outgoing" validate:"omitempty,max=255"`
 	CrewsIncoming       string   `json:"crews_incoming" validate:"omitempty,max=255"`
 	WeightNetto         *float64 `json:"weight_netto" validate:"omitempty,gte=0"`
 	WeightGross         *float64 `json:"weight_gross" validate:"omitempty,gte=0"`
@@ -145,9 +237,9 @@ type UpdateActivityRequest struct {
 	CashAdvanceNo       *string  `json:"cash_advance_no" validate:"omitempty,max=100"`
 	ReqForm             *string  `json:"req_form" validate:"omitempty,max=100"`
 	InstructionNo       *string  `json:"instruction_no" validate:"omitempty,min=1,max=255"`
-	ORNumber            *string  `json:"or_number" validate:"omitempty"`
-	UoM                 *string  `json:"uom" validate:"omitempty,max=50"`
-	CrewsOutgoing       *string  `json:"crews_outgoing" validate:"omitempty,max=255"`
+	ORNumber            *string      `json:"or_number" validate:"omitempty"`
+	UoM                 *ActivityUoM `json:"uom" validate:"omitempty,oneof=Kg Gram"`
+	CrewsOutgoing       *string      `json:"crews_outgoing" validate:"omitempty,max=255"`
 	CrewsIncoming       *string  `json:"crews_incoming" validate:"omitempty,max=255"`
 	WeightNetto         *float64 `json:"weight_netto" validate:"omitempty,gte=0"`
 	WeightGross         *float64 `json:"weight_gross" validate:"omitempty,gte=0"`

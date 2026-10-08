@@ -35,17 +35,18 @@ export interface ProformaActivityRow {
   weight_netto: number
   weight_gross: number
   chargeable_weight: number
+  uom?: 'Kg' | 'Gram' | null
   value_usd: number
   cur_amount?: string
   matched_route_name: string
-  charges_usd: Record<string, ProformaChargeValue>
-  charges_idr: Record<string, ProformaChargeValue>
-  subtotal_exclude_vat_usd: number
-  subtotal_include_vat_usd: number
-  total_usd: number
-  subtotal_exclude_vat_idr: number
-  subtotal_include_vat_idr: number
-  total_idr: number
+  currency: string
+  charges: Record<string, any>
+  subtotal_exclude_vat: number
+  subtotal_include_vat: number
+  total: number
+  subtotal_exclude_vat_idr?: number
+  subtotal_include_vat_idr?: number
+  total_idr?: number
   insurance_details?: ProformaInsuranceDetail[]
 }
 
@@ -59,14 +60,14 @@ export interface ProformaInsuranceDetail {
 }
 
 export interface ProformaSummary {
-  column_totals_usd: Record<string, ProformaChargeValue>
-  column_totals_idr: Record<string, ProformaChargeValue>
-  total_exclude_vat_usd: number
-  total_include_vat_usd: number
-  grand_total_usd: number
-  total_exclude_vat_idr: number
-  total_include_vat_idr: number
-  grand_total_idr: number
+  currency: string
+  column_totals: Record<string, any>
+  total_exclude_vat: number
+  total_include_vat: number
+  grand_total: number
+  total_exclude_vat_idr?: number
+  total_include_vat_idr?: number
+  grand_total_idr?: number
 }
 
 export interface ProformaResult {
@@ -76,6 +77,7 @@ export interface ProformaResult {
   due_date: string
   exchange_rate: number
   kurs_type: string
+  currency: string
   charge_columns: ProformaChargeColumn[]
   exclude_vat_columns: string[]
   include_vat_columns: string[]

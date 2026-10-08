@@ -40,17 +40,18 @@ type ProformaActivityRow struct {
 	WeightNetto           float64                   `json:"weight_netto"`
 	WeightGross           float64                   `json:"weight_gross"`
 	ChargeableWeight      float64                   `json:"chargeable_weight"`
+	UoM                   *ActivityUoM              `json:"uom,omitempty"`
 	ValueUSD              float64                   `json:"value_usd"`
 	CurAmount             string                    `json:"cur_amount,omitempty"`
 	MatchedRouteName      string                    `json:"matched_route_name"`
-	ChargesUSD            map[string]any            `json:"charges_usd"`             // Map from ChargeName to float64 or map[string]float64
-	ChargesIDR            map[string]any            `json:"charges_idr"`             // Map from ChargeName to float64 or map[string]float64
-	SubtotalExcludeVATUSD float64                   `json:"subtotal_exclude_vat_usd"` // 1.1% VAT category subtotal
-	SubtotalIncludeVATUSD float64                   `json:"subtotal_include_vat_usd"` // 11% / include VAT category subtotal
-	TotalUSD              float64                   `json:"total_usd"`
-	SubtotalExcludeVATIDR float64                   `json:"subtotal_exclude_vat_idr"`
-	SubtotalIncludeVATIDR float64                   `json:"subtotal_include_vat_idr"`
-	TotalIDR              float64                   `json:"total_idr"`
+	Currency              string                    `json:"currency"`                // Active currency: "IDR" or "USD"
+	Charges               map[string]any            `json:"charges"`                 // Map containing currency, value, and calculated charges
+	SubtotalExcludeVAT    float64                   `json:"subtotal_exclude_vat"`    // 1.1% VAT category subtotal in active currency
+	SubtotalIncludeVAT    float64                   `json:"subtotal_include_vat"`    // 11% / include VAT category subtotal in active currency
+	Total                 float64                   `json:"total"`                   // Row total in active currency
+	SubtotalExcludeVATIDR float64                   `json:"subtotal_exclude_vat_idr,omitempty"`
+	SubtotalIncludeVATIDR float64                   `json:"subtotal_include_vat_idr,omitempty"`
+	TotalIDR              float64                   `json:"total_idr,omitempty"`
 	InsuranceDetails      []ProformaInsuranceDetail `json:"insurance_details"`
 }
 
@@ -64,16 +65,16 @@ type ProformaInsuranceDetail struct {
 	InsuranceAmountIDR float64 `json:"insurance_amount_idr"`
 }
 
-// ProformaSummary provides aggregated subtotals and grand totals for both USD and IDR tables.
+// ProformaSummary provides aggregated subtotals and grand totals in active currency, plus converted IDR totals if currency is USD.
 type ProformaSummary struct {
-	ColumnTotalsUSD       map[string]any `json:"column_totals_usd"`
-	ColumnTotalsIDR       map[string]any `json:"column_totals_idr"`
-	TotalExcludeVATUSD    float64        `json:"total_exclude_vat_usd"`
-	TotalIncludeVATUSD    float64        `json:"total_include_vat_usd"`
-	GrandTotalUSD         float64        `json:"grand_total_usd"`
-	TotalExcludeVATIDR    float64        `json:"total_exclude_vat_idr"`
-	TotalIncludeVATIDR    float64        `json:"total_include_vat_idr"`
-	GrandTotalIDR         float64        `json:"grand_total_idr"`
+	Currency           string         `json:"currency"`
+	ColumnTotals       map[string]any `json:"column_totals"`
+	TotalExcludeVAT    float64        `json:"total_exclude_vat"`
+	TotalIncludeVAT    float64        `json:"total_include_vat"`
+	GrandTotal         float64        `json:"grand_total"`
+	TotalExcludeVATIDR float64        `json:"total_exclude_vat_idr,omitempty"`
+	TotalIncludeVATIDR float64        `json:"total_include_vat_idr,omitempty"`
+	GrandTotalIDR      float64        `json:"grand_total_idr,omitempty"`
 }
 
 // ProformaResult encapsulates the complete generated proforma invoice dataset.
@@ -84,6 +85,7 @@ type ProformaResult struct {
 	DueDate           string                 `json:"due_date"`
 	ExchangeRate      float64                `json:"exchange_rate"`
 	KursType          KursType               `json:"kurs_type"`
+	Currency          string                 `json:"currency"`
 	ChargeColumns     []ProformaChargeColumn `json:"charge_columns"`
 	ExcludeVATColumns []string               `json:"exclude_vat_columns"`
 	IncludeVATColumns []string               `json:"include_vat_columns"`

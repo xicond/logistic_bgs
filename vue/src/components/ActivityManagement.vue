@@ -541,7 +541,10 @@
               </el-col>
               <el-col :xs="24" :sm="8">
                 <el-form-item label="UoM" prop="uom">
-                  <el-input v-model="form.uom" placeholder="Kg, Box, etc." tabindex="42" />
+                  <el-select v-model="form.uom" placeholder="Select UoM" clearable filterable style="width: 100%" tabindex="42">
+                    <el-option label="Kg" value="Kg" />
+                    <el-option label="Gram" value="Gram" />
+                  </el-select>
                 </el-form-item>
               </el-col>
             </el-row>
@@ -856,6 +859,7 @@ import { useQuerySync } from '@/composables/useQuerySync'
 import type {
   Activity,
   ActivityFilter,
+  ActivityUoM,
   CreateActivityDTO,
   UpdateActivityDTO,
   ActivityImportResult,
@@ -1282,7 +1286,7 @@ const openEditDialog = (row: Activity) => {
     req_form: row.req_form || '',
     instruction_no: row.instruction_no || '',
     or_number: row.or_number || '',
-    uom: row.uom || 'Kg',
+    uom: (row.uom as ActivityUoM) || null,
     crews_outgoing: row.crews_outgoing || '',
     crews_incoming: row.crews_incoming || '',
     weight_netto: row.weight_netto || 0,

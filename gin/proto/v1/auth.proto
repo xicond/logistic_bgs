@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package v1;
+
+import "google/api/annotations.proto";
+
+option go_package = "logistic_bgs/pkg/proto/v1;v1";
+
+// AuthService provides authentication and token validation procedures.
+service AuthService {
+  // Validate verifies the validity of an access token and returns user details & permissions.
+  rpc Validate (ValidateRequest) returns (ValidateResponse) {
+    option (google.api.http) = {
+      post: "/v1/auth/validate"
+      body: "*"
+    };
+  }
+}
+
+// ValidateRequest represents the incoming request payload for token validation.
+message ValidateRequest {
+  string access_token = 1;
+}
+
+// ErrorList encapsulates a slice of error messages for a specific field.
+message ErrorList {
+  repeated string errors = 1;
+}
+
+// ValidateResponse contains token validity, user identity, permissions, remaining lifetime, and field errors.
+message ValidateResponse {
+  bool valid = 1;
+  uint64 user_id = 2;
+  repeated string permissions = 3;
+  int64 expires_in = 4;
+  map<string, ErrorList> errors = 5;
+}

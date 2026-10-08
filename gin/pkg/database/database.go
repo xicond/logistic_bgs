@@ -675,6 +675,60 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 		return fmt.Errorf("failed to migrate clients and exchange_rates enum columns: %w", err)
 	}
 
+	// 7. Create or ensure activity_uom enum
+	var uomVals []string
+	for _, u := range models.AllActivityUoMs {
+		uomVals = append(uomVals, fmt.Sprintf("'%s'", u))
+	}
+	createUomSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'activity_uom') THEN
+				CREATE TYPE activity_uom AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(uomVals, ", "))
+
+	if err := db.Exec(createUomSQL).Error; err != nil {
+		return fmt.Errorf("failed to create activity_uom enum type: %w", err)
+	}
+
+	for _, u := range models.AllActivityUoMs {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE activity_uom ADD VALUE IF NOT EXISTS '%s'", u)).Error
+	}
+
+	// 8. Migrate activities.uo_m column to activity_uom
+	migrateActivityUoMSQL := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'activities' AND column_name = 'uo_m' AND udt_name != 'activity_uom'
+			) THEN
+				ALTER TABLE activities ALTER COLUMN uo_m DROP DEFAULT;
+				UPDATE activities 
+				SET uo_m = CASE 
+					WHEN LOWER(TRIM(uo_m::text)) IN ('kg', 'kgs', 'kilogram', 'kilograms') THEN 'Kg'
+					WHEN LOWER(TRIM(uo_m::text)) IN ('gr', 'gram', 'grams', 'g') THEN 'Gram'
+					ELSE NULL 
+				END;
+
+				ALTER TABLE activities 
+				ALTER COLUMN uo_m TYPE activity_uom 
+				USING (
+					CASE 
+						WHEN LOWER(TRIM(uo_m::text)) IN ('kg', 'kgs', 'kilogram', 'kilograms') THEN 'Kg'::activity_uom
+						WHEN LOWER(TRIM(uo_m::text)) IN ('gr', 'gram', 'grams', 'g') THEN 'Gram'::activity_uom
+						ELSE NULL 
+					END
+				);
+			END IF;
+		END$$;
+	`
+	if err := db.Exec(migrateActivityUoMSQL).Error; err != nil {
+		return fmt.Errorf("failed to migrate activities.uo_m column to activity_uom: %w", err)
+	}
+
 	return nil
 }
 
@@ -697,6 +751,7 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_activities_from ON activities (from_location)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_to ON activities (to_location)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_or_number ON activities (or_number)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_uom ON activities (uo_m) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_activities_start ON activities (start_date)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_due ON activities (due_date)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_deleted ON activities (deleted_at)",

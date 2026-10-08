@@ -148,7 +148,97 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		allRoutes = append(allRoutes, q.Routes...)
 	}
 
-	// 4. Eager load & prefetch all required exchange rates concurrently
+	// 4. Determine currency presence across all activities and matching quotation routes/pricing
+	hasIDR := false
+	hasUSD := false
+
+currencyScanLoop:
+	for _, act := range activities {
+		categoryNormalized := strings.ToLower(strings.TrimSpace(act.Category))
+		isBankNotes := categoryNormalized == "bank notes" || strings.Contains(categoryNormalized, "bank note")
+		if isBankNotes {
+			hasIDR = true
+		}
+
+		weightNet := act.WeightNetto
+		weightGross := act.WeightGross
+		if act.UoM != nil && (*act.UoM == models.ActivityUoMGram || strings.EqualFold(string(*act.UoM), "gram")) {
+			weightNet = weightNet / 1000.0
+			weightGross = weightGross / 1000.0
+		}
+		chargeableWeight := weightGross
+		if client != nil {
+			switch client.WeightType {
+			case models.WeightNet:
+				chargeableWeight = weightNet
+			case models.WeightGross:
+				chargeableWeight = weightGross
+			case models.WeightTryounce:
+				if troyNum, err := strconv.ParseFloat(strings.TrimSpace(act.TroyOunce), 64); err == nil && troyNum > 0 {
+					chargeableWeight = troyNum
+				} else {
+					chargeableWeight = weightNet
+				}
+			}
+		}
+		if chargeableWeight <= 0 {
+			if weightGross > 0 {
+				chargeableWeight = weightGross
+			} else {
+				chargeableWeight = weightNet
+			}
+		}
+
+		shipmentLower := strings.ToLower(strings.TrimSpace(act.Shipment))
+		var targetRouteType models.RouteType = models.RouteDomestic
+		if strings.Contains(shipmentLower, "export") {
+			targetRouteType = models.RouteExport
+		} else if strings.Contains(shipmentLower, "import") {
+			targetRouteType = models.RouteImport
+		}
+
+		matchedRoute := matchRoute(allRoutes, targetRouteType, act.FromLocation, act.ToLocation, client)
+		if matchedRoute != nil {
+			for _, item := range matchedRoute.PricingItems {
+				if item.MinValueTier != nil && chargeableWeight < *item.MinValueTier {
+					continue
+				}
+				if item.MaxValueTier != nil && chargeableWeight > *item.MaxValueTier {
+					continue
+				}
+				if item.ChargeDenom == models.ChargeDenomIDR {
+					hasIDR = true
+				} else if item.ChargeDenom == models.ChargeDenomUSD {
+					hasUSD = true
+				}
+				if hasIDR && hasUSD {
+					break currencyScanLoop
+				}
+			}
+		}
+		if hasIDR && hasUSD {
+			break currencyScanLoop
+		}
+	}
+
+	activeCurrency := "USD"
+	if hasIDR {
+		activeCurrency = "IDR"
+	}
+
+	// Determine if exchange rates need to be fetched (if USD items or bank notes exist)
+	needExchangeRate := hasUSD
+	if !needExchangeRate {
+		for _, act := range activities {
+			catNorm := strings.ToLower(strings.TrimSpace(act.Category))
+			if catNorm == "bank notes" || strings.Contains(catNorm, "bank note") {
+				needExchangeRate = true
+				break
+			}
+		}
+	}
+
+	// 5. Eager load & prefetch all required exchange rates concurrently if needed
 	distinctDates := make([]time.Time, 0)
 	dateSet := make(map[string]bool)
 	for _, act := range activities {
@@ -165,8 +255,7 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		}
 	}
 
-	// Eagerly prefetch/scrape all required exchange rates concurrently and await DB caching
-	if len(distinctDates) > 0 {
+	if needExchangeRate && len(distinctDates) > 0 {
 		clientKurs := models.KursKMK
 		if client != nil && client.Kurs != "" {
 			clientKurs = client.Kurs
@@ -191,14 +280,13 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 			return nil, err
 		}
 
-		// Exchange rate per instruction:
-		// Eager prefetch has already resolved rates into exchange_rates table.
+		// Exchange rate per instruction
 		exchangeRate := defaultFallbackExchangeRate
 		actRateDate := act.StartDate
 		if actRateDate == nil {
 			actRateDate = act.DueDate
 		}
-		if client != nil {
+		if needExchangeRate && client != nil {
 			kursLower := strings.ToLower(string(client.Kurs))
 			if kursLower == string(models.KursKMK) || kursLower == string(models.KursJisdor) {
 				rateObj, err := s.exchangeRateService.GetRate(ctx, client.Kurs, "USD", actRateDate)
@@ -218,6 +306,10 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		// Determine chargeable weight
 		weightNet := act.WeightNetto
 		weightGross := act.WeightGross
+		if act.UoM != nil && (*act.UoM == models.ActivityUoMGram || strings.EqualFold(string(*act.UoM), "gram")) {
+			weightNet = weightNet / 1000.0
+			weightGross = weightGross / 1000.0
+		}
 		chargeableWeight := weightGross
 		if client != nil {
 			switch client.WeightType {
@@ -241,6 +333,66 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 			}
 		}
 
+		categoryNormalized := strings.ToLower(strings.TrimSpace(act.Category))
+		isBankNotes := categoryNormalized == "bank notes" || strings.Contains(categoryNormalized, "bank note")
+
+		// Determine row value in activeCurrency
+		var value float64
+		if activeCurrency == "USD" {
+			value = act.ValueUSD
+		} else {
+			// activeCurrency == "IDR"
+			if isBankNotes {
+				curLines := parseCurAmountLines(act.CurAmount)
+				var totalValIDR float64
+				clientKurs := models.KursKMK
+				if client != nil && client.Kurs != "" {
+					clientKurs = client.Kurs
+				}
+				for _, cl := range curLines {
+					if strings.EqualFold(cl.CurrencyCode, "IDR") {
+						totalValIDR += cl.Amount
+					} else {
+						exRate, err := s.exchangeRateService.GetRate(ctx, clientKurs, cl.CurrencyCode, actRateDate)
+						if err == nil && exRate != nil && exRate.Rate > 0 {
+							rateVal := exRate.Rate
+							if strings.EqualFold(cl.CurrencyCode, "JPY") && rateVal > 1000 {
+								rateVal = rateVal / 100.0
+							}
+							totalValIDR += cl.Amount * rateVal
+						} else {
+							totalValIDR += cl.Amount * exchangeRate
+						}
+					}
+				}
+				if totalValIDR == 0 && act.ValueUSD > 0 {
+					totalValIDR = math.Round(act.ValueUSD * exchangeRate)
+				}
+				value = totalValIDR
+			} else {
+				if act.CurAmount != "" && strings.Contains(strings.ToUpper(act.CurAmount), "IDR") {
+					curLines := parseCurAmountLines(act.CurAmount)
+					var idrSum float64
+					for _, cl := range curLines {
+						if strings.EqualFold(cl.CurrencyCode, "IDR") {
+							idrSum += cl.Amount
+						}
+					}
+					if idrSum > 0 {
+						value = idrSum
+					} else {
+						value = math.Round(act.ValueUSD * exchangeRate)
+					}
+				} else {
+					value = math.Round(act.ValueUSD * exchangeRate)
+				}
+			}
+		}
+
+		charges := make(map[string]any)
+		charges["currency"] = activeCurrency
+		charges["value"] = value
+
 		// Route Type classification
 		shipmentLower := strings.ToLower(strings.TrimSpace(act.Shipment))
 		var targetRouteType models.RouteType = models.RouteDomestic
@@ -253,48 +405,41 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		// Find matched route
 		matchedRoute := matchRoute(allRoutes, targetRouteType, act.FromLocation, act.ToLocation, client)
 		matchedRouteName := ""
-		chargesUSD := make(map[string]any)
-		chargesIDR := make(map[string]any)
 		insuranceDetails := make([]models.ProformaInsuranceDetail, 0)
 
 		if matchedRoute != nil {
 			matchedRouteName = matchedRoute.RouteName
 
-			categoryNormalized := strings.ToLower(strings.TrimSpace(act.Category))
-			isBankNotes := categoryNormalized == "bank notes" || strings.Contains(categoryNormalized, "bank note")
-
-			var baseChargeIDR float64
-			var baseChargeUSD float64
-			// Step 1: Pre-calculate Base Charge (fixed price per shipment) in IDR and USD
+			// Step 1: Pre-calculate Base Charge in activeCurrency
+			var baseCharge float64
 			for _, item := range matchedRoute.PricingItems {
 				cNameLower := strings.ToLower(strings.TrimSpace(item.ChargeName))
 				if strings.Contains(cNameLower, "base") || item.ChargeMatrix == models.ChargeMatrixPerShipment {
-					rate := 0.0
-					if item.RateAmount != nil {
-						rate = *item.RateAmount
-					}
-					if isBankNotes {
-						baseChargeIDR = rate
-						baseChargeUSD = 0.0
-					} else {
-						if item.ChargeDenom == models.ChargeDenomUSD {
-							baseChargeUSD = rate
-							exRateVal := exchangeRate
-							if client != nil {
-								exRate, err := s.exchangeRateService.GetRate(ctx, client.Kurs, "USD", act.StartDate)
-								if err == nil && exRate != nil && exRate.Rate > 0 {
-									exRateVal = exRate.Rate
+					matches, bRate := calculatePricingItem(item, chargeableWeight, value, 0, act.StartDate, act.DueDate, holidayMap)
+					if matches {
+						if item.IsPercentage() {
+							if activeCurrency == "USD" {
+								baseCharge = math.Round(bRate*100.0) / 100.0
+							} else {
+								baseCharge = math.Round(bRate)
+							}
+						} else {
+							if activeCurrency == "IDR" {
+								if item.ChargeDenom == models.ChargeDenomUSD {
+									baseCharge = math.Round(bRate * exchangeRate)
+								} else {
+									baseCharge = math.Round(bRate)
+								}
+							} else {
+								if item.ChargeDenom == models.ChargeDenomIDR && exchangeRate > 0 {
+									baseCharge = math.Round((bRate/exchangeRate)*100.0) / 100.0
+								} else {
+									baseCharge = math.Round(bRate*100.0) / 100.0
 								}
 							}
-							baseChargeIDR = math.Round(rate * exRateVal)
-						} else {
-							baseChargeIDR = rate
-							if exchangeRate > 0 {
-								baseChargeUSD = math.Round((rate/exchangeRate)*100.0) / 100.0
-							}
 						}
+						break
 					}
-					break
 				}
 			}
 
@@ -304,257 +449,126 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 					continue
 				}
 				matrix := item.ChargeMatrix
-				var chargeIDR float64
-				var chargeUSD float64
+				var finalVal float64
 
-				if matrix == models.ChargeMatrixPerShipment || strings.Contains(strings.ToLower(chargeName), "base") {
-					// Charge Name: Base Charge -> fixed price per shipment
-					switch item.ChargeDenom {
-					case models.ChargeDenomUSD:
-						chargeUSD = *item.RateAmount
-						if exchangeRate > 0 {
-							chargeIDR = math.Round(chargeUSD * exchangeRate)
-						} else {
-							chargeIDR = 0.0
-						}
-					case models.ChargeDenomIDR:
-						chargeIDR = *item.RateAmount
-						if exchangeRate > 0 {
-							chargeUSD = math.Round(math.Ceil((chargeIDR/exchangeRate)*100.0) / 100.0)
-						} else {
-							chargeUSD = 0.0
-						}
-					case models.ChargeDenomPercent:
-						chargeUSD = math.Round(math.Ceil(baseChargeUSD**item.RateAmount*100) / 100)
-						chargeIDR = math.Round(math.Ceil(baseChargeIDR**item.RateAmount*100) / 100)
+				if isBankNotes && (matrix == models.ChargeMatrixPercentageBase || matrix == models.ChargeMatrixPerValue) && item.IsPercentage() {
+					curLines := parseCurAmountLines(act.CurAmount)
+					clientKurs := models.KursKMK
+					if client != nil && client.Kurs != "" {
+						clientKurs = client.Kurs
 					}
-				} else if matrix == models.ChargeMatrixPerTrip {
-					// Charge Formula: per_trip -> branches into (Collect, Delivery)
-					rate := 0.0
+					dateStr := ""
+					if act.StartDate != nil {
+						dateStr = act.StartDate.Format("2006-01-02")
+					}
+
+					insRate := 0.0
 					if item.RateAmount != nil {
-						rate = *item.RateAmount
+						insRate = *item.RateAmount
 					}
-					var singleUSD, singleIDR float64
-					if item.IsPercentage() {
-						if isBankNotes {
-							totalValIDR := 0.0
-							curLines := parseCurAmountLines(act.CurAmount)
-							clientKurs := models.KursKMK
-							if client != nil && client.Kurs != "" {
-								clientKurs = client.Kurs
-							}
-							for _, cl := range curLines {
-								if strings.EqualFold(cl.CurrencyCode, "IDR") {
-									totalValIDR += cl.Amount
-								} else {
-									exRate, err := s.exchangeRateService.GetRate(ctx, clientKurs, cl.CurrencyCode, act.StartDate)
-									if err == nil && exRate != nil && exRate.Rate > 0 {
-										exRateVal := exRate.Rate
-										if strings.EqualFold(cl.CurrencyCode, "JPY") && exRateVal > 1000 {
-											exRateVal = exRateVal / 100.0
-										}
-										totalValIDR += cl.Amount * exRateVal
-									} else if exchangeRate > 0 {
-										totalValIDR += cl.Amount * exchangeRate
+					insFactor := insRate / 100.0
+
+					var currentDetails []models.ProformaInsuranceDetail
+					var totalInsIDR float64
+
+					if len(curLines) > 0 {
+						for _, cl := range curLines {
+							var exRateVal float64
+							var lineIDR float64
+
+							if strings.EqualFold(cl.CurrencyCode, "IDR") {
+								exRateVal = 1.0
+								lineIDR = cl.Amount
+							} else {
+								exRate, err := s.exchangeRateService.GetRate(ctx, clientKurs, cl.CurrencyCode, actRateDate)
+								if err == nil && exRate != nil && exRate.Rate > 0 {
+									exRateVal = exRate.Rate
+									if strings.EqualFold(cl.CurrencyCode, "JPY") && exRateVal > 1000 {
+										exRateVal = exRateVal / 100.0
 									}
-								}
-							}
-							if totalValIDR == 0 && act.ValueUSD > 0 && exchangeRate > 0 {
-								totalValIDR = act.ValueUSD * exchangeRate
-							}
-							singleIDR = math.Round(totalValIDR * (rate / 100.0))
-							singleUSD = 0.0
-						} else {
-							singleUSD = math.Round(math.Ceil(act.ValueUSD*(rate/100.0)*10000.0)/100.0) / 100.0
-							singleIDR = math.Round(singleUSD * exchangeRate)
-						}
-					} else {
-						// Fixed rate
-						if item.ChargeDenom == models.ChargeDenomUSD {
-							singleUSD = rate
-							singleIDR = math.Round(rate * exchangeRate)
-						} else {
-							singleIDR = rate
-							if exchangeRate > 0 {
-								singleUSD = math.Round((rate/exchangeRate)*100.0) / 100.0
-							}
-						}
-					}
-					if isBankNotes {
-						chargesUSD[chargeName] = 0.0
-						chargesIDR[chargeName] = map[string]float64{"Collect": singleIDR, "Delivery": singleIDR}
-					} else {
-						chargesUSD[chargeName] = map[string]float64{"Collect": singleUSD, "Delivery": singleUSD}
-						chargesIDR[chargeName] = map[string]float64{"Collect": singleIDR, "Delivery": singleIDR}
-					}
-				} else if (matrix == models.ChargeMatrixPercentageBase || matrix == models.ChargeMatrixPerValue) && item.ChargeDenom == models.ChargeDenomPercent {
-					switch {
-					case isBankNotes:
-						// Specialized calculation for Category: Bank Notes
-						// Bank Notes is strictly charges_idr only (no USD charges)
-
-						// Step 2: Evaluate each pricing item on the route for Bank Notes in IDR
-						// Charge Name: Insurance -> recalculate Value in IDR from cur_amount explode by newline + ExchangeRate lookup
-						curLines := parseCurAmountLines(act.CurAmount)
-						clientKurs := models.KursKMK
-						if client != nil && client.Kurs != "" {
-							clientKurs = client.Kurs
-						}
-						dateStr := ""
-						if act.StartDate != nil {
-							dateStr = act.StartDate.Format("2006-01-02")
-						}
-
-						insRate := 0.0
-						if item.RateAmount != nil {
-							insRate = *item.RateAmount
-						}
-						// Percentage rate in quotation (e.g. 0.005%) is divided by 100 for mathematical multiplier (e.g. 0.00005)
-						insFactor := insRate / 100.0
-
-						var currentDetails []models.ProformaInsuranceDetail
-						var totalInsIDR float64
-
-						if len(curLines) > 0 {
-							for _, cl := range curLines {
-								var exRateVal float64
-								var lineIDR float64
-
-								if strings.EqualFold(cl.CurrencyCode, "IDR") {
-									exRateVal = 1.0
-									lineIDR = cl.Amount
+									lineIDR = cl.Amount * exRateVal
 								} else {
-									exRate, err := s.exchangeRateService.GetRate(ctx, clientKurs, cl.CurrencyCode, act.StartDate)
-									if err == nil && exRate != nil && exRate.Rate > 0 {
-										exRateVal = exRate.Rate
-										// JPY in KMK is published per 100 JPY; normalize to 1 JPY unit if needed
-										if strings.EqualFold(cl.CurrencyCode, "JPY") && exRateVal > 1000 {
-											exRateVal = exRateVal / 100.0
-										}
+									if strings.EqualFold(cl.CurrencyCode, "USD") && exchangeRate > 0 {
+										exRateVal = exchangeRate
 										lineIDR = cl.Amount * exRateVal
+										warnings = append(warnings, fmt.Sprintf("Instruction %s: ExchangeRate for %s on %s (Kurs: %s) not found in table; fallback to filter rate Rp %.2f", act.InstructionNo, cl.CurrencyCode, dateStr, clientKurs, exchangeRate))
 									} else {
-										if strings.EqualFold(cl.CurrencyCode, "USD") && exchangeRate > 0 {
-											exRateVal = exchangeRate
-											lineIDR = cl.Amount * exRateVal
-											warnings = append(warnings, fmt.Sprintf("Instruction %s: ExchangeRate for %s on %s (Kurs: %s) not found in table; fallback to filter rate Rp %.2f", act.InstructionNo, cl.CurrencyCode, dateStr, clientKurs, exchangeRate))
-										} else {
-											warnings = append(warnings, fmt.Sprintf("Instruction %s: ExchangeRate for currency %s on date %s (Kurs: %s) not found in exchange_rates table", act.InstructionNo, cl.CurrencyCode, dateStr, clientKurs))
-										}
+										warnings = append(warnings, fmt.Sprintf("Instruction %s: ExchangeRate for currency %s on date %s (Kurs: %s) not found in exchange_rates table", act.InstructionNo, cl.CurrencyCode, dateStr, clientKurs))
 									}
 								}
-
-								lineInsIDR := math.Round(lineIDR * insFactor)
-								totalInsIDR += lineInsIDR
-
-								currentDetails = append(currentDetails, models.ProformaInsuranceDetail{
-									CurrencyCode:       cl.CurrencyCode,
-									Amount:             cl.Amount,
-									ExchangeRate:       exRateVal,
-									AmountIDR:          lineIDR,
-									InsuranceRate:      insRate,
-									InsuranceAmountIDR: lineInsIDR,
-								})
 							}
-						} else if act.ValueUSD > 0 {
-							exRateVal := exchangeRate
-							lineIDR := act.ValueUSD * exRateVal
+
 							lineInsIDR := math.Round(lineIDR * insFactor)
-							totalInsIDR = lineInsIDR
+							totalInsIDR += lineInsIDR
 
 							currentDetails = append(currentDetails, models.ProformaInsuranceDetail{
-								CurrencyCode:       "USD",
-								Amount:             act.ValueUSD,
+								CurrencyCode:       cl.CurrencyCode,
+								Amount:             cl.Amount,
 								ExchangeRate:       exRateVal,
 								AmountIDR:          lineIDR,
 								InsuranceRate:      insRate,
 								InsuranceAmountIDR: lineInsIDR,
 							})
 						}
-
-						insuranceDetails = currentDetails
-						chargeIDR = totalInsIDR
-					default:
-						insRate := 0.0
-						if item.RateAmount != nil {
-							insRate = *item.RateAmount
-						}
-						insFactor := insRate / 100.0
-						if act.CurAmount != "" && strings.Contains(strings.ToUpper(act.CurAmount), "IDR") {
-							curLines := parseCurAmountLines(act.CurAmount)
-							var valIDR float64
-							for _, cl := range curLines {
-								if strings.EqualFold(cl.CurrencyCode, "IDR") {
-									valIDR += cl.Amount
-								}
-							}
-							if valIDR > 0 {
-								chargeIDR = math.Round(valIDR * insFactor)
-								if exchangeRate > 0 {
-									chargeUSD = math.Round((chargeIDR/exchangeRate)*100.0) / 100.0
-								}
-							} else {
-								chargeUSD = math.Round(math.Round(act.ValueUSD*insFactor*10000.0)/100.0) / 100.0
-								chargeIDR = math.Round(chargeUSD * exchangeRate)
-							}
-						} else {
-							chargeUSD = math.Round(math.Round(act.ValueUSD*insFactor*10000.0)/100.0) / 100.0
-							chargeIDR = math.Round(chargeUSD * exchangeRate)
-						}
-					}
-
-				} else {
-					value := act.ValueUSD
-					if !isBankNotes { // @FIXME temporary
+					} else if act.ValueUSD > 0 {
 						exRateVal := exchangeRate
-						if client != nil {
-							exRate, err := s.exchangeRateService.GetRate(ctx, client.Kurs, "USD", act.StartDate)
-							if err == nil && exRate != nil && exRate.Rate > 0 {
-								exRateVal = exRate.Rate
-							}
-						}
-						value = act.ValueUSD * exRateVal
+						lineIDR := act.ValueUSD * exRateVal
+						lineInsIDR := math.Round(lineIDR * insFactor)
+						totalInsIDR = lineInsIDR
+
+						currentDetails = append(currentDetails, models.ProformaInsuranceDetail{
+							CurrencyCode:       "USD",
+							Amount:             act.ValueUSD,
+							ExchangeRate:       exRateVal,
+							AmountIDR:          lineIDR,
+							InsuranceRate:      insRate,
+							InsuranceAmountIDR: lineInsIDR,
+						})
 					}
 
-					currBaseCharge := baseChargeUSD
-					if isBankNotes {
-						currBaseCharge = baseChargeIDR
+					insuranceDetails = currentDetails
+					finalVal = totalInsIDR
+				} else {
+					matches, rawCharge := calculatePricingItem(item, chargeableWeight, value, baseCharge, act.StartDate, act.DueDate, holidayMap)
+					if !matches {
+						if _, exists := charges[chargeName]; !exists {
+							charges[chargeName] = 0.0
+						}
+						continue
 					}
 
-					// General pricing item
-					matches, charge := calculatePricingItem(item, chargeableWeight, value, currBaseCharge, act.StartDate, act.DueDate, holidayMap)
-
-					if matches {
-						if isBankNotes {
-							chargeIDR = charge
-							chargeUSD = 0.0
-							chargesUSD[chargeName] = 0.0
-						} else {
-							if item.ChargeDenom == models.ChargeDenomIDR {
-								chargeIDR = charge
-								if exchangeRate > 0 {
-									chargeUSD = math.Round((charge/exchangeRate)*100.0) / 100.0
-								}
-								chargesUSD[chargeName] = chargeUSD
-							} else {
-								chargeUSD = math.Round(math.Ceil(charge*10000.0)/100.0) / 100.0
-								chargeIDR += math.Round(chargeUSD * exchangeRate)
-								chargesUSD[chargeName] = chargeUSD
-							}
-						}
+					if item.IsPercentage() {
+						finalVal = rawCharge
 					} else {
-						chargesUSD[chargeName] = 0.0
+						if activeCurrency == "IDR" && item.ChargeDenom == models.ChargeDenomUSD {
+							if exchangeRate > 0 {
+								finalVal = rawCharge * exchangeRate
+							} else {
+								finalVal = 0.0
+							}
+						} else if activeCurrency == "USD" && item.ChargeDenom == models.ChargeDenomIDR {
+							if exchangeRate > 0 {
+								finalVal = rawCharge / exchangeRate
+							} else {
+								finalVal = 0.0
+							}
+						} else {
+							finalVal = rawCharge
+						}
 					}
 				}
 
-				if matrix != models.ChargeMatrixPerTrip {
-					switch {
-					case isBankNotes:
-						// Category Bank Note is strictly charges_idr only (no USD charges)
-						chargesIDR[chargeName] = chargeIDR
-						chargesUSD[chargeName] = 0.0
-					default:
-						chargesIDR[chargeName] = chargeIDR
-						chargesUSD[chargeName] = chargeUSD
+				if activeCurrency == "IDR" {
+					finalVal = math.Round(finalVal)
+				} else {
+					finalVal = math.Round(finalVal*100.0) / 100.0
+				}
+
+				if matrix == models.ChargeMatrixPerTrip {
+					charges[chargeName] = map[string]float64{"Collect": finalVal, "Delivery": finalVal}
+				} else {
+					if finalVal > 0 || charges[chargeName] == nil {
+						charges[chargeName] = finalVal
 					}
 				}
 
@@ -592,11 +606,12 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 			WeightNetto:      weightNet,
 			WeightGross:      weightGross,
 			ChargeableWeight: chargeableWeight,
+			UoM:              act.UoM,
 			ValueUSD:         act.ValueUSD,
 			CurAmount:        act.CurAmount,
 			MatchedRouteName: matchedRouteName,
-			ChargesUSD:       chargesUSD,
-			ChargesIDR:       chargesIDR,
+			Currency:         activeCurrency,
+			Charges:          charges,
 			InsuranceDetails: insuranceDetails,
 		}
 
@@ -623,14 +638,10 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	}
 
 	// 6. Aggregate row subtotals and column totals
-	colTotalsUSD := make(map[string]any)
-	colTotalsIDR := make(map[string]any)
-	numTotalsUSD := make(map[string]float64)
-	numTotalsIDR := make(map[string]float64)
-	tripTotalsUSD := make(map[string]map[string]float64)
-	tripTotalsIDR := make(map[string]map[string]float64)
-	var grandTotalExcludeUSD, grandTotalIncludeUSD float64
-	var grandTotalExcludeIDR, grandTotalIncludeIDR float64
+	colTotals := make(map[string]any)
+	numTotals := make(map[string]float64)
+	tripTotals := make(map[string]map[string]float64)
+	var grandTotalExclude, grandTotalInclude float64
 
 	getChargeValues := func(v any) (total float64, collect float64, delivery float64, isTrip bool) {
 		if v == nil {
@@ -660,108 +671,101 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	}
 
 	for i := range rows {
-		var subExUSD, subIncUSD float64
-		var subExIDR, subIncIDR float64
+		var subEx, subInc float64
 
 		for _, col := range excludeVATCols {
-			totUSD, cUSD, dUSD, isTripUSD := getChargeValues(rows[i].ChargesUSD[col])
-			totIDR, cIDR, dIDR, isTripIDR := getChargeValues(rows[i].ChargesIDR[col])
-			subExUSD += totUSD
-			subExIDR += totIDR
+			tot, c, d, isTrip := getChargeValues(rows[i].Charges[col])
+			subEx += tot
 
-			if isTripUSD {
-				if tripTotalsUSD[col] == nil {
-					tripTotalsUSD[col] = make(map[string]float64)
+			if isTrip {
+				if tripTotals[col] == nil {
+					tripTotals[col] = make(map[string]float64)
 				}
-				tripTotalsUSD[col]["Collect"] += cUSD
-				tripTotalsUSD[col]["Delivery"] += dUSD
+				tripTotals[col]["Collect"] += c
+				tripTotals[col]["Delivery"] += d
 			} else {
-				numTotalsUSD[col] += totUSD
-			}
-
-			if isTripIDR {
-				if tripTotalsIDR[col] == nil {
-					tripTotalsIDR[col] = make(map[string]float64)
-				}
-				tripTotalsIDR[col]["Collect"] += cIDR
-				tripTotalsIDR[col]["Delivery"] += dIDR
-			} else {
-				numTotalsIDR[col] += totIDR
+				numTotals[col] += tot
 			}
 		}
+
 		for _, col := range includeVATCols {
-			totUSD, cUSD, dUSD, isTripUSD := getChargeValues(rows[i].ChargesUSD[col])
-			totIDR, cIDR, dIDR, isTripIDR := getChargeValues(rows[i].ChargesIDR[col])
-			subIncUSD += totUSD
-			subIncIDR += totIDR
+			tot, c, d, isTrip := getChargeValues(rows[i].Charges[col])
+			subInc += tot
 
-			if isTripUSD {
-				if tripTotalsUSD[col] == nil {
-					tripTotalsUSD[col] = make(map[string]float64)
+			if isTrip {
+				if tripTotals[col] == nil {
+					tripTotals[col] = make(map[string]float64)
 				}
-				tripTotalsUSD[col]["Collect"] += cUSD
-				tripTotalsUSD[col]["Delivery"] += dUSD
+				tripTotals[col]["Collect"] += c
+				tripTotals[col]["Delivery"] += d
 			} else {
-				numTotalsUSD[col] += totUSD
-			}
-
-			if isTripIDR {
-				if tripTotalsIDR[col] == nil {
-					tripTotalsIDR[col] = make(map[string]float64)
-				}
-				tripTotalsIDR[col]["Collect"] += cIDR
-				tripTotalsIDR[col]["Delivery"] += dIDR
-			} else {
-				numTotalsIDR[col] += totIDR
+				numTotals[col] += tot
 			}
 		}
 
-		rows[i].SubtotalExcludeVATUSD = math.Round(subExUSD*100) / 100
-		rows[i].SubtotalIncludeVATUSD = math.Round(subIncUSD*100) / 100
-		rows[i].TotalUSD = math.Round((subExUSD+subIncUSD)*100) / 100
+		if activeCurrency == "IDR" {
+			rows[i].SubtotalExcludeVAT = math.Round(subEx)
+			rows[i].SubtotalIncludeVAT = math.Round(subInc)
+			rows[i].Total = math.Round(subEx + subInc)
+			rows[i].SubtotalExcludeVATIDR = rows[i].SubtotalExcludeVAT
+			rows[i].SubtotalIncludeVATIDR = rows[i].SubtotalIncludeVAT
+			rows[i].TotalIDR = rows[i].Total
+		} else {
+			// USD
+			rows[i].SubtotalExcludeVAT = math.Round(subEx*100) / 100
+			rows[i].SubtotalIncludeVAT = math.Round(subInc*100) / 100
+			rows[i].Total = math.Round((subEx+subInc)*100) / 100
+			if defaultFallbackExchangeRate > 0 {
+				rows[i].SubtotalExcludeVATIDR = math.Round(rows[i].SubtotalExcludeVAT * defaultFallbackExchangeRate)
+				rows[i].SubtotalIncludeVATIDR = math.Round(rows[i].SubtotalIncludeVAT * defaultFallbackExchangeRate)
+				rows[i].TotalIDR = rows[i].SubtotalExcludeVATIDR + rows[i].SubtotalIncludeVATIDR
+			}
+		}
 
-		rows[i].SubtotalExcludeVATIDR = math.Round(subExIDR)
-		rows[i].SubtotalIncludeVATIDR = math.Round(subIncIDR)
-		rows[i].TotalIDR = math.Round(subExIDR + subIncIDR)
-
-		grandTotalExcludeUSD += rows[i].SubtotalExcludeVATUSD
-		grandTotalIncludeUSD += rows[i].SubtotalIncludeVATUSD
-		grandTotalExcludeIDR += rows[i].SubtotalExcludeVATIDR
-		grandTotalIncludeIDR += rows[i].SubtotalIncludeVATIDR
+		grandTotalExclude += rows[i].SubtotalExcludeVAT
+		grandTotalInclude += rows[i].SubtotalIncludeVAT
 	}
 
 	for _, col := range chargeColumnOrder {
 		if chargeColumnMap[col].ChargeMatrix == string(models.ChargeMatrixPerTrip) {
-			if tripTotalsUSD[col] != nil {
-				colTotalsUSD[col] = tripTotalsUSD[col]
+			if tripTotals[col] != nil {
+				colTotals[col] = tripTotals[col]
 			} else {
-				colTotalsUSD[col] = map[string]float64{"Collect": 0, "Delivery": 0}
-			}
-			if tripTotalsIDR[col] != nil {
-				colTotalsIDR[col] = tripTotalsIDR[col]
-			} else {
-				colTotalsIDR[col] = map[string]float64{"Collect": 0, "Delivery": 0}
+				colTotals[col] = map[string]float64{"Collect": 0, "Delivery": 0}
 			}
 		} else {
-			colTotalsUSD[col] = numTotalsUSD[col]
-			colTotalsIDR[col] = numTotalsIDR[col]
+			if activeCurrency == "IDR" {
+				colTotals[col] = math.Round(numTotals[col])
+			} else {
+				colTotals[col] = math.Round(numTotals[col]*100) / 100
+			}
 		}
 	}
 
 	summary := models.ProformaSummary{
-		ColumnTotalsUSD:    colTotalsUSD,
-		ColumnTotalsIDR:    colTotalsIDR,
-		TotalExcludeVATUSD: math.Round(grandTotalExcludeUSD*100) / 100,
-		TotalIncludeVATUSD: math.Round(grandTotalIncludeUSD*100) / 100,
-		GrandTotalUSD:      math.Round((grandTotalExcludeUSD+grandTotalIncludeUSD)*100) / 100,
-		TotalExcludeVATIDR: math.Round(grandTotalExcludeIDR),
-		TotalIncludeVATIDR: math.Round(grandTotalIncludeIDR),
-		GrandTotalIDR:      math.Round(grandTotalExcludeIDR + grandTotalIncludeIDR),
+		Currency:        activeCurrency,
+		ColumnTotals:    colTotals,
+		TotalExcludeVAT: grandTotalExclude,
+		TotalIncludeVAT: grandTotalInclude,
+		GrandTotal:      grandTotalExclude + grandTotalInclude,
 	}
-
-	// 7. Compose temporary view table in PostgreSQL
-	// tempTableName := fmt.Sprintf("temp_proforma_%d", time.Now().UnixNano())
-	// _ = s.createPostgresTempTable(ctx, tempTableName, rows)
+	if activeCurrency == "IDR" {
+		summary.TotalExcludeVAT = math.Round(summary.TotalExcludeVAT)
+		summary.TotalIncludeVAT = math.Round(summary.TotalIncludeVAT)
+		summary.GrandTotal = math.Round(summary.GrandTotal)
+		summary.TotalExcludeVATIDR = summary.TotalExcludeVAT
+		summary.TotalIncludeVATIDR = summary.TotalIncludeVAT
+		summary.GrandTotalIDR = summary.GrandTotal
+	} else {
+		summary.TotalExcludeVAT = math.Round(summary.TotalExcludeVAT*100) / 100
+		summary.TotalIncludeVAT = math.Round(summary.TotalIncludeVAT*100) / 100
+		summary.GrandTotal = math.Round(summary.GrandTotal*100) / 100
+		if defaultFallbackExchangeRate > 0 {
+			summary.TotalExcludeVATIDR = math.Round(summary.TotalExcludeVAT * defaultFallbackExchangeRate)
+			summary.TotalIncludeVATIDR = math.Round(summary.TotalIncludeVAT * defaultFallbackExchangeRate)
+			summary.GrandTotalIDR = summary.TotalExcludeVATIDR + summary.TotalIncludeVATIDR
+		}
+	}
 
 	clientName := filter.ClientName
 	var kursType models.KursType = models.KursKMK
@@ -787,6 +791,7 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		DueDate:           trimmedDue,
 		ExchangeRate:      defaultFallbackExchangeRate,
 		KursType:          kursType,
+		Currency:          activeCurrency,
 		ChargeColumns:     chargeColumns,
 		ExcludeVATColumns: excludeVATCols,
 		IncludeVATColumns: includeVATCols,
@@ -860,8 +865,8 @@ func countHolidays(start, due *time.Time, holidayMap map[int]struct{}) float64 {
 	return holidays
 }
 
-// calculatePricingItem evaluates a pricing item against weight, declared USD value, base charge, and dates.
-func calculatePricingItem(item models.QuotationPricingItem, weight, valueUSD, baseCharge float64, start, due *time.Time, holidayMap ...map[int]struct{}) (bool, float64) {
+// calculatePricingItem evaluates a pricing item against weight, declared nominal value, base charge, and dates.
+func calculatePricingItem(item models.QuotationPricingItem, weight, value, baseCharge float64, start, due *time.Time, holidayMap ...map[int]struct{}) (bool, float64) {
 	var hMap map[int]struct{}
 	if len(holidayMap) > 0 {
 		hMap = holidayMap[0]
@@ -906,18 +911,22 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, valueUSD, ba
 		if item.IsPercentage() {
 			factor = rate / 100.0
 		}
+		cNameLower := strings.ToLower(item.ChargeName)
+		if strings.Contains(cNameLower, "insurance") || strings.Contains(cNameLower, "asuransi") {
+			return true, factor * value
+		}
 		return true, factor * baseCharge
 
 	case models.ChargeMatrixPerValue:
-		// Check tier bracket against valueUSD
-		if item.MinValueTier != nil && valueUSD < *item.MinValueTier {
+		// Check tier bracket against value
+		if item.MinValueTier != nil && value < *item.MinValueTier {
 			return false, 0
 		}
-		if item.MaxValueTier != nil && valueUSD > *item.MaxValueTier {
+		if item.MaxValueTier != nil && value > *item.MaxValueTier {
 			return false, 0
 		}
 		if item.IsPercentage() {
-			return true, valueUSD * (rate / 100.0)
+			return true, value * (rate / 100.0)
 		}
 		return true, rate
 
@@ -945,7 +954,7 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, valueUSD, ba
 
 	case models.ChargeMatrixPerTrip:
 		if item.IsPercentage() {
-			return true, valueUSD * (rate / 100.0)
+			return true, value * (rate / 100.0)
 		}
 		return true, rate
 
@@ -965,14 +974,23 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, valueUSD, ba
 		return true, months * rate
 
 	case models.ChargeMatrixPerShipment:
+		if item.MinValueTier != nil && weight < *item.MinValueTier {
+			return false, 0
+		}
+		if item.MaxValueTier != nil && weight > *item.MaxValueTier {
+			return false, 0
+		}
 		if item.IsPercentage() {
-			return true, valueUSD * (rate / 100.0)
+			if baseCharge > 0 {
+				return true, baseCharge * (rate / 100.0)
+			}
+			return true, value * (rate / 100.0)
 		}
 		return true, rate
 
 	default:
 		if item.IsPercentage() {
-			return true, valueUSD * (rate / 100.0)
+			return true, value * (rate / 100.0)
 		}
 		return true, rate
 	}

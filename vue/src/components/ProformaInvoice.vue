@@ -104,13 +104,9 @@
       </div>
 
       <div class="toolbar-actions">
-        <el-radio-group v-model="viewMode" size="small">
-          <el-radio-button value="both" :disabled="proformaResult?.summary?.grand_total_usd === 0">Both (USD &
-            IDR)</el-radio-button>
-          <el-radio-button value="usd" :disabled="proformaResult?.summary?.grand_total_usd === 0">USD
-            Only</el-radio-button>
-          <el-radio-button value="idr">IDR Only</el-radio-button>
-        </el-radio-group>
+        <el-tag v-if="proformaResult" size="default" :type="proformaResult.currency === 'USD' ? 'success' : 'warning'" effect="dark" style="margin-right: 8px; font-weight: bold;">
+          Currency: {{ proformaResult.currency }}
+        </el-tag>
 
         <el-button type="success" plain size="small" @click="exportToExcel">
           <el-icon>
@@ -133,24 +129,32 @@
       </ul>
     </el-alert>
 
-    <!-- Table 1: USD Breakdown (Yellow: 1.1% Exclude, Grey: 11% Exclude) -->
-    <div
-      v-if="proformaResult && (viewMode === 'both' || viewMode === 'usd') && proformaResult.summary.grand_total_usd > 0"
-      class="glass-panel table-panel">
-      <div class="table-banner usd-banner">
+    <!-- Unified Proforma Invoice Table -->
+    <div v-if="proformaResult" class="glass-panel table-panel" :class="{ 'idr-panel': proformaResult.currency === 'IDR' }">
+      <div class="table-banner" :class="proformaResult.currency === 'IDR' ? 'idr-banner' : 'usd-banner'">
         <div class="banner-title">
           <el-icon>
-            <Coin />
+            <Coin v-if="proformaResult.currency === 'USD'" />
+            <Money v-else />
           </el-icon>
-          <span>Proforma Invoice (USD) - Currency Unit: USD</span>
+          <span>Proforma Invoice ({{ proformaResult.currency }}) - Currency Unit: {{ proformaResult.currency }}</span>
+          <span v-if="proformaResult.currency === 'USD' && proformaResult.exchange_rate">
+            &bull; Kurs: Rp {{ formatNumber(proformaResult.exchange_rate) }}
+          </span>
         </div>
         <div class="banner-tag">
-          Grand Total: <span class="font-mono font-bold">${{ formatNumber(finalTotalUSD, 2) }}</span>
+          Grand Total:
+          <span class="font-mono font-bold">
+            {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(finalTotal, proformaResult.currency === 'USD' ? 2 : 0) }}
+          </span>
+          <span v-if="proformaResult.currency === 'USD'" class="text-secondary" style="margin-left: 8px; font-size: 12px;">
+            (Rp {{ formatNumber(finalTotalIDR, 0) }})
+          </span>
         </div>
       </div>
 
       <div class="horizontal-scroll-wrapper">
-        <table class="proforma-table usd-theme">
+        <table class="proforma-table" :class="proformaResult.currency === 'IDR' ? 'idr-theme' : 'usd-theme'">
           <thead>
             <!-- Level 1 Super Headers (Only shown when mixed VAT categories exist) -->
             <tr v-if="isMixedVAT" class="super-header-row">
@@ -174,35 +178,35 @@
               <th class="col-route" :rowspan="hasTripCol ? 2 : 1">Route (From &rarr; To)</th>
               <th class="col-dates" :rowspan="hasTripCol ? 2 : 1">Date Trip</th>
               <th class="col-weight" :rowspan="hasTripCol ? 2 : 1">Weight (Kg)</th>
-              <th class="col-val" :rowspan="hasTripCol ? 2 : 1">Value USD</th>
+              <th class="col-val" :rowspan="hasTripCol ? 2 : 1">Value ({{ proformaResult.currency }})</th>
 
               <!-- Dynamic Exclude 1.1% VAT Columns -->
-              <th v-for="col in proformaResult.exclude_vat_columns" :key="'usd-ex-' + col" class="col-charge"
+              <th v-for="col in proformaResult.exclude_vat_columns" :key="'ex-' + col" class="col-charge"
                 :class="{ 'vat-11-cell': isMixedVAT }" :colspan="isTripCol(col) ? 2 : 1"
                 :rowspan="isTripCol(col) ? 1 : (hasTripCol ? 2 : 1)">
                 {{ col }}
               </th>
 
               <!-- Dynamic Include 11% VAT Columns -->
-              <th v-for="col in proformaResult.include_vat_columns" :key="'usd-inc-' + col" class="col-charge"
+              <th v-for="col in proformaResult.include_vat_columns" :key="'inc-' + col" class="col-charge"
                 :class="{ 'vat-standard-cell': isMixedVAT }" :colspan="isTripCol(col) ? 2 : 1"
                 :rowspan="isTripCol(col) ? 1 : (hasTripCol ? 2 : 1)">
                 {{ col }}
               </th>
 
               <!-- Row Total Column -->
-              <th class="col-row-total" :rowspan="hasTripCol ? 2 : 1">TOTAL USD</th>
+              <th class="col-row-total" :rowspan="hasTripCol ? 2 : 1">TOTAL ({{ proformaResult.currency }})</th>
             </tr>
 
             <!-- Level 3 Sub-columns for per_trip charges (Collect / Delivery) -->
             <tr v-if="hasTripCol" class="sub-header-subrow">
-              <template v-for="col in proformaResult.exclude_vat_columns" :key="'usd-sub-ex-' + col">
+              <template v-for="col in proformaResult.exclude_vat_columns" :key="'sub-ex-' + col">
                 <template v-if="isTripCol(col)">
                   <th class="sub-col-header" :class="{ 'vat-11-cell': isMixedVAT }">Collect</th>
                   <th class="sub-col-header" :class="{ 'vat-11-cell': isMixedVAT }">Delivery</th>
                 </template>
               </template>
-              <template v-for="col in proformaResult.include_vat_columns" :key="'usd-sub-inc-' + col">
+              <template v-for="col in proformaResult.include_vat_columns" :key="'sub-inc-' + col">
                 <template v-if="isTripCol(col)">
                   <th class="sub-col-header" :class="{ 'vat-standard-cell': isMixedVAT }">Collect</th>
                   <th class="sub-col-header" :class="{ 'vat-standard-cell': isMixedVAT }">Delivery</th>
@@ -211,7 +215,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, idx) in proformaResult.rows" :key="'usd-row-' + row.activity_id" class="data-row">
+            <tr v-for="(row, idx) in proformaResult.rows" :key="'row-' + row.activity_id" class="data-row">
               <td class="text-center font-mono">{{ idx + 1 }}</td>
               <td class="font-mono font-bold">{{ row.instruction_no }}</td>
               <td class="font-mono text-secondary">{{ row.or_number || '-' }}</td>
@@ -223,7 +227,7 @@
               </td>
               <td class="text-right font-mono">{{ formatNumber(row.chargeable_weight, 2) }}</td>
               <td class="text-right font-mono">
-                ${{ formatNumber(row.value_usd, 2) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.charges?.value ?? (proformaResult.currency === 'USD' ? row.value_usd : row.value_usd * proformaResult.exchange_rate), proformaResult.currency === 'USD' ? 2 : 0) }}
                 <el-tooltip v-if="row.cur_amount" placement="top" raw-content>
                   <template #content>
                     <pre class="font-mono text-xs m-0"
@@ -236,308 +240,29 @@
 
               <!-- Dynamic Exclude 1.1% VAT Charge Values -->
               <template v-for="col in proformaResult.exclude_vat_columns"
-                :key="'usd-val-ex-' + col + '-' + row.activity_id">
+                :key="'val-ex-' + col + '-' + row.activity_id">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatCellCharge(getChargeTripVal(row.charges_usd[col], 'Collect')) }}
+                    {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Collect'), proformaResult.currency) }}
                   </td>
                   <td class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatCellCharge(getChargeTripVal(row.charges_usd[col], 'Delivery')) }}
+                    {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Delivery'), proformaResult.currency) }}
                   </td>
                 </template>
                 <td v-else class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
-                  {{ formatCellCharge(getScalarChargeVal(row.charges_usd[col])) }}
+                  {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
                 </td>
               </template>
 
               <!-- Dynamic Include 11% VAT Charge Values -->
               <template v-for="col in proformaResult.include_vat_columns"
-                :key="'usd-val-inc-' + col + '-' + row.activity_id">
+                :key="'val-inc-' + col + '-' + row.activity_id">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatCellCharge(getChargeTripVal(row.charges_usd[col], 'Collect')) }}
+                    {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Collect'), proformaResult.currency) }}
                   </td>
                   <td class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatCellCharge(getChargeTripVal(row.charges_usd[col], 'Delivery')) }}
-                  </td>
-                </template>
-                <td v-else class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
-                  {{ formatCellCharge(getScalarChargeVal(row.charges_usd[col])) }}
-                </td>
-              </template>
-
-              <!-- Total USD per Activity Row -->
-              <td class="text-right font-mono font-bold row-total-cell">
-                {{ formatNumber(row.total_usd, 2) }}
-              </td>
-            </tr>
-          </tbody>
-          <tfoot>
-            <!-- Row 1: SubTotal (for all charges) or Total (if no exclude VAT) -->
-            <tr class="summary-row" :class="{ 'summary-has-vat': hasExcludeVAT }">
-              <td colspan="6" class="text-center font-bold">
-                &nbsp;
-              </td>
-              <td class="text-center font-bold">{{ hasExcludeVAT ? 'SubTotal' : 'Total' }}</td>
-
-              <!-- Totals for Exclude 1.1% VAT Columns -->
-              <template v-for="col in proformaResult.exclude_vat_columns" :key="'usd-tot-ex-' + col">
-                <template v-if="isTripCol(col)">
-                  <td class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_usd[col], 'Collect'), 2) }}
-                  </td>
-                  <td class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_usd[col], 'Delivery'), 2) }}
-                  </td>
-                </template>
-                <td v-else class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals_usd[col]), 2) }}
-                </td>
-              </template>
-
-              <!-- Totals for Include 11% VAT Columns -->
-              <template v-for="col in proformaResult.include_vat_columns" :key="'usd-tot-inc-' + col">
-                <template v-if="isTripCol(col)">
-                  <td class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_usd[col], 'Collect'), 2) }}
-                  </td>
-                  <td class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_usd[col], 'Delivery'), 2) }}
-                  </td>
-                </template>
-                <td v-else class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals_usd[col]), 2) }}
-                </td>
-              </template>
-
-              <!-- Grand Total USD (SubTotal for all charges) -->
-              <td class="text-right font-mono font-bold grand-total-cell">
-                ${{ formatNumber(subtotalUSD, 2) }}
-              </td>
-            </tr>
-
-            <!-- When hasExcludeVAT: 2 additional rows (VAT 1.1% and Total) to form the 3 rows -->
-            <template v-if="hasExcludeVAT">
-              <!-- Row 2: VAT 1.1% (hanya jenis charge yg ada di exclude_vat_columns dihitung VAT nya, dan Grand Total) -->
-              <tr class="calc-footer-row vat-row">
-                <td colspan="6" class="text-center font-bold">&nbsp;</td>
-                <td class="text-center font-bold text-amber-600">VAT 1.1%</td>
-
-                <!-- VAT 1.1% for Exclude VAT Columns -->
-                <template v-for="col in proformaResult.exclude_vat_columns" :key="'usd-vat-ex-' + col">
-                  <template v-if="isTripCol(col)">
-                    <td class="text-right font-mono font-bold text-amber-600" :class="{ 'vat-11-bg': isMixedVAT }">
-                      {{ formatNumber(getColVatUSD(col, 'Collect'), 2) }}
-                    </td>
-                    <td class="text-right font-mono font-bold text-amber-600" :class="{ 'vat-11-bg': isMixedVAT }">
-                      {{ formatNumber(getColVatUSD(col, 'Delivery'), 2) }}
-                    </td>
-                  </template>
-                  <td v-else class="text-right font-mono font-bold text-amber-600" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getColVatUSD(col), 2) }}
-                  </td>
-                </template>
-
-                <!-- VAT 1.1% for Include VAT Columns (not subject to VAT 1.1%) -->
-                <template v-for="col in proformaResult.include_vat_columns" :key="'usd-vat-inc-' + col">
-                  <template v-if="isTripCol(col)">
-                    <td class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
-                    <td class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
-                  </template>
-                  <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-
-                  </td>
-                </template>
-
-                <!-- Grand Total VAT 1.1% -->
-                <td class="text-right font-mono font-bold text-amber-600">
-                  ${{ formatNumber(vatInUSD, 2) }}
-                </td>
-              </tr>
-
-              <!-- Row 3: Total (untuk semua charges ditampilkan, dan Grand Total) -->
-              <tr class="calc-footer-row total-row">
-                <td colspan="6" class="text-center font-bold">&nbsp;</td>
-                <td class="text-center font-bold text-primary">Total</td>
-
-                <!-- Total for Exclude VAT Columns (Subtotal + VAT 1.1%) -->
-                <template v-for="col in proformaResult.exclude_vat_columns" :key="'usd-totcol-ex-' + col">
-                  <template v-if="isTripCol(col)">
-                    <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
-                      {{ formatNumber(getColTotalUSD(col, 'Collect'), 2) }}
-                    </td>
-                    <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
-                      {{ formatNumber(getColTotalUSD(col, 'Delivery'), 2) }}
-                    </td>
-                  </template>
-                  <td v-else class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getColTotalUSD(col), 2) }}
-                  </td>
-                </template>
-
-                <!-- Total for Include VAT Columns (Subtotal as-is) -->
-                <template v-for="col in proformaResult.include_vat_columns" :key="'usd-totcol-inc-' + col">
-                  <template v-if="isTripCol(col)">
-                    <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-standard-bg': isMixedVAT }">
-                      {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_usd[col], 'Collect'), 2) }}
-                    </td>
-                    <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-standard-bg': isMixedVAT }">
-                      {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_usd[col], 'Delivery'), 2) }}
-                    </td>
-                  </template>
-                  <td v-else class="text-right font-mono font-bold text-primary"
-                    :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals_usd[col]), 2) }}
-                  </td>
-                </template>
-
-                <!-- Grand Total -->
-                <td class="text-right font-mono font-bold text-primary">
-                  ${{ formatNumber(finalTotalUSD, 2) }}
-                </td>
-              </tr>
-            </template>
-          </tfoot>
-        </table>
-      </div>
-    </div>
-
-    <!-- Notice when USD Only selected for Bank Notes (IDR only) -->
-    <div v-if="proformaResult && viewMode === 'usd' && proformaResult.summary.grand_total_usd === 0"
-      class="glass-panel table-panel" style="padding: 40px; text-align: center;">
-      <el-empty description="Bank Notes is configured for IDR charges only (charges_idr). Please switch to IDR view.">
-        <el-button type="primary" size="small" @click="viewMode = 'idr'">Switch to IDR View</el-button>
-      </el-empty>
-    </div>
-
-    <!-- Table 2: IDR Breakdown (Converted via Kurs / Exchange Rate) -->
-    <div v-if="proformaResult && (viewMode === 'both' || viewMode === 'idr')" class="glass-panel table-panel idr-panel">
-      <div class="table-banner idr-banner">
-        <div class="banner-title">
-          <el-icon>
-            <Money />
-          </el-icon>
-          <span v-if="proformaResult.summary.grand_total_usd === 0">
-            Proforma Invoice (IDR) - Currency Unit: IDR (Category Bank Notes)
-          </span>
-          <span v-else>
-            Proforma Invoice (IDR) - Converted via Rate: Rp {{ formatNumber(proformaResult.exchange_rate) }}
-          </span>
-        </div>
-        <div class="banner-tag">
-          Grand Total: <span class="font-mono font-bold">Rp {{ formatNumber(finalTotalIDR) }}</span>
-        </div>
-      </div>
-
-      <div class="horizontal-scroll-wrapper">
-        <table class="proforma-table idr-theme">
-          <thead>
-            <!-- Level 1 Super Headers (Only shown when mixed VAT categories exist) -->
-            <tr v-if="isMixedVAT" class="super-header-row">
-              <th colspan="7" class="th-activity-group">CARGO ACTIVITY DETAILS</th>
-              <th v-if="proformaResult.exclude_vat_columns.length > 0"
-                :colspan="getVATColsColspan(proformaResult.exclude_vat_columns)" class="th-vat-group vat-11">
-                INVOICE (exclude 1,1% VAT)
-              </th>
-              <th v-if="proformaResult.include_vat_columns.length > 0"
-                :colspan="getVATColsColspan(proformaResult.include_vat_columns)" class="th-vat-group vat-standard">
-                INVOICE (include 1,1% VAT)
-              </th>
-              <th class="th-total-group">TOTAL</th>
-            </tr>
-
-            <!-- Level 2 Column Headers -->
-            <tr class="sub-header-row">
-              <th class="col-seq" :rowspan="hasTripCol ? 2 : 1">No.</th>
-              <th class="col-inst" :rowspan="hasTripCol ? 2 : 1">Instruction No.</th>
-              <th class="col-or" :rowspan="hasTripCol ? 2 : 1">OR Number</th>
-              <th class="col-route" :rowspan="hasTripCol ? 2 : 1">Route (From &rarr; To)</th>
-              <th class="col-dates" :rowspan="hasTripCol ? 2 : 1">Date Trip</th>
-              <th class="col-weight" :rowspan="hasTripCol ? 2 : 1">Weight (Kg)</th>
-              <th class="col-val" :rowspan="hasTripCol ? 2 : 1">Value USD</th>
-
-              <!-- Dynamic Exclude 1.1% VAT Columns -->
-              <th v-for="col in proformaResult.exclude_vat_columns" :key="'idr-ex-' + col" class="col-charge"
-                :class="{ 'vat-11-cell': isMixedVAT }" :colspan="isTripCol(col) ? 2 : 1"
-                :rowspan="isTripCol(col) ? 1 : (hasTripCol ? 2 : 1)">
-                {{ col }}
-              </th>
-
-              <!-- Dynamic Include 11% VAT Columns -->
-              <th v-for="col in proformaResult.include_vat_columns" :key="'idr-inc-' + col" class="col-charge"
-                :class="{ 'vat-standard-cell': isMixedVAT }" :colspan="isTripCol(col) ? 2 : 1"
-                :rowspan="isTripCol(col) ? 1 : (hasTripCol ? 2 : 1)">
-                {{ col }}
-              </th>
-
-              <!-- Row Total Column -->
-              <th class="col-row-total" :rowspan="hasTripCol ? 2 : 1">TOTAL</th>
-            </tr>
-
-            <!-- Level 3 Sub-columns for per_trip charges (Collect / Delivery) -->
-            <tr v-if="hasTripCol" class="sub-header-subrow">
-              <template v-for="col in proformaResult.exclude_vat_columns" :key="'idr-sub-ex-' + col">
-                <template v-if="isTripCol(col)">
-                  <th class="sub-col-header" :class="{ 'vat-11-cell': isMixedVAT }">Collect</th>
-                  <th class="sub-col-header" :class="{ 'vat-11-cell': isMixedVAT }">Delivery</th>
-                </template>
-              </template>
-              <template v-for="col in proformaResult.include_vat_columns" :key="'idr-sub-inc-' + col">
-                <template v-if="isTripCol(col)">
-                  <th class="sub-col-header" :class="{ 'vat-standard-cell': isMixedVAT }">Collect</th>
-                  <th class="sub-col-header" :class="{ 'vat-standard-cell': isMixedVAT }">Delivery</th>
-                </template>
-              </template>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, idx) in proformaResult.rows" :key="'idr-row-' + row.activity_id" class="data-row">
-              <td class="text-center font-mono">{{ idx + 1 }}</td>
-              <td class="font-mono font-bold">{{ row.instruction_no }}</td>
-              <td class="font-mono text-secondary">{{ row.or_number || '-' }}</td>
-              <td>
-                <span class="route-badge">{{ row.from }} &rarr; {{ row.to }}</span>
-              </td>
-              <td class="font-mono text-secondary">
-                {{ formatDate(row.start) }} - {{ formatDate(row.due) }}
-              </td>
-              <td class="text-right font-mono">{{ formatNumber(row.chargeable_weight, 2) }}</td>
-              <td class="text-right font-mono">
-                ${{ formatNumber(row.value_usd, 2) }}
-                <el-tooltip v-if="row.cur_amount" placement="top" raw-content>
-                  <template #content>
-                    <pre class="font-mono text-xs m-0"
-                      style="margin: 0; font-family: monospace;">{{ row.cur_amount }}</pre>
-                  </template>
-                  <el-tag size="small" type="info" effect="plain" class="pointer"
-                    style="cursor: pointer; margin-left: 4px; font-size: 10px; padding: 0 4px;">Valas</el-tag>
-                </el-tooltip>
-              </td>
-
-              <!-- Dynamic Exclude 1.1% VAT Charge Values (IDR) -->
-              <template v-for="col in proformaResult.exclude_vat_columns"
-                :key="'idr-val-ex-' + col + '-' + row.activity_id">
-                <template v-if="isTripCol(col)">
-                  <td class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatCellChargeIDR(getChargeTripVal(row.charges_idr?.[col], 'Collect')) }}
-                  </td>
-                  <td class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatCellChargeIDR(getChargeTripVal(row.charges_idr?.[col], 'Delivery')) }}
-                  </td>
-                </template>
-                <td v-else class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
-                  {{ formatCellChargeIDR(getScalarChargeVal(row.charges_idr?.[col])) }}
-                </td>
-              </template>
-
-              <!-- Dynamic Include 11% VAT Charge Values (IDR) -->
-              <template v-for="col in proformaResult.include_vat_columns"
-                :key="'idr-val-inc-' + col + '-' + row.activity_id">
-                <template v-if="isTripCol(col)">
-                  <td class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatCellChargeIDR(getChargeTripVal(row.charges_idr?.[col], 'Collect')) }}
-                  </td>
-                  <td class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatCellChargeIDR(getChargeTripVal(row.charges_idr?.[col], 'Delivery')) }}
+                    {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Delivery'), proformaResult.currency) }}
                   </td>
                 </template>
                 <td v-else class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
@@ -545,7 +270,7 @@
                     v-if="col.toLowerCase().includes('insurance') && row.insurance_details && row.insurance_details.length > 0"
                     class="flex items-center justify-end gap-1"
                     style="display: flex; align-items: center; justify-content: flex-end; gap: 4px;">
-                    <span>{{ formatCellChargeIDR(getScalarChargeVal(row.charges_idr?.[col])) }}</span>
+                    <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}</span>
                     <el-popover placement="left" :width="450" trigger="hover">
                       <template #reference>
                         <el-tag size="small" type="warning" effect="dark" class="pointer"
@@ -584,7 +309,7 @@
                             <tr style="border-top: 1px solid var(--border-color, #e2e8f0); font-weight: bold;">
                               <td colspan="4" style="padding: 4px 6px; text-align: right;">Total Insurance:</td>
                               <td style="padding: 4px 6px; text-align: right; color: var(--el-color-primary, #409eff);">
-                                {{ formatCellChargeIDR(getScalarChargeVal(row.charges_idr?.[col])) }}
+                                {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
                               </td>
                             </tr>
                           </tfoot>
@@ -593,140 +318,237 @@
                     </el-popover>
                   </div>
                   <template v-else>
-                    {{ formatCellChargeIDR(getScalarChargeVal(row.charges_idr?.[col])) }}
+                    {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
                   </template>
                 </td>
               </template>
 
-              <!-- Total IDR per Activity Row -->
+              <!-- Total per Activity Row -->
               <td class="text-right font-mono font-bold row-total-cell">
-                Rp {{ formatNumber(row.total_idr) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.total, proformaResult.currency === 'USD' ? 2 : 0) }}
               </td>
             </tr>
           </tbody>
           <tfoot>
-            <!-- Row 1: SubTotal (for all charges) or Total (if no exclude VAT) -->
+            <!-- Row 1: SubTotal in active currency -->
             <tr class="summary-row" :class="{ 'summary-has-vat': hasExcludeVAT }">
-              <td colspan="6" class="text-center font-bold">
-                &nbsp;
-              </td>
-              <td class="text-center font-bold">{{ hasExcludeVAT ? 'SubTotal' : 'Total' }}</td>
+              <td colspan="6" class="text-center font-bold">&nbsp;</td>
+              <td class="text-center font-bold">{{ hasExcludeVAT ? `SubTotal (${proformaResult.currency})` : `Total (${proformaResult.currency})` }}</td>
 
-              <!-- Totals for Exclude 1.1% VAT Columns (IDR) -->
-              <template v-for="col in proformaResult.exclude_vat_columns" :key="'idr-tot-ex-' + col">
+              <template v-for="col in proformaResult.exclude_vat_columns" :key="'tot-ex-' + col">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_idr[col], 'Collect')) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                   <td class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_idr[col], 'Delivery')) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
                 <td v-else class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals_idr[col])) }}
+                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]), proformaResult.currency === 'USD' ? 2 : 0) }}
                 </td>
               </template>
 
-              <!-- Totals for Include 11% VAT Columns (IDR) -->
-              <template v-for="col in proformaResult.include_vat_columns" :key="'idr-tot-inc-' + col">
+              <template v-for="col in proformaResult.include_vat_columns" :key="'tot-inc-' + col">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_idr[col], 'Collect')) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                   <td class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_idr[col], 'Delivery')) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
                 <td v-else class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals_idr[col])) }}
+                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]), proformaResult.currency === 'USD' ? 2 : 0) }}
                 </td>
               </template>
 
-              <!-- Grand Total IDR (SubTotal untuk semua charges, Grand Total) -->
               <td class="text-right font-mono font-bold grand-total-cell">
-                Rp {{ formatNumber(subtotalIDR) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(subtotal, proformaResult.currency === 'USD' ? 2 : 0) }}
               </td>
             </tr>
 
-            <!-- When hasExcludeVAT: 2 additional rows (VAT 1.1% and Total) to form the 3 rows -->
+            <!-- Row 2 & 3: Active currency VAT 1.1% & Total (when hasExcludeVAT) -->
             <template v-if="hasExcludeVAT">
-              <!-- Row 2: VAT 1.1% (hanya jenis charge yg ada di exclude_vat_columns dihitung VAT nya, dan Grand Total) -->
               <tr class="calc-footer-row vat-row">
                 <td colspan="6" class="text-center font-bold">&nbsp;</td>
-                <td class="text-center font-bold text-amber-600">VAT 1.1%</td>
+                <td class="text-center font-bold text-amber-600">VAT 1.1% ({{ proformaResult.currency }})</td>
 
-                <!-- VAT 1.1% for Exclude VAT Columns -->
-                <template v-for="col in proformaResult.exclude_vat_columns" :key="'idr-vat-ex-' + col">
+                <template v-for="col in proformaResult.exclude_vat_columns" :key="'vat-ex-' + col">
                   <template v-if="isTripCol(col)">
                     <td class="text-right font-mono font-bold text-amber-600" :class="{ 'vat-11-bg': isMixedVAT }">
-                      {{ formatNumber(getColVatIDR(col, 'Collect')) }}
+                      {{ formatNumber(getColVat(col, 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
                     </td>
                     <td class="text-right font-mono font-bold text-amber-600" :class="{ 'vat-11-bg': isMixedVAT }">
-                      {{ formatNumber(getColVatIDR(col, 'Delivery')) }}
+                      {{ formatNumber(getColVat(col, 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
                     </td>
                   </template>
                   <td v-else class="text-right font-mono font-bold text-amber-600" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getColVatIDR(col)) }}
+                    {{ formatNumber(getColVat(col), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
 
-                <!-- VAT 1.1% for Include VAT Columns (not subject to VAT 1.1%) -->
-                <template v-for="col in proformaResult.include_vat_columns" :key="'idr-vat-inc-' + col">
+                <template v-for="col in proformaResult.include_vat_columns" :key="'vat-inc-' + col">
                   <template v-if="isTripCol(col)">
                     <td class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
                     <td class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
                   </template>
-                  <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-
-                  </td>
+                  <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
                 </template>
 
-                <!-- Grand Total VAT 1.1% -->
                 <td class="text-right font-mono font-bold text-amber-600">
-                  Rp {{ formatNumber(vatInIDR) }}
+                  {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(vatAmount, proformaResult.currency === 'USD' ? 2 : 0) }}
                 </td>
               </tr>
 
-              <!-- Row 3: Total (untuk semua charges ditampilkan, dan Grand Total) -->
               <tr class="calc-footer-row total-row">
                 <td colspan="6" class="text-center font-bold">&nbsp;</td>
-                <td class="text-center font-bold text-primary">Total</td>
+                <td class="text-center font-bold text-primary">Total ({{ proformaResult.currency }})</td>
 
-                <!-- Total for Exclude VAT Columns (Subtotal + VAT 1.1%) -->
-                <template v-for="col in proformaResult.exclude_vat_columns" :key="'idr-totcol-ex-' + col">
+                <template v-for="col in proformaResult.exclude_vat_columns" :key="'totcol-ex-' + col">
                   <template v-if="isTripCol(col)">
                     <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
-                      {{ formatNumber(getColTotalIDR(col, 'Collect')) }}
+                      {{ formatNumber(getColTotal(col, 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
                     </td>
                     <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
-                      {{ formatNumber(getColTotalIDR(col, 'Delivery')) }}
+                      {{ formatNumber(getColTotal(col, 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
                     </td>
                   </template>
                   <td v-else class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getColTotalIDR(col)) }}
+                    {{ formatNumber(getColTotal(col), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
 
-                <!-- Total for Include VAT Columns (Subtotal as-is) -->
-                <template v-for="col in proformaResult.include_vat_columns" :key="'idr-totcol-inc-' + col">
+                <template v-for="col in proformaResult.include_vat_columns" :key="'totcol-inc-' + col">
                   <template v-if="isTripCol(col)">
                     <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-standard-bg': isMixedVAT }">
-                      {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_idr[col], 'Collect')) }}
+                      {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
                     </td>
                     <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-standard-bg': isMixedVAT }">
-                      {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals_idr[col], 'Delivery')) }}
+                      {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
                     </td>
                   </template>
-                  <td v-else class="text-right font-mono font-bold text-primary"
-                    :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals_idr[col])) }}
+                  <td v-else class="text-right font-mono font-bold text-primary" :class="{ 'vat-standard-bg': isMixedVAT }">
+                    {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
 
-                <!-- Grand Total -->
                 <td class="text-right font-mono font-bold text-primary">
-                  Rp {{ formatNumber(finalTotalIDR) }}
+                  {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(finalTotal, proformaResult.currency === 'USD' ? 2 : 0) }}
                 </td>
               </tr>
+            </template>
+
+            <!-- Dual Footer: Converted IDR (when currency is USD) -->
+            <template v-if="proformaResult.currency === 'USD'">
+              <tr class="summary-row idr-footer-row" :class="{ 'summary-has-vat': hasExcludeVAT }">
+                <td colspan="6" class="text-center font-bold">&nbsp;</td>
+                <td class="text-center font-bold text-emerald-600">
+                  SubTotal (IDR @ Rp {{ formatNumber(proformaResult.exchange_rate) }})
+                </td>
+
+                <template v-for="col in proformaResult.exclude_vat_columns" :key="'idr-tot-ex-' + col">
+                  <template v-if="isTripCol(col)">
+                    <td class="text-right font-mono font-bold text-emerald-600">
+                      {{ formatNumber(getColSubtotalIDR(col, 'Collect'), 0) }}
+                    </td>
+                    <td class="text-right font-mono font-bold text-emerald-600">
+                      {{ formatNumber(getColSubtotalIDR(col, 'Delivery'), 0) }}
+                    </td>
+                  </template>
+                  <td v-else class="text-right font-mono font-bold text-emerald-600">
+                    {{ formatNumber(getColSubtotalIDR(col), 0) }}
+                  </td>
+                </template>
+
+                <template v-for="col in proformaResult.include_vat_columns" :key="'idr-tot-inc-' + col">
+                  <template v-if="isTripCol(col)">
+                    <td class="text-right font-mono font-bold text-emerald-600">
+                      {{ formatNumber(getColSubtotalIDR(col, 'Collect'), 0) }}
+                    </td>
+                    <td class="text-right font-mono font-bold text-emerald-600">
+                      {{ formatNumber(getColSubtotalIDR(col, 'Delivery'), 0) }}
+                    </td>
+                  </template>
+                  <td v-else class="text-right font-mono font-bold text-emerald-600">
+                    {{ formatNumber(getColSubtotalIDR(col), 0) }}
+                  </td>
+                </template>
+
+                <td class="text-right font-mono font-bold grand-total-cell text-emerald-600">
+                  Rp {{ formatNumber(subtotalIDR, 0) }}
+                </td>
+              </tr>
+
+              <template v-if="hasExcludeVAT">
+                <tr class="calc-footer-row vat-row idr-footer-row">
+                  <td colspan="6" class="text-center font-bold">&nbsp;</td>
+                  <td class="text-center font-bold text-amber-600">VAT 1.1% (IDR)</td>
+
+                  <template v-for="col in proformaResult.exclude_vat_columns" :key="'idr-vat-ex-' + col">
+                    <template v-if="isTripCol(col)">
+                      <td class="text-right font-mono font-bold text-amber-600">
+                        {{ formatNumber(getColVatIDR(col, 'Collect'), 0) }}
+                      </td>
+                      <td class="text-right font-mono font-bold text-amber-600">
+                        {{ formatNumber(getColVatIDR(col, 'Delivery'), 0) }}
+                      </td>
+                    </template>
+                    <td v-else class="text-right font-mono font-bold text-amber-600">
+                      {{ formatNumber(getColVatIDR(col), 0) }}
+                    </td>
+                  </template>
+
+                  <template v-for="col in proformaResult.include_vat_columns" :key="'idr-vat-inc-' + col">
+                    <template v-if="isTripCol(col)">
+                      <td class="text-center font-mono text-secondary">-</td>
+                      <td class="text-center font-mono text-secondary">-</td>
+                    </template>
+                    <td v-else class="text-center font-mono text-secondary">-</td>
+                  </template>
+
+                  <td class="text-right font-mono font-bold text-amber-600">
+                    Rp {{ formatNumber(vatInIDR, 0) }}
+                  </td>
+                </tr>
+
+                <tr class="calc-footer-row total-row idr-footer-row">
+                  <td colspan="6" class="text-center font-bold">&nbsp;</td>
+                  <td class="text-center font-bold text-primary">Total (IDR)</td>
+
+                  <template v-for="col in proformaResult.exclude_vat_columns" :key="'idr-totcol-ex-' + col">
+                    <template v-if="isTripCol(col)">
+                      <td class="text-right font-mono font-bold text-primary">
+                        {{ formatNumber(getColTotalIDR(col, 'Collect'), 0) }}
+                      </td>
+                      <td class="text-right font-mono font-bold text-primary">
+                        {{ formatNumber(getColTotalIDR(col, 'Delivery'), 0) }}
+                      </td>
+                    </template>
+                    <td v-else class="text-right font-mono font-bold text-primary">
+                      {{ formatNumber(getColTotalIDR(col), 0) }}
+                    </td>
+                  </template>
+
+                  <template v-for="col in proformaResult.include_vat_columns" :key="'idr-totcol-inc-' + col">
+                    <template v-if="isTripCol(col)">
+                      <td class="text-right font-mono font-bold text-primary">
+                        {{ formatNumber(getColSubtotalIDR(col, 'Collect'), 0) }}
+                      </td>
+                      <td class="text-right font-mono font-bold text-primary">
+                        {{ formatNumber(getColSubtotalIDR(col, 'Delivery'), 0) }}
+                      </td>
+                    </template>
+                    <td v-else class="text-right font-mono font-bold text-primary">
+                      {{ formatNumber(getColSubtotalIDR(col), 0) }}
+                    </td>
+                  </template>
+
+                  <td class="text-right font-mono font-bold text-primary">
+                    Rp {{ formatNumber(finalTotalIDR, 0) }}
+                  </td>
+                </tr>
+              </template>
             </template>
           </tfoot>
         </table>
@@ -908,7 +730,7 @@ watch(viewMode, () => {
 
 const sumActivityValues = computed(() => {
   if (!proformaResult.value) return 0
-  return proformaResult.value.rows.reduce((sum, r) => sum + (r.value_usd || 0), 0)
+  return proformaResult.value.rows.reduce((sum, r) => sum + (Number(r.charges?.value) || r.value_usd || 0), 0)
 })
 
 // Auto-detect VAT inclusion categorization
@@ -965,85 +787,100 @@ function getScalarChargeVal(chargeObj: any): number {
   return 0
 }
 
-// Per-column VAT 1.1% and Total helpers for USD
-function getColVatUSD(col: string, subCol?: 'Collect' | 'Delivery'): number {
+// Per-column VAT 1.1% and Total helpers for active currency
+function getColVat(col: string, subCol?: 'Collect' | 'Delivery'): number {
   if (!proformaResult.value) return 0
-  const rawVal = proformaResult.value.summary?.column_totals_usd?.[col]
+  const rawVal = proformaResult.value.summary?.column_totals?.[col]
   let colVal = 0
   if (subCol) {
     colVal = getChargeTripVal(rawVal, subCol)
   } else {
     colVal = getScalarChargeVal(rawVal)
   }
-  return Math.round(colVal * 0.011 * 100) / 100
-}
-
-function getColTotalUSD(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const rawVal = proformaResult.value.summary?.column_totals_usd?.[col]
-  let colVal = 0
-  if (subCol) {
-    colVal = getChargeTripVal(rawVal, subCol)
-  } else {
-    colVal = getScalarChargeVal(rawVal)
-  }
-  return Math.round((colVal + getColVatUSD(col, subCol)) * 100) / 100
-}
-
-// Subtotal, VAT 1.1%, and Total calculations for USD
-const subtotalUSD = computed(() => {
-  if (!proformaResult.value) return 0
-  return proformaResult.value.summary.grand_total_usd
-})
-
-const vatInUSD = computed(() => {
-  if (!proformaResult.value) return 0
-  const sum = (proformaResult.value.exclude_vat_columns || []).reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVatUSD(col, 'Collect') + getColVatUSD(col, 'Delivery')
-    }
-    return s + getColVatUSD(col)
-  }, 0)
-  return Math.round(sum * 100) / 100
-})
-
-const finalTotalUSD = computed(() => {
-  if (!proformaResult.value) return 0
-  if (hasExcludeVAT.value) {
-    return Math.round((subtotalUSD.value + vatInUSD.value) * 100) / 100
-  }
-  return subtotalUSD.value
-})
-
-// Per-column VAT 1.1% and Total helpers for IDR
-function getColVatIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const rawVal = proformaResult.value.summary?.column_totals_idr?.[col]
-  let colVal = 0
-  if (subCol) {
-    colVal = getChargeTripVal(rawVal, subCol)
-  } else {
-    colVal = getScalarChargeVal(rawVal)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round(colVal * 0.011 * 100) / 100
   }
   return Math.ceil(colVal * 0.011)
 }
 
-function getColTotalIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+function getColTotal(col: string, subCol?: 'Collect' | 'Delivery'): number {
   if (!proformaResult.value) return 0
-  const rawVal = proformaResult.value.summary?.column_totals_idr?.[col]
+  const rawVal = proformaResult.value.summary?.column_totals?.[col]
   let colVal = 0
   if (subCol) {
     colVal = getChargeTripVal(rawVal, subCol)
   } else {
     colVal = getScalarChargeVal(rawVal)
   }
-  return colVal + getColVatIDR(col, subCol)
+  const vat = getColVat(col, subCol)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round((colVal + vat) * 100) / 100
+  }
+  return colVal + vat
 }
 
-// Subtotal, VAT 1.1%, and Total calculations for IDR
+// Subtotal, VAT 1.1%, and Total calculations for active currency
+const subtotal = computed(() => {
+  if (!proformaResult.value) return 0
+  return proformaResult.value.summary.grand_total
+})
+
+const vatAmount = computed(() => {
+  if (!proformaResult.value) return 0
+  const sum = (proformaResult.value.exclude_vat_columns || []).reduce((s, col) => {
+    if (isTripCol(col)) {
+      return s + getColVat(col, 'Collect') + getColVat(col, 'Delivery')
+    }
+    return s + getColVat(col)
+  }, 0)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round(sum * 100) / 100
+  }
+  return Math.ceil(sum)
+})
+
+const finalTotal = computed(() => {
+  if (!proformaResult.value) return 0
+  if (hasExcludeVAT.value) {
+    if (proformaResult.value.currency === 'USD') {
+      return Math.round((subtotal.value + vatAmount.value) * 100) / 100
+    }
+    return subtotal.value + vatAmount.value
+  }
+  return subtotal.value
+})
+
+// Converted IDR helpers (for dual footer when currency === 'USD')
+function getColSubtotalIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const rate = proformaResult.value.exchange_rate || 0
+  const rawVal = proformaResult.value.summary?.column_totals?.[col]
+  let colVal = 0
+  if (subCol) {
+    colVal = getChargeTripVal(rawVal, subCol)
+  } else {
+    colVal = getScalarChargeVal(rawVal)
+  }
+  return Math.round(colVal * rate)
+}
+
+function getColVatIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const subIDR = getColSubtotalIDR(col, subCol)
+  return Math.ceil(subIDR * 0.011)
+}
+
+function getColTotalIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  return getColSubtotalIDR(col, subCol) + getColVatIDR(col, subCol)
+}
+
 const subtotalIDR = computed(() => {
   if (!proformaResult.value) return 0
-  return proformaResult.value.summary.grand_total_idr
+  if (proformaResult.value.summary.grand_total_idr !== undefined) {
+    return proformaResult.value.summary.grand_total_idr
+  }
+  return Math.round(subtotal.value * (proformaResult.value.exchange_rate || 0))
 })
 
 const vatInIDR = computed(() => {
@@ -1155,10 +992,10 @@ async function handleGenerate() {
     if (res.status && res.data) {
       proformaResult.value = res.data
 
-      // For Bank Notes or IDR-only proforma, automatically switch viewMode to 'idr'
-      if (res.data.summary.grand_total_usd === 0 && res.data.summary.grand_total_idr > 0) {
+      // Switch viewMode based on active currency
+      if (res.data.currency === 'IDR') {
         viewMode.value = 'idr'
-      } else if (res.data.summary.grand_total_idr === 0 && res.data.summary.grand_total_usd > 0) {
+      } else {
         viewMode.value = 'usd'
       }
 
@@ -1205,14 +1042,9 @@ function formatNumber(num: number | null | undefined, decimals = 0): string {
   })
 }
 
-function formatCellCharge(val: number | undefined): string {
+function formatCellCharge(val: number | undefined, currency: string = 'USD'): string {
   if (val === undefined || val === null || val === 0) return '-'
-  return formatNumber(val, 2)
-}
-
-function formatCellChargeIDR(val: number | undefined): string {
-  if (val === undefined || val === null || val === 0) return '-'
-  return formatNumber(val, 0)
+  return formatNumber(val, currency === 'USD' ? 2 : 0)
 }
 
 function exportToExcel() {
@@ -1223,7 +1055,7 @@ function exportToExcel() {
 
   const exCols = res.exclude_vat_columns
   const incCols = res.include_vat_columns
-  const isIDROnly = res.summary.grand_total_usd === 0
+  const isUSD = res.currency === 'USD'
 
   const expandCols = (cols: string[], prefix = '') => {
     const headers: string[] = []
@@ -1237,33 +1069,31 @@ function exportToExcel() {
     return headers
   }
 
-  const getRowChargeVals = (r: ProformaActivityRow, cols: string[], isUSD: boolean) => {
+  const getRowChargeVals = (r: ProformaActivityRow, cols: string[]) => {
     const vals: any[] = []
-    const charges = isUSD ? r.charges_usd : r.charges_idr
     for (const c of cols) {
       if (isTripCol(c)) {
-        vals.push(getChargeTripVal(charges?.[c], 'Collect'), getChargeTripVal(charges?.[c], 'Delivery'))
+        vals.push(getChargeTripVal(r.charges?.[c], 'Collect'), getChargeTripVal(r.charges?.[c], 'Delivery'))
       } else {
-        vals.push(getScalarChargeVal(charges?.[c]))
+        vals.push(getScalarChargeVal(r.charges?.[c]))
       }
     }
     return vals
   }
 
-  const getSummaryChargeVals = (cols: string[], isUSD: boolean) => {
+  const getSummaryChargeVals = (cols: string[]) => {
     const vals: any[] = []
-    const summaryTotals = isUSD ? res.summary.column_totals_usd : res.summary.column_totals_idr
     for (const c of cols) {
       if (isTripCol(c)) {
-        vals.push(getChargeTripVal(summaryTotals?.[c], 'Collect'), getChargeTripVal(summaryTotals?.[c], 'Delivery'))
+        vals.push(getChargeTripVal(res.summary.column_totals?.[c], 'Collect'), getChargeTripVal(res.summary.column_totals?.[c], 'Delivery'))
       } else {
-        vals.push(getScalarChargeVal(summaryTotals?.[c]))
+        vals.push(getScalarChargeVal(res.summary.column_totals?.[c]))
       }
     }
     return vals
   }
 
-  if (isIDROnly || viewMode.value === 'idr') {
+  if (!isUSD) {
     // Export IDR Proforma Invoice
     const superHeader = [
       'No',
@@ -1274,7 +1104,7 @@ function exportToExcel() {
       'Start Date',
       'Due Date',
       'Weight (Kg)',
-      'Value USD',
+      'Value (IDR)',
       ...expandCols(exCols, '[Exclude 1.1% VAT (IDR)] '),
       ...expandCols(incCols, '[Include 11% VAT (IDR)] '),
       'TOTAL IDR',
@@ -1292,10 +1122,10 @@ function exportToExcel() {
         r.start || '',
         r.due || '',
         r.chargeable_weight,
-        r.value_usd,
-        ...getRowChargeVals(r, exCols, false),
-        ...getRowChargeVals(r, incCols, false),
-        r.total_idr,
+        r.charges?.value ?? r.value_usd,
+        ...getRowChargeVals(r, exCols),
+        ...getRowChargeVals(r, incCols),
+        r.total,
       ]
       csvContent += rowVals.map((v) => `"${v}"`).join(',') + '\r\n'
     })
@@ -1311,13 +1141,13 @@ function exportToExcel() {
       '',
       '',
       sumActivityValues.value,
-      ...getSummaryChargeVals(exCols, false),
-      ...getSummaryChargeVals(incCols, false),
-      res.summary.grand_total_idr,
+      ...getSummaryChargeVals(exCols),
+      ...getSummaryChargeVals(incCols),
+      res.summary.grand_total,
     ]
     csvContent += summaryVals.map((v) => `"${v}"`).join(',') + '\r\n'
   } else {
-    // Export Combined / USD Breakdown
+    // Export USD with Converted IDR Total
     const superHeader = [
       'No',
       'Instruction No',
@@ -1327,12 +1157,10 @@ function exportToExcel() {
       'Start Date',
       'Due Date',
       'Weight (Kg)',
-      'Value USD',
+      'Value (USD)',
       ...expandCols(exCols, '[Exclude 1.1% VAT USD] '),
       ...expandCols(incCols, '[Include 11% VAT USD] '),
       'TOTAL USD',
-      ...expandCols(exCols, '[Exclude 1.1% VAT IDR] '),
-      ...expandCols(incCols, '[Include 11% VAT IDR] '),
       'TOTAL IDR',
     ]
     csvContent += superHeader.map((h) => `"${h}"`).join(',') + '\r\n'
@@ -1348,13 +1176,11 @@ function exportToExcel() {
         r.start || '',
         r.due || '',
         r.chargeable_weight,
-        r.value_usd,
-        ...getRowChargeVals(r, exCols, true),
-        ...getRowChargeVals(r, incCols, true),
-        r.total_usd,
-        ...getRowChargeVals(r, exCols, false),
-        ...getRowChargeVals(r, incCols, false),
-        r.total_idr,
+        r.charges?.value ?? r.value_usd,
+        ...getRowChargeVals(r, exCols),
+        ...getRowChargeVals(r, incCols),
+        r.total,
+        r.total_idr ?? Math.round(r.total * res.exchange_rate),
       ]
       csvContent += rowVals.map((v) => `"${v}"`).join(',') + '\r\n'
     })
@@ -1370,12 +1196,10 @@ function exportToExcel() {
       '',
       '',
       sumActivityValues.value,
-      ...getSummaryChargeVals(exCols, true),
-      ...getSummaryChargeVals(incCols, true),
-      res.summary.grand_total_usd,
-      ...getSummaryChargeVals(exCols, false),
-      ...getSummaryChargeVals(incCols, false),
-      res.summary.grand_total_idr,
+      ...getSummaryChargeVals(exCols),
+      ...getSummaryChargeVals(incCols),
+      res.summary.grand_total,
+      res.summary.grand_total_idr ?? Math.round(res.summary.grand_total * res.exchange_rate),
     ]
     csvContent += summaryVals.map((v) => `"${v}"`).join(',') + '\r\n'
   }

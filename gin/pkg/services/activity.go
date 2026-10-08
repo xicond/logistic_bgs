@@ -64,7 +64,7 @@ var knownRouteCities = []string{
 	"Banjarnegara", "Tabalong", "Cianjur", "Garut", "Indramayu", "Pati",
 	"Lampung", "Siantar", "Makasar", "Dumai", "Duri", "Sei Panas",
 	"Hong Kong", "Hongkong", "Singapore", "London", "Dubai", "Zurich", "Sydney", "New Delhi",
-	"Mendrisio", "Chennai", "Seoul", "Tokyo", "Bangkok",
+	"Mendrisio", "Chennai", "Seoul", "Tokyo", "Bangkok", "Nusa Tenggara Barat", "KLN",
 }
 
 var districtCityMap = map[string]string{
@@ -500,6 +500,11 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 		toAddr = req.ToAddress
 	}
 
+	var uom *models.ActivityUoM
+	if req.UoM != nil && *req.UoM != "" {
+		uom = req.UoM
+	}
+
 	act := models.Activity{
 		ClientID:            matchedClientID,
 		Client:              clientName,
@@ -519,7 +524,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 		ReqForm:             req.ReqForm,
 		InstructionNo:       req.InstructionNo,
 		ORNumber:            req.ORNumber,
-		UoM:                 req.UoM,
+		UoM:                 uom,
 		CrewsOutgoing:       req.CrewsOutgoing,
 		CrewsIncoming:       req.CrewsIncoming,
 		CurAmount:           req.CurAmount,
@@ -673,7 +678,11 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.U
 		updates["or_number"] = *req.ORNumber
 	}
 	if req.UoM != nil {
-		updates["uom"] = *req.UoM
+		if *req.UoM == "" {
+			updates["uo_m"] = nil
+		} else {
+			updates["uo_m"] = *req.UoM
+		}
 	}
 	if req.CrewsOutgoing != nil {
 		updates["crews_outgoing"] = *req.CrewsOutgoing
@@ -1010,7 +1019,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 			ReqForm:             getCell(row, 14),
 			InstructionNo:       instructionNo,
 			ORNumber:            getCell(row, 16),
-			UoM:                 getCell(row, 17),
+			UoM:                 models.ParseActivityUoM(getCell(row, 17)),
 			CrewsOutgoing:       getCell(row, 18),
 			CrewsIncoming:       getCell(row, 19),
 			WeightNetto:         parseFloat(getCell(row, 20)),

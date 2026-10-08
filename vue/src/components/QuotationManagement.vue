@@ -222,10 +222,10 @@
 
     <!-- Quotation Document View / Preview Modal -->
     <el-dialog v-if="previewDialogMounted" v-model="previewDialogVisible" title="Quotation Document View"
-      :width="isMobile ? '96vw' : '900px'" class="quotation-preview-dialog" @opened="handlePreviewOpened"
-      @closed="handlePreviewClosed">
-      <!-- Mobile Zoom / Scale Controls -->
-      <div v-if="isMobile" class="doc-zoom-toolbar">
+      :width="isTabletOrMobile ? '94vw' : '900px'" class="quotation-preview-dialog" align-center
+      @opened="handlePreviewOpened" @closed="handlePreviewClosed">
+      <!-- Tablet & Mobile Zoom / Scale Controls -->
+      <div v-if="isTabletOrMobile" class="doc-zoom-toolbar">
         <span class="zoom-badge">
           Scale: {{ Math.round(effectiveScale * 100) }}%
         </span>
@@ -249,7 +249,7 @@
         </el-button-group>
       </div>
 
-      <div ref="docViewportRef" class="document-viewport" :class="{ 'is-mobile-view': isMobile }">
+      <div ref="docViewportRef" class="document-viewport" :class="{ 'is-scaled': isScaled, 'is-responsive-view': isTabletOrMobile }">
         <div class="document-scale-sizer" :style="docSizerStyle">
           <div class="document-scale-wrapper" :style="docScaleWrapperStyle">
             <div v-if="previewItem" v-loading="previewLoading" class="document-container printable-area"
@@ -923,7 +923,7 @@ import type { Quotation, QuotationFilter, QuotationRoute, ImportJobStatus } from
 import type { Client } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete, canImportQuotation } = usePermissions()
-const { isMobile, isDesktop } = useResponsive()
+const { isMobile, isTabletOrMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
 const COMMODITY_OPTIONS = [
@@ -1464,7 +1464,7 @@ watch(
   }
 )
 
-// Document Preview Mobile CSS Transform Scaling
+// Document Preview Mobile & Tablet CSS Transform Scaling
 const docViewportRef = ref<HTMLElement | null>(null)
 const docContainerRef = ref<HTMLElement | null>(null)
 const BASE_DOC_WIDTH = 800
@@ -1474,14 +1474,18 @@ const docHeight = ref(0)
 let docResizeObserver: ResizeObserver | null = null
 
 const effectiveScale = computed(() => {
-  if (!isMobile.value) return 1
+  if (!isTabletOrMobile.value) return 1
   return manualScale.value !== null ? manualScale.value : autoScale.value
+})
+
+const isScaled = computed(() => {
+  return isTabletOrMobile.value && (effectiveScale.value < 0.99 || manualScale.value !== null)
 })
 
 function calculateDocScale() {
   if (!docViewportRef.value) return
   const clientWidth = docViewportRef.value.clientWidth
-  if (clientWidth > 0 && isMobile.value) {
+  if (clientWidth > 0 && isTabletOrMobile.value) {
     const s = Math.min(1, Math.max(0.2, clientWidth / BASE_DOC_WIDTH))
     autoScale.value = Number(s.toFixed(3))
   } else {
@@ -1544,7 +1548,7 @@ function observeDocResize() {
 }
 
 const docSizerStyle = computed(() => {
-  if (!isMobile.value) return {}
+  if (!isScaled.value) return {}
   const s = effectiveScale.value
   const w = Math.ceil(BASE_DOC_WIDTH * s)
   const h = docHeight.value > 0 ? Math.ceil(docHeight.value * s) : undefined
@@ -1555,7 +1559,7 @@ const docSizerStyle = computed(() => {
 })
 
 const docScaleWrapperStyle = computed(() => {
-  if (!isMobile.value) return {}
+  if (!isScaled.value) return {}
   const s = effectiveScale.value
   return {
     width: `${BASE_DOC_WIDTH}px`,
@@ -1565,7 +1569,7 @@ const docScaleWrapperStyle = computed(() => {
   }
 })
 
-watch(isMobile, () => {
+watch([isMobile, isTabletOrMobile], () => {
   if (previewDialogVisible.value) {
     nextTick(() => {
       calculateDocScale()
@@ -2587,9 +2591,8 @@ function getStatusTagType(status: string): string {
 
 /* Quotation Document View Modal & Scaling Styling */
 :deep(.quotation-preview-dialog) {
-  width: min(900px, 96vw) !important;
+  width: min(900px, 94vw) !important;
   max-width: 900px !important;
-  margin: 2vh auto !important;
   border-radius: 12px;
 }
 
@@ -2601,7 +2604,7 @@ function getStatusTagType(status: string): string {
 
 :deep(.quotation-preview-dialog .el-dialog__body) {
   padding: 16px 20px !important;
-  max-height: calc(88vh - 110px);
+  max-height: calc(85vh - 110px);
   overflow-y: auto;
 }
 
@@ -2610,17 +2613,39 @@ function getStatusTagType(status: string): string {
   position: relative;
 }
 
-.document-viewport.is-mobile-view {
+.document-viewport.is-responsive-view {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
 
 .document-scale-sizer {
   width: 100%;
+  transition: width 0.15s ease-out, height 0.15s ease-out;
 }
 
 .document-scale-wrapper {
   width: 100%;
+  transition: transform 0.15s ease-out;
+}
+
+/* Scaling actively applied by Vue */
+.document-viewport.is-scaled .document-scale-sizer {
+  position: relative;
+  margin: 0 auto;
+}
+
+.document-viewport.is-scaled .document-scale-wrapper {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 800px;
+  transform-origin: top left;
+}
+
+.document-viewport.is-scaled .document-container {
+  width: 800px;
+  box-sizing: border-box;
+  padding: 24px;
 }
 
 .doc-zoom-toolbar {
@@ -3233,37 +3258,14 @@ function getStatusTagType(status: string): string {
     width: 100%;
   }
 
-  /* Document Scaling on Mobile */
+  /* Document Modal Sizing on Mobile */
   :deep(.quotation-preview-dialog) {
     width: 96vw !important;
-    margin: 1vh auto !important;
   }
 
   :deep(.quotation-preview-dialog .el-dialog__body) {
     padding: 8px 6px !important;
-    max-height: calc(90vh - 100px);
-    overflow-x: hidden;
-  }
-
-  .document-scale-sizer {
-    position: relative;
-    margin: 0 auto;
-  }
-
-  .document-scale-wrapper {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 800px;
-    transform-origin: top left;
-    transition: transform 0.15s ease-out;
-  }
-
-  .document-container {
-    width: 800px;
-    box-sizing: border-box;
-    padding: 20px;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    max-height: calc(88vh - 100px);
   }
 }
 

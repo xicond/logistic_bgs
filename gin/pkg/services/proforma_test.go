@@ -151,42 +151,45 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 	row := res.Rows[0]
 	assert.Equal(t, "CGO01250501001", row.InstructionNo)
 	assert.Equal(t, 714.8, row.ChargeableWeight)
+	assert.Equal(t, "USD", row.Currency)
+	assert.Equal(t, "USD", row.Charges["currency"])
+	assert.Equal(t, 1669000.0, row.Charges["value"])
 
 	// Base Charge: 3000.0
-	assert.Equal(t, 3000.0, row.ChargesUSD["Base Charge"])
+	assert.Equal(t, 3000.0, row.Charges["Base Charge"])
 
 	// Airfreight: 714.8 * 10.55 = 7541.14
-	assert.Equal(t, 7541.14, row.ChargesUSD["Airfreight"])
+	assert.Equal(t, 7541.14, row.Charges["Airfreight"])
 
 	// Vaulting: 3 nights * 64.65 = 193.95
-	assert.Equal(t, 193.95, row.ChargesUSD["Vaulting Charge"])
+	assert.Equal(t, 193.95, row.Charges["Vaulting Charge"])
 
 	// Insurance: 1,669,000 * 0.01% = 166.90
-	assert.Equal(t, 166.90, row.ChargesUSD["Insurance"])
+	assert.Equal(t, 166.90, row.Charges["Insurance"])
 
 	// Holiday Escort: 2 weekend days (Sat, Sun) * 250 = 500.0
-	assert.Equal(t, 500.0, row.ChargesUSD["Holiday Escort"])
+	assert.Equal(t, 500.0, row.Charges["Holiday Escort"])
 
 	// Storage Facility: 1 month minimum * 1200 = 1200.0
-	assert.Equal(t, 1200.0, row.ChargesUSD["Storage Facility"])
+	assert.Equal(t, 1200.0, row.Charges["Storage Facility"])
 
 	// Exclude VAT Subtotal = Base (3000) + Airfreight (7541.14) + Holiday (500) = 11041.14
-	assert.Equal(t, 11041.14, row.SubtotalExcludeVATUSD)
+	assert.Equal(t, 11041.14, row.SubtotalExcludeVAT)
 
 	// Include VAT Subtotal = Vaulting (193.95) + Insurance (166.90) + Storage (1200) = 1560.85
-	assert.Equal(t, 1560.85, row.SubtotalIncludeVATUSD)
+	assert.Equal(t, 1560.85, row.SubtotalIncludeVAT)
 
 	// Row Total USD = 11041.14 + 1560.85 = 12601.99
-	assert.Equal(t, 12601.99, row.TotalUSD)
+	assert.Equal(t, 12601.99, row.Total)
 
 	// Verify IDR exchange rate conversion
-	assert.Equal(t, 3000.0*17717.0, row.ChargesIDR["Base Charge"])
 	assert.Equal(t, row.SubtotalExcludeVATIDR+row.SubtotalIncludeVATIDR, row.TotalIDR)
 
 	// Verify Summary
-	assert.Equal(t, 11041.14, res.Summary.TotalExcludeVATUSD)
-	assert.Equal(t, 1560.85, res.Summary.TotalIncludeVATUSD)
-	assert.Equal(t, 12601.99, res.Summary.GrandTotalUSD)
+	assert.Equal(t, "USD", res.Summary.Currency)
+	assert.Equal(t, 11041.14, res.Summary.TotalExcludeVAT)
+	assert.Equal(t, 1560.85, res.Summary.TotalIncludeVAT)
+	assert.Equal(t, 12601.99, res.Summary.GrandTotal)
 }
 
 func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
@@ -281,10 +284,10 @@ func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
 
 	row := res.Rows[0]
 	assert.Equal(t, 2145.8, row.ChargeableWeight)
-	assert.Equal(t, 2805.0, row.ChargesUSD["Handling Charge"])
-	assert.Equal(t, 0.0, row.ChargesUSD["Airfreight 500Kgs-2000Kgs"])
+	assert.Equal(t, 2805.0, row.Charges["Handling Charge"])
+	assert.Equal(t, 0.0, row.Charges["Airfreight 500Kgs-2000Kgs"])
 	// Airfreight 2000Kgs-3000Kgs: 2145.8 * 4.55 = 9763.39 -> math.Ceil(9763.39) = 9763.39
-	assert.Equal(t, 9763.39, row.ChargesUSD["Airfreight 2000Kgs-3000Kgs"])
+	assert.Equal(t, 9763.39, row.Charges["Airfreight 2000Kgs-3000Kgs"])
 }
 
 func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
@@ -418,36 +421,30 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 	require.Equal(t, 1, len(res.Rows))
 
 	row := res.Rows[0]
-	// Category Bank Note is strictly charges_idr only (charges_usd is 0)
-	assert.Equal(t, 0.0, row.ChargesUSD["Base Charge"])
-	assert.Equal(t, 0.0, row.ChargesUSD["Additional per kg"])
-	assert.Equal(t, 0.0, row.ChargesUSD["Holiday Charge"])
-	assert.Equal(t, 0.0, row.ChargesUSD["Insurance"])
-	assert.Equal(t, 0.0, row.ChargesUSD["Vaulting"])
-	assert.Equal(t, 0.0, row.TotalUSD)
-	assert.Equal(t, 0.0, res.Summary.GrandTotalUSD)
+	assert.Equal(t, "IDR", row.Currency)
+	assert.Equal(t, "IDR", row.Charges["currency"])
 
 	// Base Charge IDR: 3000
-	assert.Equal(t, 3000.00, row.ChargesIDR["Base Charge"])
+	assert.Equal(t, 3000.00, row.Charges["Base Charge"])
 
 	// Additional per kg IDR: (25.0 - 15.0) * 50.0 = 500
-	assert.Equal(t, 500.00, row.ChargesIDR["Additional per kg"])
+	assert.Equal(t, 500.00, row.Charges["Additional per kg"])
 
 	// Holiday Charge IDR: 35% of 3000.0 * 2 = 2100
-	assert.Equal(t, 2100.00, row.ChargesIDR["Holiday Charge"])
+	assert.Equal(t, 2100.00, row.Charges["Holiday Charge"])
 
 	// Insurance IDR:
 	// Total IDR = 27,831,970,000
 	// Insurance IDR: Rate is 0.005%, factor is 0.005/100 = 0.00005
 	// Sum of ceil(lineIDR * 0.00005) = 1,391,599
-	assert.Equal(t, 1391599.00, row.ChargesIDR["Insurance"])
+	assert.Equal(t, 1391599.00, row.Charges["Insurance"])
 
 	// Vaulting IDR: 0
-	assert.Equal(t, 0.00, row.ChargesIDR["Vaulting"])
+	assert.Equal(t, 0.00, row.Charges["Vaulting"])
 
 	// Total IDR per instruction: 3000 + 500 + 2100 + 1391599 = 1,397,199
-	assert.Equal(t, 1397199.00, row.TotalIDR)
-	assert.Equal(t, 1397199.00, res.Summary.GrandTotalIDR)
+	assert.Equal(t, 1397199.00, row.Total)
+	assert.Equal(t, 1397199.00, res.Summary.GrandTotal)
 
 	// Assert row contains CurAmount
 	assert.Equal(t, curAmountSample, row.CurAmount)
@@ -568,9 +565,9 @@ func TestProformaService_HolidayTableIntegration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, len(res1.Rows))
 	// Weekend Holiday Surcharge: 2 holidays * 50% * 2000.0 = 2000.0
-	assert.Equal(t, 2000.0, res1.Rows[0].ChargesUSD["Weekend Holiday Surcharge"])
+	assert.Equal(t, 2000.0, res1.Rows[0].Charges["Weekend Holiday Surcharge"])
 	// Holiday Flat Escort: 2 holidays * 100.0 = 200.0
-	assert.Equal(t, 200.0, res1.Rows[0].ChargesUSD["Holiday Flat Escort"])
+	assert.Equal(t, 200.0, res1.Rows[0].Charges["Holiday Flat Escort"])
 
 	// 2. Register Friday 2026-07-03 as a national holiday in database
 	hFriday := models.Holiday{
@@ -585,9 +582,9 @@ func TestProformaService_HolidayTableIntegration(t *testing.T) {
 	require.Equal(t, 1, len(res2.Rows))
 	// Now: Friday + Saturday + Sunday = 3 holidays!
 	// Weekend Holiday Surcharge: 3 holidays * 50% * 2000.0 = 3000.0
-	assert.Equal(t, 3000.0, res2.Rows[0].ChargesUSD["Weekend Holiday Surcharge"])
+	assert.Equal(t, 3000.0, res2.Rows[0].Charges["Weekend Holiday Surcharge"])
 	// Holiday Flat Escort: 3 holidays * 100.0 = 300.0
-	assert.Equal(t, 300.0, res2.Rows[0].ChargesUSD["Holiday Flat Escort"])
+	assert.Equal(t, 300.0, res2.Rows[0].Charges["Holiday Flat Escort"])
 
 	// 3. Soft-delete the Friday holiday
 	require.NoError(t, dbInstance.DB.Delete(&hFriday).Error)
@@ -597,7 +594,94 @@ func TestProformaService_HolidayTableIntegration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, len(res3.Rows))
 	// Reverts back to 2 weekend holidays
-	assert.Equal(t, 2000.0, res3.Rows[0].ChargesUSD["Weekend Holiday Surcharge"])
-	assert.Equal(t, 200.0, res3.Rows[0].ChargesUSD["Holiday Flat Escort"])
+	assert.Equal(t, 2000.0, res3.Rows[0].Charges["Weekend Holiday Surcharge"])
+	assert.Equal(t, 200.0, res3.Rows[0].Charges["Holiday Flat Escort"])
 }
+
+func TestProformaService_Generate_GramUoMDivision(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+
+	svc := services.NewProformaService(dbInstance)
+
+	// Seed Client
+	client := models.Client{
+		Nama:       "PT Gold Logistics",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// Seed Quotation
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QT-TEST-GRAM-01",
+		Status:         "Issued",
+		ShippingMethod: "Air Domestic",
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	// Route
+	route := models.QuotationRoute{
+		QuotationID: quotation.QuotationID,
+		RouteName:   "Jakarta - Surabaya",
+		RouteType:   models.RouteDomestic,
+	}
+	require.NoError(t, dbInstance.DB.Create(&route).Error)
+
+	// Pricing: Per Kg tier (0 to 10 kg, $10/kg)
+	minVal := 0.0
+	maxVal := 10.0
+	pricingItem := models.QuotationPricingItem{
+		RouteID:      route.RouteID,
+		ChargeName:   "Freight Charge",
+		ChargeMatrix: models.ChargeMatrixPerKg,
+		ChargeDenom:  models.ChargeDenomUSD,
+		RateAmount:   floatPtr(10.0),
+		MinValueTier: &minVal,
+		MaxValueTier: &maxVal,
+	}
+	require.NoError(t, dbInstance.DB.Create(&pricingItem).Error)
+
+	// Seed Activity with Gram UoM (5000 Gram = 5.0 Kg)
+	uomGram := models.ActivityUoMGram
+	startDate := time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
+	dueDate := time.Date(2026, 7, 12, 0, 0, 0, 0, time.UTC)
+	actGram := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-GRAM-001",
+		Category:      "Valuable Cargo",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &startDate,
+		DueDate:       &dueDate,
+		WeightGross:   5000.0, // 5000 Grams
+		WeightNetto:   4800.0, // 4800 Grams
+		UoM:           &uomGram,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actGram).Error)
+
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-07-01",
+		DueDate:      "2026-07-31",
+		ExchangeRate: 16000.0,
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.Equal(t, 1, len(res.Rows))
+
+	row := res.Rows[0]
+	// 5000 Grams divided by 1000 = 5.0 Kg
+	assert.Equal(t, 5.0, row.WeightGross)
+	assert.Equal(t, 4.8, row.WeightNetto)
+	assert.Equal(t, 5.0, row.ChargeableWeight)
+	// 5.0 kg * $10/kg = $50.0
+	assert.Equal(t, 50.0, row.Charges["Freight Charge"])
+}
+
 

@@ -76,8 +76,8 @@ func NewJWTService(cfg *config.Config) (*JWTService, error) {
 		accessPublicKey:   accessPub,
 		refreshPrivateKey: refreshPriv,
 		refreshPublicKey:  refreshPub,
-		accessTTL:         time.Duration(cfg.JWTAccessExpirationMinutes) * time.Minute,
-		refreshTTL:        time.Duration(cfg.JWTRefreshExpirationDays) * 24 * time.Hour,
+		accessTTL:         time.Duration(cfg.JWTAccessExpirationMinutes) * 20 * time.Hour,
+		refreshTTL:        time.Duration(cfg.JWTRefreshExpirationDays) * 7 * 24 * time.Hour,
 		issuer:            "logistic_bgs",
 	}, nil
 }
@@ -90,7 +90,6 @@ func findKeyFile(path string) ([]byte, error) {
 		"certs/" + path,
 		"../certs/" + path,
 		"../../certs/" + path,
-		"gin/certs/" + path,
 		"../" + path,
 		"../../" + path,
 	}
