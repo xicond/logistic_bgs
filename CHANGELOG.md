@@ -2,7 +2,7 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
-## [Done] - 2026-10-08
+## \[Done\] - 2026-10-08
 
 ### Insomnia v4/v5 gRPC & REST Workspace & Server Reflection ([gin/docs/insomnia](./gin/docs/insomnia), [gin/apps/auth](./gin/apps/auth))
 - **Insomnia Native Workspace & Collection ([gin/docs/insomnia/collection.json](./gin/docs/insomnia/collection.json))**:
@@ -74,7 +74,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Updated CSV/Excel export to adapt automatically to active currency and unified charge map.
   - Verified 100% type check and build passing via `vue-tsc && vite build` and all backend unit tests pass.
 
-## [Done] - 2026-10-07
+## \[Done\] - 2026-10-07
 
 ### Activities UoM Migration to Nullable PostgreSQL ENUM ('Kg', 'Gram') & Proforma Unit Conversion ([gin/pkg](./gin/pkg), [vue/src](./vue/src))
 - **Database Architecture & Data Migration ([gin/pkg/database/database.go](./gin/pkg/database/database.go))**:
@@ -158,7 +158,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Added `From Address` and `To Address` textarea fields in the Activity Create/Edit dialog and full breakdown drawer.
   - Verified 100% type safety via `vue-tsc --noEmit` and updated Postman collections.
 
-## [Done] - 2026-10-06
+## \[Done\] - 2026-10-06
 
 ### Mobile Responsive Optimization: Tables, Date Range, Pagination & Button Wrapping ([vue/src](./vue/src))
 - **Table Optimization (No Column Freezing on Tablet & Mobile, Preserve Sequence Index on Tablet)**:
@@ -533,7 +533,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
     - `Insurance`: 0.0115% value declaration (named exactly `Insurance`).
   - Verified proforma invoice calculation matching historical transactions.
 
-## [Done] - 2026-10-05
+## \[Done\] - 2026-10-05
 
 ### Full NPM Packages & Vite 8 Upgrade
 - **NPM Package Upgrades ([vue/package.json](./vue/package.json))**:
@@ -664,7 +664,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
     - `"Insurance"` updated to `charge_unit = 'per_value'`.
   - Resolved erroneous 2.5 billion IDR holiday charge and 3.8 billion IDR additional kg charge on Monday shipment `CGO71260706001` (2026-07-06 to 2026-07-06), which now correctly evaluates to 0 IDR for both lines while Insurance cleanly computes on cargo declaration value at `0.005%` via KMK kurs.
 
-## [Done] - 2026-10-03
+## \[Done\] - 2026-10-03
 
 ### Custom Proprietary License & IP Agreement ([LICENSE.md](./LICENSE.md))
 - **Proprietary Software License & Intellectual Property Agreement**:
@@ -926,7 +926,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Added `is_include_vat` toggle and preview badges in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue).
   - Verified full TypeScript compilation and Vite production build (`npm run build`) with zero errors.
 
-## [Done] - 2026-10-01
+## \[Done\] - 2026-10-01
 
 ### Activity Date Filter Range Fix (SQLSTATE 22008)
 - **Resolved `date/time field value out of range: "2026-08-31 3112:09:09"`**:
@@ -1157,7 +1157,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Updated collection/environment variables and parameters from `customerId` to `clientId`.
   - Updated permission claims to `client:read`, `client:write`, `client:delete`.
 
-## [Done] - 2026-09-30
+## \[Done\] - 2026-09-30
 
 ### Backend (Gin Gonic RESTful API & Excelize)
 - **Activity Module CRUD & Customer Association**:
@@ -1259,7 +1259,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
     - [vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue): New User button (`canCreate('user_login')`), Edit & Assign Roles actions (`canUpdate('user_login')`), and Delete user (`canDelete('user_login')`).
     - [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue): User Management sub-tab guarded by `canAccessUserManagement` with default fallback to `role_permissions`.
 
-## [Done] - 2026-09-29
+## \[Done\] - 2026-09-29
 
 ### Backend (Gin Gonic RESTful API)
 - **User Management Service & Protected CRUD Endpoints**:

@@ -6,10 +6,10 @@ PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # Load environment configuration if available
 if [[ -f "${PROD_DIR}/.env.production" ]]; then
-  # shellcheck disable=SC1091
+  # shellcheck disable=SC1090,SC1091
   source "${PROD_DIR}/.env.production"
 elif [[ -f "${PROD_DIR}/.env.production.example" ]]; then
-  # shellcheck disable=SC1091
+  # shellcheck disable=SC1090,SC1091
   source "${PROD_DIR}/.env.production.example"
 fi
 

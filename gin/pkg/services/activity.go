@@ -304,8 +304,8 @@ func (s *activityServiceImpl) List(ctx context.Context, filter models.ActivityFi
 		page = 1
 	}
 	limit := filter.Limit
-	if limit < 1 || limit > 500 {
-		limit = 20
+	if limit < 1 || limit > 100 {
+		limit = 100
 	}
 	offset := (page - 1) * limit
 

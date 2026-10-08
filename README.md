@@ -246,12 +246,12 @@ The easiest way to start the entire stack is with Docker Compose:
    ```
    </details>
 
-4. **Launch all services**:
+3. **Launch all services**:
    ```bash
    docker compose up -d --build
    ```
 
-5. **Access the applications**:
+4. **Access the applications**:
    - **Frontend Web App (via Nginx)**: [http://localhost](http://localhost) (Port 80)
    - **Vite Dev Server direct**: [http://localhost:5173](http://localhost:5173)
    - **Backend REST API**: [http://localhost:8080](http://localhost:8080)

@@ -101,11 +101,11 @@ if [ "$IS_WINDOWS" = "true" ]; then
         fi
     fi
 
-    GEN_FLAGS="-dir $CERTS_DIR"
+    GEN_FLAGS=("-dir" "$CERTS_DIR")
     if [ "$FORCE" = "true" ]; then
-        GEN_FLAGS="$GEN_FLAGS -force"
+        GEN_FLAGS=("$GEN_FLAGS[@]" "-force")
     fi
-    "$WIN_BIN" $GEN_FLAGS
+    "$WIN_BIN" "${GEN_FLAGS[@]}"
 else
     # Non-Windows (macOS, Linux, etc.): use openssl
     if ! command -v openssl >/dev/null 2>&1; then

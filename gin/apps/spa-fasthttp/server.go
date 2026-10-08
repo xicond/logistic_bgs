@@ -57,14 +57,28 @@ var standardMimeTypes = map[string]string{
 // FastHTTPSPAServer implements ultra-low latency, zero-copy static asset and SPA serving via fasthttp.
 type FastHTTPSPAServer struct {
 	cfg            *Config
+	cleanStaticDir string
+	cleanIndexFile string
 	gzipWriterPool sync.Pool
 	gzipReaderPool sync.Pool
 }
 
 // NewFastHTTPSPAServer constructs a new server instance with preheated pools.
 func NewFastHTTPSPAServer(cfg *Config) *FastHTTPSPAServer {
+	cleanDir, err := filepath.Abs(cfg.StaticDir)
+	if err != nil {
+		cleanDir = filepath.Clean(cfg.StaticDir)
+	}
+
+	indexFile := filepath.Base(cfg.IndexFile)
+	if indexFile == "" || indexFile == "." || indexFile == "/" {
+		indexFile = "index.html"
+	}
+
 	s := &FastHTTPSPAServer{
-		cfg: cfg,
+		cfg:            cfg,
+		cleanStaticDir: cleanDir,
+		cleanIndexFile: indexFile,
 	}
 
 	s.gzipWriterPool = sync.Pool{
@@ -86,9 +100,60 @@ func NewFastHTTPSPAServer(cfg *Config) *FastHTTPSPAServer {
 	return s
 }
 
+// getStaticDir returns the canonical absolute/cleaned static directory.
+func (s *FastHTTPSPAServer) getStaticDir() string {
+	if s.cleanStaticDir != "" {
+		return s.cleanStaticDir
+	}
+	if s.cfg != nil && s.cfg.StaticDir != "" {
+		if abs, err := filepath.Abs(s.cfg.StaticDir); err == nil {
+			return abs
+		}
+		return filepath.Clean(s.cfg.StaticDir)
+	}
+	return "."
+}
+
+// getIndexFile returns the safe base filename of the index file.
+func (s *FastHTTPSPAServer) getIndexFile() string {
+	if s.cleanIndexFile != "" {
+		return s.cleanIndexFile
+	}
+	if s.cfg != nil && s.cfg.IndexFile != "" {
+		idx := filepath.Base(s.cfg.IndexFile)
+		if idx != "" && idx != "." && idx != "/" {
+			return idx
+		}
+	}
+	return "index.html"
+}
+
+// isPathWithinDir validates that candidatePath resides strictly within baseDir.
+// It guards against directory traversal (CWE-22) on both POSIX and Windows filesystems.
+func (s *FastHTTPSPAServer) isPathWithinDir(candidatePath string) bool {
+	baseDir := s.getStaticDir()
+	cleanCandidate := filepath.Clean(candidatePath)
+	rel, err := filepath.Rel(baseDir, cleanCandidate)
+	if err != nil {
+		return false
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
+}
+
 // HandleRequest processes incoming fasthttp requests.
 func (s *FastHTTPSPAServer) HandleRequest(ctx *fasthttp.RequestCtx) {
 	rawPath := string(ctx.Path())
+
+	// Reject null bytes immediately
+	if bytes.IndexByte(ctx.RequestURI(), 0) >= 0 || strings.ContainsRune(rawPath, 0) || strings.Contains(rawPath, "%00") {
+		ctx.SetStatusCode(fasthttp.StatusBadRequest)
+		ctx.SetBodyString("Bad Request")
+		return
+	}
+
 	cleanPath := path.Clean("/" + rawPath)
 
 	// 1. Healthcheck / Ping endpoints
@@ -113,24 +178,43 @@ func (s *FastHTTPSPAServer) HandleRequest(ctx *fasthttp.RequestCtx) {
 	if err != nil {
 		unescapedPath = cleanPath
 	}
+	if strings.ContainsRune(unescapedPath, 0) {
+		ctx.SetStatusCode(fasthttp.StatusBadRequest)
+		ctx.SetBodyString("Bad Request")
+		return
+	}
+
+	// Normalize Windows backslashes in URL paths
+	unescapedPath = strings.ReplaceAll(unescapedPath, "\\", "/")
 	relPath := strings.TrimPrefix(path.Clean("/"+unescapedPath), "/")
-	targetPath := filepath.Join(s.cfg.StaticDir, relPath)
+
+	baseDir := s.getStaticDir()
+	targetPath := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(relPath)))
+
+	// Strict boundary check: ensure targetPath is within static directory
+	if !s.isPathWithinDir(targetPath) {
+		ctx.SetStatusCode(fasthttp.StatusBadRequest)
+		ctx.SetBodyString("Bad Request")
+		return
+	}
 
 	fi, err := os.Stat(targetPath)
 	isDir := err == nil && fi.IsDir()
 
 	// If target is directory, look for index.html inside
 	if isDir {
-		idxPath := filepath.Join(targetPath, s.cfg.IndexFile)
-		if idxFi, idxErr := os.Stat(idxPath); idxErr == nil && !idxFi.IsDir() {
-			s.serveFile(ctx, idxPath, idxFi, cleanPath, true)
-			return
+		idxPath := filepath.Clean(filepath.Join(targetPath, s.getIndexFile()))
+		if s.isPathWithinDir(idxPath) {
+			if idxFi, idxErr := os.Stat(idxPath); idxErr == nil && !idxFi.IsDir() {
+				s.serveFile(ctx, idxPath, idxFi, cleanPath, true)
+				return
+			}
 		}
 	}
 
 	// If file exists and is regular file, serve it directly
 	if err == nil && !isDir {
-		isIndex := filepath.Base(targetPath) == s.cfg.IndexFile
+		isIndex := filepath.Base(targetPath) == s.getIndexFile()
 		s.serveFile(ctx, targetPath, fi, cleanPath, isIndex)
 		return
 	}
@@ -145,10 +229,12 @@ func (s *FastHTTPSPAServer) HandleRequest(ctx *fasthttp.RequestCtx) {
 	}
 
 	// Client-side route -> Fallback to root index.html
-	rootIndexPath := filepath.Join(s.cfg.StaticDir, s.cfg.IndexFile)
-	if rootFi, rootErr := os.Stat(rootIndexPath); rootErr == nil && !rootFi.IsDir() {
-		s.serveFile(ctx, rootIndexPath, rootFi, "/", true)
-		return
+	rootIndexPath := filepath.Clean(filepath.Join(baseDir, s.getIndexFile()))
+	if s.isPathWithinDir(rootIndexPath) {
+		if rootFi, rootErr := os.Stat(rootIndexPath); rootErr == nil && !rootFi.IsDir() {
+			s.serveFile(ctx, rootIndexPath, rootFi, "/", true)
+			return
+		}
 	}
 
 	ctx.SetStatusCode(fasthttp.StatusNotFound)
@@ -157,6 +243,13 @@ func (s *FastHTTPSPAServer) HandleRequest(ctx *fasthttp.RequestCtx) {
 
 // serveFile implements zero-copy streaming, caching headers, ETag validation, and magic byte detection.
 func (s *FastHTTPSPAServer) serveFile(ctx *fasthttp.RequestCtx, filePath string, fi os.FileInfo, reqPath string, isIndex bool) {
+	cleanFilePath := filepath.Clean(filePath)
+	if !s.isPathWithinDir(cleanFilePath) {
+		ctx.SetStatusCode(fasthttp.StatusBadRequest)
+		ctx.SetBodyString("Bad Request")
+		return
+	}
+
 	h := &ctx.Response.Header
 
 	// Security Headers
@@ -166,7 +259,7 @@ func (s *FastHTTPSPAServer) serveFile(ctx *fasthttp.RequestCtx, filePath string,
 	h.Set("X-Server-Version", AppVersion)
 
 	// Content-Type
-	mimeType := s.detectContentType(filePath)
+	mimeType := s.detectContentType(cleanFilePath)
 	h.Set("Content-Type", mimeType)
 
 	// Cache-Control
@@ -194,7 +287,7 @@ func (s *FastHTTPSPAServer) serveFile(ctx *fasthttp.RequestCtx, filePath string,
 	}
 
 	// Open file to check magic bytes
-	f, err := os.Open(filePath)
+	f, err := os.Open(cleanFilePath)
 	if err != nil {
 		ctx.SetStatusCode(fasthttp.StatusNotFound)
 		ctx.SetBodyString("Not Found")
@@ -205,9 +298,9 @@ func (s *FastHTTPSPAServer) serveFile(ctx *fasthttp.RequestCtx, filePath string,
 	fileIsGzip := s.isGzipCompressed(f)
 
 	// Companion .gz check
-	companionGzPath := filePath + ".gz"
+	companionGzPath := cleanFilePath + ".gz"
 	hasCompanionGz := false
-	if !fileIsGzip {
+	if !fileIsGzip && s.isPathWithinDir(companionGzPath) {
 		if gzFi, gzErr := os.Stat(companionGzPath); gzErr == nil && !gzFi.IsDir() {
 			hasCompanionGz = true
 		}
@@ -223,7 +316,7 @@ func (s *FastHTTPSPAServer) serveFile(ctx *fasthttp.RequestCtx, filePath string,
 			// Client supports gzip: serve directly with ZERO-COPY kernel sendfile
 			h.Set("Content-Encoding", "gzip")
 			h.Set("Vary", "Accept-Encoding")
-			ctx.SendFile(filePath)
+			ctx.SendFile(cleanFilePath)
 			return
 		}
 
@@ -264,7 +357,7 @@ func (s *FastHTTPSPAServer) serveFile(ctx *fasthttp.RequestCtx, filePath string,
 		h.Set("Vary", "Accept-Encoding")
 	}
 	// ctx.SendFile uses OS sendfile(2) zero-copy!
-	ctx.SendFile(filePath)
+	ctx.SendFile(cleanFilePath)
 }
 
 // isGzipCompressed checks the first 2 bytes for 0x1f 0x8b magic numbers.
