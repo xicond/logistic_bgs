@@ -675,7 +675,8 @@ func (h *QuotationHandler) ImportPDF(c *gin.Context) {
 	// Jalankan parsing asynchronous di background goroutine terpisah
 	go h.runPythonExtractorAsync(jobID, tempPath, clientID, createdBy, file.Filename)
 
-	sseURL := fmt.Sprintf("/api/v1/quotations/import-progress/%s", jobID)
+	prefix := strings.TrimSuffix(c.Request.URL.Path, "/import-pdf")
+	sseURL := fmt.Sprintf("%s/import-progress/%s", prefix, jobID)
 	c.Header("Location", sseURL)
 
 	// Return 201 Created sesuai RESTful specification

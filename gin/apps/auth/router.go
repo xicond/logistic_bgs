@@ -63,8 +63,6 @@ func SetupRouter(
 	baseGroup.GET("/ping", handlers.Ping)
 	if basePath != "" {
 		router.GET("/ping", handlers.Ping)
-	} else {
-		router.GET("/api/ping", handlers.Ping)
 	}
 
 	registerAuthRoutes := func(g *gin.RouterGroup) {
@@ -94,9 +92,17 @@ func SetupRouter(
 		}
 	}
 
-	registerAuthRoutes(baseGroup.Group("/v1"))
-	if basePath != "/api" {
-		registerAuthRoutes(router.Group("/api/v1"))
+	apiV1 := baseGroup.Group("/v1")
+	registerAuthRoutes(apiV1)
+
+	// Expose standard gRPC-Gateway protobuf HTTP endpoint (/v1/auth/validate) at root
+	// if basePath is configured with a subpath (e.g. /api), ensuring protobuf spec clients resolve directly
+	if basePath != "" {
+		router.POST("/v1/auth/validate", func(c *gin.Context) {
+			req := c.Request.Clone(c.Request.Context())
+			req.URL.Path = "/v1/auth/validate"
+			gwMux.ServeHTTP(c.Writer, req)
+		})
 	}
 
 	return router

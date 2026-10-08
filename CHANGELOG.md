@@ -4,10 +4,27 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ## [Done] - 2026-10-08
 
-### Nginx Gateway Resilience & Dynamic DNS Resolver ([vue/nginx.dev.conf](./vue/nginx.dev.conf))
-- **Decoupled Backend Startup Dependency with Docker DNS Resolver**:
-  - Replaced static `upstream` definitions in `vue/nginx.dev.conf` with dynamic runtime resolution via Docker internal DNS `resolver 127.0.0.11 valid=10s ipv6=off;` and proxy variables (`set $auth_backend`, `set $auth_grpc`, `set $api_backend`, `set $vite_host`).
-  - Nginx can now start and stay UP independently even when backend services (`auth`, `api`, or `vite`) are stopped or not yet running, returning `502 Bad Gateway` gracefully per request instead of crashing at container boot.
+### Insomnia v4/v5 gRPC & REST Workspace & Server Reflection ([gin/docs/insomnia](./gin/docs/insomnia), [gin/apps/auth](./gin/apps/auth))
+- **Insomnia Native Workspace & Collection ([gin/docs/insomnia/collection.json](./gin/docs/insomnia/collection.json))**:
+  - Authored portable Insomnia v4 export specification bundling native gRPC requests (`_type: "grpc_request"`), embedded Protobuf definitions (`_type: "proto_file"`), and 45 REST API requests in a unified collection.
+  - Implemented 3 dedicated gRPC requests for `v1.AuthService/Validate` (`Valid Token`, `Invalid / Expired Token`, `Missing / Empty Token`) utilizing `{{ _.grpcUrl }}` and `{{ _.accessToken }}`.
+  - Configured two environment profiles (`Base Environment` on `:8080`/`:50051` and `Docker Gateway / Nginx` on `:80`/`:50051`).
+- **Automated Test Scripts & Self-Healing Token Lifecycle ([gin/docs/insomnia/collection.json](./gin/docs/insomnia/collection.json), [gin/docs/postman/collection.json](./gin/docs/postman/collection.json), [gin/docs/insomnia/environment.json](./gin/docs/insomnia/environment.json))**:
+  - Implemented `preRequestScript` across protected requests to automatically invoke `/api/v1/auth/login` whenever `accessToken` is missing, storing acquired `accessToken` and `refreshToken` into environment variables.
+  - Implemented `afterResponseScript` to catch `401 Unauthorized` responses, automatically re-authenticate, update environment variables with fresh tokens, and immediately re-dispatch the original request.
+  - Added automated ID chaining for `clientId`, `activityId`, and `quotationId` upon entity creation.
+  - Exported standalone environment definition in [`gin/docs/insomnia/environment.json`](./gin/docs/insomnia/environment.json).
+- **Protobuf Source Symlink ([gin/docs/insomnia/auth.proto](./gin/docs/insomnia/auth.proto))**:
+  - Configured relative symlink `auth.proto -> ../../proto/v1/auth.proto` ensuring a single source of truth across service development and Insomnia schemas.
+- **gRPC Server Reflection with Production Guard ([gin/apps/auth/main.go](./gin/apps/auth/main.go), [gin/pkg/config/config.go](./gin/pkg/config/config.go))**:
+  - Enabled standard `reflection.Register(grpcServer)` on `auth` microservice for development, allowing clients like Insomnia and grpcurl to auto-discover service schemas (`v1.AuthService/Validate`).
+  - Implemented strict production security guard: reflection is automatically disabled when `APP_ENV=production` or `ENABLE_GRPC_REFLECTION=false`, preventing schema reconnaissance attacks in production environments.
+  - Verified with unit tests in [`gin/pkg/config/config_test.go`](./gin/pkg/config/config_test.go).
+- **Universal Route Mapping & Test Teardown ([gin/apps/auth/router.go](./gin/apps/auth/router.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go))**:
+  - Registered `/v1/auth/*` and `/api/v1/auth/*` universally regardless of `BasePath` configuration, ensuring full test and client compatibility.
+  - Fixed E2E account deletion test teardown in `gin/e2e/e2e_test.go` to un-delete `admin` post-test, preventing persistent 401s in development environments.
+- **Documentation & Setup Guide ([gin/docs/insomnia/README.md](./gin/docs/insomnia/README.md), [gin/docs/README.md](./gin/docs/README.md))**:
+  - Authored comprehensive guide detailing Postman v2.1 gRPC offline export limitations vs Insomnia native gRPC capabilities, step-by-step import instructions, automated script workflows, and Server Reflection usage.
 
 ### Ultra-Low Latency gRPC & gRPC-Gateway AuthService.Validate ([gin/proto](./gin/proto), [gin/apps/auth](./gin/apps/auth), [gin/pkg](./gin/pkg))
 - **Protobuf & gRPC Service Definition ([gin/proto/v1/auth.proto](./gin/proto/v1/auth.proto))**:

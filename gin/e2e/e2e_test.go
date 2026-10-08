@@ -726,6 +726,9 @@ func TestEndToEndApiFlow(t *testing.T) {
 		if subsequentResp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("Expected 401 for deleted user login, got %d", subsequentResp.StatusCode)
 		}
+
+		// Restore admin user so development environment and manual logins remain functional
+		_ = dbInstance.DB.Unscoped().Model(&models.User{}).Where("username = ?", "admin").Update("deleted_at", nil).Error
 	})
 }
 
@@ -734,27 +737,10 @@ func TestRBACE2EFlow(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "rbac_e2e_test.db")
 
-	certDir := "../certs"
-	if _, err := os.Stat(certDir); os.IsNotExist(err) {
-		certDir = "../../certs"
-	}
-
-	cfg := &config.Config{
-		AppEnv:                     "development",
-		DBDriver:                   "sqlite",
-		DBName:                     dbPath,
-		DBMaxOpenConns:             10,
-		DBMaxIdleConns:             5,
-		DBConnMaxLifetimeMinutes:   5,
-		JWTAccessPrivateKeyPath:    filepath.Join(certDir, "jwt_access_private.pem"),
-		JWTAccessPublicKeyPath:     filepath.Join(certDir, "jwt_access_public.pem"),
-		JWTRefreshPrivateKeyPath:   filepath.Join(certDir, "jwt_refresh_private.pem"),
-		JWTRefreshPublicKeyPath:    filepath.Join(certDir, "jwt_refresh_public.pem"),
-		JWTAccessExpirationMinutes: 15,
-		JWTRefreshExpirationDays:   7,
-		RateLimitRequests:          50,
-		RateLimitWindowSeconds:     60,
-	}
+	cfg := config.LoadTestConfig()
+	cfg.AppEnv = "development"
+	cfg.DBDriver = "sqlite"
+	cfg.DBName = dbPath
 
 	dbInstance, err := database.Connect(cfg)
 	if err != nil {

@@ -74,15 +74,14 @@ services:
       PYTHON_BIN: /usr/bin/python3
       QUOTATION_PARSER_SCRIPT: /workspace/python/parse_quotation.py
     volumes:
-      - ./gin/certs:/workspace/certs
+      - ./gin:/workspace
       - ./gin/certs:/app/certs
       - ./python:/workspace/python
       - go-compiler-cache:/go-cache
       - go-modules-cache:/go-mod-cache
     working_dir: /workspace/apps/server
     command: [ "go", "run", "." ]
-    ports:
-      - "8080:8080"
+    # ports: # - "8080:8080" # only enable when debugging
     restart: unless-stopped
 
   auth:
@@ -122,15 +121,16 @@ services:
       GOCACHE: /go-cache
       GOMODCACHE: /go-mod-cache
     volumes:
-      - ./gin/certs:/workspace/certs
+      - ./gin:/workspace
       - ./gin/certs:/app/certs
+      - ./python:/workspace/python
       - go-compiler-cache:/go-cache
       - go-modules-cache:/go-mod-cache
     working_dir: /workspace/apps/auth
     command: [ "go", "run", "." ]
-    ports:
-      - "${AUTH_REST_PORT:-8081}:8081"
-      - "${AUTH_GRPC_PORT:-50051}:50051"
+    # ports:
+    # - "${AUTH_REST_PORT:-8081}:8081" # only enable when debugging
+    # - "${AUTH_GRPC_PORT:-50051}:50051" # only enable when debugging
     restart: unless-stopped
 
   vite:
@@ -145,12 +145,12 @@ services:
       - /app/node_modules
     command: [ "npm", "run", "dev", "--", "--host", "0.0.0.0" ]
     environment:
-      VITE_API_BASE_URL: "${VITE_API_BASE_URL:-http://localhost:8080/api}"
+      VITE_API_BASE_URL: "${VITE_API_BASE_URL:-http://localhost/api}"
       CHOKIDAR_USEPOLLING: "true"
       WATCHPACK_POLLING: "true"
       VITE_HMR_PORT: "80"
-    ports:
-      - "5173:5173"
+      # ports:
+      # - "5173:5173" # only enable when debugging
 
   client:
     image: nginx:alpine

@@ -42,6 +42,7 @@ type Config struct {
 	RateLimitWindowSeconds     int
 	GRPCPort                   string
 	RESTPort                   string
+	EnableGRPCReflection       bool
 	PythonBin                  string
 	QuotationParserScript      string
 }
@@ -89,9 +90,12 @@ func LoadConfigWithEnvFile(envFile string) *Config {
 		}
 	}
 
+	appEnv := getEnv("APP_ENV", "development")
+	defaultReflection := appEnv != "production"
+
 	return &Config{
 		ServerPort:                 getEnv("PORT", "8080"),
-		AppEnv:                     getEnv("APP_ENV", "development"),
+		AppEnv:                     appEnv,
 		BaseURL:                    getEnv("BASE_URL", "http://localhost:8080/api"),
 		DBDriver:                   getEnv("DB_DRIVER", "postgres"),
 		DBHost:                     getEnv("DB_HOST", "localhost"),
@@ -119,6 +123,7 @@ func LoadConfigWithEnvFile(envFile string) *Config {
 		RateLimitWindowSeconds:     getEnvAsInt("RATE_LIMIT_WINDOW_SECONDS", 60),
 		GRPCPort:                   getEnv("GRPC_PORT", "50051"),
 		RESTPort:                   getEnv("REST_PORT", getEnv("PORT", "8080")),
+		EnableGRPCReflection:       getEnvAsBool("ENABLE_GRPC_REFLECTION", defaultReflection),
 		PythonBin:                  resolvePythonBin(getEnv("PYTHON_BIN", "python3")),
 		QuotationParserScript:      resolveFilePath(getEnv("QUOTATION_PARSER_SCRIPT", "python/parse_quotation.py")),
 	}
@@ -174,6 +179,16 @@ func getEnvAsInt(key string, defaultVal int) int {
 	if val, ok := os.LookupEnv(key); ok && val != "" {
 		if intVal, err := strconv.Atoi(val); err == nil {
 			return intVal
+		}
+	}
+	return defaultVal
+}
+
+// getEnvAsBool retrieves an environment variable as a boolean or returns defaultVal on failure.
+func getEnvAsBool(key string, defaultVal bool) bool {
+	if val, ok := os.LookupEnv(key); ok && val != "" {
+		if boolVal, err := strconv.ParseBool(val); err == nil {
+			return boolVal
 		}
 	}
 	return defaultVal

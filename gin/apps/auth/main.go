@@ -23,6 +23,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/reflection"
 )
 
 // AppVersion defines the release version of the auth microservice.
@@ -75,6 +76,14 @@ func main() {
 
 	grpcServer := grpc.NewServer()
 	v1.RegisterAuthServiceServer(grpcServer, authGRPCServer)
+
+	// Conditionally enable gRPC Server Reflection (disabled in production for security)
+	if cfg.EnableGRPCReflection {
+		reflection.Register(grpcServer)
+		log.Printf("[Auth gRPC Server] Reflection registered (enabled for env: %s)", cfg.AppEnv)
+	} else {
+		log.Printf("[Auth gRPC Server] Reflection disabled (production security enforced, env: %s)", cfg.AppEnv)
+	}
 
 	go func() {
 		log.Printf("[Auth gRPC Server] listening on %s (env: %s)", grpcAddr, cfg.AppEnv)

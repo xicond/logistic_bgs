@@ -55,18 +55,10 @@ func SetupRouter(
 	baseGroup.GET("/ping", handlers.Ping)
 	if basePath != "" {
 		router.GET("/ping", handlers.Ping)
-	} else {
-		router.GET("/api/ping", handlers.Ping)
 	}
 
 	apiV1 := baseGroup.Group("/v1")
 	registerV1Routes(apiV1, cfg, dbInstance, jwtService, rdb, authHandler, clientHandler, rbacHandler, userHandler, activityHandler, quotationHandler, proformaHandler)
-
-	// Fallback alias: If basePath is not "/api" (e.g. basePath == ""), also mount /api/v1
-	// so callers or test cases expecting /api/v1 continue resolving cleanly
-	if basePath != "/api" {
-		registerV1Routes(router.Group("/api/v1"), cfg, dbInstance, jwtService, rdb, authHandler, clientHandler, rbacHandler, userHandler, activityHandler, quotationHandler, proformaHandler)
-	}
 
 	// Development profiling with go tool pprof
 	if cfg != nil && cfg.AppEnv != "production" {

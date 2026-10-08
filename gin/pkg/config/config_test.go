@@ -85,3 +85,55 @@ func TestConfig_GetBasePath(t *testing.T) {
 		t.Errorf("GetBasePath() for nil config = %q; want empty string", got)
 	}
 }
+
+func TestConfig_EnableGRPCReflection(t *testing.T) {
+	tests := []struct {
+		name             string
+		appEnv           string
+		explicitFlag     string
+		expectedReflect  bool
+	}{
+		{
+			name:            "Production defaults to reflection disabled",
+			appEnv:          "production",
+			explicitFlag:    "",
+			expectedReflect: false,
+		},
+		{
+			name:            "Production with explicit override ENABLE_GRPC_REFLECTION=true",
+			appEnv:          "production",
+			explicitFlag:    "true",
+			expectedReflect: true,
+		},
+		{
+			name:            "Development defaults to reflection enabled",
+			appEnv:          "development",
+			explicitFlag:    "",
+			expectedReflect: true,
+		},
+		{
+			name:            "Development with explicit override ENABLE_GRPC_REFLECTION=false",
+			appEnv:          "development",
+			explicitFlag:    "false",
+			expectedReflect: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("APP_ENV", tt.appEnv)
+			if tt.explicitFlag != "" {
+				t.Setenv("ENABLE_GRPC_REFLECTION", tt.explicitFlag)
+			} else {
+				t.Setenv("ENABLE_GRPC_REFLECTION", "")
+			}
+
+			cfg := config.LoadConfig()
+			if cfg.EnableGRPCReflection != tt.expectedReflect {
+				t.Errorf("EnableGRPCReflection = %v; want %v (appEnv=%s, flag=%s)",
+					cfg.EnableGRPCReflection, tt.expectedReflect, tt.appEnv, tt.explicitFlag)
+			}
+		})
+	}
+}
+

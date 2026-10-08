@@ -1,0 +1,82 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2026-10-08T10:55:00.000Z",
+  "__export_source": "insomnia.desktop.app:v10.0.0",
+  "resources": [
+    {
+      "_id": "env_base_standalone",
+      "parentId": "wrk_logistic_bgs",
+      "modified": 1791457279416,
+      "created": 1791457279416,
+      "name": "Base Environment (Local Dev)",
+      "data": {
+        "baseUrl": "http://localhost:8080",
+        "authUrl": "http://localhost:8081",
+        "grpcUrl": "localhost:50051",
+        "adminUsername": "admin",
+        "adminPassword": "password",
+        "accessToken": "",
+        "refreshToken": "",
+        "clientId": "1",
+        "activityId": "1",
+        "quotationId": "1"
+      },
+      "dataPropertyOrder": {
+        "&": [
+          "baseUrl",
+          "authUrl",
+          "grpcUrl",
+          "adminUsername",
+          "adminPassword",
+          "accessToken",
+          "refreshToken",
+          "clientId",
+          "activityId",
+          "quotationId"
+        ]
+      },
+      "color": null,
+      "isPrivate": false,
+      "metaSortKey": 1,
+      "_type": "environment"
+    },
+    {
+      "_id": "env_docker_standalone",
+      "parentId": "env_base_standalone",
+      "modified": 1791457279416,
+      "created": 1791457279416,
+      "name": "Docker Gateway / Nginx",
+      "data": {
+        "baseUrl": "http://localhost:80",
+        "authUrl": "http://localhost:8081",
+        "grpcUrl": "localhost:50051",
+        "adminUsername": "admin",
+        "adminPassword": "password",
+        "accessToken": "",
+        "refreshToken": "",
+        "clientId": "1",
+        "activityId": "1",
+        "quotationId": "1"
+      },
+      "dataPropertyOrder": {
+        "&": [
+          "baseUrl",
+          "authUrl",
+          "grpcUrl",
+          "adminUsername",
+          "adminPassword",
+          "accessToken",
+          "refreshToken",
+          "clientId",
+          "activityId",
+          "quotationId"
+        ]
+      },
+      "color": "#7d69cb",
+      "isPrivate": false,
+      "metaSortKey": 2,
+      "_type": "environment"
+    }
+  ]
+}
