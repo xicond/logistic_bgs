@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/valyala/fasthttp"
+	"logistic_bgs/pkg/database"
 )
 
 // main initializes runtime garbage collection parameters, loads OpenSSL RSA public key,
@@ -27,7 +28,18 @@ func main() {
 		log.Printf("[Auth-FastHTTP] Runtime GOGC tuned to %d%%", gogcVal)
 	}
 
-	authServer := NewAuthFastHTTPServer(cfg)
+	var dbInstance *database.DBInstance
+	if cfg.PkgConfig != nil && cfg.PkgConfig.DBHost != "" {
+		db, err := database.Connect(cfg.PkgConfig)
+		if err != nil {
+			log.Printf("[Auth-FastHTTP] Warning: DB connection unavailable: %v", err)
+		} else {
+			dbInstance = db
+			log.Println("[Auth-FastHTTP] Connected to database with RBAC permission cache enabled")
+		}
+	}
+
+	authServer := NewAuthFastHTTPServer(cfg, dbInstance)
 	addr := fmt.Sprintf(":%s", cfg.Port)
 
 	server := &fasthttp.Server{

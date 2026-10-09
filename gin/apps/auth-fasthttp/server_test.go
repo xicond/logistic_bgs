@@ -5,8 +5,13 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"logistic_bgs/pkg/config"
+	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/models"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/valyala/fasthttp"
@@ -252,6 +257,121 @@ func TestAuthFastHTTPServer_HealthAndPing(t *testing.T) {
 
 		if ctx.Response.StatusCode() != fasthttp.StatusNotFound {
 			t.Fatalf("expected 404 Not Found, got %d", ctx.Response.StatusCode())
+		}
+	})
+}
+
+func TestAuthFastHTTPServer_PermissionValidation(t *testing.T) {
+	privKey, pubKey := generateTestRSAKey(t)
+
+	cfg := config.LoadTestConfig()
+	if cfg.DBDriver == "sqlite" {
+		cfg.DBName = filepath.Join(t.TempDir(), "auth_test.db")
+	}
+
+	dbInstance, err := database.Connect(cfg)
+	if err != nil {
+		t.Fatalf("Failed to initialize test DB: %v", err)
+	}
+
+	fastCfg := &Config{
+		Port:            "8082",
+		AppEnv:          "test",
+		ParsedPublicKey: pubKey,
+	}
+	server := NewAuthFastHTTPServer(fastCfg, dbInstance)
+
+	createUserWithPerm := func(username, permSlug string) (uint, string) {
+		u := models.User{Username: username, FullName: username, Role: "staff", IsActive: true}
+		_ = u.SetPassword("password")
+		dbInstance.DB.Create(&u)
+
+		r := models.Role{Name: "Role_" + username}
+		dbInstance.DB.Create(&r)
+		dbInstance.DB.Create(&models.UserRole{UserID: u.ID, RoleID: r.ID})
+
+		var p models.Permission
+		if err := dbInstance.DB.Where("slug = ?", permSlug).First(&p).Error; err != nil {
+			p = models.Permission{Resource: "test", Action: "test", Slug: permSlug}
+			dbInstance.DB.Create(&p)
+		}
+		dbInstance.DB.Create(&models.RolePermission{RoleID: r.ID, PermissionID: p.ID})
+
+		token := createTestToken(t, privKey, u.ID, username, "staff", "access", 1*time.Hour)
+		return u.ID, token
+	}
+
+	_, starToken := createUserWithPerm("star_user", "*")
+	_, quoToken := createUserWithPerm("quo_user", "quotation:*")
+	_, clientReadToken := createUserWithPerm("client_reader", "client:read")
+
+	t.Run("Wildcard * user allowed on GET /api/v1/quotations", func(t *testing.T) {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/api/v1/auth/validate-token")
+		ctx.Request.Header.Set("Authorization", "Bearer "+starToken)
+		ctx.Request.Header.Set("X-Original-Method", "GET")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/quotations")
+
+		server.HandleRequest(ctx)
+		if ctx.Response.StatusCode() != fasthttp.StatusOK {
+			t.Fatalf("expected 200 OK, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		}
+	})
+
+	t.Run("quotation:* user allowed on GET /api/v1/quotations", func(t *testing.T) {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/api/v1/auth/validate-token")
+		ctx.Request.Header.Set("Authorization", "Bearer "+quoToken)
+		ctx.Request.Header.Set("X-Original-Method", "GET")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/quotations")
+
+		server.HandleRequest(ctx)
+		if ctx.Response.StatusCode() != fasthttp.StatusOK {
+			t.Fatalf("expected 200 OK, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		}
+	})
+
+	t.Run("quotation:* user forbidden 403 on POST /api/v1/clients", func(t *testing.T) {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/api/v1/auth/validate-token")
+		ctx.Request.Header.Set("Authorization", "Bearer "+quoToken)
+		ctx.Request.Header.Set("X-Original-Method", "POST")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/clients")
+
+		server.HandleRequest(ctx)
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		}
+	})
+
+	t.Run("client:read user allowed on GET /api/v1/clients", func(t *testing.T) {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/api/v1/auth/validate-token")
+		ctx.Request.Header.Set("Authorization", "Bearer "+clientReadToken)
+		ctx.Request.Header.Set("X-Original-Method", "GET")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/clients/123")
+
+		server.HandleRequest(ctx)
+		if ctx.Response.StatusCode() != fasthttp.StatusOK {
+			t.Fatalf("expected 200 OK, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		}
+	})
+
+	t.Run("client:read user forbidden 403 on DELETE /api/v1/clients", func(t *testing.T) {
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/api/v1/auth/validate-token")
+		ctx.Request.Header.Set("Authorization", "Bearer "+clientReadToken)
+		ctx.Request.Header.Set("X-Original-Method", "DELETE")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/clients/123")
+
+		server.HandleRequest(ctx)
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
 		}
 	})
 }

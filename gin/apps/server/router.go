@@ -7,7 +7,6 @@ import (
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/handlers"
 	"logistic_bgs/pkg/middleware"
-	"logistic_bgs/pkg/models"
 	v1 "logistic_bgs/pkg/proto/v1"
 	"logistic_bgs/pkg/services"
 
@@ -91,99 +90,99 @@ func registerV1Routes(
 	quotationHandler *handlers.QuotationHandler,
 	proformaHandler *handlers.ProformaHandler,
 ) {
-	// Protected client CRUD endpoints with granular RBAC permissions
+	// Protected client CRUD endpoints
 	clientGroup := apiV1.Group("/clients")
 	clientGroup.Use(middleware.AuthMiddleware(authClient))
 	{
-		clientGroup.GET("", middleware.RequirePermission(dbInstance, models.PermClientRead), clientHandler.List)
-		clientGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermClientRead), clientHandler.Get)
-		clientGroup.POST("", middleware.RequirePermission(dbInstance, models.PermClientWrite), clientHandler.Create)
-		clientGroup.PATCH("/:id", middleware.RequirePermission(dbInstance, models.PermClientWrite), clientHandler.Update)
-		clientGroup.PUT("/:id", middleware.RequirePermission(dbInstance, models.PermClientWrite), clientHandler.Update)
-		clientGroup.DELETE("/:id", middleware.RequirePermission(dbInstance, models.PermClientDelete), clientHandler.Delete)
-		clientGroup.POST("/seed-from-excel", middleware.RequirePermission(dbInstance, models.PermClientWrite), clientHandler.SeedFromExcel)
+		clientGroup.GET("", clientHandler.List)
+		clientGroup.GET("/:id", clientHandler.Get)
+		clientGroup.POST("", clientHandler.Create)
+		clientGroup.PATCH("/:id", clientHandler.Update)
+		clientGroup.PUT("/:id", clientHandler.Update)
+		clientGroup.DELETE("/:id", clientHandler.Delete)
+		clientGroup.POST("/seed-from-excel", clientHandler.SeedFromExcel)
 	}
 
-	// Protected quotation CRUD endpoints with granular RBAC permissions
+	// Protected quotation CRUD endpoints
 	quotationGroup := apiV1.Group("/quotations")
 	quotationGroup.Use(middleware.AuthMiddleware(authClient))
 	{
-		quotationGroup.GET("", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.List)
-		quotationGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.Get)
-		quotationGroup.GET("/client/:clientId", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.ListByClient)
-		quotationGroup.POST("", middleware.RequirePermission(dbInstance, models.PermQuotationWrite), quotationHandler.Create)
-		quotationGroup.PATCH("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationWrite), quotationHandler.Update)
-		quotationGroup.PUT("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationWrite), quotationHandler.Update)
-		quotationGroup.DELETE("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationDelete), quotationHandler.Delete)
-		quotationGroup.POST("/import-pdf", middleware.RequirePermission(dbInstance, models.PermQuotationImport), quotationHandler.ImportPDF)
+		quotationGroup.GET("", quotationHandler.List)
+		quotationGroup.GET("/:id", quotationHandler.Get)
+		quotationGroup.GET("/client/:clientId", quotationHandler.ListByClient)
+		quotationGroup.POST("", quotationHandler.Create)
+		quotationGroup.PATCH("/:id", quotationHandler.Update)
+		quotationGroup.PUT("/:id", quotationHandler.Update)
+		quotationGroup.DELETE("/:id", quotationHandler.Delete)
+		quotationGroup.POST("/import-pdf", quotationHandler.ImportPDF)
 		quotationGroup.GET("/import-progress/:jobId", quotationHandler.StreamProgress)
-		quotationGroup.GET("/import-jobs", middleware.RequirePermission(dbInstance, models.PermQuotationImport), quotationHandler.ListImportJobs)
-		quotationGroup.DELETE("/import-jobs/:jobId", middleware.RequirePermission(dbInstance, models.PermQuotationImport), quotationHandler.DeleteImportJob)
+		quotationGroup.GET("/import-jobs", quotationHandler.ListImportJobs)
+		quotationGroup.DELETE("/import-jobs/:jobId", quotationHandler.DeleteImportJob)
 	}
 
-	// Protected activity CRUD and Excel import endpoints with granular RBAC permissions
+	// Protected activity CRUD and Excel import endpoints
 	activityGroup := apiV1.Group("/activities")
 	activityGroup.Use(middleware.AuthMiddleware(authClient))
 	{
-		activityGroup.GET("", middleware.RequirePermission(dbInstance, models.PermActivityRead), activityHandler.List)
-		activityGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermActivityRead), activityHandler.Get)
-		activityGroup.POST("", middleware.RequirePermission(dbInstance, models.PermActivityWrite), activityHandler.Create)
-		activityGroup.PATCH("/:id", middleware.RequirePermission(dbInstance, models.PermActivityWrite), activityHandler.Update)
-		activityGroup.PUT("/:id", middleware.RequirePermission(dbInstance, models.PermActivityWrite), activityHandler.Update)
-		activityGroup.DELETE("/:id", middleware.RequirePermission(dbInstance, models.PermActivityDelete), activityHandler.Delete)
-		activityGroup.POST("/import", middleware.RequirePermission(dbInstance, models.PermActivityWrite), activityHandler.Import)
+		activityGroup.GET("", activityHandler.List)
+		activityGroup.GET("/:id", activityHandler.Get)
+		activityGroup.POST("", activityHandler.Create)
+		activityGroup.PATCH("/:id", activityHandler.Update)
+		activityGroup.PUT("/:id", activityHandler.Update)
+		activityGroup.DELETE("/:id", activityHandler.Delete)
+		activityGroup.POST("/import", activityHandler.Import)
 	}
 
-	// Protected proforma invoice generation endpoints with granular RBAC permissions
+	// Protected proforma invoice generation endpoints
 	proformaGroup := apiV1.Group("/proforma")
 	proformaGroup.Use(middleware.AuthMiddleware(authClient))
 	{
-		proformaGroup.GET("/generate", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Generate)
-		proformaGroup.POST("/generate", middleware.RequirePermission(dbInstance, models.PermProformaGenerate), proformaHandler.Generate)
+		proformaGroup.GET("/generate", proformaHandler.Generate)
+		proformaGroup.POST("/generate", proformaHandler.Generate)
 	}
 
-	// Protected User CRUD endpoints with granular RBAC permissions
+	// Protected User CRUD endpoints
 	userGroup := apiV1.Group("/users")
 	userGroup.Use(middleware.AuthMiddleware(authClient))
 	{
-		userGroup.GET("", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), userHandler.List)
-		userGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), userHandler.Get)
-		userGroup.POST("", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), userHandler.Create)
-		userGroup.PATCH("/:id", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), userHandler.Update)
-		userGroup.PUT("/:id", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), userHandler.Update)
-		userGroup.DELETE("/:id", middleware.RequirePermission(dbInstance, models.PermUserLoginDelete), userHandler.Delete)
-		userGroup.POST("/:id/roles", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), userHandler.AssignRoles)
+		userGroup.GET("", userHandler.List)
+		userGroup.GET("/:id", userHandler.Get)
+		userGroup.POST("", userHandler.Create)
+		userGroup.PATCH("/:id", userHandler.Update)
+		userGroup.PUT("/:id", userHandler.Update)
+		userGroup.DELETE("/:id", userHandler.Delete)
+		userGroup.POST("/:id/roles", userHandler.AssignRoles)
 	}
 
 	// Protected RBAC: Role Permissions CRUD
 	rolePermGroup := apiV1.Group("/role-permissions")
 	rolePermGroup.Use(middleware.AuthMiddleware(authClient))
 	{
-		rolePermGroup.GET("", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), rbacHandler.ListRolePermissions)
-		rolePermGroup.POST("", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.AssignRolePermission)
-		rolePermGroup.POST("/sync", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.SyncRolePermissions)
-		rolePermGroup.DELETE("/:role_id/:permission_id", middleware.RequirePermission(dbInstance, models.PermUserLoginDelete), rbacHandler.DeleteRolePermission)
+		rolePermGroup.GET("", rbacHandler.ListRolePermissions)
+		rolePermGroup.POST("", rbacHandler.AssignRolePermission)
+		rolePermGroup.POST("/sync", rbacHandler.SyncRolePermissions)
+		rolePermGroup.DELETE("/:role_id/:permission_id", rbacHandler.DeleteRolePermission)
 	}
 
 	// Protected RBAC: User Roles CRUD
 	userRoleGroup := apiV1.Group("/user-roles")
 	userRoleGroup.Use(middleware.AuthMiddleware(authClient))
 	{
-		userRoleGroup.GET("", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), rbacHandler.ListUserRoles)
-		userRoleGroup.POST("", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.AssignUserRole)
-		userRoleGroup.POST("/sync", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.SyncUserRoles)
-		userRoleGroup.DELETE("/:user_id/:role_id", middleware.RequirePermission(dbInstance, models.PermUserLoginDelete), rbacHandler.DeleteUserRole)
+		userRoleGroup.GET("", rbacHandler.ListUserRoles)
+		userRoleGroup.POST("", rbacHandler.AssignUserRole)
+		userRoleGroup.POST("/sync", rbacHandler.SyncUserRoles)
+		userRoleGroup.DELETE("/:user_id/:role_id", rbacHandler.DeleteUserRole)
 	}
 
 	// Protected RBAC: Roles and Permissions endpoints
 	rbacLookup := apiV1.Group("")
 	rbacLookup.Use(middleware.AuthMiddleware(authClient))
 	{
-		rbacLookup.GET("/roles", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), rbacHandler.ListRoles)
-		rbacLookup.POST("/roles", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.CreateRole)
-		rbacLookup.PUT("/roles/:id", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.UpdateRole)
-		rbacLookup.DELETE("/roles/:id", middleware.RequirePermission(dbInstance, models.PermUserLoginDelete), rbacHandler.DeleteRole)
-		rbacLookup.GET("/permissions", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), rbacHandler.ListPermissions)
+		rbacLookup.GET("/roles", rbacHandler.ListRoles)
+		rbacLookup.POST("/roles", rbacHandler.CreateRole)
+		rbacLookup.PUT("/roles/:id", rbacHandler.UpdateRole)
+		rbacLookup.DELETE("/roles/:id", rbacHandler.DeleteRole)
+		rbacLookup.GET("/permissions", rbacHandler.ListPermissions)
 	}
 }
 

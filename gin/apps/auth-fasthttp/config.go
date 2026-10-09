@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/golang-jwt/jwt/v5"
+	"logistic_bgs/pkg/config"
 )
 
 // AppVersion defines the semantic version of the Auth FastHTTP validation service.
@@ -23,6 +24,7 @@ type Config struct {
 	GOGC              string
 	GOMEMLIMIT        string
 	ParsedPublicKey   *rsa.PublicKey
+	PkgConfig         *config.Config
 }
 
 // LoadConfig loads environment configurations and parses the RSA public key.
@@ -73,6 +75,7 @@ func LoadConfig() (*Config, error) {
 		GOGC:            gogc,
 		GOMEMLIMIT:      gomemlimit,
 		ParsedPublicKey: pubKey,
+		PkgConfig:       config.LoadConfig(),
 	}, nil
 }
 

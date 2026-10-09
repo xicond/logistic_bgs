@@ -1,15 +1,18 @@
 package main
 
 import (
+	"context"
 	"crypto/rsa"
 	"fmt"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/valyala/bytebufferpool"
 	"github.com/valyala/fasthttp"
+	"logistic_bgs/pkg/database"
 )
 
 var (
@@ -31,23 +34,30 @@ type CustomClaims struct {
 // AuthFastHTTPServer implements an ultra-low latency, zero-copy token validation engine
 // optimized for Nginx API Gateway auth_request subrequests.
 type AuthFastHTTPServer struct {
-	cfg       *Config
-	publicKey *rsa.PublicKey
-	parser    *jwt.Parser
-	bufPool   sync.Pool
+	cfg        *Config
+	publicKey  *rsa.PublicKey
+	parser     *jwt.Parser
+	bufPool    sync.Pool
+	dbInstance *database.DBInstance
 }
 
 // NewAuthFastHTTPServer constructs a new instance of AuthFastHTTPServer.
 //
 // Params:
 //   - cfg: *Config active configuration with loaded RSA public key.
+//   - dbInstance: optional *database.DBInstance for RBAC permission verification.
 //
 // Returns:
 //   - *AuthFastHTTPServer: initialized high-speed validation server instance.
-func NewAuthFastHTTPServer(cfg *Config) *AuthFastHTTPServer {
+func NewAuthFastHTTPServer(cfg *Config, dbInstance ...*database.DBInstance) *AuthFastHTTPServer {
+	var db *database.DBInstance
+	if len(dbInstance) > 0 && dbInstance[0] != nil {
+		db = dbInstance[0]
+	}
 	return &AuthFastHTTPServer{
-		cfg:       cfg,
-		publicKey: cfg.ParsedPublicKey,
+		cfg:        cfg,
+		publicKey:  cfg.ParsedPublicKey,
+		dbInstance: db,
 		parser: jwt.NewParser(
 			jwt.WithValidMethods([]string{"RS256"}),
 		),
@@ -150,7 +160,43 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	// 5. Populate Upstream Headers for Nginx auth_request capture
+	// 5. Evaluate Method and URI Permissions (sent by Nginx via X-Original-Method and X-Original-URI)
+	origMethod := string(ctx.Request.Header.Peek("X-Original-Method"))
+	if origMethod == "" {
+		origMethod = string(ctx.QueryArgs().Peek("method"))
+	}
+	origURI := string(ctx.Request.Header.Peek("X-Original-URI"))
+	if origURI == "" {
+		origURI = string(ctx.QueryArgs().Peek("uri"))
+	}
+
+	if origMethod != "" && origURI != "" && s.dbInstance != nil {
+		requiredSlug := ResolveRequiredPermission(origMethod, origURI)
+		if requiredSlug != "" {
+			reqCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			hasPerm, err := s.dbInstance.UserHasPermission(reqCtx, claims.UserID, requiredSlug)
+			cancel()
+			if err != nil {
+				ctx.SetStatusCode(fasthttp.StatusInternalServerError)
+				ctx.SetContentType("application/json; charset=utf-8")
+				ctx.SetBodyString(`{"status":false,"message":"Internal server error verifying user permissions"}`)
+				return
+			}
+			if !hasPerm {
+				ctx.SetStatusCode(fasthttp.StatusForbidden)
+				ctx.SetContentType("application/json; charset=utf-8")
+				buf := bytebufferpool.Get()
+				defer bytebufferpool.Put(buf)
+				buf.WriteString(`{"status":false,"message":"Forbidden: Missing required permission `)
+				buf.WriteString(requiredSlug)
+				buf.WriteString(`"}`)
+				ctx.SetBody(buf.Bytes())
+				return
+			}
+		}
+	}
+
+	// 6. Populate Upstream Headers for Nginx auth_request capture
 	// Nginx config captures these via $upstream_http_x_user_id, $upstream_http_x_user_role, etc.
 	userIdStr := strconv.FormatUint(uint64(claims.UserID), 10)
 	ctx.Response.Header.Set("X-User-Id", userIdStr)
@@ -159,7 +205,7 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 		ctx.Response.Header.Set("X-User-Name", claims.Username)
 	}
 
-	// 6. Return 200 OK
+	// 7. Return 200 OK
 	ctx.SetStatusCode(fasthttp.StatusOK)
 	ctx.SetContentType("application/json; charset=utf-8")
 

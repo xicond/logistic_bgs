@@ -135,9 +135,22 @@ services:
       dockerfile: gin/Dockerfile.runner
     image: logistic_bgs-runner:latest
     container_name: logistic_bgs_auth_fasthttp
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
       PORT: 8082
       APP_ENV: development
+      DB_DRIVER: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-logistic_bgs}
+      DB_SSLMODE: disable
+      DB_MAX_OPEN_CONNS: 100
+      DB_MAX_IDLE_CONNS: 25
+      DB_CONN_MAX_LIFETIME_MINUTES: 30
       JWT_ACCESS_PUBLIC_KEY_PATH: certs/jwt_access_public.pem
       GOGC: 100
       GOMEMLIMIT: 128MiB
