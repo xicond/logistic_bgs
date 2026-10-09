@@ -26,14 +26,14 @@ func RequirePermission(dbInstance *database.DBInstance, slug string) gin.Handler
 
 		userIDVal, exists := c.Get(ContextKeyUserID)
 		if !exists {
-			response.Error(c, http.StatusUnauthorized, "Unauthorized", "User context missing")
+			response.Error(c, http.StatusForbidden, "Forbidden", "User context missing")
 			c.Abort()
 			return
 		}
 
 		userID, ok := userIDVal.(uint)
 		if !ok {
-			response.Error(c, http.StatusUnauthorized, "Unauthorized", "Invalid user context")
+			response.Error(c, http.StatusForbidden, "Forbidden", "Invalid user context")
 			c.Abort()
 			return
 		}
@@ -74,14 +74,14 @@ func RequireAnyPermission(dbInstance *database.DBInstance, slugs ...string) gin.
 
 		userIDVal, exists := c.Get(ContextKeyUserID)
 		if !exists {
-			response.Error(c, http.StatusUnauthorized, "Unauthorized", "User context missing")
+			response.Error(c, http.StatusForbidden, "Forbidden", "User context missing")
 			c.Abort()
 			return
 		}
 
 		userID, ok := userIDVal.(uint)
 		if !ok {
-			response.Error(c, http.StatusUnauthorized, "Unauthorized", "Invalid user context")
+			response.Error(c, http.StatusForbidden, "Forbidden", "Invalid user context")
 			c.Abort()
 			return
 		}

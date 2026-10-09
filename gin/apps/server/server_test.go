@@ -137,7 +137,6 @@ func TestDynamicBaseURLRouting(t *testing.T) {
 	}
 }
 
-
 func TestAuthFlow(t *testing.T) {
 	router, _ := setupTestServer(t)
 
@@ -151,8 +150,8 @@ func TestAuthFlow(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for invalid login, got %d", w.Code)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("Expected 403 for invalid login, got %d", w.Code)
 	}
 
 	// 2. Successful Login with seeded admin
@@ -192,13 +191,13 @@ func TestAuthFlow(t *testing.T) {
 	accessToken := loginRes.Data.AccessToken
 	refreshToken := loginRes.Data.RefreshToken
 
-	// 3. Unauthorized access to /api/v1/auth/me without token
+	// 3. Forbidden access to /api/v1/auth/me without token
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for unauthorized me request, got %d", w.Code)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("Expected 403 for Forbidden me request, got %d", w.Code)
 	}
 
 	// 4. Authorized access to /api/v1/auth/me with Bearer token
@@ -270,12 +269,12 @@ func TestClientCRUD(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &loginRes)
 	token := loginRes.Data.AccessToken
 
-	// Step 2: Unauthorized request should fail with 401
+	// Step 2: Forbidden request should fail with 403
 	unauthReq, _ := http.NewRequest(http.MethodGet, "/api/v1/clients", nil)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, unauthReq)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for unauthorized client request, got %d", w.Code)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("Expected 403 for Forbidden client request, got %d", w.Code)
 	}
 
 	// Step 3: Validation Error on creation (missing nama, invalid kurs & invalid weight_type)
@@ -464,13 +463,13 @@ func TestChangePassword(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &loginRes)
 	token := loginRes.Data.AccessToken
 
-	// Step 2: Unauthorized change password (no token) -> 401
+	// Step 2: Forbidden change password (no token) -> 403
 	chReq, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer([]byte(`{}`)))
 	chReq.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, chReq)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 without auth, got %d", w.Code)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("Expected 403 without auth, got %d", w.Code)
 	}
 
 	// Step 3: Validation failure (mismatched password) -> 400
@@ -523,8 +522,8 @@ func TestChangePassword(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 with old password after change, got %d", w.Code)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("Expected 403 with old password after change, got %d", w.Code)
 	}
 
 	// Step 7: Verify login with new password succeeds

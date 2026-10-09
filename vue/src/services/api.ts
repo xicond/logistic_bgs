@@ -38,7 +38,16 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 )
 
-// Response interceptor: handle token refresh on 401
+export const clearSessionAndLogout = () => {
+  localStorage.removeItem('access_token')
+  localStorage.removeItem('refresh_token')
+  localStorage.removeItem('user')
+  if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+    window.location.href = '/login'
+  }
+}
+
+// Response interceptor: handle token refresh or logout on 401 / 403
 let isRefreshing = false
 let failedQueue: Array<{
   resolve: (value?: unknown) => void
@@ -59,78 +68,87 @@ const processQueue = (error: unknown, token: string | null = null) => {
 api.interceptors.response.use(
   (response) => response,
   async (error: AxiosError<ApiResponse>) => {
-    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean }
+    const originalRequest = error.config as (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined
+    const status = error.response?.status
 
-    // Avoid infinite loop on auth endpoints
-    if (
-      error.response?.status === 401 &&
-      originalRequest &&
-      !originalRequest._retry &&
-      !originalRequest.url?.includes('/auth/login') &&
-      !originalRequest.url?.includes('/auth/refresh')
-    ) {
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          failedQueue.push({ resolve, reject })
-        })
-          .then((token) => {
-            if (originalRequest.headers) {
-              originalRequest.headers.Authorization = `Bearer ${token}`
-            }
-            return api(originalRequest)
-          })
-          .catch((err) => Promise.reject(err))
-      }
+    // Check if error is 401 Unauthorized or 403 Forbidden
+    if (status === 401 || status === 403) {
+      const isLoginRequest = originalRequest?.url?.includes('/auth/login')
+      const isRefreshRequest = originalRequest?.url?.includes('/auth/refresh')
 
-      originalRequest._retry = true
-      isRefreshing = true
-
-      const refreshToken = localStorage.getItem('refresh_token')
-      if (!refreshToken) {
-        localStorage.removeItem('access_token')
-        localStorage.removeItem('refresh_token')
-        localStorage.removeItem('user')
-        window.location.href = '/login'
+      // If login request fails with 401/403, reject so the login form displays the validation error
+      if (isLoginRequest) {
         return Promise.reject(error)
       }
 
-      try {
-        const b = baseURL.replace(/\/+$/, '')
-        const refreshEndpoint = b.endsWith('/api')
-          ? `${b}/v1/auth/refresh`
-          : `${baseURL}/api/v1/auth/refresh`
-
-        const { data } = await axios.post<ApiResponse<LoginResponseData>>(
-          refreshEndpoint,
-          { refresh_token: refreshToken }
-        )
-
-        if (data.success && data.data) {
-          const newAccessToken = data.data.access_token
-          const newRefreshToken = data.data.refresh_token
-
-          localStorage.setItem('access_token', newAccessToken)
-          localStorage.setItem('refresh_token', newRefreshToken)
-
-          if (originalRequest.headers) {
-            originalRequest.headers.Authorization = `Bearer ${newAccessToken}`
-          }
-
-          processQueue(null, newAccessToken)
-          return api(originalRequest)
-        } else {
-          throw new Error('Refresh failed')
-        }
-      } catch (refreshErr) {
-        processQueue(refreshErr, null)
-        localStorage.removeItem('access_token')
-        localStorage.removeItem('refresh_token')
-        localStorage.removeItem('user')
-        window.location.href = '/login'
-        return Promise.reject(refreshErr)
-      } finally {
-        isRefreshing = false
+      // If refresh request fails or request has already been retried, force logout immediately
+      if (isRefreshRequest || originalRequest?._retry) {
+        clearSessionAndLogout()
+        return Promise.reject(error)
       }
+
+      // If this is a normal request and hasn't been retried yet, attempt token refresh
+      if (originalRequest && !originalRequest._retry) {
+        if (isRefreshing) {
+          return new Promise((resolve, reject) => {
+            failedQueue.push({ resolve, reject })
+          })
+            .then((token) => {
+              if (originalRequest.headers) {
+                originalRequest.headers.Authorization = `Bearer ${token}`
+              }
+              return api(originalRequest)
+            })
+            .catch((err) => Promise.reject(err))
+        }
+
+        originalRequest._retry = true
+        isRefreshing = true
+
+        const refreshToken = localStorage.getItem('refresh_token')
+        if (!refreshToken) {
+          clearSessionAndLogout()
+          return Promise.reject(error)
+        }
+
+        try {
+          const b = baseURL.replace(/\/+$/, '')
+          const refreshEndpoint = b.endsWith('/api')
+            ? `${b}/v1/auth/refresh`
+            : `${baseURL}/api/v1/auth/refresh`
+
+          const { data } = await axios.post<ApiResponse<LoginResponseData>>(
+            refreshEndpoint,
+            { refresh_token: refreshToken }
+          )
+
+          if (data.success && data.data) {
+            const newAccessToken = data.data.access_token
+            const newRefreshToken = data.data.refresh_token
+
+            localStorage.setItem('access_token', newAccessToken)
+            localStorage.setItem('refresh_token', newRefreshToken)
+
+            if (originalRequest.headers) {
+              originalRequest.headers.Authorization = `Bearer ${newAccessToken}`
+            }
+
+            processQueue(null, newAccessToken)
+            return api(originalRequest)
+          } else {
+            throw new Error('Refresh failed')
+          }
+        } catch (refreshErr) {
+          processQueue(refreshErr, null)
+          clearSessionAndLogout()
+          return Promise.reject(refreshErr)
+        } finally {
+          isRefreshing = false
+        }
+      }
+
+      // Fallback for any other 401/403 condition
+      clearSessionAndLogout()
     }
 
     return Promise.reject(error)

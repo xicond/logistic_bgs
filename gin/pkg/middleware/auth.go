@@ -32,7 +32,7 @@ func AuthMiddleware(jwtService *jwt.JWTService) gin.HandlerFunc {
 		if authHeader != "" {
 			parts := strings.SplitN(authHeader, " ", 2)
 			if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
-				response.Error(c, http.StatusUnauthorized, "Invalid authorization format", "Authorization header must be Bearer <token>")
+				response.Error(c, http.StatusForbidden, "Invalid authorization format", "Authorization header must be Bearer <token>")
 				c.Abort()
 				return
 			}
@@ -40,24 +40,29 @@ func AuthMiddleware(jwtService *jwt.JWTService) gin.HandlerFunc {
 		} else if qToken := c.Query("token"); qToken != "" {
 			tokenStr = qToken
 		} else {
-			response.Error(c, http.StatusUnauthorized, "Authorization header required", "Missing Authorization header or token query")
+			response.Error(c, http.StatusForbidden, "Authorization header required", "Missing Authorization header or token query")
 			c.Abort()
 			return
 		}
 
 		claims, err := jwtService.ValidateAccessToken(tokenStr)
 		if err != nil {
-			response.Error(c, http.StatusUnauthorized, "Invalid or expired access token", err.Error())
+			response.Error(c, http.StatusForbidden, "Invalid or expired access token", err.Error())
 			c.Abort()
 			return
 		}
 
+<<<<<<< Updated upstream
 		c.Set(ContextKeyUserID, claims.UserID)
 		c.Set(ContextKeyUsername, claims.Username)
 		c.Set(ContextKeyRole, claims.Role)
 		c.Set(ContextKeyClaims, claims)
 
 		c.Next()
+=======
+		response.Error(c, http.StatusForbidden, "Missing authentication headers", "X-User-Id and X-User-Role headers are required")
+		c.Abort()
+>>>>>>> Stashed changes
 	}
 }
 
