@@ -12,8 +12,15 @@ services:
         published: ${HTTPS_PORT:-443}
         protocol: tcp
         mode: ingress
+      - target: 443
+        published: ${QUIC_PORT:-443}
+        protocol: udp
+        mode: ingress
     networks:
       - bgs-net
+    volumes:
+      - gateway_certs:/etc/nginx/certs
+      - certbot_www:/var/www/certbot
     configs:
       - source: gateway_nginx_conf
         target: /etc/nginx/nginx.conf
@@ -63,6 +70,10 @@ configs:
     file: ./gateway/conf.d/active_pool.conf
   gateway_default_conf:
     file: ./gateway/conf.d/default.conf
+
+volumes:
+  gateway_certs:
+  certbot_www:
 
 networks:
   bgs-net:

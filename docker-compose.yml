@@ -277,3 +277,13 @@ volumes:
   go-modules-cache:
   pgdata:
   redisdata:
+
+x-bake:
+  spa-go:
+    attestations:
+      provenance: mode=max
+      sbom: true
+  spa-go-fasthttp:
+    attestations:
+      provenance: mode=max
+      sbom: true

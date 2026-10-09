@@ -1,6 +1,6 @@
 module temp_app
 
-go 1.27.1
+go 1.26.8
 
 require github.com/PuerkitoBio/goquery v1.13.0
 

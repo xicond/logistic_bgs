@@ -233,6 +233,14 @@ Salin konfigurasi yang sama, ubah versi dan alias network:
    }
    ```
 
+   # Jika microservice juga melayani gRPC (misal port 50051/50052):
+   map $backend_pool $billing_grpc_upstream {
+       "blue"         grpc://bgs_billing_blue:50052;
+       "green"        grpc://bgs_billing_green:50052;
+       default        grpc://bgs_billing_green:50052;
+   }
+   ```
+
 2. **Tambahkan location block di [`production/gateway/conf.d/default.conf`](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/conf.d/default.conf):**
    ```nginx
    location /api/v1/billing/ {
@@ -244,6 +252,16 @@ Salin konfigurasi yang sama, ubah versi dan alias network:
        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
        proxy_set_header X-Forwarded-Proto $scheme;
        proxy_set_header X-Client-Version $http_x_client_version;
+   }
+
+   # Jika microservice melayani gRPC:
+   location /v1.BillingService/ {
+       grpc_connect_timeout 5s;
+       grpc_read_timeout 30s;
+       grpc_send_timeout 30s;
+       grpc_pass $billing_grpc_upstream;
+       grpc_set_header Host $host;
+       grpc_set_header X-Client-Version $http_x_client_version;
    }
    ```
 

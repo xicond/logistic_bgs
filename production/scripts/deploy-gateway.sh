@@ -31,4 +31,4 @@ docker stack deploy \
   --compose-file "${PROD_DIR}/docker-stack.gateway.yml" \
   "${STACK_NAME}"
 
-echo "==> Gateway router deployed on ports HTTP:${HTTP_PORT:-80} / HTTPS:${HTTPS_PORT:-443}."
+echo "==> Gateway router deployed on ports HTTP:${HTTP_PORT:-80} / HTTPS (TCP):${HTTPS_PORT:-443} / QUIC (UDP):${QUIC_PORT:-443}."

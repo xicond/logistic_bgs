@@ -50,6 +50,8 @@ COPY --from=vue-builder /app/dist /app/dist
 
 EXPOSE 80
 
+USER nonroot:nonroot
+
 # WAJIB: Karena Distroless tidak punya shell (/bin/sh)
 # ENTRYPOINT ["/app/spa-fasthttp"]
 

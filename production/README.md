@@ -206,3 +206,72 @@ curl -sI -H "X-Client-Version: 1.0.0" http://localhost/ping | grep -E "X-Served-
 # 3. Force request to Green pool
 curl -sI -H "X-Client-Version: 2.0.0" http://localhost/ping | grep -E "X-Served-By-Pool|X-Server-Version"
 ```
+
+---
+
+## 7. QUIC (HTTP/3) & gRPC Gateway Support
+
+The Production Gateway natively terminates **QUIC (HTTP/3)** over UDP port 443 and reverse-proxies **gRPC** over HTTP/2 and HTTP/3 with dynamic Blue/Green pool routing.
+
+### Protocols & Port Mapping
+
+| Protocol | Transport | Port | Destination | Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| **HTTP/1.1** | TCP | `80` | Client / APIs | Includes ACME webroot challenge for Let's Encrypt |
+| **HTTPS (HTTP/1.1 & HTTP/2)** | TCP | `443` | Client / APIs / gRPC | Modern TLS 1.2 / 1.3 termination |
+| **HTTP/3 (QUIC)** | UDP | `443` | Client / APIs / gRPC | Zero-RTT connection migration, Alt-Svc advertised |
+| **gRPC (`/v1.AuthService/`)** | HTTP/2 / HTTP/3 | `443` | `bgs_auth_<pool>:50051` | Ultra-low latency token validation (`grpc_pass`) |
+
+### Free Automated TLS Certificates (Let's Encrypt / ZeroSSL)
+
+The Gateway includes native support for obtaining and auto-renewing **100% free, trusted TLS certificates** from Let's Encrypt or ZeroSSL via ACME HTTP-01 challenges.
+
+#### 1. Initial Certificate Issuance
+Run the automated script with your public domain and contact email:
+```bash
+./scripts/init-letsencrypt.sh api.logistic-bgs.com admin@logistic-bgs.com
+```
+
+Options:
+- **Let's Encrypt Staging** (test run without rate limits):
+  ```bash
+  STAGING=1 ./scripts/init-letsencrypt.sh api.logistic-bgs.com admin@logistic-bgs.com
+  ```
+- **ZeroSSL** (alternative free 90-day provider):
+  ```bash
+  PROVIDER=zerossl ./scripts/init-letsencrypt.sh api.logistic-bgs.com admin@logistic-bgs.com
+  ```
+
+#### 2. Automatic Fallback for Local & Staging Swarms
+If no external domain or certificate is provided, the Gateway container automatically generates fallback self-signed certificates with SAN (`localhost`, `127.0.0.1`, `gateway`, `*.logistic-bgs.internal`), ensuring HTTPS, QUIC, and gRPC work immediately out-of-the-box.
+
+#### 3. Automated Renewal (Cron)
+Schedule certificate renewal every month via crontab:
+```bash
+0 3 1 * * /path/to/production/scripts/renew-certs.sh >> /var/log/certbot-renew.log 2>&1
+```
+
+### Testing QUIC (HTTP/3) & gRPC
+
+#### Test QUIC (HTTP/3)
+Using modern `curl` with HTTP/3 support:
+```bash
+# Verify HTTP/3 protocol negotiation
+curl -I --http3 https://localhost/ping -k
+
+# Output should include:
+# HTTP/3 200
+# alt-svc: h3=":443"; ma=86400
+# x-served-by-pool: green
+# x-protocol: HTTP/3.0
+```
+
+#### Test gRPC (`AuthService.Validate`)
+Using `grpcurl` or Insomnia:
+```bash
+# Test gRPC Validate method via Gateway (routes to active Blue/Green pool)
+grpcurl -insecure -proto ../gin/proto/v1/auth.proto \
+  -d '{"access_token": "YOUR_JWT_ACCESS_TOKEN"}' \
+  localhost:443 v1.AuthService/Validate
+```
+
