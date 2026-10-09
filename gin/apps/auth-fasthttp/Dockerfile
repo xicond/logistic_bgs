@@ -1,0 +1,38 @@
+# ==============================================================================
+# Auth Go FastHTTP - High-Throughput Zero-Copy Token Validation Microservice
+# Multi-stage Dockerfile: Builds Go FastHTTP auth validator into lean distroless runtime
+# ==============================================================================
+
+# Stage 1: Build Go FastHTTP Auth Validator Server binary
+FROM golang:1.27.1-alpine3.24 AS go-builder
+
+WORKDIR /workspace/apps/auth-fasthttp
+
+# Copy only auth-fasthttp module files
+COPY gin/apps/auth-fasthttp ./
+
+RUN --mount=type=cache,target=/go/pkg/mod \
+  --mount=type=cache,target=/root/.cache/go-build \
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOWORK=off go build -ldflags="-w -s" -o /workspace/bin/auth-fasthttp .
+
+# Stage 2: Ultra-lean Production Runtime
+FROM gcr.io/distroless/static-debian12 AS runtime
+
+ENV TZ=Asia/Jakarta \
+  PORT=8082 \
+  JWT_ACCESS_PUBLIC_KEY_PATH=/app/certs/jwt_access_public.pem \
+  GOGC=100 \
+  GOMEMLIMIT=128MiB
+
+WORKDIR /app
+
+# Copy binary from go-builder
+COPY --from=go-builder /workspace/bin/auth-fasthttp /app/auth-fasthttp
+
+# Mount certs directory via Docker volume: -v ./gin/certs:/app/certs:ro
+
+EXPOSE 8082
+
+USER nonroot:nonroot
+
+CMD ["/app/auth-fasthttp"]

@@ -113,7 +113,7 @@ func registerV1Routes(
 		authGroup.POST("/refresh", authHandler.RefreshToken)
 
 		protectedAuth := authGroup.Group("")
-		protectedAuth.Use(middleware.AuthLocalMiddleware(jwtService))
+		protectedAuth.Use(middleware.AuthMiddleware())
 		{
 			protectedAuth.GET("/me", authHandler.Me)
 			protectedAuth.PATCH("/me", authHandler.UpdateProfile)

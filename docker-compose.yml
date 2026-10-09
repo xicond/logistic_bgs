@@ -129,6 +129,31 @@ services:
     # - "${AUTH_GRPC_PORT:-50051}:50051" # only enable when debugging
     restart: unless-stopped
 
+  auth-fasthttp:
+    build:
+      context: .
+      dockerfile: gin/Dockerfile.runner
+    image: logistic_bgs-runner:latest
+    container_name: logistic_bgs_auth_fasthttp
+    environment:
+      PORT: 8082
+      APP_ENV: development
+      JWT_ACCESS_PUBLIC_KEY_PATH: certs/jwt_access_public.pem
+      GOGC: 100
+      GOMEMLIMIT: 128MiB
+      GOCACHE: /go-cache
+      GOMODCACHE: /go-mod-cache
+    volumes:
+      - ./gin:/workspace
+      - ./gin/certs:/app/certs:ro
+      - go-compiler-cache:/go-cache
+      - go-modules-cache:/go-mod-cache
+    working_dir: /workspace/apps/auth-fasthttp
+    command: [ "go", "run", "." ]
+    ports:
+      - "${AUTH_FASTHTTP_PORT:-8082}:8082"
+    restart: unless-stopped
+
   vite:
     build:
       context: ./vue
@@ -155,10 +180,13 @@ services:
     #   - vite
     #   - api
     #   - auth
+    #   - auth-fasthttp
     volumes:
       - ./vue/nginx.dev.conf:/etc/nginx/conf.d/default.conf:ro
     ports:
       - "80:80"
+      - "443:443"
+      - "443:443/udp"
     restart: unless-stopped
 
   # Binary compiler to production tool (manual invoke only: docker compose run --rm compiler)
@@ -182,6 +210,7 @@ services:
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth ./apps/auth &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa ./apps/spa &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa-fasthttp ./apps/spa-fasthttp &&
+             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth-fasthttp ./apps/auth-fasthttp &&
              echo '==> Binaries generated in ./gin/dist'"
 
   # Windows cert generator compiler (manual invoke: docker compose run --rm compile_cert_generator)

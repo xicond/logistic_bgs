@@ -79,9 +79,9 @@ func SetupRouter(
 			authGroup.POST("/login", middleware.LoginRateLimiter(rdb, cfg), authHandler.Login)
 			authGroup.POST("/refresh", authHandler.RefreshToken)
 
-			// Protected Auth (auth.exe uses local RSA PEM verification directly without gRPC overhead)
+			// Protected Auth (validated via API Gateway header X-User-Id / X-User-Role)
 			protected := authGroup.Group("")
-			protected.Use(middleware.AuthLocalMiddleware(jwtService))
+			protected.Use(middleware.AuthMiddleware())
 			{
 				protected.GET("/me", authHandler.Me)
 				protected.PATCH("/me", authHandler.UpdateProfile)

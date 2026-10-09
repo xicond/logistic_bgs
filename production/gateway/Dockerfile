@@ -1,6 +1,8 @@
 FROM nginx:1.27-alpine
 
-RUN apk add --no-cache openssl bash curl && \
+RUN (sed -i 's/https/http/g' /etc/apk/repositories || true) && \
+    (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
+    apk add --no-cache openssl bash curl && \
     mkdir -p /etc/nginx/certs /var/www/certbot
 
 COPY nginx.conf /etc/nginx/nginx.conf
