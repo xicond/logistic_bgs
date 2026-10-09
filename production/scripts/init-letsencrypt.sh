@@ -106,7 +106,7 @@ if [[ -f "${LIVE_DIR}/fullchain.pem" && -f "${LIVE_DIR}/privkey.pem" ]]; then
   echo "  - Certificate: ${CERT_DIR}/fullchain.pem"
   echo "  - Private Key: ${CERT_DIR}/privkey.pem"
   echo "  - HTTPS:       https://${DOMAIN}"
-  echo "  - QUIC/HTTP3:  curl --http3 https://${DOMAIN}/ping"
+  echo "  - QUIC/HTTP3:  curl --http3 https://${DOMAIN/api/ping"
   echo "  - gRPC:        grpcurl -proto proto/v1/auth.proto ${DOMAIN}:443 v1.AuthService/Validate"
   echo "=========================================================="
 else

@@ -59,12 +59,6 @@ func SetupRouter(
 	}
 	baseGroup := router.Group(basePath)
 
-	// Public routes
-	baseGroup.GET("/ping", handlers.Ping)
-	if basePath != "" {
-		router.GET("/ping", handlers.Ping)
-	}
-
 	registerAuthRoutes := func(g *gin.RouterGroup) {
 		authGroup := g.Group("/auth")
 		{
