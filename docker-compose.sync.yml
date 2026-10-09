@@ -15,8 +15,37 @@ services:
             - "**/.*"
 
         - action: sync+restart
-          path: ./gin/apps
-          target: /workspace/apps
+          path: ./gin/apps/server
+          target: /workspace/apps/server
+          ignore:
+            - "**/*_test.go"
+            - "**/.*"
+
+        - action: sync+restart
+          path: ./gin/go.work
+          target: /workspace/go.work
+
+        - action: sync+restart
+          path: ./gin/go.work.sum
+          target: /workspace/go.work.sum
+
+        # Rebuild image hanya jika Dockerfile mengalami perubahan
+        - action: rebuild
+          path: ./gin/Dockerfile.runner
+  auth:
+    develop:
+      watch:
+        # Re-sync & restart cepat (~1 detik) saat source code Go berubah
+        - action: sync+restart
+          path: ./gin/pkg
+          target: /workspace/pkg
+          ignore:
+            - "**/*_test.go"
+            - "**/.*"
+
+        - action: sync+restart
+          path: ./gin/apps/auth
+          target: /workspace/apps/auth
           ignore:
             - "**/*_test.go"
             - "**/.*"

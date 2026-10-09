@@ -42,6 +42,7 @@ type Config struct {
 	RateLimitWindowSeconds     int
 	GRPCPort                   string
 	RESTPort                   string
+	AuthGRPCAddr               string
 	EnableGRPCReflection       bool
 	PythonBin                  string
 	QuotationParserScript      string
@@ -123,6 +124,7 @@ func LoadConfigWithEnvFile(envFile string) *Config {
 		RateLimitWindowSeconds:     getEnvAsInt("RATE_LIMIT_WINDOW_SECONDS", 60),
 		GRPCPort:                   getEnv("GRPC_PORT", "50051"),
 		RESTPort:                   getEnv("REST_PORT", getEnv("PORT", "8080")),
+		AuthGRPCAddr:               getEnv("AUTH_GRPC_ADDR", "localhost:50051"),
 		EnableGRPCReflection:       getEnvAsBool("ENABLE_GRPC_REFLECTION", defaultReflection),
 		PythonBin:                  resolvePythonBin(getEnv("PYTHON_BIN", "python3")),
 		QuotationParserScript:      resolveFilePath(getEnv("QUOTATION_PARSER_SCRIPT", "python/parse_quotation.py")),

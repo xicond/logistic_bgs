@@ -4,12 +4,14 @@ import (
 	"net/http"
 
 	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/response"
 
 	"github.com/gin-gonic/gin"
 )
 
 // RequirePermission ensures the authenticated user possesses the specific RBAC permission slug.
+// Evaluates context-cached permissions first (0ms latency fast-path) before querying database.
 //
 // Params:
 //   - dbInstance: *database.DBInstance active database handle.
@@ -38,6 +40,28 @@ func RequirePermission(dbInstance *database.DBInstance, slug string) gin.Handler
 			return
 		}
 
+		// Fast Path: Check in-memory permissions returned from gRPC AuthService (0ms latency!)
+		if permsVal, ok := c.Get(ContextKeyPermissions); ok {
+			if perms, ok := permsVal.([]string); ok && len(perms) > 0 {
+				candidates := models.GetHierarchicalPermissionCandidates(slug)
+				permMap := make(map[string]struct{}, len(perms))
+				for _, p := range perms {
+					permMap[p] = struct{}{}
+				}
+				for _, cand := range candidates {
+					if _, found := permMap[cand]; found {
+						c.Next()
+						return
+					}
+				}
+				response.Error(c, http.StatusForbidden, "Forbidden", map[string][]string{
+					"permission": {"Permission denied: requires " + slug},
+				})
+				c.Abort()
+				return
+			}
+		}
+
 		hasPerm, err := dbInstance.UserHasPermission(c.Request.Context(), userID, slug)
 		if err != nil {
 			response.Error(c, http.StatusInternalServerError, "Permission check failure", err.Error())
@@ -58,6 +82,7 @@ func RequirePermission(dbInstance *database.DBInstance, slug string) gin.Handler
 }
 
 // RequireAnyPermission ensures the authenticated user possesses at least one of the specified permission slugs.
+// Evaluates context-cached permissions first before querying database.
 //
 // Params:
 //   - dbInstance: *database.DBInstance active database handle.
@@ -84,6 +109,30 @@ func RequireAnyPermission(dbInstance *database.DBInstance, slugs ...string) gin.
 			response.Error(c, http.StatusUnauthorized, "Unauthorized", "Invalid user context")
 			c.Abort()
 			return
+		}
+
+		// Fast Path: Check in-memory permissions returned from gRPC AuthService
+		if permsVal, ok := c.Get(ContextKeyPermissions); ok {
+			if perms, ok := permsVal.([]string); ok && len(perms) > 0 {
+				permMap := make(map[string]struct{}, len(perms))
+				for _, p := range perms {
+					permMap[p] = struct{}{}
+				}
+				for _, slug := range slugs {
+					candidates := models.GetHierarchicalPermissionCandidates(slug)
+					for _, cand := range candidates {
+						if _, found := permMap[cand]; found {
+							c.Next()
+							return
+						}
+					}
+				}
+				response.Error(c, http.StatusForbidden, "Forbidden", map[string][]string{
+					"permission": {"Permission denied: requires one of granted permissions"},
+				})
+				c.Abort()
+				return
+			}
 		}
 
 		for _, slug := range slugs {

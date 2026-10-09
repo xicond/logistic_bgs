@@ -100,6 +100,7 @@ func registerV1Routes(
 	)
 	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, rdb)
 	_ = v1.RegisterAuthServiceHandlerServer(context.Background(), gwMux, authGRPCServer)
+	authClient := services.NewInProcessAuthClient(authGRPCServer)
 
 	authGroup := apiV1.Group("/auth")
 	{
@@ -112,7 +113,7 @@ func registerV1Routes(
 		authGroup.POST("/refresh", authHandler.RefreshToken)
 
 		protectedAuth := authGroup.Group("")
-		protectedAuth.Use(middleware.AuthMiddleware(jwtService))
+		protectedAuth.Use(middleware.AuthLocalMiddleware(jwtService))
 		{
 			protectedAuth.GET("/me", authHandler.Me)
 			protectedAuth.PATCH("/me", authHandler.UpdateProfile)
@@ -124,7 +125,7 @@ func registerV1Routes(
 
 	// Protected client CRUD endpoints with granular RBAC permissions
 	clientGroup := apiV1.Group("/clients")
-	clientGroup.Use(middleware.AuthMiddleware(jwtService))
+	clientGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		clientGroup.GET("", middleware.RequirePermission(dbInstance, models.PermClientRead), clientHandler.List)
 		clientGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermClientRead), clientHandler.Get)
@@ -137,7 +138,7 @@ func registerV1Routes(
 
 	// Protected quotation CRUD endpoints with granular RBAC permissions
 	quotationGroup := apiV1.Group("/quotations")
-	quotationGroup.Use(middleware.AuthMiddleware(jwtService))
+	quotationGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		quotationGroup.GET("", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.List)
 		quotationGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.Get)
@@ -154,7 +155,7 @@ func registerV1Routes(
 
 	// Protected activity CRUD and Excel import endpoints with granular RBAC permissions
 	activityGroup := apiV1.Group("/activities")
-	activityGroup.Use(middleware.AuthMiddleware(jwtService))
+	activityGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		activityGroup.GET("", middleware.RequirePermission(dbInstance, models.PermActivityRead), activityHandler.List)
 		activityGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermActivityRead), activityHandler.Get)
@@ -167,7 +168,7 @@ func registerV1Routes(
 
 	// Protected proforma invoice generation endpoints with granular RBAC permissions
 	proformaGroup := apiV1.Group("/proforma")
-	proformaGroup.Use(middleware.AuthMiddleware(jwtService))
+	proformaGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		proformaGroup.GET("/generate", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Generate)
 		proformaGroup.POST("/generate", middleware.RequirePermission(dbInstance, models.PermProformaGenerate), proformaHandler.Generate)
@@ -175,7 +176,7 @@ func registerV1Routes(
 
 	// Protected User CRUD endpoints with granular RBAC permissions
 	userGroup := apiV1.Group("/users")
-	userGroup.Use(middleware.AuthMiddleware(jwtService))
+	userGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		userGroup.GET("", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), userHandler.List)
 		userGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), userHandler.Get)
@@ -188,7 +189,7 @@ func registerV1Routes(
 
 	// Protected RBAC: Role Permissions CRUD
 	rolePermGroup := apiV1.Group("/role-permissions")
-	rolePermGroup.Use(middleware.AuthMiddleware(jwtService))
+	rolePermGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		rolePermGroup.GET("", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), rbacHandler.ListRolePermissions)
 		rolePermGroup.POST("", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.AssignRolePermission)
@@ -198,7 +199,7 @@ func registerV1Routes(
 
 	// Protected RBAC: User Roles CRUD
 	userRoleGroup := apiV1.Group("/user-roles")
-	userRoleGroup.Use(middleware.AuthMiddleware(jwtService))
+	userRoleGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		userRoleGroup.GET("", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), rbacHandler.ListUserRoles)
 		userRoleGroup.POST("", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.AssignUserRole)
@@ -208,7 +209,7 @@ func registerV1Routes(
 
 	// Protected RBAC: Roles and Permissions endpoints
 	rbacLookup := apiV1.Group("")
-	rbacLookup.Use(middleware.AuthMiddleware(jwtService))
+	rbacLookup.Use(middleware.AuthMiddleware(authClient))
 	{
 		rbacLookup.GET("/roles", middleware.RequirePermission(dbInstance, models.PermUserLoginRead), rbacHandler.ListRoles)
 		rbacLookup.POST("/roles", middleware.RequirePermission(dbInstance, models.PermUserLoginWrite), rbacHandler.CreateRole)

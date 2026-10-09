@@ -100,3 +100,178 @@ func TestRouter_ValidateEndpoint(t *testing.T) {
 		assert.Equal(t, true, resp["valid"])
 	})
 }
+
+func TestAuthFlow(t *testing.T) {
+	cfg, dbInstance, jwtService, grpcServer := setupTestApp(t)
+	router := SetupRouter(cfg, dbInstance, jwtService, nil, grpcServer)
+
+	// 1. Invalid Login
+	invalidBody, _ := json.Marshal(map[string]string{
+		"username": "wronguser",
+		"password": "wrongpassword",
+	})
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(invalidBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+
+	// 2. Successful Login with seeded admin
+	validBody, _ := json.Marshal(map[string]string{
+		"username": "admin",
+		"password": "password",
+	})
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(validBody))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var loginRes struct {
+		Success bool `json:"success"`
+		Data    struct {
+			AccessToken  string   `json:"access_token"`
+			RefreshToken string   `json:"refresh_token"`
+			Permissions  []string `json:"permissions"`
+		} `json:"data"`
+	}
+	err := json.Unmarshal(w.Body.Bytes(), &loginRes)
+	require.NoError(t, err)
+	assert.NotEmpty(t, loginRes.Data.AccessToken)
+	assert.NotEmpty(t, loginRes.Data.RefreshToken)
+	assert.NotEmpty(t, loginRes.Data.Permissions)
+
+	accessToken := loginRes.Data.AccessToken
+	refreshToken := loginRes.Data.RefreshToken
+
+	// 3. Unauthorized access to /api/v1/auth/me without token
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+
+	// 4. Authorized access to /api/v1/auth/me with Bearer token
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+
+	// 5. Refresh token flow
+	refreshBody, _ := json.Marshal(map[string]string{
+		"refresh_token": refreshToken,
+	})
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/refresh", bytes.NewBuffer(refreshBody))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var refreshRes struct {
+		Success bool `json:"success"`
+		Data    struct {
+			AccessToken string `json:"access_token"`
+		} `json:"data"`
+	}
+	err = json.Unmarshal(w.Body.Bytes(), &refreshRes)
+	require.NoError(t, err)
+	assert.NotEmpty(t, refreshRes.Data.AccessToken)
+
+	// 6. Logout
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	req.Header.Set("Authorization", "Bearer "+refreshRes.Data.AccessToken)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestChangePassword(t *testing.T) {
+	cfg, dbInstance, jwtService, grpcServer := setupTestApp(t)
+	router := SetupRouter(cfg, dbInstance, jwtService, nil, grpcServer)
+
+	// Step 1: Login to get token
+	loginBody, _ := json.Marshal(map[string]string{
+		"username": "admin",
+		"password": "password",
+	})
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(loginBody))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var loginRes struct {
+		Data struct {
+			AccessToken string `json:"access_token"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &loginRes)
+	token := loginRes.Data.AccessToken
+
+	// Step 2: Unauthorized change password (no token) -> 401
+	chReq, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer([]byte(`{}`)))
+	chReq.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, chReq)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+
+	// Step 3: Validation failure (mismatched password) -> 400
+	mismatchBody, _ := json.Marshal(map[string]string{
+		"old_password":     "password",
+		"new_password":     "newsecret123",
+		"confirm_password": "differentpassword",
+	})
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(mismatchBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	// Step 4: Invalid old password -> 400
+	wrongOldBody, _ := json.Marshal(map[string]string{
+		"old_password":     "wrongoldpass",
+		"new_password":     "newsecret123",
+		"confirm_password": "newsecret123",
+	})
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(wrongOldBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	// Step 5: Successful password change -> 200
+	validChangeBody, _ := json.Marshal(map[string]string{
+		"old_password":     "password",
+		"new_password":     "newsecretpass123",
+		"confirm_password": "newsecretpass123",
+	})
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(validChangeBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// Step 6: Verify login with old password fails
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(loginBody))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+
+	// Step 7: Verify login with new password succeeds
+	newLoginBody, _ := json.Marshal(map[string]string{
+		"username": "admin",
+		"password": "newsecretpass123",
+	})
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(newLoginBody))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}
+

@@ -13,9 +13,9 @@ import (
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/handlers"
 	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/services"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xuri/excelize/v2"
@@ -39,13 +39,29 @@ func setupTestServerWithDB(t *testing.T) (*gin.Engine, *jwt.JWTService, *databas
 		t.Fatalf("Failed to initialize test JWT service: %v", err)
 	}
 
-	router := SetupRouter(cfg, dbInstance, jwtService, nil)
+	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, nil)
+	authClient := services.NewInProcessAuthClient(authGRPCServer)
+
+	router := SetupRouter(cfg, dbInstance, authClient, nil)
 	return router, jwtService, dbInstance
 }
 
 func setupTestServer(t *testing.T) (*gin.Engine, *jwt.JWTService) {
 	r, j, _ := setupTestServerWithDB(t)
 	return r, j
+}
+
+func getAdminAccessToken(t *testing.T, jwtService *jwt.JWTService) string {
+	user := &models.User{
+		ID:       1,
+		Username: "admin",
+		Role:     "admin",
+	}
+	tokens, err := jwtService.GenerateTokenPair(user)
+	if err != nil {
+		t.Fatalf("Failed to generate test admin token: %v", err)
+	}
+	return tokens.AccessToken
 }
 
 func TestPingEndpoint(t *testing.T) {
@@ -87,11 +103,13 @@ func TestPingEndpoint(t *testing.T) {
 
 func TestDynamicBaseURLRouting(t *testing.T) {
 	_, jwtService, dbInstance := setupTestServerWithDB(t)
+	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, nil)
+	authClient := services.NewInProcessAuthClient(authGRPCServer)
 
 	// Case 1: BASE_URL = /api
 	cfg1 := config.LoadTestConfig()
 	cfg1.BaseURL = "/api"
-	r1 := SetupRouter(cfg1, dbInstance, jwtService, nil)
+	r1 := SetupRouter(cfg1, dbInstance, authClient, nil)
 
 	w1 := httptest.NewRecorder()
 	req1, _ := http.NewRequest(http.MethodGet, "/api/ping", nil)
@@ -103,7 +121,7 @@ func TestDynamicBaseURLRouting(t *testing.T) {
 	// Case 2: BASE_URL = http://localhost:8080/api
 	cfg2 := config.LoadTestConfig()
 	cfg2.BaseURL = "http://localhost:8080/api"
-	r2 := SetupRouter(cfg2, dbInstance, jwtService, nil)
+	r2 := SetupRouter(cfg2, dbInstance, authClient, nil)
 
 	w2 := httptest.NewRecorder()
 	req2, _ := http.NewRequest(http.MethodGet, "/api/ping", nil)
@@ -115,7 +133,7 @@ func TestDynamicBaseURLRouting(t *testing.T) {
 	// Case 3: BASE_URL = http://localhost:8080 (root)
 	cfg3 := config.LoadTestConfig()
 	cfg3.BaseURL = "http://localhost:8080"
-	r3 := SetupRouter(cfg3, dbInstance, jwtService, nil)
+	r3 := SetupRouter(cfg3, dbInstance, authClient, nil)
 
 	w3 := httptest.NewRecorder()
 	req3, _ := http.NewRequest(http.MethodGet, "/ping", nil)
@@ -127,7 +145,7 @@ func TestDynamicBaseURLRouting(t *testing.T) {
 	// Case 4: BASE_URL = /
 	cfg4 := config.LoadTestConfig()
 	cfg4.BaseURL = "/"
-	r4 := SetupRouter(cfg4, dbInstance, jwtService, nil)
+	r4 := SetupRouter(cfg4, dbInstance, authClient, nil)
 
 	w4 := httptest.NewRecorder()
 	req4, _ := http.NewRequest(http.MethodGet, "/ping", nil)
@@ -138,141 +156,42 @@ func TestDynamicBaseURLRouting(t *testing.T) {
 }
 
 
-func TestAuthFlow(t *testing.T) {
+func TestAuthDecoupling(t *testing.T) {
 	router, _ := setupTestServer(t)
 
-	// 1. Invalid Login
-	invalidBody, _ := json.Marshal(map[string]string{
-		"username": "wronguser",
-		"password": "wrongpassword",
-	})
-	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(invalidBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for invalid login, got %d", w.Code)
+	// Confirm that routing auth has been completely decoupled from apps/server
+	// All /api/v1/auth/* endpoints must return 404 Not Found on apps/server
+	endpoints := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodPost, "/api/v1/auth/login"},
+		{http.MethodPost, "/api/v1/auth/refresh"},
+		{http.MethodGet, "/api/v1/auth/me"},
+		{http.MethodPost, "/api/v1/auth/change-password"},
+		{http.MethodPost, "/api/v1/auth/logout"},
+		{http.MethodPost, "/api/v1/auth/validate"},
 	}
 
-	// 2. Successful Login with seeded admin
-	validBody, _ := json.Marshal(map[string]string{
-		"username": "admin",
-		"password": "password",
-	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(validBody))
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("Expected 200 for valid login, got %d. Body: %s", w.Code, w.Body.String())
-	}
-
-	var loginRes struct {
-		Success bool                       `json:"success"`
-		Data    handlers.LoginResponseData `json:"data"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &loginRes); err != nil {
-		t.Fatalf("Failed to parse login response: %v", err)
-	}
-
-	if loginRes.Data.AccessToken == "" || loginRes.Data.RefreshToken == "" {
-		t.Fatalf("Expected tokens in login response, got empty")
-	}
-
-	if len(loginRes.Data.Permissions) == 0 {
-		t.Errorf("Expected RBAC permissions on login, got none")
-	}
-
-	if loginRes.Data.User == nil || len(loginRes.Data.User.Permissions) == 0 {
-		t.Errorf("Expected RBAC permissions in user DTO, got %v", loginRes.Data.User)
-	}
-
-	accessToken := loginRes.Data.AccessToken
-	refreshToken := loginRes.Data.RefreshToken
-
-	// 3. Unauthorized access to /api/v1/auth/me without token
-	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for unauthorized me request, got %d", w.Code)
-	}
-
-	// 4. Authorized access to /api/v1/auth/me with Bearer token
-	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected 200 for me request with token, got %d. Body: %s", w.Code, w.Body.String())
-	}
-
-	// 5. Refresh token flow
-	refreshBody, _ := json.Marshal(map[string]string{
-		"refresh_token": refreshToken,
-	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/refresh", bytes.NewBuffer(refreshBody))
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("Expected 200 for refresh request, got %d. Body: %s", w.Code, w.Body.String())
-	}
-
-	var refreshRes struct {
-		Success bool                       `json:"success"`
-		Data    handlers.LoginResponseData `json:"data"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &refreshRes); err != nil {
-		t.Fatalf("Failed to parse refresh response: %v", err)
-	}
-
-	if refreshRes.Data.AccessToken == "" {
-		t.Fatalf("Expected new access token from refresh")
-	}
-
-	// 6. Logout
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
-	req.Header.Set("Authorization", "Bearer "+refreshRes.Data.AccessToken)
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected 200 for logout, got %d", w.Code)
+	for _, ep := range endpoints {
+		req, _ := http.NewRequest(ep.method, ep.path, nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("Expected 404 for decoupled auth route %s %s on apps/server, got %d", ep.method, ep.path, w.Code)
+		}
 	}
 }
 
 func TestClientCRUD(t *testing.T) {
-	router, _ := setupTestServer(t)
+	router, jwtService := setupTestServer(t)
 
-	// Step 1: Login to acquire valid Bearer access token
-	validLogin, _ := json.Marshal(map[string]string{
-		"username": "admin",
-		"password": "password",
-	})
-	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(validLogin))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("Failed to login as admin: %s", w.Body.String())
-	}
-
-	var loginRes struct {
-		Data handlers.LoginResponseData `json:"data"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &loginRes)
-	token := loginRes.Data.AccessToken
+	// Step 1: Acquire valid Bearer access token for admin
+	token := getAdminAccessToken(t, jwtService)
 
 	// Step 2: Unauthorized request should fail with 401
 	unauthReq, _ := http.NewRequest(http.MethodGet, "/api/v1/clients", nil)
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	router.ServeHTTP(w, unauthReq)
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("Expected 401 for unauthorized client request, got %d", w.Code)
@@ -284,7 +203,7 @@ func TestClientCRUD(t *testing.T) {
 		"kurs":        "invalid_kurs",
 		"weight_type": "invalid_weight",
 	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/clients", bytes.NewBuffer(invalidClient))
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/clients", bytes.NewBuffer(invalidClient))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
@@ -442,107 +361,8 @@ func TestClientCRUD(t *testing.T) {
 	}
 }
 
-func TestChangePassword(t *testing.T) {
-	router, _ := setupTestServer(t)
-
-	// Step 1: Login to get token
-	loginBody, _ := json.Marshal(map[string]string{
-		"username": "admin",
-		"password": "password",
-	})
-	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(loginBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("Login failed: %d", w.Code)
-	}
-
-	var loginRes struct {
-		Data handlers.LoginResponseData `json:"data"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &loginRes)
-	token := loginRes.Data.AccessToken
-
-	// Step 2: Unauthorized change password (no token) -> 401
-	chReq, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer([]byte(`{}`)))
-	chReq.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, chReq)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 without auth, got %d", w.Code)
-	}
-
-	// Step 3: Validation failure (mismatched password) -> 400
-	mismatchBody, _ := json.Marshal(map[string]string{
-		"old_password":     "password",
-		"new_password":     "newsecret123",
-		"confirm_password": "differentpassword",
-	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(mismatchBody))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("Expected 400 for password mismatch, got %d", w.Code)
-	}
-
-	// Step 4: Invalid old password -> 400
-	wrongOldBody, _ := json.Marshal(map[string]string{
-		"old_password":     "wrongoldpass",
-		"new_password":     "newsecret123",
-		"confirm_password": "newsecret123",
-	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(wrongOldBody))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusBadRequest {
-		t.Errorf("Expected 400 for wrong old password, got %d", w.Code)
-	}
-
-	// Step 5: Successful password change -> 200
-	validChangeBody, _ := json.Marshal(map[string]string{
-		"old_password":     "password",
-		"new_password":     "newsecretpass123",
-		"confirm_password": "newsecretpass123",
-	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(validChangeBody))
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("Expected 200 for valid change password, got %d: %s", w.Code, w.Body.String())
-	}
-
-	// Step 6: Verify login with old password fails
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(loginBody))
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 with old password after change, got %d", w.Code)
-	}
-
-	// Step 7: Verify login with new password succeeds
-	newLoginBody, _ := json.Marshal(map[string]string{
-		"username": "admin",
-		"password": "newsecretpass123",
-	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(newLoginBody))
-	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("Expected 200 with new password, got %d", w.Code)
-	}
-}
-
 func TestRBACEndpoints(t *testing.T) {
-	router, _, db := setupTestServerWithDB(t)
+	router, jwtService, db := setupTestServerWithDB(t)
 
 	// Create test role "Staff" and test user "staff_user"
 	staffRole := models.Role{Name: "Staff", Description: "Support staff"}
@@ -555,28 +375,13 @@ func TestRBACEndpoints(t *testing.T) {
 		t.Fatalf("Failed to create staff user: %v", err)
 	}
 
-	// Step 1: Login to get admin token
-	loginBody, _ := json.Marshal(map[string]string{
-		"username": "admin",
-		"password": "password",
-	})
-	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(loginBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("Failed to login as admin: %s", w.Body.String())
-	}
-	var loginRes struct {
-		Data handlers.LoginResponseData `json:"data"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &loginRes)
-	token := loginRes.Data.AccessToken
+	// Step 1: Acquire valid Bearer access token for admin
+	token := getAdminAccessToken(t, jwtService)
 
 	// Step 2: GET /api/v1/roles
-	req, _ = http.NewRequest(http.MethodGet, "/api/v1/roles", nil)
+	req, _ := http.NewRequest(http.MethodGet, "/api/v1/roles", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Errorf("Expected 200 for GET /api/v1/roles, got %d", w.Code)
@@ -715,27 +520,8 @@ func TestRBACEndpoints(t *testing.T) {
 func TestUserEndpoints(t *testing.T) {
 	router, jwtService, dbInstance := setupTestServerWithDB(t)
 
-	// Step 1: Login as admin
-	loginBody, _ := json.Marshal(handlers.LoginRequest{
-		Username: "admin",
-		Password: "password",
-	})
-	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(loginBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Fatalf("Admin login failed: %d: %s", w.Code, w.Body.String())
-	}
-
-	var loginResp struct {
-		Data handlers.LoginResponseData `json:"data"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &loginResp); err != nil {
-		t.Fatalf("Failed to parse login response: %v", err)
-	}
-	token := loginResp.Data.AccessToken
+	// Step 1: Acquire valid Bearer access token for admin
+	token := getAdminAccessToken(t, jwtService)
 
 	// Fetch seeded Admin role
 	var adminRole models.Role
@@ -744,9 +530,9 @@ func TestUserEndpoints(t *testing.T) {
 	}
 
 	// 1. GET /api/v1/users - List users
-	req, _ = http.NewRequest(http.MethodGet, "/api/v1/users?page=1&limit=10", nil)
+	req, _ := http.NewRequest(http.MethodGet, "/api/v1/users?page=1&limit=10", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Errorf("Expected 200 for list users, got %d: %s", w.Code, w.Body.String())
@@ -858,26 +644,10 @@ func TestUserEndpoints(t *testing.T) {
 }
 
 func TestActivityEndpoints(t *testing.T) {
-	router, _, dbInstance := setupTestServerWithDB(t)
+	router, jwtService, dbInstance := setupTestServerWithDB(t)
 
-	// Step 1: Login to acquire valid Bearer access token
-	validLogin, _ := json.Marshal(map[string]string{
-		"username": "admin",
-		"password": "password",
-	})
-	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(validLogin))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("Failed to login as admin: %s", w.Body.String())
-	}
-
-	var loginRes struct {
-		Data handlers.LoginResponseData `json:"data"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &loginRes)
-	token := loginRes.Data.AccessToken
+	// Step 1: Acquire valid Bearer access token for admin
+	token := getAdminAccessToken(t, jwtService)
 
 	// 1. Seed a client for lookup test
 	client := models.Client{
@@ -903,10 +673,10 @@ func TestActivityEndpoints(t *testing.T) {
 		"start":          "2026-07-06",
 		"due":            "2026-07-07",
 	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/activities", bytes.NewBuffer(createBody))
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/activities", bytes.NewBuffer(createBody))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("Expected 201 for create activity, got %d: %s", w.Code, w.Body.String())
@@ -1111,25 +881,10 @@ func TestActivityEndpoints(t *testing.T) {
 }
 
 func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
-	router, _, dbInstance := setupTestServerWithDB(t)
+	router, jwtService, dbInstance := setupTestServerWithDB(t)
 
-	// Login as admin
-	loginBody, _ := json.Marshal(map[string]string{
-		"username": "admin",
-		"password": "password",
-	})
-	req, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/login", bytes.NewBuffer(loginBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-	if w.Code != http.StatusOK {
-		t.Fatalf("Admin login failed: %d", w.Code)
-	}
-	var loginRes struct {
-		Data handlers.LoginResponseData `json:"data"`
-	}
-	json.Unmarshal(w.Body.Bytes(), &loginRes)
-	token := loginRes.Data.AccessToken
+	// Step 1: Acquire valid Bearer access token for admin
+	token := getAdminAccessToken(t, jwtService)
 
 	// 1. Create Client
 	clientBody, _ := json.Marshal(map[string]string{
@@ -1137,10 +892,10 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		"kurs": "kmk",
 		"npwp": "01.234.567.8-901.000",
 	})
-	req, _ = http.NewRequest(http.MethodPost, "/api/v1/clients", bytes.NewBuffer(clientBody))
+	req, _ := http.NewRequest(http.MethodPost, "/api/v1/clients", bytes.NewBuffer(clientBody))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
-	w = httptest.NewRecorder()
+	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("Failed to create client: %d %s", w.Code, w.Body.String())

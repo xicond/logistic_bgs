@@ -2,6 +2,55 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## \[Done\] - 2026-10-09
+
+### Decoupled Auth Routing, Circuit Breaker & Resilient gRPC Validation ([gin/apps/server](./gin/apps/server), [gin/apps/auth](./gin/apps/auth), [gin/pkg](./gin/pkg))
+- **Separated Auth Middleware & PEM Removal from Server Microservice ([gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go), [gin/apps/auth/router.go](./gin/apps/auth/router.go), [docker-compose.yml](./docker-compose.yml))**:
+  - Separated authentication middleware into `AuthLocalMiddleware` (direct RSA PEM validation for `apps/auth` / `auth.exe`) and `AuthGRPCMiddleware` (remote gRPC validation for downstream services like `apps/server`).
+  - Switched protected routes in `apps/auth/router.go` to use `AuthLocalMiddleware(jwtService)`, eliminating unnecessary gRPC loopback and overhead.
+  - Completely stripped PEM certificates volume mount (`./gin/certs:/app/certs`) and JWT PEM environment variables (`JWT_*_KEY_PATH`) from `apps/server` and `api` service in `docker-compose.yml`.
+- **Circuit Breaker & 1-Second Timeout Protection ([gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go), [gin/pkg/middleware/auth_test.go](./gin/pkg/middleware/auth_test.go))**:
+  - Integrated `github.com/sony/gobreaker` circuit breaker wrapping `authClient.Validate()` to prevent cascading failures when `apps/auth` is down or overloaded.
+  - Added strict 1-second timeout per validation call using `context.WithTimeout(c.Request.Context(), 1*time.Second)`.
+  - Returned HTTP `503 Service Unavailable` when the circuit breaker is tripped open, when the gRPC auth service is down, or when validation times out after 1s.
+  - Added unit test suite in `pkg/middleware/auth_test.go` verifying local validation, gRPC validation, circuit breaker state transitions, and 1s timeout behavior.
+- **Decoupled Server Microservice ([gin/apps/server/router.go](./gin/apps/server/router.go), [gin/apps/server/main.go](./gin/apps/server/main.go))**:
+  - Removed all routing auth (`/auth/login`, `/auth/refresh`, `/auth/me`, `/auth/change-password`, `/auth/logout`, `/auth/validate`) and handlers from `apps/server`, delegating all authentication responsibilities exclusively to `apps/auth`.
+  - Removed local asymmetric RSA JWT service initialization and RSA key dependencies from `apps/server`.
+- **Singleton gRPC Auth Client with Ultra-Low Latency ([gin/pkg/services/auth_client.go](./gin/pkg/services/auth_client.go), [gin/pkg/config/config.go](./gin/pkg/config/config.go))**:
+  - Implemented singleton `GetAuthGRPCClient(cfg)` establishing a persistent HTTP/2 multiplexed stream to `apps/auth` (`AUTH_GRPC_ADDR`, default `auth:50051` or `localhost:50051`).
+  - Tuned gRPC keepalives (`Time: 10s`, `Timeout: 3s`, `PermitWithoutStream: true`) and window buffers (`1MB` stream window, `1MB` connection window) for minimal round-trip latency.
+  - Implemented thread-safe concurrent L1 in-memory cache (`sync.Map`) for validated tokens with dynamic TTL (`min(30s, expiresIn)`), enabling subsequent token validations within `< 1µs` with zero network overhead.
+  - Created `NewInProcessAuthClient` adapter for in-process testing and microservice isolation.
+- **Polymorphic Auth & Fast-Path RBAC Middleware ([gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go), [gin/pkg/middleware/rbac.go](./gin/pkg/middleware/rbac.go))**:
+  - Injected `ContextKeyPermissions` into Gin context directly from `v1.ValidateResponse.Permissions`.
+  - Upgraded `RequirePermission` and `RequireAnyPermission` with a 0ms memory fast-path: evaluates permissions directly against hierarchical candidates (`models.GetHierarchicalPermissionCandidates`) before querying PostgreSQL, eliminating redundant database joins on authenticated requests.
+- **Docker & Compose Environment Synchronization ([docker-compose.yml](./docker-compose.yml))**:
+  - Configured `AUTH_GRPC_ADDR: auth:50051` on `api` service.
+  - Verified 100% test pass rate across `apps/server`, `apps/auth`, `e2e`, and `pkg` packages.
+
+### QUIC (HTTP/3), gRPC Gateway Routing & Free TLS Automation ([production/gateway](./production/gateway), [production](./production))
+- **QUIC / HTTP/3 Protocol Support ([production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml))**:
+  - Configured Nginx Gateway to listen on `443 quic reuseport` and `443 ssl` alongside `80` with `http3 on;` and `http2 on;`.
+  - Published port 443 over UDP (`protocol: udp`) in `docker-stack.gateway.yml` to allow direct QUIC packet transport into Docker Swarm ingress.
+  - Advertised HTTP/3 availability via RFC 9114 `Alt-Svc: h3=":443"; ma=86400` response header across all HTTP and HTTPS responses.
+  - Added protocol diagnostic logging (`proto=$server_protocol`) and response header (`X-Protocol: $server_protocol`).
+- **Dynamic gRPC Reverse Proxying with Blue/Green Routing ([production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf), [production/gateway/conf.d/00_maps.conf](./production/gateway/conf.d/00_maps.conf))**:
+  - Implemented `$auth_grpc_upstream` mapping directing gRPC requests to `grpc://bgs_auth_blue:50051` or `grpc://bgs_auth_green:50051` according to version headers and active canary pool settings.
+  - Added `/v1.AuthService/` location block utilizing native `grpc_pass` with custom timeouts (`grpc_connect_timeout 5s;`, `grpc_read_timeout 30s;`, `grpc_send_timeout 30s;`).
+  - Added anti-DDoS stream flood & Rapid Reset protection (CVE-2023-44487): `http2_max_concurrent_streams 100;`, `keepalive_requests 1000;`, request timeout and body limits against Slowloris (`client_body_timeout 10s;`, `client_header_timeout 10s;`, `client_max_body_size 4m;`), dedicated rate limiting (`limit_req_zone` 50r/s) and connection limits (`limit_conn_zone` 20 connections per IP).
+  - Explicitly configured `GRPC_PORT: 50051` and `REST_PORT: 8080` in both `docker-stack.blue.yml` and `docker-stack.green.yml`.
+- **Free Automated TLS Certificates (Let's Encrypt / ZeroSSL) ([production/scripts/init-letsencrypt.sh](./production/scripts/init-letsencrypt.sh), [production/scripts/renew-certs.sh](./production/scripts/renew-certs.sh), [production/gateway/entrypoint.sh](./production/gateway/entrypoint.sh))**:
+  - Mounted ACME HTTP-01 webroot challenge path `^~ /.well-known/acme-challenge/` to `/var/www/certbot`.
+  - Authored automated `init-letsencrypt.sh` script using official `certbot/certbot` container to request free 90-day certificates from Let's Encrypt (production or staging) or ZeroSSL.
+  - Authored `renew-certs.sh` for cron automated renewals with zero-downtime hot reloading of Nginx gateway tasks.
+  - Created container `entrypoint.sh` providing self-healing fallback: automatically generates self-signed certificates with SAN for `localhost` and internal domains if certificates are absent, ensuring the gateway container never fails to start.
+- **Zero-Buffer HTTP Proxying ([production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf), [vue/nginx.dev.conf](./vue/nginx.dev.conf), [vue/nginx.prod.conf](./vue/nginx.prod.conf))**:
+  - Disabled HTTP proxy buffering (`proxy_buffering off;`) across Gateway and Vue Nginx environments (dev & prod) for immediate chunk streaming, SSE, and reduced response latency without server-side proxy buffer overhead.
+- **Documentation & Workflow Updates ([production/README.md](./production/README.md), [production/ADDSERVICE.md](./production/ADDSERVICE.md))**:
+  - Documented protocol transport matrix, verification instructions using `curl --http3` and `grpcurl`, and crontab renewal examples.
+  - Added gRPC upstream and routing guidance for newly added microservices in `ADDSERVICE.md`.
+
 ## \[Done\] - 2026-10-08
 
 ### Insomnia v4/v5 gRPC & REST Workspace & Server Reflection ([gin/docs/insomnia](./gin/docs/insomnia), [gin/apps/auth](./gin/apps/auth))

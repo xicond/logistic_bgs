@@ -63,10 +63,7 @@ services:
       REDIS_DB: 0
       RATE_LIMIT_REQUESTS: 5
       RATE_LIMIT_WINDOW_SECONDS: 60
-      JWT_ACCESS_PRIVATE_KEY_PATH: certs/jwt_access_private.pem
-      JWT_ACCESS_PUBLIC_KEY_PATH: certs/jwt_access_public.pem
-      JWT_REFRESH_PRIVATE_KEY_PATH: certs/jwt_refresh_private.pem
-      JWT_REFRESH_PUBLIC_KEY_PATH: certs/jwt_refresh_public.pem
+      AUTH_GRPC_ADDR: auth:50051
       GOGC: 100
       GOMEMLIMIT: 512MiB
       GOCACHE: /go-cache
@@ -75,7 +72,6 @@ services:
       QUOTATION_PARSER_SCRIPT: /workspace/python/parse_quotation.py
     volumes:
       - ./gin:/workspace
-      - ./gin/certs:/app/certs
       - ./python:/workspace/python
       - go-compiler-cache:/go-cache
       - go-modules-cache:/go-mod-cache

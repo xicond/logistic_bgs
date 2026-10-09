@@ -15,8 +15,8 @@ import (
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/redis"
+	"logistic_bgs/pkg/services"
 
 	"github.com/gin-gonic/gin"
 )
@@ -25,7 +25,7 @@ import (
 const AppVersion = "1.0.0"
 
 // main initializes configuration, runtime GC limits, database connection,
-// JWT services, Redis client, and runs the HTTP server with graceful shutdown.
+// singleton gRPC auth client, Redis client, and runs the HTTP server with graceful shutdown.
 func main() {
 	cfg := config.LoadConfig()
 	log.Printf("[Server] Initializing Logistic BGS Server Microservice v%s (env: %s)", AppVersion, cfg.AppEnv)
@@ -39,24 +39,22 @@ func main() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
-	// Initialize Database
+	// Initialize Database Pool
 	dbInstance, err := database.Connect(cfg)
 	if err != nil {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
 
-	// Initialize JWT Service
-	jwtService, err := jwt.NewJWTService(cfg)
-	if err != nil {
-		log.Fatalf("Failed to initialize JWT service: %v", err)
-	}
+	// Initialize Singleton Auth gRPC Client (connected to apps/auth v1.AuthService/Validate)
+	authClient := services.GetAuthGRPCClient(cfg)
+	defer services.CloseAuthGRPCClient()
 
 	// Initialize Redis Singleton
 	rdb := redis.GetRedisClient(cfg)
 	defer redis.CloseGracefully()
 
 	// Setup Gin Router with minimal allocations
-	router := SetupRouter(cfg, dbInstance, jwtService, rdb)
+	router := SetupRouter(cfg, dbInstance, authClient, rdb)
 
 	serverAddr := fmt.Sprintf(":%s", cfg.ServerPort)
 	srv := &http.Server{
