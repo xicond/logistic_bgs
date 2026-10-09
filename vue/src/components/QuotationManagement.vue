@@ -162,13 +162,13 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="Routes" width="90" align="center">
+        <!-- <el-table-column label="Routes" width="90" align="center">
           <template #default="{ row }">
             <el-badge v-if="row.routes && row.routes.length > 0" :value="row.routes.length" type="primary"
               class="badge-inline" />
             <span v-else class="text-xs text-muted">-</span>
           </template>
-        </el-table-column>
+        </el-table-column> -->
 
         <el-table-column prop="status" label="Status" width="110" align="center">
           <template #default="{ row }">
@@ -249,122 +249,127 @@
         </el-button-group>
       </div>
 
-      <div ref="docViewportRef" class="document-viewport" :class="{ 'is-scaled': isScaled, 'is-responsive-view': isTabletOrMobile }">
+      <div ref="docViewportRef" class="document-viewport"
+        :class="{ 'is-scaled': isScaled, 'is-responsive-view': isTabletOrMobile }">
         <div class="document-scale-sizer" :style="docSizerStyle">
           <div class="document-scale-wrapper" :style="docScaleWrapperStyle">
             <div v-if="previewItem" v-loading="previewLoading" class="document-container printable-area"
               ref="docContainerRef">
-        <!-- Document Header -->
-        <div class="doc-header">
-          <div class="doc-brand">
-            <div class="brand-badge-box">
-              <span class="brinks-logo-text">BRINKS</span>
-              <span class="sub-brand">Secure Logistics. Worldwide.</span>
-            </div>
-          </div>
-          <div class="doc-title-block">
-            <h2 class="doc-title">QUOTATION</h2>
-            <div class="doc-ref font-mono">{{ previewItem.quotation_no }}</div>
-          </div>
-        </div>
+              <!-- Document Header -->
+              <div class="doc-header">
+                <div class="doc-brand">
+                  <div class="brand-badge-box">
+                    <span class="brinks-logo-text">BRINKS</span>
+                    <span class="sub-brand">Secure Logistics. Worldwide.</span>
+                  </div>
+                </div>
+                <div class="doc-title-block">
+                  <h2 class="doc-title">QUOTATION</h2>
+                  <div class="doc-ref font-mono">{{ previewItem.quotation_no }}</div>
+                </div>
+              </div>
 
-        <!-- Master Header Information Table -->
-        <div class="doc-meta-table">
-          <div class="meta-row">
-            <div class="meta-label">Client</div>
-            <div class="meta-value font-bold">{{ previewItem.client_name }}</div>
-          </div>
-          <div class="meta-row">
-            <div class="meta-label">Shipping Method</div>
-            <div class="meta-value">{{ previewItem.shipping_method }}</div>
-          </div>
-          <div class="meta-row">
-            <div class="meta-label">Commodity</div>
-            <div class="meta-value">{{ previewItem.commodity }}</div>
-          </div>
-          <div class="meta-row">
-            <div class="meta-label">Quotation Validity</div>
-            <div class="meta-value">
-              {{ previewItem.quotation_validity || (previewItem.validity_date ? formatDate(previewItem.validity_date) :
-                '-')
-              }}
-            </div>
-          </div>
-        </div>
+              <!-- Master Header Information Table -->
+              <div class="doc-meta-table">
+                <div class="meta-row">
+                  <div class="meta-label">Client</div>
+                  <div class="meta-value font-bold">{{ previewItem.client_name }}</div>
+                </div>
+                <div class="meta-row">
+                  <div class="meta-label">Shipping Method</div>
+                  <div class="meta-value">{{ previewItem.shipping_method }}</div>
+                </div>
+                <div class="meta-row">
+                  <div class="meta-label">Commodity</div>
+                  <div class="meta-value">{{ previewItem.commodity }}</div>
+                </div>
+                <div class="meta-row">
+                  <div class="meta-label">Quotation Validity</div>
+                  <div class="meta-value">
+                    {{ previewItem.quotation_validity || (previewItem.validity_date ?
+                      formatDate(previewItem.validity_date)
+                    :
+                    '-')
+                    }}
+                  </div>
+                </div>
+              </div>
 
-        <!-- Pricing Section -->
-        <div class="doc-pricing-section">
-          <h3 class="section-title">Pricing:</h3>
+              <!-- Pricing Section -->
+              <div class="doc-pricing-section">
+                <h3 class="section-title">Pricing:</h3>
 
-          <div v-if="!previewItem.routes || previewItem.routes.length === 0" class="empty-routes-notice">
-            No routing details specified.
-          </div>
+                <div v-if="!previewItem.routes || previewItem.routes.length === 0" class="empty-routes-notice">
+                  No routing details specified.
+                </div>
 
-          <div v-for="(route, rIdx) in previewItem.routes" :key="route.route_id || rIdx" class="route-pricing-block">
-            <div class="route-pricing-header">
-              <span class="route-title-text">{{ route.route_name }}</span>
-              <el-tag v-if="route.route_type" size="small" effect="plain" type="info" class="ml-2 font-mono">
-                {{ route.route_type.toUpperCase() }}
-              </el-tag>
-              <span v-if="route.origin_name || route.destination_name" class="route-carrier-pill font-mono">
-                {{ route.origin_name || '-' }} &rarr; {{ route.destination_name || '-' }}
-              </span>
-              <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                }}</span>
-            </div>
+                <div v-for="(route, rIdx) in previewItem.routes" :key="route.route_id || rIdx"
+                  class="route-pricing-block">
+                  <div class="route-pricing-header">
+                    <span class="route-title-text">{{ route.route_name }}</span>
+                    <el-tag v-if="route.route_type" size="small" effect="plain" type="info" class="ml-2 font-mono">
+                      {{ route.route_type.toUpperCase() }}
+                    </el-tag>
+                    <span v-if="route.origin_name || route.destination_name" class="route-carrier-pill font-mono">
+                      {{ route.origin_name || '-' }} &rarr; {{ route.destination_name || '-' }}
+                    </span>
+                    <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
+                      }}</span>
+                  </div>
 
-            <table class="doc-price-table">
-              <thead>
-                <tr>
-                  <th style="width: 35%">Charge Name</th>
-                  <th style="width: 25%">Value Tier Range</th>
-                  <th style="width: 20%">Rate / Price</th>
-                  <th style="width: 20%">Matrix</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(p, pIdx) in route.pricing_items" :key="p.item_id || pIdx">
-                  <td class="font-bold">
-                    {{ p.charge_name }}
-                    <el-tag v-if="p.charge_denom === 'Percent'" size="small" type="success" effect="light"
-                      class="ml-2">Percent</el-tag>
-                    <el-tag v-if="p.is_include_vat" size="small" type="warning" effect="light" class="ml-2">1.1%
-                      VAT</el-tag>
-                  </td>
-                  <td class="text-xs font-mono">
-                    <span
-                      v-if="p.charge_matrix === 'per_additional_kg' && p.min_value_tier !== null && p.min_value_tier !== undefined">
-                      &gt; {{ p.min_value_tier }} Kg (excess)
-                    </span>
-                    <span
-                      v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined && p.max_value_tier !== null && p.max_value_tier !== undefined">
-                      {{ p.min_value_tier }} - {{ p.max_value_tier }}
-                    </span>
-                    <span
-                      v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined">
-                      &gt;= {{ p.min_value_tier }} Up
-                    </span>
-                    <span
-                      v-else-if="isTieringMatrix(p.charge_matrix) && p.max_value_tier !== null && p.max_value_tier !== undefined">
-                      &lt;= {{ p.max_value_tier }}
-                    </span>
-                    <span v-else>-</span>
-                  </td>
-                  <td class="rate-val font-mono">
-                    <span v-if="p.charge_denom === 'Percent' && p.rate_amount !== null && p.rate_amount !== undefined">
-                      {{ p.rate_amount }}%
-                    </span>
-                    <span v-else-if="p.rate_amount !== null && p.rate_amount !== undefined">
-                      {{ p.charge_denom || 'USD' }} {{ formatNumber(p.rate_amount) }}
-                    </span>
-                    <span v-else>-</span>
-                  </td>
-                  <td class="unit-val text-xs font-mono">{{ formatMatrix(p.charge_matrix) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+                  <table class="doc-price-table">
+                    <thead>
+                      <tr>
+                        <th style="width: 35%">Charge Name</th>
+                        <th style="width: 25%">Value Tier Range</th>
+                        <th style="width: 20%">Rate / Price</th>
+                        <th style="width: 20%">Matrix</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="(p, pIdx) in route.pricing_items" :key="p.item_id || pIdx">
+                        <td class="font-bold">
+                          {{ p.charge_name }}
+                          <el-tag v-if="p.charge_denom === 'Percent'" size="small" type="success" effect="light"
+                            class="ml-2">Percent</el-tag>
+                          <el-tag v-if="p.is_include_vat" size="small" type="warning" effect="light" class="ml-2">1.1%
+                            VAT</el-tag>
+                        </td>
+                        <td class="text-xs font-mono">
+                          <span
+                            v-if="p.charge_matrix === 'per_additional_kg' && p.min_value_tier !== null && p.min_value_tier !== undefined">
+                            &gt; {{ p.min_value_tier }} Kg (excess)
+                          </span>
+                          <span
+                            v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined && p.max_value_tier !== null && p.max_value_tier !== undefined">
+                            {{ p.min_value_tier }} - {{ p.max_value_tier }}
+                          </span>
+                          <span
+                            v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined">
+                            &gt;= {{ p.min_value_tier }} Up
+                          </span>
+                          <span
+                            v-else-if="isTieringMatrix(p.charge_matrix) && p.max_value_tier !== null && p.max_value_tier !== undefined">
+                            &lt;= {{ p.max_value_tier }}
+                          </span>
+                          <span v-else>-</span>
+                        </td>
+                        <td class="rate-val font-mono">
+                          <span
+                            v-if="p.charge_denom === 'Percent' && p.rate_amount !== null && p.rate_amount !== undefined">
+                            {{ p.rate_amount }}%
+                          </span>
+                          <span v-else-if="p.rate_amount !== null && p.rate_amount !== undefined">
+                            {{ p.charge_denom || 'USD' }} {{ formatNumber(p.rate_amount) }}
+                          </span>
+                          <span v-else>-</span>
+                        </td>
+                        <td class="unit-val text-xs font-mono">{{ formatMatrix(p.charge_matrix) }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
 
 
             </div>
