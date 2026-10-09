@@ -173,7 +173,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	if req.EncryptedPassword != "" {
 		decrypted, err := h.jwtService.DecryptAsymmetricPassword(req.EncryptedPassword)
 		if err != nil {
-			response.Error(c, http.StatusUnauthorized, "Failed to decrypt asymmetric credentials", err.Error())
+			response.Error(c, http.StatusForbidden, "Failed to decrypt asymmetric credentials", err.Error())
 			return
 		}
 		plainPassword = decrypted
@@ -195,7 +195,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		Where("username = ?", req.Username).
 		First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Error(c, http.StatusUnauthorized, "Invalid credentials", "Username or password incorrect")
+			response.Error(c, http.StatusForbidden, "Invalid credentials", "Username or password incorrect")
 			return
 		}
 		response.Error(c, http.StatusInternalServerError, "Database error", err.Error())
@@ -208,7 +208,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	if !user.CheckPassword(plainPassword) {
-		response.Error(c, http.StatusUnauthorized, "Invalid credentials", "Username or password incorrect")
+		response.Error(c, http.StatusForbidden, "Invalid credentials", "Username or password incorrect")
 		return
 	}
 
@@ -288,7 +288,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	// Validate RS256 token signature & claims
 	claims, err := h.jwtService.ValidateRefreshToken(req.RefreshToken)
 	if err != nil {
-		response.Error(c, http.StatusUnauthorized, "Invalid or expired refresh token", err.Error())
+		response.Error(c, http.StatusForbidden, "Invalid or expired refresh token", err.Error())
 		return
 	}
 
@@ -298,13 +298,13 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 	if err := h.dbInstance.DB.WithContext(ctx).
 		Where("token_hash = ? AND revoked = false AND expires_at > ?", tokenHash, time.Now()).
 		First(&storedToken).Error; err != nil {
-		response.Error(c, http.StatusUnauthorized, "Invalid or revoked refresh token", "Session expired or revoked")
+		response.Error(c, http.StatusForbidden, "Invalid or revoked refresh token", "Session expired or revoked")
 		return
 	}
 
 	var user models.User
 	if err := h.dbInstance.DB.WithContext(ctx).First(&user, claims.UserID).Error; err != nil {
-		response.Error(c, http.StatusUnauthorized, "User not found", "Associated user account no longer exists")
+		response.Error(c, http.StatusForbidden, "User not found", "Associated user account no longer exists")
 		return
 	}
 
@@ -382,7 +382,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 
 	userIDVal, exists := c.Get(middleware.ContextKeyUserID)
 	if !exists {
-		response.Error(c, http.StatusUnauthorized, "Unauthorized", "User context missing")
+		response.Error(c, http.StatusForbidden, "Forbidden", "User context missing")
 		return
 	}
 
@@ -426,7 +426,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 
 	userIDVal, exists := c.Get(middleware.ContextKeyUserID)
 	if !exists {
-		response.Error(c, http.StatusUnauthorized, "Unauthorized", "User context missing")
+		response.Error(c, http.StatusForbidden, "Forbidden", "User context missing")
 		return
 	}
 
@@ -457,7 +457,7 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 
 	userIDVal, exists := c.Get(middleware.ContextKeyUserID)
 	if !exists {
-		response.Error(c, http.StatusUnauthorized, "Unauthorized", "User context missing")
+		response.Error(c, http.StatusForbidden, "Forbidden", "User context missing")
 		return
 	}
 	userID := userIDVal.(uint)
@@ -513,7 +513,7 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 
 	userIDVal, exists := c.Get(middleware.ContextKeyUserID)
 	if !exists {
-		response.Error(c, http.StatusUnauthorized, "Unauthorized", "User context missing")
+		response.Error(c, http.StatusForbidden, "Forbidden", "User context missing")
 		return
 	}
 	userID := userIDVal.(uint)
@@ -565,7 +565,7 @@ func (h *AuthHandler) DeleteAccount(c *gin.Context) {
 
 	userIDVal, exists := c.Get(middleware.ContextKeyUserID)
 	if !exists {
-		response.Error(c, http.StatusUnauthorized, "Unauthorized", "User context missing")
+		response.Error(c, http.StatusForbidden, "Forbidden", "User context missing")
 		return
 	}
 	userID := userIDVal.(uint)

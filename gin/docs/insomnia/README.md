@@ -63,9 +63,9 @@ Setiap endpoint yang membutuhkan otentikasi dilengkapi dengan **Pre-Request Scri
 - Token yang diperoleh (`access_token` dan `refresh_token`) **otomatis disimpan ke Environment Variables** (`accessToken` dan `refreshToken`).
 - Request saat ini langsung dieksekusi menggunakan token baru tersebut tanpa intervensi pengguna!
 
-### 2. Auto Re-Login & Re-Request pada After-Response Script (Jika Respon 401)
-Jika token kadaluwarsa atau terjadi status **401 Unauthorized**:
-- **After-Response Script** langsung mendeteksi kode `401`.
+### 2. Auto Re-Login & Re-Request pada After-Response Script (Jika Respon 403)
+Jika token kadaluwarsa atau terjadi status **403 Forbidden**:
+- **After-Response Script** langsung mendeteksi kode `403`.
 - Skrip secara otomatis melakukan re-login ke `/api/v1/auth/login`.
 - Memperbarui `accessToken` & `refreshToken` baru di Environment Variables.
 - **Melakukan Re-Request otomatis** terhadap request yang gagal tadi dengan header `Authorization: Bearer <new_token>`.

@@ -60,7 +60,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Configured two environment profiles (`Base Environment` on `:8080`/`:50051` and `Docker Gateway / Nginx` on `:80`/`:50051`).
 - **Automated Test Scripts & Self-Healing Token Lifecycle ([gin/docs/insomnia/collection.json](./gin/docs/insomnia/collection.json), [gin/docs/postman/collection.json](./gin/docs/postman/collection.json), [gin/docs/insomnia/environment.json](./gin/docs/insomnia/environment.json))**:
   - Implemented `preRequestScript` across protected requests to automatically invoke `/api/v1/auth/login` whenever `accessToken` is missing, storing acquired `accessToken` and `refreshToken` into environment variables.
-  - Implemented `afterResponseScript` to catch `401 Unauthorized` responses, automatically re-authenticate, update environment variables with fresh tokens, and immediately re-dispatch the original request.
+  - Implemented `afterResponseScript` to catch `403 Forbidden` responses, automatically re-authenticate, update environment variables with fresh tokens, and immediately re-dispatch the original request.
   - Added automated ID chaining for `clientId`, `activityId`, and `quotationId` upon entity creation.
   - Exported standalone environment definition in [`gin/docs/insomnia/environment.json`](./gin/docs/insomnia/environment.json).
 - **Protobuf Source Symlink ([gin/docs/insomnia/auth.proto](./gin/docs/insomnia/auth.proto))**:
@@ -71,7 +71,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Verified with unit tests in [`gin/pkg/config/config_test.go`](./gin/pkg/config/config_test.go).
 - **Universal Route Mapping & Test Teardown ([gin/apps/auth/router.go](./gin/apps/auth/router.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go))**:
   - Registered `/v1/auth/*` and `/api/v1/auth/*` universally regardless of `BasePath` configuration, ensuring full test and client compatibility.
-  - Fixed E2E account deletion test teardown in `gin/e2e/e2e_test.go` to un-delete `admin` post-test, preventing persistent 401s in development environments.
+  - Fixed E2E account deletion test teardown in `gin/e2e/e2e_test.go` to un-delete `admin` post-test, preventing persistent 403s in development environments.
 - **Documentation & Setup Guide ([gin/docs/insomnia/README.md](./gin/docs/insomnia/README.md), [gin/docs/README.md](./gin/docs/README.md))**:
   - Authored comprehensive guide detailing Postman v2.1 gRPC offline export limitations vs Insomnia native gRPC capabilities, step-by-step import instructions, automated script workflows, and Server Reflection usage.
 
@@ -1302,7 +1302,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
     - `Master Customer` => mapped to `customer` resource (`canAccessCustomer`).
     - `Master RBAC` => mapped specifically to `user_login:write` (`canAccessRbac`).
     - `Master` parent submenu hides completely if user has no access to any master sub-items.
-    - Added route & tab authorization guard: unauthorized direct URL access (e.g. `/dashboard/users` or `/dashboard/rbac`) automatically falls back and redirects to `/dashboard/overview`.
+    - Added route & tab authorization guard: Forbidden direct URL access (e.g. `/dashboard/users` or `/dashboard/rbac`) automatically falls back and redirects to `/dashboard/overview`.
   - Mapped page action controls with granular permission checks:
     - [vue/src/components/CustomerManagement.vue](./vue/src/components/CustomerManagement.vue): Create customer button (`canCreate('customer')`), Edit action (`canUpdate('customer')`), Delete action (`canDelete('customer')`), and Actions column visibility.
     - [vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue): New User button (`canCreate('user_login')`), Edit & Assign Roles actions (`canUpdate('user_login')`), and Delete user (`canDelete('user_login')`).
@@ -1480,7 +1480,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Vue Router ([index.ts](./vue/src/router/index.ts)) with navigation guards (`requiresAuth` and `guestOnly`).
 - **Axios HTTP Client Interceptors**:
   - Automatic Bearer token header attachment.
-  - Automatic 401 token refresh queue and retry mechanism without race conditions.
+  - Automatic 403 token refresh queue and retry mechanism without race conditions.
 - **Views & Components**:
   - [CustomerManagement.vue](./vue/src/components/CustomerManagement.vue): Full-featured customer management view with keyword search, kurs classification filter, auto-increment ID badge, color-coded kurs tags (`kmk`, `jisdor`, `bca`, `ondemand`), add/edit dialog with real-time validation, soft delete confirmation, and pagination.
   - [DashboardView.vue](./vue/src/views/DashboardView.vue): Integrated first-class "Customers" navigation menu item, theme switcher (Light, Dark, Auto), and modular tab sections.

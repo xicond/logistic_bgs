@@ -155,7 +155,6 @@ func TestDynamicBaseURLRouting(t *testing.T) {
 	}
 }
 
-
 func TestAuthDecoupling(t *testing.T) {
 	router, _ := setupTestServer(t)
 
@@ -189,12 +188,12 @@ func TestClientCRUD(t *testing.T) {
 	// Step 1: Acquire valid Bearer access token for admin
 	token := getAdminAccessToken(t, jwtService)
 
-	// Step 2: Unauthorized request should fail with 401
+	// Step 2: Forbidden request should fail with 403
 	unauthReq, _ := http.NewRequest(http.MethodGet, "/api/v1/clients", nil)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, unauthReq)
-	if w.Code != http.StatusUnauthorized {
-		t.Errorf("Expected 401 for unauthorized client request, got %d", w.Code)
+	if w.Code != http.StatusForbidden {
+		t.Errorf("Expected 403 for Forbidden client request, got %d", w.Code)
 	}
 
 	// Step 3: Validation Error on creation (missing nama, invalid kurs & invalid weight_type)

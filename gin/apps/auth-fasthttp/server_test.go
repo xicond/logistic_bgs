@@ -150,19 +150,19 @@ func TestAuthFastHTTPServer_ValidateToken(t *testing.T) {
 		}
 	})
 
-	t.Run("Missing Authorization header returns 401", func(t *testing.T) {
+	t.Run("Missing Authorization header returns 403", func(t *testing.T) {
 		ctx := &fasthttp.RequestCtx{}
 		ctx.Request.Header.SetMethod("GET")
 		ctx.Request.SetRequestURI("/api/v1/auth/validate-token")
 
 		server.HandleRequest(ctx)
 
-		if ctx.Response.StatusCode() != fasthttp.StatusUnauthorized {
-			t.Fatalf("expected 401 Unauthorized, got %d", ctx.Response.StatusCode())
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d", ctx.Response.StatusCode())
 		}
 	})
 
-	t.Run("Empty token returns 401", func(t *testing.T) {
+	t.Run("Empty token returns 403", func(t *testing.T) {
 		ctx := &fasthttp.RequestCtx{}
 		ctx.Request.Header.SetMethod("GET")
 		ctx.Request.SetRequestURI("/api/v1/auth/validate-token")
@@ -170,12 +170,12 @@ func TestAuthFastHTTPServer_ValidateToken(t *testing.T) {
 
 		server.HandleRequest(ctx)
 
-		if ctx.Response.StatusCode() != fasthttp.StatusUnauthorized {
-			t.Fatalf("expected 401 Unauthorized, got %d", ctx.Response.StatusCode())
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d", ctx.Response.StatusCode())
 		}
 	})
 
-	t.Run("Token signed with wrong key returns 401", func(t *testing.T) {
+	t.Run("Token signed with wrong key returns 403", func(t *testing.T) {
 		token := createTestToken(t, wrongPrivKey, 42, "hacker", "admin", "access", 1*time.Hour)
 
 		ctx := &fasthttp.RequestCtx{}
@@ -185,12 +185,12 @@ func TestAuthFastHTTPServer_ValidateToken(t *testing.T) {
 
 		server.HandleRequest(ctx)
 
-		if ctx.Response.StatusCode() != fasthttp.StatusUnauthorized {
-			t.Fatalf("expected 401 Unauthorized, got %d", ctx.Response.StatusCode())
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d", ctx.Response.StatusCode())
 		}
 	})
 
-	t.Run("Expired token returns 401", func(t *testing.T) {
+	t.Run("Expired token returns 403", func(t *testing.T) {
 		token := createTestToken(t, privKey, 42, "user", "admin", "access", -1*time.Hour)
 
 		ctx := &fasthttp.RequestCtx{}
@@ -200,12 +200,12 @@ func TestAuthFastHTTPServer_ValidateToken(t *testing.T) {
 
 		server.HandleRequest(ctx)
 
-		if ctx.Response.StatusCode() != fasthttp.StatusUnauthorized {
-			t.Fatalf("expected 401 Unauthorized, got %d", ctx.Response.StatusCode())
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d", ctx.Response.StatusCode())
 		}
 	})
 
-	t.Run("Refresh token instead of access token returns 401", func(t *testing.T) {
+	t.Run("Refresh token instead of access token returns 403", func(t *testing.T) {
 		token := createTestToken(t, privKey, 42, "user", "admin", "refresh", 1*time.Hour)
 
 		ctx := &fasthttp.RequestCtx{}
@@ -215,8 +215,8 @@ func TestAuthFastHTTPServer_ValidateToken(t *testing.T) {
 
 		server.HandleRequest(ctx)
 
-		if ctx.Response.StatusCode() != fasthttp.StatusUnauthorized {
-			t.Fatalf("expected 401 Unauthorized, got %d", ctx.Response.StatusCode())
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d", ctx.Response.StatusCode())
 		}
 	})
 }

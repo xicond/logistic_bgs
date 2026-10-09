@@ -45,8 +45,8 @@ func TestAuthMiddleware_Unified(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("Expected 401 Unauthorized, got %d", w.Code)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("Expected 403 Forbidden, got %d", w.Code)
 		}
 	})
 
@@ -56,8 +56,8 @@ func TestAuthMiddleware_Unified(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("Expected 401 Unauthorized, got %d", w.Code)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("Expected 403 Forbidden, got %d", w.Code)
 		}
 	})
 
@@ -68,8 +68,8 @@ func TestAuthMiddleware_Unified(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("Expected 401 Unauthorized, got %d", w.Code)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("Expected 403 Forbidden, got %d", w.Code)
 		}
 	})
 
@@ -80,8 +80,8 @@ func TestAuthMiddleware_Unified(t *testing.T) {
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
 
-		if w.Code != http.StatusUnauthorized {
-			t.Fatalf("Expected 401 Unauthorized, got %d", w.Code)
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("Expected 403 Forbidden, got %d", w.Code)
 		}
 	})
 }

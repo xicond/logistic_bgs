@@ -106,8 +106,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 		defer resp.Body.Close()
 
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("Expected 401 for bad password, got %d", resp.StatusCode)
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("Expected 403 for bad password, got %d", resp.StatusCode)
 		}
 	})
 
@@ -384,7 +384,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 			t.Errorf("Expected 200 for logout, got %d", resp.StatusCode)
 		}
 
-		// Attempting to refresh using revoked token must return 401
+		// Attempting to refresh using revoked token must return 403
 		refreshPayload, _ := json.Marshal(map[string]string{
 			"refresh_token": refreshToken,
 		})
@@ -394,8 +394,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 		defer revokedResp.Body.Close()
 
-		if revokedResp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("Expected 401 when using revoked refresh token, got %d", revokedResp.StatusCode)
+		if revokedResp.StatusCode != http.StatusForbidden {
+			t.Errorf("Expected 403 when using revoked refresh token, got %d", revokedResp.StatusCode)
 		}
 	})
 
@@ -438,7 +438,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 
 	// 10. E2E Protected Change Password Flow
 	t.Run("E2E Change Password Flow", func(t *testing.T) {
-		// Unauthorized without token -> 401
+		// Forbidden without token -> 403
 		unauthReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/auth/change-password", bytes.NewBuffer([]byte(`{}`)))
 		unauthReq.Header.Set("Content-Type", "application/json")
 		unauthResp, err := client.Do(unauthReq)
@@ -446,8 +446,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 			t.Fatalf("Unauth change password failed: %v", err)
 		}
 		unauthResp.Body.Close()
-		if unauthResp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("Expected 401 without auth, got %d", unauthResp.StatusCode)
+		if unauthResp.StatusCode != http.StatusForbidden {
+			t.Errorf("Expected 403 without auth, got %d", unauthResp.StatusCode)
 		}
 
 		// Password confirmation mismatch -> 400
@@ -723,8 +723,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 		defer subsequentResp.Body.Close()
 
-		if subsequentResp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("Expected 401 for deleted user login, got %d", subsequentResp.StatusCode)
+		if subsequentResp.StatusCode != http.StatusForbidden {
+			t.Errorf("Expected 403 for deleted user login, got %d", subsequentResp.StatusCode)
 		}
 
 		// Restore admin user so development environment and manual logins remain functional

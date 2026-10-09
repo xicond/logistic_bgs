@@ -115,7 +115,7 @@ func TestAuthFlow(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 
 	// 2. Successful Login with seeded admin
 	validBody, _ := json.Marshal(map[string]string{
@@ -146,11 +146,11 @@ func TestAuthFlow(t *testing.T) {
 	accessToken := loginRes.Data.AccessToken
 	refreshToken := loginRes.Data.RefreshToken
 
-	// 3. Unauthorized access to /api/v1/auth/me without token
+	// 3. Forbidden access to /api/v1/auth/me without token
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 
 	// 4. Authorized access to /api/v1/auth/me with Bearer token
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
@@ -210,12 +210,12 @@ func TestChangePassword(t *testing.T) {
 	_ = json.Unmarshal(w.Body.Bytes(), &loginRes)
 	token := loginRes.Data.AccessToken
 
-	// Step 2: Unauthorized change password (no token) -> 401
+	// Step 2: Forbidden change password (no token) -> 403
 	chReq, _ := http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer([]byte(`{}`)))
 	chReq.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, chReq)
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 
 	// Step 3: Validation failure (mismatched password) -> 400
 	mismatchBody, _ := json.Marshal(map[string]string{
@@ -261,7 +261,7 @@ func TestChangePassword(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, http.StatusForbidden, w.Code)
 
 	// Step 7: Verify login with new password succeeds
 	newLoginBody, _ := json.Marshal(map[string]string{
@@ -274,4 +274,3 @@ func TestChangePassword(t *testing.T) {
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
 }
-

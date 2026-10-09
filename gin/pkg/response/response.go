@@ -63,7 +63,7 @@ func Success(c *gin.Context, statusCode int, message string, data any) {
 //
 // Params:
 //   - c: *gin.Context representing HTTP request context.
-//   - statusCode: int HTTP status code (e.g. 400, 401, 500).
+//   - statusCode: int HTTP status code (e.g. 400, 403, 500).
 //   - message: error explanation string.
 //   - errors: error detail payload (string, slice, or map).
 func Error(c *gin.Context, statusCode int, message string, errors any) {

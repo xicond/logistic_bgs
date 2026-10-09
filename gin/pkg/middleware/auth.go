@@ -93,7 +93,7 @@ func AuthMiddleware(_ ...any) gin.HandlerFunc {
 		// 	}
 		// }
 
-		response.Error(c, http.StatusUnauthorized, "Missing authentication headers", "X-User-Id and X-User-Role headers are required")
+		response.Error(c, http.StatusForbidden, "Missing authentication headers", "X-User-Id and X-User-Role headers are required")
 		c.Abort()
 	}
 }

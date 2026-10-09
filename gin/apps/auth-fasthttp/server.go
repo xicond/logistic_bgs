@@ -9,10 +9,11 @@ import (
 	"sync"
 	"time"
 
+	"logistic_bgs/pkg/database"
+
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/valyala/bytebufferpool"
 	"github.com/valyala/fasthttp"
-	"logistic_bgs/pkg/database"
 )
 
 var (
@@ -117,9 +118,9 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 	}
 
 	if len(authVal) == 0 {
-		ctx.SetStatusCode(fasthttp.StatusUnauthorized)
+		ctx.SetStatusCode(fasthttp.StatusForbidden)
 		ctx.SetContentType("application/json; charset=utf-8")
-		ctx.SetBodyString(`{"status":false,"message":"Unauthorized: Missing Authorization header"}`)
+		ctx.SetBodyString(`{"status":false,"message":"Forbidden: Missing Authorization header"}`)
 		return
 	}
 
@@ -130,9 +131,9 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 	}
 	tokenStr := strings.TrimSpace(string(tokenBytes))
 	if tokenStr == "" {
-		ctx.SetStatusCode(fasthttp.StatusUnauthorized)
+		ctx.SetStatusCode(fasthttp.StatusForbidden)
 		ctx.SetContentType("application/json; charset=utf-8")
-		ctx.SetBodyString(`{"status":false,"message":"Unauthorized: Empty token provided"}`)
+		ctx.SetBodyString(`{"status":false,"message":"Forbidden: Empty token provided"}`)
 		return
 	}
 
@@ -147,14 +148,14 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 
 	// 4. Validate signature, expiration and token type
 	if err != nil || token == nil || !token.Valid {
-		ctx.SetStatusCode(fasthttp.StatusUnauthorized)
+		ctx.SetStatusCode(fasthttp.StatusForbidden)
 		ctx.SetContentType("application/json; charset=utf-8")
 		ctx.SetBodyString(`{"status":false,"message":"Invalid or expired access token"}`)
 		return
 	}
 
 	if claims.TokenType != "access" {
-		ctx.SetStatusCode(fasthttp.StatusUnauthorized)
+		ctx.SetStatusCode(fasthttp.StatusForbidden)
 		ctx.SetContentType("application/json; charset=utf-8")
 		ctx.SetBodyString(`{"status":false,"message":"Invalid token type: access token required"}`)
 		return
