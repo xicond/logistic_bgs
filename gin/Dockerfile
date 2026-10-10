@@ -1,5 +1,5 @@
 # Stage 1: Build & Compile
-FROM golang:1.27.1-alpine3.24 AS builder
+FROM golang:1.27.2-alpine3.24 AS builder
 
 WORKDIR /workspace
 
