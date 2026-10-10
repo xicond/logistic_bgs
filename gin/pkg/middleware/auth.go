@@ -52,17 +52,12 @@ func AuthMiddleware(jwtService *jwt.JWTService) gin.HandlerFunc {
 			return
 		}
 
-<<<<<<< Updated upstream
 		c.Set(ContextKeyUserID, claims.UserID)
 		c.Set(ContextKeyUsername, claims.Username)
 		c.Set(ContextKeyRole, claims.Role)
 		c.Set(ContextKeyClaims, claims)
 
 		c.Next()
-=======
-		response.Error(c, http.StatusForbidden, "Missing authentication headers", "X-User-Id and X-User-Role headers are required")
-		c.Abort()
->>>>>>> Stashed changes
 	}
 }
 
