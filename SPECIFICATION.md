@@ -9,7 +9,7 @@
 
 # Golang (server side)
 - go version >=1.26.8+
-- my local use 1.25.0, docker 1.27.1, target >=1.26.8+, so use docker compose
+- my local use 1.25.0, docker 1.27.2, target >=1.26.8+, so use docker compose
 - do code in ./gin folder
 - use gin gonic as restful framework
 - use go.work, go workspace as microservice to seperate binary each endpoint as different app to reduce size

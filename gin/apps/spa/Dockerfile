@@ -19,7 +19,7 @@ ENV VITE_APP_VERSION=$APP_VERSION
 RUN npm run build
 
 # Stage 2: Build Go SPA Server binary
-FROM golang:1.27.1-alpine3.24 AS go-builder
+FROM golang:1.27.2-alpine3.24 AS go-builder
 
 WORKDIR /workspace/apps/spa
 
