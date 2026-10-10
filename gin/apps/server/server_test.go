@@ -67,23 +67,6 @@ func getAdminAccessToken(t *testing.T, jwtService *jwt.JWTService) string {
 func TestPingEndpoint(t *testing.T) {
 	router, _ := setupTestServer(t)
 
-	// Test root /ping
-	req, _ := http.NewRequest(http.MethodGet, "/ping", nil)
-	w := httptest.NewRecorder()
-	router.ServeHTTP(w, req)
-
-	if w.Code != http.StatusOK {
-		t.Errorf("Expected status 200 for /ping, got %d", w.Code)
-	}
-
-	var res map[string]string
-	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
-		t.Fatalf("Failed to unmarshal response: %v", err)
-	}
-	if res["message"] != "pong" {
-		t.Errorf("Expected message 'pong', got %s", res["message"])
-	}
-
 	// Test /api/ping
 	reqApi, _ := http.NewRequest(http.MethodGet, "/api/ping", nil)
 	wApi := httptest.NewRecorder()

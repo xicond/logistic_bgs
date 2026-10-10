@@ -53,9 +53,6 @@ func SetupRouter(
 
 	// Public ping endpoint (mounted under baseGroup, e.g. /api/ping or /ping)
 	baseGroup.GET("/ping", handlers.Ping)
-	if basePath != "" {
-		router.GET("/ping", handlers.Ping)
-	}
 
 	apiV1 := baseGroup.Group("/v1")
 	registerV1Routes(apiV1, cfg, dbInstance, jwtService, rdb, authHandler, clientHandler, rbacHandler, userHandler, activityHandler, quotationHandler, proformaHandler)

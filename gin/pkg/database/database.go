@@ -254,9 +254,13 @@ func (d *DBInstance) UserHasActiveRole(ctx context.Context, userID uint) (bool, 
 	}
 
 	var count int64
-	err := d.DB.WithContext(ctx).Table("user_roles").
-		Joins("JOIN roles ON roles.id = user_roles.role_id").
-		Where("user_roles.user_id = ?", userID).
+	err := d.DB.WithContext(ctx).Table("roles").
+		Where("EXISTS (?)",
+			d.DB.Table("user_roles").
+				Select("1").
+				Where("user_roles.role_id = roles.id").
+				Where("user_roles.user_id = ?", userID),
+		).
 		Count(&count).Error
 	if err != nil {
 		return false, err
@@ -280,11 +284,18 @@ func (d *DBInstance) GetUserPermissions(ctx context.Context, userID uint) ([]str
 
 	var slugs []string
 	err := d.DB.WithContext(ctx).Table("permissions").
-		Joins("JOIN role_permissions ON role_permissions.permission_id = permissions.id").
-		Joins("JOIN user_roles ON user_roles.role_id = role_permissions.role_id").
-		Where("user_roles.user_id = ?", userID).
-		Distinct().
-		Pluck("permissions.slug", &slugs).Error
+		Where("EXISTS (?)",
+			d.DB.Table("role_permissions").
+				Select("1").
+				Where("role_permissions.permission_id = permissions.id").
+				Where("EXISTS (?)",
+					d.DB.Table("user_roles").
+						Select("1").
+						Where("user_roles.role_id = role_permissions.role_id").
+						Where("user_roles.user_id = ?", userID),
+				),
+		).
+		Pluck("slug", &slugs).Error
 
 	if err != nil {
 		return nil, err
@@ -354,11 +365,19 @@ func (d *DBInstance) UserHasPermission(ctx context.Context, userID uint, slug st
 	// Cache miss or expired: fetch all permission slugs for this user in 1 query
 	var slugs []string
 	err := d.DB.WithContext(ctx).Table("permissions").
-		Joins("JOIN role_permissions ON role_permissions.permission_id = permissions.id").
-		Joins("JOIN user_roles ON user_roles.role_id = role_permissions.role_id").
-		Where("user_roles.user_id = ?", userID).
-		Distinct().
-		Pluck("permissions.slug", &slugs).Error
+		Where("EXISTS (?)",
+			d.DB.Table("role_permissions").
+				Select("1").
+				Where("role_permissions.permission_id = permissions.id").
+				Where("EXISTS (?)",
+					d.DB.Table("user_roles").
+						Select("1").
+						Where("user_roles.role_id = role_permissions.role_id").
+						Where("user_roles.user_id = ?", userID),
+				),
+		).
+		Pluck("slug", &slugs).Error
+
 	if err != nil {
 		return false, err
 	}
