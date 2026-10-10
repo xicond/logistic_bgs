@@ -49,10 +49,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/auth-fasthttp .
 
-# Build static healthcheck tool for distroless compatibility
-WORKDIR /workspace
-RUN echo 'package main; import ("net/http"; "os"); func main() { url := "http://127.0.0.1:8080/ping"; if len(os.Args) > 1 { url = os.Args[1] }; resp, err := http.Get(url); if err != nil || resp.StatusCode >= 400 { os.Exit(1) }; os.Exit(0) }' > /workspace/healthcheck.go && \
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/healthcheck /workspace/healthcheck.go
 
 # ==============================================================================
 # DISTROLESS RUNTIMES (NO PYTHON3, ULTRA-LEAN & SECURE VIA gcr.io/distroless/static-debian12)
@@ -65,8 +61,9 @@ ENV TZ=Asia/Jakarta
 
 WORKDIR /app
 
+USER nonroot:nonroot
+
 COPY --from=builder /workspace/bin/server /app/server
-COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
 COPY gin/certs /app/certs
 
 EXPOSE 8080
@@ -81,7 +78,6 @@ ENV TZ=Asia/Jakarta
 WORKDIR /app
 
 COPY --from=builder /workspace/bin/auth /app/auth
-COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
 COPY gin/certs /app/certs
 
 EXPOSE 8080 50051
@@ -99,8 +95,9 @@ ENV TZ=Asia/Jakarta \
 
 WORKDIR /app
 
+USER nonroot:nonroot
+
 COPY --from=builder /workspace/bin/auth-fasthttp /app/auth-fasthttp
-COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
 COPY gin/certs /app/certs
 
 EXPOSE 8082
@@ -119,6 +116,8 @@ ENV TZ=Asia/Jakarta \
 
 WORKDIR /app
 
+USER nonroot:nonroot
+
 COPY --from=builder /workspace/bin/spa /app/spa
 
 EXPOSE 80
@@ -136,6 +135,8 @@ ENV TZ=Asia/Jakarta \
     COMPRESSED=auto
 
 WORKDIR /app
+
+USER nonroot:nonroot
 
 COPY --from=builder /workspace/bin/spa-fasthttp /app/spa-fasthttp
 
@@ -160,7 +161,6 @@ WORKDIR /app
 
 # Copy binary, certs and python scripts from builder
 COPY --from=builder /workspace/bin/server /app/server
-COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
 COPY gin/certs /app/certs
 COPY python /app/python
 
@@ -179,7 +179,6 @@ WORKDIR /app
 
 # Copy binary and certs from builder
 COPY --from=builder /workspace/bin/auth /app/auth
-COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
 COPY gin/certs /app/certs
 
 EXPOSE 8080 50051
