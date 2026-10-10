@@ -14,10 +14,11 @@ Usage:
 Commands:
   init                  Initialize Docker Swarm node & overlay network (bgs-net)
   build <version>       Build and tag microservices & gateway Docker images
+  push <version>        Push built images to remote container registry
   infra                 Deploy shared persistent infrastructure (Postgres + Redis)
   gateway               Deploy Nginx Gateway reverse proxy
-  blue [version]        Deploy Blue microservices stack (auth, server, client)
-  green [version]       Deploy Green microservices stack (auth, server, client)
+  blue [version]        Deploy Blue microservices stack (auth, auth-fasthttp, server, client)
+  green [version]       Deploy Green microservices stack (auth, auth-fasthttp, server, client)
   switch <color|split>  Switch active traffic (green, blue, or split for 50/50 canary)
   rollback              Instantly switch active traffic to previous color
   status                Show Swarm service states, replicas, and active pool
@@ -26,6 +27,7 @@ Commands:
 Examples:
   ./deploy.sh init
   ./deploy.sh build 1.0.0
+  ./deploy.sh push 1.0.0
   ./deploy.sh infra
   ./deploy.sh blue 1.0.0
   ./deploy.sh gateway
@@ -33,6 +35,7 @@ Examples:
 
   # Later, for zero-downtime Green release:
   ./deploy.sh build 2.0.0
+  ./deploy.sh push 2.0.0
   ./deploy.sh green 2.0.0
   # (Test Green with: curl -H "X-Client-Version: 2.0.0" http://localhost/ping)
   ./deploy.sh switch green
@@ -50,6 +53,9 @@ case "${CMD}" in
     ;;
   build)
     "${SCRIPTS_DIR}/build-images.sh" "$@"
+    ;;
+  push)
+    "${SCRIPTS_DIR}/push-images.sh" "$@"
     ;;
   infra)
     "${SCRIPTS_DIR}/deploy-infra.sh"

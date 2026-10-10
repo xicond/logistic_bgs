@@ -33,21 +33,28 @@ echo "Registry Prefix: ${REGISTRY}"
 echo "Runtime Flavor:  ${RUNTIME_DESC}"
 echo "=========================================================="
 
-echo "==> [1/4] Building Auth Microservice (${AUTH_TARGET})..."
+echo "==> [1/7] Building Auth Microservice (${AUTH_TARGET})..."
 docker build \
   -t "${REGISTRY}/auth:${VERSION}" \
   --target "${AUTH_TARGET}" \
   -f "${ROOT_DIR}/gin/Dockerfile" \
   "${ROOT_DIR}"
 
-echo "==> [2/4] Building Server Microservice (${SERVER_TARGET})..."
+echo "==> [2/7] Building Auth FastHTTP Microservice (auth-fasthttp-runtime)..."
+docker build \
+  -t "${REGISTRY}/auth-fasthttp:${VERSION}" \
+  --target "auth-fasthttp-runtime" \
+  -f "${ROOT_DIR}/gin/Dockerfile" \
+  "${ROOT_DIR}"
+
+echo "==> [3/7] Building Server Microservice (${SERVER_TARGET})..."
 docker build \
   -t "${REGISTRY}/server:${VERSION}" \
   --target "${SERVER_TARGET}" \
   -f "${ROOT_DIR}/gin/Dockerfile" \
   "${ROOT_DIR}"
 
-echo "==> [3/4] Building Vue SPA & PWA Client (runtime)..."
+echo "==> [4/7] Building Vue SPA & PWA Client (runtime)..."
 docker build \
   -t "${REGISTRY}/client:${VERSION}" \
   --build-arg APP_VERSION="${VERSION}" \
@@ -55,13 +62,13 @@ docker build \
   -f "${ROOT_DIR}/vue/Dockerfile" \
   "${ROOT_DIR}/vue"
 
-echo "==> [4/5] Building Nginx Gateway Router..."
+echo "==> [5/7] Building Nginx Gateway Router..."
 docker build \
   -t "${REGISTRY}/gateway:latest" \
   -f "${PROD_DIR}/gateway/Dockerfile" \
   "${PROD_DIR}/gateway"
 
-echo "==> [5/6] Building SPA Go Static Asset Server..."
+echo "==> [6/7] Building SPA Go Static Asset Server..."
 docker build \
   -t "${REGISTRY}/spa-go:${VERSION}" \
   --build-arg APP_VERSION="${VERSION}" \
@@ -69,7 +76,7 @@ docker build \
   -f "${ROOT_DIR}/gin/apps/spa/Dockerfile" \
   "${ROOT_DIR}"
 
-echo "==> [6/6] Building SPA Go FastHTTP Static Asset Server..."
+echo "==> [7/7] Building SPA Go FastHTTP Static Asset Server..."
 docker build \
   -t "${REGISTRY}/spa-go-fasthttp:${VERSION}" \
   --build-arg APP_VERSION="${VERSION}" \
@@ -80,6 +87,7 @@ docker build \
 echo "=========================================================="
 echo "Successfully built and tagged all images for v${VERSION} (${RUNTIME_DESC}):"
 echo " - ${REGISTRY}/auth:${VERSION}"
+echo " - ${REGISTRY}/auth-fasthttp:${VERSION}"
 echo " - ${REGISTRY}/server:${VERSION}"
 echo " - ${REGISTRY}/client:${VERSION}"
 echo " - ${REGISTRY}/gateway:latest"

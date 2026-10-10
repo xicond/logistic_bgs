@@ -67,6 +67,63 @@ services:
       retries: 3
       start_period: 10s
 
+  # Blue Auth FastHTTP Microservice (Ultra-fast Zero-Copy Token Validation)
+  auth-fasthttp:
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/auth-fasthttp:${VERSION_BLUE:-1.0.0}
+    environment:
+      PORT: 8082
+      APP_ENV: ${APP_ENV:-production}
+      JWT_ACCESS_PUBLIC_KEY_PATH: ${JWT_ACCESS_PUBLIC_KEY_PATH:-/app/certs/jwt_access_public.pem}
+      DB_DRIVER: postgres
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${DB_USER:-bgs_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-SuperSecretSecureDBPassword2026!}
+      DB_NAME: ${DB_NAME:-logistic_bgs_prod}
+      DB_SSLMODE: ${DB_SSLMODE:-disable}
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-300}
+      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-100}
+      REDIS_HOST: ${REDIS_HOST:-redis}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB: ${REDIS_DB:-0}
+      GOGC: ${GOGC:-100}
+      GOMEMLIMIT: ${GOMEMLIMIT:-128MiB}
+    networks:
+      bgs-net:
+        aliases:
+          - bgs_auth_fast_blue
+    deploy:
+      mode: replicated
+      replicas: ${REPLICAS_AUTH_FAST:-2}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        failure_action: rollback
+        order: start-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 3
+        window: 60s
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+        reservations:
+          cpus: "0.1"
+          memory: 64M
+    healthcheck:
+      test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8082/healthz" ]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
   # Blue Server Microservice (Business Logic, Quotations, Proformas, Clients, RBAC)
   server:
     image: ${IMAGE_REGISTRY:-logistic_bgs}/server:${VERSION_BLUE:-1.0.0}

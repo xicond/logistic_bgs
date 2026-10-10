@@ -56,7 +56,7 @@ docker stack deploy \
   "${STACK_NAME}"
 
 echo "==> Verifying replica convergence for ${STACK_NAME}..."
-SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_server" "${STACK_NAME}_client")
+SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_auth-fasthttp" "${STACK_NAME}_server" "${STACK_NAME}_client")
 
 for SVC in "${SERVICES[@]}"; do
   echo "==> Checking service ${SVC}..."

@@ -43,6 +43,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/spa-fasthttp .
 
+# Build Auth FastHTTP binary
+WORKDIR /workspace/apps/auth-fasthttp
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/auth-fasthttp .
+
 # Build static healthcheck tool for distroless compatibility
 WORKDIR /workspace
 RUN echo 'package main; import ("net/http"; "os"); func main() { url := "http://127.0.0.1:8080/ping"; if len(os.Args) > 1 { url = os.Args[1] }; resp, err := http.Get(url); if err != nil || resp.StatusCode >= 400 { os.Exit(1) }; os.Exit(0) }' > /workspace/healthcheck.go && \
@@ -81,6 +87,25 @@ COPY gin/certs /app/certs
 EXPOSE 8080 50051
 
 CMD ["/app/auth"]
+
+# Stage 3b: Auth FastHTTP Runtime (Distroless Static Debian 12 without Python3)
+FROM gcr.io/distroless/static-debian12 AS auth-fasthttp-runtime
+
+ENV TZ=Asia/Jakarta \
+    PORT=8082 \
+    JWT_ACCESS_PUBLIC_KEY_PATH=/app/certs/jwt_access_public.pem \
+    GOGC=100 \
+    GOMEMLIMIT=128MiB
+
+WORKDIR /app
+
+COPY --from=builder /workspace/bin/auth-fasthttp /app/auth-fasthttp
+COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
+COPY gin/certs /app/certs
+
+EXPOSE 8082
+
+CMD ["/app/auth-fasthttp"]
 
 # Stage 4: SPA Runtime (Alpine 3.20)
 FROM alpine:3.20 AS spa-runtime

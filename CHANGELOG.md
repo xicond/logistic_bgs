@@ -2,6 +2,31 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## [Done] - 2026-10-10
+
+### Fixed /api/ping Gateway 502 Bad Gateway & 404 Routing Mismatch ([vue/nginx.dev.conf](./vue/nginx.dev.conf), [gin/apps/server/router.go](./gin/apps/server/router.go))
+- **Root Cause Resolution**:
+  - `502 Bad Gateway` occurred because requests were received while the Gin `api` service was compiling/starting up with `go run .` before binding to port 8080 (triggering `111: Connection refused` in Nginx upstream).
+  - Subsequent `404 Not Found` occurred because `vue/nginx.dev.conf` previously proxied to `$api_backend/ping` while Gin registered `/api/ping` under its configured `BASE_URL` (`baseGroup := router.Group(basePath)`).
+  - Additionally, editing `vue/nginx.dev.conf` required an Nginx configuration reload (`nginx -s reload`) to apply changes to the active worker processes.
+- **Dual Endpoint Fallback in Server Router**:
+  - Registered `/ping` handler on both `baseGroup` (`/api/ping`) and root `router` (`/ping`) when `basePath` is configured, guaranteeing health check availability regardless of whether upstream proxies strip or retain the `/api` prefix.
+- **Verification**:
+  - Verified `GET http://localhost/api/ping` returns `200 OK` with `{"message":"pong"}` and `X-Server-Version: 1.0.0`.
+  - Verified direct container endpoints `http://api:8080/ping` and `http://api:8080/api/ping` both return `200 OK`.
+
+### Integrated Auth-FastHTTP into Blue/Green Docker Swarm Pipeline ([gin/Dockerfile](./gin/Dockerfile), [production/scripts](./production/scripts), [production/docker-stack.blue.yml](./production/docker-stack.blue.yml), [production/docker-stack.green.yml](./production/docker-stack.green.yml))
+- **Distroless Multi-Stage Build & Container Packaging**:
+  - Added `auth-fasthttp-runtime` build target in [gin/Dockerfile](./gin/Dockerfile) using `gcr.io/distroless/static-debian12` with tuned runtime parameters (`GOGC=100`, `GOMEMLIMIT=128MiB`).
+  - Standardized standalone [gin/apps/auth-fasthttp/Dockerfile](./gin/apps/auth-fasthttp/Dockerfile) to mount Go workspace (`go.work`, `pkg`, `apps/auth-fasthttp`) and distroless healthcheck binary.
+  - Updated [production/scripts/build-images.sh](./production/scripts/build-images.sh) to automatically compile and tag `${REGISTRY}/auth-fasthttp:${VERSION}`.
+- **Docker Image Push Pipeline**:
+  - Created automated [production/scripts/push-images.sh](./production/scripts/push-images.sh) and wired `./deploy.sh push <version>` in [production/deploy.sh](./production/deploy.sh) to push all microservice images (`auth`, `auth-fasthttp`, `server`, `client`, `gateway`, `spa-go`, `spa-go-fasthttp`) to container registries.
+- **Blue/Green Swarm Stacks & Zero-Downtime Traffic Switching**:
+  - Registered `auth-fasthttp` microservice in both [production/docker-stack.blue.yml](./production/docker-stack.blue.yml) and [production/docker-stack.green.yml](./production/docker-stack.green.yml) with network aliases `bgs_auth_fast_blue` and `bgs_auth_fast_green` on port 8082.
+  - Updated [production/gateway/conf.d/00_maps.conf](./production/gateway/conf.d/00_maps.conf) mapping `$auth_fast_upstream` to `bgs_auth_fast_blue:8082` and `bgs_auth_fast_green:8082`.
+  - Updated [production/scripts/deploy-color.sh](./production/scripts/deploy-color.sh) convergence verification loop to monitor `auth-fasthttp` service replica readiness.
+
 ## \[Done\] - 2026-10-09
 
 ### Decoupled Auth Routing, Circuit Breaker & Resilient gRPC Validation ([gin/apps/server](./gin/apps/server), [gin/apps/auth](./gin/apps/auth), [gin/pkg](./gin/pkg))
