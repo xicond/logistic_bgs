@@ -62,7 +62,7 @@ docker build \
   -f "${ROOT_DIR}/vue/Dockerfile" \
   "${ROOT_DIR}/vue"
 
-echo "==> [5/7] Building Nginx Gateway Router..."
+echo "==> [5/7] Building HAProxy Gateway Router..."
 docker build \
   -t "${REGISTRY}/gateway:latest" \
   -f "${PROD_DIR}/gateway/Dockerfile" \

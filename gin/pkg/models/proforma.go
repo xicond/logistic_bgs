@@ -33,6 +33,8 @@ type ProformaActivityRow struct {
 	ClientID              *uint                     `json:"client_id,omitempty"`
 	FromLocation          string                    `json:"from"`
 	ToLocation            string                    `json:"to"`
+	FromAddress           string                    `json:"from_address,omitempty"`
+	ToAddress             string                    `json:"to_address,omitempty"`
 	Shipment              string                    `json:"shipment"`
 	Method                string                    `json:"method"`
 	StartDate             *time.Time                `json:"start"`

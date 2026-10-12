@@ -108,11 +108,11 @@
           Currency: {{ proformaResult.currency }}
         </el-tag>
 
-        <el-button type="success" plain size="small" @click="exportToExcel">
+        <el-button type="success" plain size="small" :loading="downloadingExcel" @click="exportToExcel">
           <el-icon>
             <Download />
           </el-icon>
-          Export CSV / Excel
+          Download Excel
         </el-button>
       </div>
     </div>
@@ -589,7 +589,7 @@ import { proformaService } from '@/services/proforma.service'
 import { useQuerySync } from '@/composables/useQuerySync'
 import { useResponsive } from '@/composables/useResponsive'
 import type { Client } from '@/types/client'
-import type { ProformaFilter, ProformaResult, ProformaActivityRow } from '@/types/proforma'
+import type { ProformaFilter, ProformaResult } from '@/types/proforma'
 
 // Props to support quick invocation from Cargo Activities
 const props = withDefaults(
@@ -726,11 +726,6 @@ watch(viewMode, () => {
   if (proformaResult.value) {
     syncUrl()
   }
-})
-
-const sumActivityValues = computed(() => {
-  if (!proformaResult.value) return 0
-  return proformaResult.value.rows.reduce((sum, r) => sum + (Number(r.charges?.value) || r.value_usd || 0), 0)
 })
 
 // Auto-detect VAT inclusion categorization
@@ -963,7 +958,7 @@ function handleClientChange(clientId: number | null) {
     filter.value.client_name = ''
     return
   }
-  const found = clients.value.find((c) => c.client_id === clientId)
+  const found = clients.value.find((c: Client) => c.client_id === clientId)
   if (found) {
     selectedClient.value = found
     filter.value.client_name = found.nama
@@ -1047,171 +1042,35 @@ function formatCellCharge(val: number | undefined, currency: string = 'USD'): st
   return formatNumber(val, currency === 'USD' ? 2 : 0)
 }
 
-function exportToExcel() {
+const downloadingExcel = ref(false)
+
+async function exportToExcel() {
   if (!proformaResult.value) return
 
-  const res = proformaResult.value
-  let csvContent = 'data:text/csv;charset=utf-8,'
+  downloadingExcel.value = true
+  try {
+    const blob = await proformaService.downloadReport(filter.value)
+    const res = proformaResult.value
+    const clientName = (res.client_name || 'report').replace(/[^a-zA-Z0-9_-]/g, '_')
+    const fileName = `Proforma_Invoice_${clientName}_${res.start_date}_to_${res.due_date}.xlsx`
 
-  const exCols = res.exclude_vat_columns
-  const incCols = res.include_vat_columns
-  const isUSD = res.currency === 'USD'
+    const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = fileName
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.URL.revokeObjectURL(url)
 
-  const expandCols = (cols: string[], prefix = '') => {
-    const headers: string[] = []
-    for (const c of cols) {
-      if (isTripCol(c)) {
-        headers.push(`${prefix}${c} (Collect)`, `${prefix}${c} (Delivery)`)
-      } else {
-        headers.push(`${prefix}${c}`)
-      }
-    }
-    return headers
+    ElMessage.success('Excel report downloaded successfully')
+  } catch (err: any) {
+    ElMessage.error(err?.response?.data?.message || err?.message || 'Failed to download Excel report')
+  } finally {
+    downloadingExcel.value = false
   }
-
-  const getRowChargeVals = (r: ProformaActivityRow, cols: string[]) => {
-    const vals: any[] = []
-    for (const c of cols) {
-      if (isTripCol(c)) {
-        vals.push(getChargeTripVal(r.charges?.[c], 'Collect'), getChargeTripVal(r.charges?.[c], 'Delivery'))
-      } else {
-        vals.push(getScalarChargeVal(r.charges?.[c]))
-      }
-    }
-    return vals
-  }
-
-  const getSummaryChargeVals = (cols: string[]) => {
-    const vals: any[] = []
-    for (const c of cols) {
-      if (isTripCol(c)) {
-        vals.push(getChargeTripVal(res.summary.column_totals?.[c], 'Collect'), getChargeTripVal(res.summary.column_totals?.[c], 'Delivery'))
-      } else {
-        vals.push(getScalarChargeVal(res.summary.column_totals?.[c]))
-      }
-    }
-    return vals
-  }
-
-  if (!isUSD) {
-    // Export IDR Proforma Invoice
-    const superHeader = [
-      'No',
-      'Instruction No',
-      'OR Number',
-      'From',
-      'To',
-      'Start Date',
-      'Due Date',
-      'Weight (Kg)',
-      'Value (IDR)',
-      ...expandCols(exCols, '[Exclude 1.1% VAT (IDR)] '),
-      ...expandCols(incCols, '[Include 11% VAT (IDR)] '),
-      'TOTAL IDR',
-    ]
-    csvContent += superHeader.map((h) => `"${h}"`).join(',') + '\r\n'
-
-    // Rows
-    res.rows.forEach((r, idx) => {
-      const rowVals = [
-        idx + 1,
-        r.instruction_no,
-        r.or_number || '',
-        r.from,
-        r.to,
-        r.start || '',
-        r.due || '',
-        r.chargeable_weight,
-        r.charges?.value ?? r.value_usd,
-        ...getRowChargeVals(r, exCols),
-        ...getRowChargeVals(r, incCols),
-        r.total,
-      ]
-      csvContent += rowVals.map((v) => `"${v}"`).join(',') + '\r\n'
-    })
-
-    // Summary row
-    const summaryVals = [
-      'TOTAL IDR',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      sumActivityValues.value,
-      ...getSummaryChargeVals(exCols),
-      ...getSummaryChargeVals(incCols),
-      res.summary.grand_total,
-    ]
-    csvContent += summaryVals.map((v) => `"${v}"`).join(',') + '\r\n'
-  } else {
-    // Export USD with Converted IDR Total
-    const superHeader = [
-      'No',
-      'Instruction No',
-      'OR Number',
-      'From',
-      'To',
-      'Start Date',
-      'Due Date',
-      'Weight (Kg)',
-      'Value (USD)',
-      ...expandCols(exCols, '[Exclude 1.1% VAT USD] '),
-      ...expandCols(incCols, '[Include 11% VAT USD] '),
-      'TOTAL USD',
-      'TOTAL IDR',
-    ]
-    csvContent += superHeader.map((h) => `"${h}"`).join(',') + '\r\n'
-
-    // Rows
-    res.rows.forEach((r, idx) => {
-      const rowVals = [
-        idx + 1,
-        r.instruction_no,
-        r.or_number || '',
-        r.from,
-        r.to,
-        r.start || '',
-        r.due || '',
-        r.chargeable_weight,
-        r.charges?.value ?? r.value_usd,
-        ...getRowChargeVals(r, exCols),
-        ...getRowChargeVals(r, incCols),
-        r.total,
-        r.total_idr ?? Math.round(r.total * res.exchange_rate),
-      ]
-      csvContent += rowVals.map((v) => `"${v}"`).join(',') + '\r\n'
-    })
-
-    // Summary row
-    const summaryVals = [
-      'TOTAL',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      '',
-      sumActivityValues.value,
-      ...getSummaryChargeVals(exCols),
-      ...getSummaryChargeVals(incCols),
-      res.summary.grand_total,
-      res.summary.grand_total_idr ?? Math.round(res.summary.grand_total * res.exchange_rate),
-    ]
-    csvContent += summaryVals.map((v) => `"${v}"`).join(',') + '\r\n'
-  }
-
-  const encodedUri = encodeURI(csvContent)
-  const link = document.createElement('a')
-  link.setAttribute('href', encodedUri)
-  link.setAttribute('download', `proforma_${res.client_name || 'report'}_${res.start_date}_${res.due_date}.csv`)
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
 }
+
 
 watch(
   () => [
@@ -1257,7 +1116,7 @@ watch(
 onMounted(async () => {
   await fetchClients()
   if (filter.value.client_id && !selectedClient.value) {
-    const found = clients.value.find((c) => c.client_id === filter.value.client_id)
+    const found = clients.value.find((c: Client) => c.client_id === filter.value.client_id)
     if (found) {
       selectedClient.value = found
       filter.value.client_name = found.nama
@@ -1268,7 +1127,7 @@ onMounted(async () => {
         if (clientData) {
           selectedClient.value = clientData
           filter.value.client_name = clientData.nama
-          if (!clients.value.some((c) => c.client_id === clientData.client_id)) {
+          if (!clients.value.some((c: Client) => c.client_id === clientData.client_id)) {
             clients.value = [clientData, ...clients.value]
           }
         }

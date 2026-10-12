@@ -202,6 +202,20 @@ services:
       - "443:443/udp"
     restart: unless-stopped
 
+  client-ha:
+    image: haproxy:2.8-alpine
+    container_name: logistic_bgs_client_ha
+    profiles: [ "ha", "haproxy" ]
+    # depends_on:
+    #   - vite
+    #   - api
+    #   - auth
+    volumes:
+      - ./vue/haproxy.dev.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    ports:
+      - "80:80"
+    restart: unless-stopped
+
   # Binary compiler to production tool (manual invoke only: docker compose run --rm compiler)
   compiler:
     image: golang:1.27.2-alpine3.24

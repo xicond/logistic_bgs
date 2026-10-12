@@ -60,6 +60,7 @@ FROM gcr.io/distroless/static-debian12 AS server-runtime
 ENV TZ=Asia/Jakarta
 
 WORKDIR /app
+USER nonroot:nonroot
 
 USER nonroot:nonroot
 
@@ -76,6 +77,7 @@ FROM gcr.io/distroless/static-debian12 AS auth-runtime
 ENV TZ=Asia/Jakarta
 
 WORKDIR /app
+USER nonroot:nonroot
 
 COPY --from=builder /workspace/bin/auth /app/auth
 COPY gin/certs /app/certs
@@ -115,6 +117,7 @@ ENV TZ=Asia/Jakarta \
     COMPRESSED=auto
 
 WORKDIR /app
+USER nonroot:nonroot
 
 USER nonroot:nonroot
 
@@ -135,6 +138,7 @@ ENV TZ=Asia/Jakarta \
     COMPRESSED=auto
 
 WORKDIR /app
+USER nonroot:nonroot
 
 USER nonroot:nonroot
 
@@ -158,6 +162,7 @@ RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositor
 ENV TZ=Asia/Jakarta
 
 WORKDIR /app
+USER nonroot:nonroot
 
 # Copy binary, certs and python scripts from builder
 COPY --from=builder /workspace/bin/server /app/server
@@ -176,6 +181,7 @@ RUN apk add --no-cache ca-certificates tzdata python3
 ENV TZ=Asia/Jakarta
 
 WORKDIR /app
+USER nonroot:nonroot
 
 # Copy binary and certs from builder
 COPY --from=builder /workspace/bin/auth /app/auth

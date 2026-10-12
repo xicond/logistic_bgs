@@ -56,8 +56,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 	client := &http.Client{Timeout: 5 * time.Second}
 
 	// 1. E2E Ping
-	t.Run("E2E GET /ping", func(t *testing.T) {
-		resp, err := client.Get(ts.URL + "/ping")
+	t.Run("E2E GET /api/ping", func(t *testing.T) {
+		resp, err := client.Get(ts.URL + cfg.GetBasePath() + "/ping")
 		if err != nil {
 			t.Fatalf("Ping request failed: %v", err)
 		}
@@ -404,7 +404,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel() // immediately cancel context
 
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/ping", nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+cfg.GetBasePath()+"/ping", nil)
 		_, err := client.Do(req)
 		if err == nil {
 			t.Errorf("Expected error due to cancelled context, got nil")
@@ -1562,6 +1562,34 @@ func TestRBACE2EFlow(t *testing.T) {
 			if res["status"] != true {
 				t.Fatalf("Expected response status true, got %v", res["status"])
 			}
+
+			// Query proforma report (Excel download)
+			reportURL := fmt.Sprintf("%s/api/v1/proforma/report?client_id=%d&start_date=%s&due_date=%s&exchange_rate=17000", ts.URL, clientID, profStart, profDue)
+			repReq, _ := http.NewRequest(http.MethodGet, reportURL, nil)
+			repReq.Header.Set("Authorization", "Bearer "+token)
+			repResp, repErr := client.Do(repReq)
+			if repErr != nil {
+				t.Fatalf("Proforma report request failed: %v", repErr)
+			}
+			defer repResp.Body.Close()
+
+			if repResp.StatusCode != http.StatusOK {
+				bodyBytes, _ := io.ReadAll(repResp.Body)
+				t.Fatalf("Expected 200 OK for proforma report, got %d. Body: %s", repResp.StatusCode, string(bodyBytes))
+			}
+
+			repBytes, err := io.ReadAll(repResp.Body)
+			if err != nil {
+				t.Fatalf("Failed to read report body: %v", err)
+			}
+			if len(repBytes) == 0 {
+				t.Fatalf("Expected non-empty excel report bytes")
+			}
+			fRep, err := excelize.OpenReader(bytes.NewReader(repBytes))
+			if err != nil {
+				t.Fatalf("Failed to open downloaded excel report with excelize: %v", err)
+			}
+			_ = fRep.Close()
 		})
 
 		// 9. Validator Rules E2E Validation (linked table ID, type date, min/max date, numbers/strings)

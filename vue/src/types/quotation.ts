@@ -24,8 +24,8 @@ export interface QuotationPricingItem {
   item_id?: number
   route_id?: number
   charge_name: string
-  min_value_tier?: number | null
-  max_value_tier?: number | null
+  min_value_tier?: number | string | null
+  max_value_tier?: number | string | null
   rate_amount?: number | null
   charge_denom: ChargeDenom
   charge_matrix: ChargeMatrix

@@ -14,12 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"logistic_bgs/pkg/auth"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/jwt"
 	v1 "logistic_bgs/pkg/proto/v1"
 	"logistic_bgs/pkg/redis"
-	"logistic_bgs/pkg/services"
 
 	"github.com/gin-gonic/gin"
 	"google.golang.org/grpc"
@@ -62,7 +62,7 @@ func main() {
 	defer redis.CloseGracefully()
 
 	// 1. Initialize and start gRPC Server (AuthService.Validate)
-	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, rdb)
+	authGRPCServer := auth.NewAuthGRPCServer(dbInstance, jwtService, rdb)
 	grpcPort := cfg.GRPCPort
 	if grpcPort == "" {
 		grpcPort = "50051"

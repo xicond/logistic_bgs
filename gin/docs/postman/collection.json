@@ -3939,6 +3939,67 @@
 							"body": "{\n    \"status\": false,\n    \"message\": \"start_date and due_date are required\"\n}"
 						}
 					]
+				},
+				{
+					"name": "[GET] Download Proforma Excel Report",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/proforma/report?client_id={{clientId}}&start_date=2026-05-01&due_date=2026-05-31&exchange_rate=17717",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"proforma",
+								"report"
+							],
+							"query": [
+								{
+									"key": "client_id",
+									"value": "{{clientId}}"
+								},
+								{
+									"key": "start_date",
+									"value": "2026-05-01"
+								},
+								{
+									"key": "due_date",
+									"value": "2026-05-31"
+								},
+								{
+									"key": "exchange_rate",
+									"value": "17717"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Excel Report Generated",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "binary",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+								},
+								{
+									"key": "Content-Disposition",
+									"value": "attachment; filename=\"Proforma_Invoice_Report.xlsx\""
+								}
+							],
+							"body": ""
+						}
+					]
 				}
 			]
 		}

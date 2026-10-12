@@ -930,6 +930,42 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 	if err == nil || !errors.Is(err, services.ErrInvalidQuotationData) {
 		t.Fatalf("Expected ErrInvalidQuotationData when min > max tier, got: %v", err)
 	}
+
+	// 7. Success: per_shipment with null tier (or 0) succeeds (not tiering)
+	zeroTier := 0.0
+	qPerShipmentNull := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-TIER-SHIPMENT-NULL",
+		ShippingMethod: "Air",
+		Commodity:      "Gold",
+		Status:         "Draft",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName: "Route 1",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Handling Charge Null Tier",
+						MinValueTier: nil,
+						MaxValueTier: nil,
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+					},
+					{
+						ChargeName:   "Handling Charge Zero Tier",
+						MinValueTier: &zeroTier,
+						MaxValueTier: &zeroTier,
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &qPerShipmentNull); err != nil {
+		t.Fatalf("Expected per_shipment with null/zero tier to succeed, got: %v", err)
+	}
 }
 
 

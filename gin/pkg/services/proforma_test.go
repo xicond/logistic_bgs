@@ -1,6 +1,7 @@
 package services_test
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/xuri/excelize/v2"
 )
 
 func floatPtr(f float64) *float64 {
@@ -683,5 +685,619 @@ func TestProformaService_Generate_GramUoMDivision(t *testing.T) {
 	// 5.0 kg * $10/kg = $50.0
 	assert.Equal(t, 50.0, row.Charges["Freight Charge"])
 }
+
+func TestProformaService_GenerateExcel(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Seed Client
+	client := models.Client{
+		Nama:       "PT Excel Export Test Corp",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// 2. Seed Quotation with Domestic Route, mixed VAT charges (Exclude 1.1% & Include 11%), and trip matrix
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-EXCEL-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver Bullion",
+		Status:         "Issued",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta to Bali Escort",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Bali",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Handling Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerTrip,
+						RateAmount:   floatPtr(150.0),
+						IsIncludeVAT: false,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Freight Rate",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						RateAmount:   floatPtr(8.5),
+						IsIncludeVAT: false,
+						SortOrder:    2,
+					},
+					{
+						ChargeName:   "Vaulting Storage",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerNight,
+						RateAmount:   floatPtr(50.0),
+						IsIncludeVAT: true,
+						SortOrder:    3,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	// 3. Seed Activities
+	startDate := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	dueDate := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC) // 2 nights
+	act := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-EXCEL-001",
+		ORNumber:      "OR-888999",
+		Category:      "Valuable Cargo",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Bali",
+		Shipment:      "Domestic",
+		StartDate:     &startDate,
+		DueDate:       &dueDate,
+		WeightGross:   100.0,
+		WeightNetto:   95.0,
+		ValueUSD:      50000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	// 4. Generate Excel
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-08-01",
+		DueDate:      "2026-08-10",
+		ExchangeRate: 16500.0,
+	}
+
+	excelBytes, filename, err := svc.GenerateExcel(ctx, filter)
+	require.NoError(t, err)
+	assert.NotEmpty(t, excelBytes)
+	assert.Contains(t, filename, "PT_Excel_Export_Test_Corp")
+	assert.True(t, bytes.HasPrefix(excelBytes, []byte("PK")), "Valid zip/xlsx header")
+
+	// 5. Open with excelize to verify contents and layout
+	f, err := excelize.OpenReader(bytes.NewReader(excelBytes))
+	require.NoError(t, err)
+	defer func() {
+		_ = f.Close()
+	}()
+
+	sheets := f.GetSheetList()
+	assert.Contains(t, sheets, "Proforma Invoice")
+
+	// Title in A1
+	valA1, err := f.GetCellValue("Proforma Invoice", "A1")
+	require.NoError(t, err)
+	assert.Equal(t, "PROFORMA INVOICE", valA1)
+
+	// Metadata in A2
+	valA2, err := f.GetCellValue("Proforma Invoice", "A2")
+	require.NoError(t, err)
+	assert.Contains(t, valA2, "PT Excel Export Test Corp")
+	assert.Contains(t, valA2, "16,500")
+
+	// Super header CARGO ACTIVITY DETAILS in A4
+	valA4, err := f.GetCellValue("Proforma Invoice", "A4")
+	require.NoError(t, err)
+	assert.Equal(t, "CARGO ACTIVITY DETAILS", valA4)
+
+	// Instruction No in B5
+	valB5, err := f.GetCellValue("Proforma Invoice", "B5")
+	require.NoError(t, err)
+	assert.Equal(t, "Instruction No.", valB5)
+
+	// Data row 1 instruction number in B7 (since super-header and trip columns expand headers to rows 4, 5, 6)
+	valB7, err := f.GetCellValue("Proforma Invoice", "B7")
+	require.NoError(t, err)
+	assert.Equal(t, "CGO-EXCEL-001", valB7)
+
+	// Verify merged cells exist
+	mergedCells, err := f.GetMergeCells("Proforma Invoice")
+	require.NoError(t, err)
+	assert.NotEmpty(t, mergedCells)
+}
+
+func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
+	dbInstance := setupTestDB(t)
+
+	// 1. Create Client
+	client := models.Client{
+		Nama:       "PT Consolidated Mining Ltd",
+		WeightType: models.WeightGross,
+		Kurs:       models.KursKMK,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// 2. Create Quotation with tiered base charges and airfreight
+	minTier1 := 0.0
+	maxTier1 := 1000.0
+	minTier2 := 1001.0
+	maxTier2 := 3000.0
+	baseRateTier1 := 2000.0
+	baseRateTier2 := 3500.0
+	airfreightRate := 10.0
+
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-GROUP-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         "Accepted",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Benete - Jakarta",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						MinValueTier: &minTier1,
+						MaxValueTier: &maxTier1,
+						RateAmount:   &baseRateTier1,
+						IsIncludeVAT: false,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						MinValueTier: &minTier2,
+						MaxValueTier: &maxTier2,
+						RateAmount:   &baseRateTier2,
+						IsIncludeVAT: false,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Airfreight",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						RateAmount:   &airfreightRate,
+						IsIncludeVAT: false,
+						SortOrder:    2,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	// 3. Create Activities
+	dateJune1 := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	dateJune2 := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	dateJune3 := time.Date(2026, 6, 3, 0, 0, 0, 0, time.UTC)
+
+	// Act 1: June 2, grouped
+	act1 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "INST-002",
+		FromLocation:  "Benete",
+		ToLocation:    "Jakarta",
+		FromAddress:   "Warehouse A, Sumbawa",
+		ToAddress:     "Vault 1, Jakarta",
+		Shipment:      "Domestic",
+		StartDate:     &dateJune2,
+		DueDate:       &dateJune3,
+		WeightNetto:   580.0,
+		WeightGross:   600.0,
+		ValueUSD:      500000.0,
+	}
+
+	// Act 2: June 2, grouped (same client, dates, address)
+	act2 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "INST-001",
+		FromLocation:  "Benete",
+		ToLocation:    "Jakarta",
+		FromAddress:   "Warehouse A, Sumbawa",
+		ToAddress:     "Vault 1, Jakarta",
+		Shipment:      "Domestic",
+		StartDate:     &dateJune2,
+		DueDate:       &dateJune3,
+		WeightNetto:   680.0,
+		WeightGross:   700.0,
+		ValueUSD:      700000.0,
+	}
+
+	// Act 3: June 1, earlier date to verify StartDate sorting
+	act3 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "INST-000",
+		FromLocation:  "Benete",
+		ToLocation:    "Jakarta",
+		FromAddress:   "Warehouse A, Sumbawa",
+		ToAddress:     "Vault 1, Jakarta",
+		Shipment:      "Domestic",
+		StartDate:     &dateJune1,
+		DueDate:       &dateJune2,
+		WeightNetto:   390.0,
+		WeightGross:   400.0,
+		ValueUSD:      300000.0,
+	}
+
+	// Act 4: June 2, but empty address -> should NOT be grouped!
+	act4 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "INST-003",
+		FromLocation:  "Benete",
+		ToLocation:    "Jakarta",
+		FromAddress:   "",
+		ToAddress:     "",
+		Shipment:      "Domestic",
+		StartDate:     &dateJune2,
+		DueDate:       &dateJune3,
+		WeightNetto:   480.0,
+		WeightGross:   500.0,
+		ValueUSD:      400000.0,
+	}
+
+	require.NoError(t, dbInstance.DB.Create(&act1).Error)
+	require.NoError(t, dbInstance.DB.Create(&act2).Error)
+	require.NoError(t, dbInstance.DB.Create(&act3).Error)
+	require.NoError(t, dbInstance.DB.Create(&act4).Error)
+
+	svc := services.NewProformaService(dbInstance)
+	res, err := svc.Generate(context.Background(), models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-06-01",
+		DueDate:   "2026-06-05",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 4)
+
+	// Verify sorting by StartDate ASC, then InstructionNo ASC:
+	// Row 0: INST-000 (June 1)
+	assert.Equal(t, "INST-000", res.Rows[0].InstructionNo)
+	// Row 1: INST-001 (June 2)
+	assert.Equal(t, "INST-001", res.Rows[1].InstructionNo)
+	// Row 2: INST-002 (June 2)
+	assert.Equal(t, "INST-002", res.Rows[2].InstructionNo)
+	// Row 3: INST-003 (June 2)
+	assert.Equal(t, "INST-003", res.Rows[3].InstructionNo)
+
+	// Row 0: INST-000 (400kg, single instruction -> Tier 1: $2,000)
+	assert.Equal(t, 2000.0, res.Rows[0].Charges["Base Charge"])
+	assert.Equal(t, 4000.0, res.Rows[0].Charges["Airfreight"]) // 400 * 10
+	assert.Equal(t, 6000.0, res.Rows[0].Total)
+
+	// Row 1 & 2: INST-001 and INST-002 (Combined weight = 600 + 700 = 1,300kg)
+	// Matches Tier 2 (1001-3000kg) = $3,500.
+	// Divided flat by 2 = $1,750 each!
+	assert.Equal(t, 1750.0, res.Rows[1].Charges["Base Charge"])
+	assert.Equal(t, 7000.0, res.Rows[1].Charges["Airfreight"]) // 700 * 10
+	assert.Equal(t, 8750.0, res.Rows[1].Total)
+
+	assert.Equal(t, 1750.0, res.Rows[2].Charges["Base Charge"])
+	assert.Equal(t, 6000.0, res.Rows[2].Charges["Airfreight"]) // 600 * 10
+	assert.Equal(t, 7750.0, res.Rows[2].Total)
+
+	// Row 3: INST-003 (empty address, not grouped, 500kg -> Tier 1: $2,000)
+	assert.Equal(t, 2000.0, res.Rows[3].Charges["Base Charge"])
+	assert.Equal(t, 5000.0, res.Rows[3].Charges["Airfreight"]) // 500 * 10
+	assert.Equal(t, 7000.0, res.Rows[3].Total)
+
+	// Column total for Base Charge = 2000 + 1750 + 1750 + 2000 = 7500
+	assert.Equal(t, 7500.0, res.Summary.ColumnTotals["Base Charge"])
+}
+
+func TestProformaService_PreserveChargesAndExcludeImport(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Seed Client with ID 108 and Name "Bank CIMB Niaga, PT. Tbk"
+	client108 := models.Client{
+		ClientID:   108,
+		Nama:       "Bank CIMB Niaga, PT. Tbk",
+		NPWP:       "01.111.222.3-444.000",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client108).Error)
+
+	// 2. Seed Quotation registered under ClientID = 2, but same ClientName = "Bank CIMB Niaga, PT. Tbk"
+	var qClientID uint = 2
+	quotation := models.Quotation{
+		ClientID:       &qClientID,
+		ClientName:     "Bank CIMB Niaga, PT. Tbk",
+		QuotationNo:    "Q-CIMB-TEST-001",
+		ShippingMethod: "Cargo Valas",
+		Status:         "Accepted",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Medan by Darat",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Medan",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						RateAmount:   floatPtr(3000.0),
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						IsIncludeVAT: false,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Additional per kg",
+						MinValueTier: floatPtr(10.0),
+						RateAmount:   floatPtr(100.0),
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerAdditionalKg,
+						IsIncludeVAT: false,
+						SortOrder:    2,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	// 3. Seed Activities:
+	// Activity 1: Domestic (Jakarta -> Medan) -> MUST be included with all charges calculated
+	d1 := time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
+	actDomestic := models.Activity{
+		ClientID:      &client108.ClientID,
+		Client:        client108.Nama,
+		InstructionNo: "CGO-DOMESTIC-001",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Medan",
+		StartDate:     &d1,
+		DueDate:       &d1,
+		WeightGross:   20.0,
+		WeightNetto:   18.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actDomestic).Error)
+
+	// Activity 2: Import (Singapore -> Jakarta, shipment = Import) -> MUST be excluded
+	d2 := time.Date(2026, 7, 11, 0, 0, 0, 0, time.UTC)
+	actImport := models.Activity{
+		ClientID:      &client108.ClientID,
+		Client:        client108.Nama,
+		InstructionNo: "CGO-IMPORT-002",
+		Shipment:      "Import",
+		FromLocation:  "Singapore",
+		ToLocation:    "Jakarta",
+		StartDate:     &d2,
+		DueDate:       &d2,
+		WeightGross:   30.0,
+		WeightNetto:   25.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actImport).Error)
+
+	// 4. Generate Proforma using ClientID = 108
+	filter := models.ProformaFilter{
+		ClientID:  &client108.ClientID,
+		StartDate: "2026-07-01",
+		DueDate:   "2026-07-31",
+	}
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+
+	// Verify only the domestic activity is returned (Import excluded)
+	require.Len(t, res.Rows, 1)
+	assert.Equal(t, "CGO-DOMESTIC-001", res.Rows[0].InstructionNo)
+
+	// Verify charges are NOT missing (must contain more than just 'currency' and 'value')
+	row := res.Rows[0]
+	assert.Contains(t, row.Charges, "Base Charge")
+	assert.Contains(t, row.Charges, "Additional per kg")
+	assert.Equal(t, 3000.0, row.Charges["Base Charge"])
+	assert.Equal(t, 1000.0, row.Charges["Additional per kg"]) // (20 - 10) * 100
+	assert.Equal(t, 4000.0, row.Total)
+	assert.Equal(t, 4000.0, res.Summary.GrandTotal)
+}
+
+func TestProformaService_NullTierNonTieringBaseCharge(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama:        "Bank CIMB Niaga, PT. Tbk",
+		CarrierCode: stringPtr("GA"),
+		WeightType:  models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// Quotation where Base Charge has null tier (not tiering) and Additional per kg has threshold 15 kg
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-CIMB-TIERLESS",
+		ShippingMethod: "Udara",
+		Commodity:      "Valas",
+		Status:         "Issued",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Medan by Udara",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Medan",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						RateAmount:   floatPtr(4772250.0),
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						MinValueTier: nil, // null = not tiering
+						MaxValueTier: nil, // null = not tiering
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Additional per kg",
+						RateAmount:   floatPtr(108000.0),
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerAdditionalKg,
+						MinValueTier: floatPtr(15.0),
+						MaxValueTier: nil,
+						SortOrder:    2,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	// Heavy shipment: 28 kg (> 15 kg)
+	d := time.Date(2026, 7, 6, 0, 0, 0, 0, time.UTC)
+	act := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO01260706070",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Medan",
+		StartDate:     &d,
+		DueDate:       &d,
+		WeightGross:   28.0,
+		WeightNetto:   0.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	res, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-07-01",
+		DueDate:   "2026-07-31",
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Rows, 1)
+
+	row := res.Rows[0]
+	assert.Equal(t, "CGO01260706070", row.InstructionNo)
+	// Base Charge must NOT be 0 when tiers are null (not tiering)
+	assert.Equal(t, 4772250.0, row.Charges["Base Charge"])
+	// Additional per kg: (28 - 15) * 108,000 = 1,404,000
+	assert.Equal(t, 1404000.0, row.Charges["Additional per kg"])
+	assert.Equal(t, 4772250.0+1404000.0, row.Total)
+}
+
+func TestProformaService_Generate_CNHandJPYConversion(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+
+	client := models.Client{
+		Nama:       "Bank Test Client",
+		NPWP:       "01.000.111.2-333.000",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	rateDate := time.Date(2026, 7, 3, 0, 0, 0, 0, time.UTC)
+	// Seed USD, CNY (not CNH) and JPY with unscaled rate (> 1000)
+	rates := []models.ExchangeRate{
+		{KursType: models.KursKMK, DateValidity: rateDate, CurrencyCode: "USD", Rate: 16500.0},
+		{KursType: models.KursKMK, DateValidity: rateDate, CurrencyCode: "CNY", Rate: 2300.0},
+		{KursType: models.KursKMK, DateValidity: rateDate, CurrencyCode: "JPY", Rate: 11076.53},
+	}
+	for _, r := range rates {
+		require.NoError(t, dbInstance.DB.Create(&r).Error)
+	}
+
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QT-CNH-JPY-TEST",
+		ShippingMethod: "Cargo Valas (Door to Door)",
+		Commodity:      "Valas",
+		Status:         "Issued",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						RateAmount:   floatPtr(1000.0),
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Insurance",
+						RateAmount:   floatPtr(0.005), // 0.005% = 0.00005
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPerValue,
+						SortOrder:    2,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	curAmountSample := "CNH             100,000\n" +
+		"JPY          10,000,000"
+
+	act := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-CNH-JPY-01",
+		Category:      "Bank Notes",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &rateDate,
+		DueDate:       &rateDate,
+		WeightGross:   10.0,
+		CurAmount:     curAmountSample,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	res, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-07-01",
+		DueDate:   "2026-07-31",
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Rows, 1)
+	assert.Empty(t, res.Warnings) // CNH must resolve to CNY without warnings
+
+	row := res.Rows[0]
+	// CNH line: 100,000 * 2,300 = 230,000,000 IDR -> ins: ceil(230,000,000 * 0.00005) = 11,500
+	// JPY line: 10,000,000 * (11076.53 / 100) = 1,107,653,000 IDR -> ins: ceil(1,107,653,000 * 0.00005) = 55,383
+	// Total Insurance: 11,500 + 55,383 = 66,883
+	assert.Equal(t, 66883.0, row.Charges["Insurance"])
+	assert.Equal(t, 1000.0+66883.0, row.Total)
+}
+
+
+
 
 

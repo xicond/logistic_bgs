@@ -28,11 +28,56 @@ import (
 	"gorm.io/datatypes"
 )
 
+// FlexFloat handles unmarshaling numbers, null, and empty string ("") gracefully into *float64.
+type FlexFloat struct {
+	val *float64
+}
+
+// UnmarshalJSON implements custom JSON deserialization allowing null and empty string.
+func (f *FlexFloat) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if s == "null" || s == `""` || s == "" {
+		f.val = nil
+		return nil
+	}
+	var num float64
+	if err := json.Unmarshal(b, &num); err == nil {
+		f.val = &num
+		return nil
+	}
+	var str string
+	if err := json.Unmarshal(b, &str); err == nil {
+		str = strings.TrimSpace(str)
+		if str == "" {
+			f.val = nil
+			return nil
+		}
+		if parsed, err2 := strconv.ParseFloat(str, 64); err2 == nil {
+			f.val = &parsed
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid float value: %s", s)
+}
+
+// MarshalJSON implements custom JSON serialization.
+func (f FlexFloat) MarshalJSON() ([]byte, error) {
+	if f.val == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(*f.val)
+}
+
+// FloatPtr returns the underlying *float64 value.
+func (f FlexFloat) FloatPtr() *float64 {
+	return f.val
+}
+
 // QuotationPricingItemRequest defines payload for a single pricing line breakdown.
 type QuotationPricingItemRequest struct {
 	ChargeName    string               `json:"charge_name" validate:"required,min=1,max=255"`
-	MinValueTier  *float64             `json:"min_value_tier" validate:"omitempty,gte=0"`
-	MaxValueTier  *float64             `json:"max_value_tier" validate:"omitempty,gte=0"`
+	MinValueTier  FlexFloat            `json:"min_value_tier"`
+	MaxValueTier  FlexFloat            `json:"max_value_tier"`
 	RateAmount   *float64            `json:"rate_amount" validate:"omitempty,gte=0"`
 	ChargeDenom  models.ChargeDenom  `json:"charge_denom" validate:"required,oneof=USD IDR Percent"`
 	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg per_base per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
@@ -261,22 +306,35 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 			if cMatrix == "" {
 				cMatrix = models.ChargeMatrixPerShipment
 			}
+			minTier := pi.MinValueTier.FloatPtr()
+			maxTier := pi.MaxValueTier.FloatPtr()
+			if !cMatrix.SupportsTiering() && cMatrix != models.ChargeMatrixPerAdditionalKg {
+				if minTier != nil && *minTier <= 0 {
+					minTier = nil
+				}
+				if maxTier != nil && *maxTier <= 0 {
+					maxTier = nil
+				}
+			}
 			if cMatrix == models.ChargeMatrixPerAdditionalKg {
-				if pi.MaxValueTier != nil {
+				if maxTier != nil && *maxTier <= 0 {
+					maxTier = nil
+				}
+				if maxTier != nil {
 					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
 						"max_value_tier": {"Charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed"},
 					})
 					return
 				}
 			} else if !cMatrix.SupportsTiering() {
-				if pi.MinValueTier != nil || pi.MaxValueTier != nil {
+				if minTier != nil || maxTier != nil {
 					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
 						"charge_matrix": {fmt.Sprintf("Tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", cMatrix)},
 					})
 					return
 				}
 			} else {
-				if pi.MinValueTier != nil && pi.MaxValueTier != nil && *pi.MinValueTier > *pi.MaxValueTier {
+				if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
 					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
 						"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
 					})
@@ -285,8 +343,8 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 			}
 			items = append(items, models.QuotationPricingItem{
 				ChargeName:   pi.ChargeName,
-				MinValueTier: pi.MinValueTier,
-				MaxValueTier: pi.MaxValueTier,
+				MinValueTier: minTier,
+				MaxValueTier: maxTier,
 				RateAmount:   pi.RateAmount,
 				ChargeDenom:  cDenom,
 				ChargeMatrix: cMatrix,
@@ -441,22 +499,35 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 				if cMatrix == "" {
 					cMatrix = models.ChargeMatrixPerShipment
 				}
+				minTier := pi.MinValueTier.FloatPtr()
+				maxTier := pi.MaxValueTier.FloatPtr()
+				if !cMatrix.SupportsTiering() && cMatrix != models.ChargeMatrixPerAdditionalKg {
+					if minTier != nil && *minTier <= 0 {
+						minTier = nil
+					}
+					if maxTier != nil && *maxTier <= 0 {
+						maxTier = nil
+					}
+				}
 				if cMatrix == models.ChargeMatrixPerAdditionalKg {
-					if pi.MaxValueTier != nil {
+					if maxTier != nil && *maxTier <= 0 {
+						maxTier = nil
+					}
+					if maxTier != nil {
 						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
 							"max_value_tier": {"Charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed"},
 						})
 						return
 					}
 				} else if !cMatrix.SupportsTiering() {
-					if pi.MinValueTier != nil || pi.MaxValueTier != nil {
+					if minTier != nil || maxTier != nil {
 						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
 							"charge_matrix": {fmt.Sprintf("Tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", cMatrix)},
 						})
 						return
 					}
 				} else {
-					if pi.MinValueTier != nil && pi.MaxValueTier != nil && *pi.MinValueTier > *pi.MaxValueTier {
+					if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
 						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
 							"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
 						})
@@ -465,8 +536,8 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 				}
 				items = append(items, models.QuotationPricingItem{
 					ChargeName:   pi.ChargeName,
-					MinValueTier: pi.MinValueTier,
-					MaxValueTier: pi.MaxValueTier,
+					MinValueTier: minTier,
+					MaxValueTier: maxTier,
 					RateAmount:   pi.RateAmount,
 					ChargeDenom:  cDenom,
 					ChargeMatrix: cMatrix,

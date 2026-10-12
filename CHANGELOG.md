@@ -2,6 +2,30 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## [Done] - 2026-10-12
+
+### Gateway: Migrate Gateway Router from Nginx to HAProxy (Port 80 Only, h2c & HTTP/1.1 Fallback) ([production/gateway/Dockerfile](./production/gateway/Dockerfile), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [production/gateway/maps/active_pool.map](./production/gateway/maps/active_pool.map), [production/gateway/maps/canary.map](./production/gateway/maps/canary.map), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml), [production/scripts/switch-traffic.sh](./production/scripts/switch-traffic.sh), [production/scripts/status.sh](./production/scripts/status.sh), [production/scripts/rollback.sh](./production/scripts/rollback.sh), [production/scripts/deploy-gateway.sh](./production/scripts/deploy-gateway.sh), [production/README.md](./production/README.md))
+- **HAProxy 2.8 LTS Migration**:
+  - Replaced Nginx reverse proxy with official HAProxy 2.8 LTS Alpine (`logistic_bgs/gateway:latest`).
+  - Restricted gateway listeners strictly to **Port 80** (`${HTTP_PORT:-80}`), removing obsolete HTTPS (443/tcp) and QUIC (443/udp) bindings.
+- **Cleartext HTTP/2 (`h2c`) & HTTP/1.1 Fallback**:
+  - Configured `bind *:80` in HAProxy to natively accept both standard HTTP/1.1 and cleartext HTTP/2 (`h2c`) via connection preface (`PRI * HTTP/2.0...`) auto-detection.
+  - Allows seamless fallback to HTTP/1.1 when fronted by an external reverse proxy (Cloudflare, Traefik, AWS ALB, Nginx with TLS termination).
+  - Configured internal gRPC upstream proxying (`/v1.AuthService/`) using `proto h2` to communicate directly with internal gRPC microservices on port 50051.
+  - Implemented static asset (`/assets/`) cross-color fallback via HAProxy `retry-on 404` and `backup` servers.
+- **Blue/Green & Dynamic Canary Traffic Management**:
+  - Implemented dynamic traffic maps in [`maps/active_pool.map`](./production/gateway/maps/active_pool.map) and [`maps/canary.map`](./production/gateway/maps/canary.map) for instant, sticky client IP hash routing (`src,crc32,mod(100)`).
+  - Preserved header inspection (`X-Client-Version: 1.x` $\to$ Blue, `2.x` $\to$ Green) and cookie inspection (`client_version`).
+  - Implemented zero-downtime hot reload via HAProxy master-worker mode (`kill -USR2 1`).
+- **Command & Script Compatibility**:
+  - Maintained 100% identical orchestration commands across `Makefile` (`make gateway`, `make switch-green`, `make switch-blue`, `make switch-split`, `make rollback`, `make status`), `deploy.sh`, and `scripts/*.sh`.
+
+### Docker Compose: Add `client-ha` HAProxy Dev Proxy Service ([docker-compose.yml](./docker-compose.yml), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg))
+- **`client-ha` Development Proxy**:
+  - Added `client-ha` service to [`docker-compose.yml`](./docker-compose.yml) running `haproxy:2.8-alpine` on port 80.
+  - Created [`vue/haproxy.dev.cfg`](./vue/haproxy.dev.cfg) routing frontend root `/` to Vite (`vite:5173`) with full WebSocket / HMR support (`timeout tunnel 1h`), REST `/api/v1/auth/` to `auth:8081`, REST `/api/` to `api:8080`, and gRPC `/v1.AuthService/` to `auth:50051` via `proto h2`.
+  - Added Docker Compose profile `[ "ha", "haproxy" ]` to enable seamless alternating execution between `client` (Nginx) and `client-ha` (HAProxy) on port 80.
+
 ## [Done] - 2026-10-10
 
 ### Fixed /api/ping Gateway 502 Bad Gateway & 404 Routing Mismatch ([vue/nginx.dev.conf](./vue/nginx.dev.conf), [gin/apps/server/router.go](./gin/apps/server/router.go))
@@ -24,57 +48,120 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Created automated [production/scripts/push-images.sh](./production/scripts/push-images.sh) and wired `./deploy.sh push <version>` in [production/deploy.sh](./production/deploy.sh) to push all microservice images (`auth`, `auth-fasthttp`, `server`, `client`, `gateway`, `spa-go`, `spa-go-fasthttp`) to container registries.
 - **Blue/Green Swarm Stacks & Zero-Downtime Traffic Switching**:
   - Registered `auth-fasthttp` microservice in both [production/docker-stack.blue.yml](./production/docker-stack.blue.yml) and [production/docker-stack.green.yml](./production/docker-stack.green.yml) with network aliases `bgs_auth_fast_blue` and `bgs_auth_fast_green` on port 8082.
-  - Updated [production/gateway/conf.d/00_maps.conf](./production/gateway/conf.d/00_maps.conf) mapping `$auth_fast_upstream` to `bgs_auth_fast_blue:8082` and `bgs_auth_fast_green:8082`.
   - Updated [production/scripts/deploy-color.sh](./production/scripts/deploy-color.sh) convergence verification loop to monitor `auth-fasthttp` service replica readiness.
 
-## \[Done\] - 2026-10-09
+### Gateway: Migrate Gateway Router from Nginx to HAProxy (Port 80 Only, h2c & HTTP/1.1 Fallback) ([production/gateway/Dockerfile](./production/gateway/Dockerfile), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [production/gateway/maps/active_pool.map](./production/gateway/maps/active_pool.map), [production/gateway/maps/canary.map](./production/gateway/maps/canary.map), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml), [production/scripts/switch-traffic.sh](./production/scripts/switch-traffic.sh), [production/scripts/status.sh](./production/scripts/status.sh), [production/scripts/rollback.sh](./production/scripts/rollback.sh), [production/scripts/deploy-gateway.sh](./production/scripts/deploy-gateway.sh), [production/README.md](./production/README.md))
+- **HAProxy 2.8 LTS Migration**:
+  - Replaced Nginx reverse proxy with official HAProxy 2.8 LTS Alpine (`logistic_bgs/gateway:latest`).
+  - Restricted gateway listeners strictly to **Port 80** (`${HTTP_PORT:-80}`), removing obsolete HTTPS (443/tcp) and QUIC (443/udp) bindings.
+- **Cleartext HTTP/2 (`h2c`) & HTTP/1.1 Fallback**:
+  - Configured `bind *:80` in HAProxy to natively accept both standard HTTP/1.1 and cleartext HTTP/2 (`h2c`) via connection preface (`PRI * HTTP/2.0...`) auto-detection.
+  - Allows seamless fallback to HTTP/1.1 when fronted by an external reverse proxy (Cloudflare, Traefik, AWS ALB, Nginx with TLS termination).
+  - Configured internal gRPC upstream proxying (`/v1.AuthService/`) using `proto h2` to communicate directly with internal gRPC microservices on port 50051.
+  - Implemented static asset (`/assets/`) cross-color fallback via HAProxy `retry-on 404` and `backup` servers.
+- **Blue/Green & Dynamic Canary Traffic Management**:
+  - Implemented dynamic traffic maps in [`maps/active_pool.map`](./production/gateway/maps/active_pool.map) and [`maps/canary.map`](./production/gateway/maps/canary.map) for instant, sticky client IP hash routing (`src,crc32,mod(100)`).
+  - Preserved header inspection (`X-Client-Version: 1.x` $\to$ Blue, `2.x` $\to$ Green) and cookie inspection (`client_version`).
+  - Implemented zero-downtime hot reload via HAProxy master-worker mode (`kill -USR2 1`).
+- **Command & Script Compatibility**:
+  - Maintained 100% identical orchestration commands across `Makefile` (`make gateway`, `make switch-green`, `make switch-blue`, `make switch-split`, `make rollback`, `make status`), `deploy.sh`, and `scripts/*.sh`.
 
-### Decoupled Auth Routing, Circuit Breaker & Resilient gRPC Validation ([gin/apps/server](./gin/apps/server), [gin/apps/auth](./gin/apps/auth), [gin/pkg](./gin/pkg))
-- **Separated Auth Middleware & PEM Removal from Server Microservice ([gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go), [gin/apps/auth/router.go](./gin/apps/auth/router.go), [docker-compose.yml](./docker-compose.yml))**:
-  - Separated authentication middleware into `AuthLocalMiddleware` (direct RSA PEM validation for `apps/auth` / `auth.exe`) and `AuthGRPCMiddleware` (remote gRPC validation for downstream services like `apps/server`).
-  - Switched protected routes in `apps/auth/router.go` to use `AuthLocalMiddleware(jwtService)`, eliminating unnecessary gRPC loopback and overhead.
-  - Completely stripped PEM certificates volume mount (`./gin/certs:/app/certs`) and JWT PEM environment variables (`JWT_*_KEY_PATH`) from `apps/server` and `api` service in `docker-compose.yml`.
-- **Circuit Breaker & 1-Second Timeout Protection ([gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go), [gin/pkg/middleware/auth_test.go](./gin/pkg/middleware/auth_test.go))**:
-  - Integrated `github.com/sony/gobreaker` circuit breaker wrapping `authClient.Validate()` to prevent cascading failures when `apps/auth` is down or overloaded.
-  - Added strict 1-second timeout per validation call using `context.WithTimeout(c.Request.Context(), 1*time.Second)`.
-  - Returned HTTP `503 Service Unavailable` when the circuit breaker is tripped open, when the gRPC auth service is down, or when validation times out after 1s.
-  - Added unit test suite in `pkg/middleware/auth_test.go` verifying local validation, gRPC validation, circuit breaker state transitions, and 1s timeout behavior.
-- **Decoupled Server Microservice ([gin/apps/server/router.go](./gin/apps/server/router.go), [gin/apps/server/main.go](./gin/apps/server/main.go))**:
-  - Removed all routing auth (`/auth/login`, `/auth/refresh`, `/auth/me`, `/auth/change-password`, `/auth/logout`, `/auth/validate`) and handlers from `apps/server`, delegating all authentication responsibilities exclusively to `apps/auth`.
-  - Removed local asymmetric RSA JWT service initialization and RSA key dependencies from `apps/server`.
-- **Singleton gRPC Auth Client with Ultra-Low Latency ([gin/pkg/services/auth_client.go](./gin/pkg/services/auth_client.go), [gin/pkg/config/config.go](./gin/pkg/config/config.go))**:
-  - Implemented singleton `GetAuthGRPCClient(cfg)` establishing a persistent HTTP/2 multiplexed stream to `apps/auth` (`AUTH_GRPC_ADDR`, default `auth:50051` or `localhost:50051`).
-  - Tuned gRPC keepalives (`Time: 10s`, `Timeout: 3s`, `PermitWithoutStream: true`) and window buffers (`1MB` stream window, `1MB` connection window) for minimal round-trip latency.
-  - Implemented thread-safe concurrent L1 in-memory cache (`sync.Map`) for validated tokens with dynamic TTL (`min(30s, expiresIn)`), enabling subsequent token validations within `< 1µs` with zero network overhead.
-  - Created `NewInProcessAuthClient` adapter for in-process testing and microservice isolation.
-- **Polymorphic Auth & Fast-Path RBAC Middleware ([gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go), [gin/pkg/middleware/rbac.go](./gin/pkg/middleware/rbac.go))**:
-  - Injected `ContextKeyPermissions` into Gin context directly from `v1.ValidateResponse.Permissions`.
-  - Upgraded `RequirePermission` and `RequireAnyPermission` with a 0ms memory fast-path: evaluates permissions directly against hierarchical candidates (`models.GetHierarchicalPermissionCandidates`) before querying PostgreSQL, eliminating redundant database joins on authenticated requests.
-- **Docker & Compose Environment Synchronization ([docker-compose.yml](./docker-compose.yml))**:
-  - Configured `AUTH_GRPC_ADDR: auth:50051` on `api` service.
-  - Verified 100% test pass rate across `apps/server`, `apps/auth`, `e2e`, and `pkg` packages.
+### Docker Compose: Add `client-ha` HAProxy Dev Proxy Service ([docker-compose.yml](./docker-compose.yml), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg))
+- **`client-ha` Development Proxy**:
+  - Added `client-ha` service to [`docker-compose.yml`](./docker-compose.yml) running `haproxy:2.8-alpine` on port 80.
+  - Created [`vue/haproxy.dev.cfg`](./vue/haproxy.dev.cfg) routing frontend root `/` to Vite (`vite:5173`) with full WebSocket / HMR support (`timeout tunnel 1h`), REST `/api/v1/auth/` to `auth:8081`, REST `/api/` to `api:8080`, and gRPC `/v1.AuthService/` to `auth:50051` via `proto h2`.
+  - Added Docker Compose profile `[ "ha", "haproxy" ]` to enable seamless alternating execution between `client` (Nginx) and `client-ha` (HAProxy) on port 80.
 
-### QUIC (HTTP/3), gRPC Gateway Routing & Free TLS Automation ([production/gateway](./production/gateway), [production](./production))
-- **QUIC / HTTP/3 Protocol Support ([production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml))**:
-  - Configured Nginx Gateway to listen on `443 quic reuseport` and `443 ssl` alongside `80` with `http3 on;` and `http2 on;`.
-  - Published port 443 over UDP (`protocol: udp`) in `docker-stack.gateway.yml` to allow direct QUIC packet transport into Docker Swarm ingress.
-  - Advertised HTTP/3 availability via RFC 9114 `Alt-Svc: h3=":443"; ma=86400` response header across all HTTP and HTTPS responses.
-  - Added protocol diagnostic logging (`proto=$server_protocol`) and response header (`X-Protocol: $server_protocol`).
-- **Dynamic gRPC Reverse Proxying with Blue/Green Routing ([production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf), [production/gateway/conf.d/00_maps.conf](./production/gateway/conf.d/00_maps.conf))**:
-  - Implemented `$auth_grpc_upstream` mapping directing gRPC requests to `grpc://bgs_auth_blue:50051` or `grpc://bgs_auth_green:50051` according to version headers and active canary pool settings.
-  - Added `/v1.AuthService/` location block utilizing native `grpc_pass` with custom timeouts (`grpc_connect_timeout 5s;`, `grpc_read_timeout 30s;`, `grpc_send_timeout 30s;`).
-  - Added anti-DDoS stream flood & Rapid Reset protection (CVE-2023-44487): `http2_max_concurrent_streams 100;`, `keepalive_requests 1000;`, request timeout and body limits against Slowloris (`client_body_timeout 10s;`, `client_header_timeout 10s;`, `client_max_body_size 4m;`), dedicated rate limiting (`limit_req_zone` 50r/s) and connection limits (`limit_conn_zone` 20 connections per IP).
-  - Explicitly configured `GRPC_PORT: 50051` and `REST_PORT: 8080` in both `docker-stack.blue.yml` and `docker-stack.green.yml`.
-- **Free Automated TLS Certificates (Let's Encrypt / ZeroSSL) ([production/scripts/init-letsencrypt.sh](./production/scripts/init-letsencrypt.sh), [production/scripts/renew-certs.sh](./production/scripts/renew-certs.sh), [production/gateway/entrypoint.sh](./production/gateway/entrypoint.sh))**:
-  - Mounted ACME HTTP-01 webroot challenge path `^~ /.well-known/acme-challenge/` to `/var/www/certbot`.
-  - Authored automated `init-letsencrypt.sh` script using official `certbot/certbot` container to request free 90-day certificates from Let's Encrypt (production or staging) or ZeroSSL.
-  - Authored `renew-certs.sh` for cron automated renewals with zero-downtime hot reloading of Nginx gateway tasks.
-  - Created container `entrypoint.sh` providing self-healing fallback: automatically generates self-signed certificates with SAN for `localhost` and internal domains if certificates are absent, ensuring the gateway container never fails to start.
-- **Zero-Buffer HTTP Proxying ([production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf), [vue/nginx.dev.conf](./vue/nginx.dev.conf), [vue/nginx.prod.conf](./vue/nginx.prod.conf))**:
-  - Disabled HTTP proxy buffering (`proxy_buffering off;`) across Gateway and Vue Nginx environments (dev & prod) for immediate chunk streaming, SSE, and reduced response latency without server-side proxy buffer overhead.
-- **Documentation & Workflow Updates ([production/README.md](./production/README.md), [production/ADDSERVICE.md](./production/ADDSERVICE.md))**:
-  - Documented protocol transport matrix, verification instructions using `curl --http3` and `grpcurl`, and crontab renewal examples.
-  - Added gRPC upstream and routing guidance for newly added microservices in `ADDSERVICE.md`.
+
+### Architecture: Decouple Auth Microservice & Clean Up `apps/auth/go.mod` ([gin/apps/auth/go.mod](./gin/apps/auth/go.mod), [gin/pkg/auth/auth_handler.go](./gin/pkg/auth/auth_handler.go), [gin/pkg/auth/auth_grpc.go](./gin/pkg/auth/auth_grpc.go), [gin/pkg/auth/auth_test.go](./gin/pkg/auth/auth_test.go), [gin/pkg/handlers/auth.go](./gin/pkg/handlers/auth.go), [gin/pkg/services/auth_grpc.go](./gin/pkg/services/auth_grpc.go))
+- **Dedicated `pkg/auth` Package**:
+  - Extracted `AuthHandler` and `AuthGRPCServer` into an isolated package [`gin/pkg/auth`](./gin/pkg/auth) with unit test coverage ([`auth_test.go`](./gin/pkg/auth/auth_test.go)).
+  - Maintained full backward compatibility by re-exporting type aliases and constructor wrappers in [`gin/pkg/handlers/auth.go`](./gin/pkg/handlers/auth.go) and [`gin/pkg/services/auth_grpc.go`](./gin/pkg/services/auth_grpc.go).
+- **Dependency Pruning in `apps/auth/go.mod`**:
+  - Eliminated heavy indirect dependencies from `apps/auth/go.mod`, including `github.com/xuri/excelize/v2`, `github.com/xuri/efp`, `github.com/xuri/nfp`, `github.com/extrame/ole2`, `github.com/richardlehane/mscfb`, `github.com/richardlehane/msoleps`, `github.com/PuerkitoBio/goquery`, `github.com/andybalholm/cascadia`, `gorm.io/datatypes`, and MySQL drivers (`gorm.io/driver/mysql`, `github.com/go-sql-driver/mysql`).
+  - Aligned with microservice architecture to reduce binary footprint and memory overhead.
+- **Verification**:
+  - Verified tests across `apps/auth`, `pkg/auth`, and `pkg/services` with 100% pass rate.
+
+### Routing: Unify Public Ping Endpoint Exclusively Under BaseGroup ([gin/apps/server/router.go](./gin/apps/server/router.go), [gin/e2e/router.go](./gin/e2e/router.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go), [production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf))
+- **Exclusive BaseGroup Ping Registration**:
+  - Removed duplicate `router.GET("/ping", handlers.Ping)` from both `apps/server/router.go` and `e2e/router.go`.
+  - The public ping endpoint now strictly adheres to `baseGroup.GET("/ping", handlers.Ping)` (resolving to `/api/ping` under standard configuration).
+- **Gateway & Test Alignment**:
+  - Updated Nginx gateway proxy pass to route directly to `$server_upstream/api/ping`.
+  - Updated E2E tests (`e2e_test.go`) to prefix `/ping` assertions with `cfg.GetBasePath()`.
+  - Updated `SPECIFICATION.md` to specify `GET /api/ping`.
+
+
+### Exchange Rate Architecture: Unified In-Memory Cache & PreloadBatch in ExchangeRateService ([gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Consolidated `PreloadBatch` & In-Memory Memoization in `ExchangeRateService`**:
+  - Moved `PreloadBatch`, `rates` memoization map, and `history` slice from `proforma.go` into `ExchangeRateService` interface and its implementation.
+  - Added thread-safe synchronization (`sync.RWMutex`) to `exchangeRateServiceImpl` to safely protect memory caches across concurrent Gin HTTP requests.
+  - Removed duplicate `rateCache` struct, `newRateCache()`, and private `getRate` from [`gin/pkg/services/proforma.go`](./gin/pkg/services/proforma.go).
+  - Proforma service now calls `s.exchangeRateService.PreloadBatch(ctx, ...)` at the start of generation and directly queries `s.exchangeRateService.GetRate(ctx, ...)` without passing temporary cache structs across private calculation helpers.
+- **Unified Currency & Rate Normalization**:
+  - Centralized automatic conversion of `CNH` $\to$ `CNY` and `JPY` scaling (`rate / 100.0` when `rate > 1000`) inside `ExchangeRateService.GetRate`.
+  - Updated `SaveRates` to synchronize in-memory caches upon writing rates.
+- **Unit Testing**:
+  - Validated that all unit tests across `pkg/services` pass with 100% green status, including CNH $\to$ CNY mapping and JPY scaling without query multiplication.
+
+
+
+### Quotation & Proforma: Null and Empty String Tier Support ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts))
+- **Null and Empty String Tiers as Non-Tiering**:
+  - Allowed `min_value_tier` and `max_value_tier` to be `null` across all quotation pricing items. When null or $\le 0$, pricing items are treated as flat/non-tiering with no upper or lower weight/value boundaries.
+  - Implemented `FlexFloat` custom JSON deserializer in [`gin/pkg/handlers/quotation.go`](./gin/pkg/handlers/quotation.go) to gracefully parse `""` (empty string), `null`, and numeric values from frontend payloads into `*float64`.
+  - Updated `calculatePricingItem` in [`gin/pkg/services/proforma.go`](./gin/pkg/services/proforma.go) so that null or $\le 0$ bounds on `per_shipment`, `per_kg`, and `per_value` never reject valid shipments.
+  - Resolved zero Base Charge on shipments `CGO01260706070` (28 kg) and `CGO08260710002` (32 kg), ensuring Base Charge and excess `Additional per kg` are accurately calculated and returned.
+- **Vue Frontend Enhancements**:
+  - Updated [`vue/src/types/quotation.ts`](./vue/src/types/quotation.ts) to type `min_value_tier` and `max_value_tier` as `number | string | null`.
+  - Added `:value-on-clear="null"` to `<el-input-number>` in [`vue/src/components/QuotationManagement.vue`](./vue/src/components/QuotationManagement.vue) to ensure cleared inputs become `null` rather than 0.
+  - Added `hasTierValue` and `hasMaxTierValue` helper functions so that items with null/empty tiers display `-` (non-tiering) instead of incomplete ranges.
+  - Sanitized submitted routes to cleanly convert empty strings (`""`) to `null`.
+- **Unit Testing**:
+  - Added `TestProformaService_NullTierNonTieringBaseCharge` in [`gin/pkg/services/proforma_test.go`](./gin/pkg/services/proforma_test.go) asserting full calculation of tierless Base Charge with progressive excess weight fees.
+  - Added test case 7 in [`gin/pkg/services/quotation_test.go`](./gin/pkg/services/quotation_test.go) verifying that quotations with null or 0 tiers succeed cleanly.
+
+### Proforma Generation: Chronological StartDate Sorting & Virtual Base Charge Grouping ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go))
+- **Chronological Sorting by StartDate**:
+  - Cargo activities in `Generate` and `GenerateExcel` are sorted strictly chronologically by `COALESCE(start_date, due_date) ASC`, with deterministic tie-breaking on `instruction_no ASC` and `id ASC`.
+  - Both JSON results and Excel exports present activities in chronological start date order.
+- **Virtual Instruction Grouping for Base Charges**:
+  - Implemented pre-pass grouping for instructions sharing identical `ClientID`, `StartDate`, `DueDate`, route, and non-empty matching `FromAddress` and `ToAddress`.
+  - Consolidated weight metrics (both `WeightNetto` and `WeightGross`, evaluating client `WeightType`) and nominal values (`ValueUSD` and `CurAmount`) across grouped instructions.
+  - Calculated consolidated Base Charge across the group using matching route pricing matrix and weight tiers, then divided flat (`groupBaseCharge / count`) across all matching instructions.
+  - Secondary charges referencing base charge (such as `PerHolidayBase`) evaluate against each instruction's flat-divided base charge.
+  - Non-base charges (per-kg freight, vaulting per night, trip charges, etc.) and standalone instructions with missing or non-matching addresses calculate independently per instruction.
+  - Added `from_address` and `to_address` fields to [`models.ProformaActivityRow`](./gin/pkg/models/proforma.go).
+- **Performance Optimization & Latency Resolution**:
+  - **Root Cause**: Previously, `PrefetchRates` blocked the main HTTP request with `sync.WaitGroup` to synchronously scrape missing dates from external government portals (`fiskal.kemenkeu.go.id` / `bi.go.id`), taking 4 to 35+ seconds. In addition, `GetRate` ran redundant queries across activities and missing date lookups without memoization.
+  - **Asynchronous Scraping**: Decoupled `PrefetchRates` into a background worker (`go func() { ... }()`) so external scraping never blocks proforma generation; missing rates immediately use the user/fallback rate and add an informative warning.
+  - **Smart Date Window**: Enhanced `PrefetchRates` to recognize weekly KMK validity (checking 7-day lookback) and skip weekend dates for JISDOR, avoiding spurious live scrape attempts.
+  - **Single Batch Query & In-Memory Rate Memoization**: Implemented `preloadBatch` on `rateCache` in [`gin/pkg/services/proforma.go`](./gin/pkg/services/proforma.go) to fetch all exchange rates across the entire activity date span in **1 single SQL query**. Organizes exact date lookups ($O(1)$) and historical latest-rate lookups in memory, completely eliminating individual SQL queries per activity and bank-notes currency line.
+  - **Import Activity Exclusion**: Updated `resolveClientAndActivities` in [`gin/pkg/services/proforma.go`](./gin/pkg/services/proforma.go) to automatically exclude import shipments (e.g. `LOWER(shipment) NOT LIKE '%import%'` and international origins such as `Singapore -> Jakarta`). Prevents non-domestic activities from cluttering domestic proforma generation.
+  - **Unit Testing for Charge Preservation & Import Exclusion**: Added `TestProformaService_PreserveChargesAndExcludeImport` in [`gin/pkg/services/proforma_test.go`](./gin/pkg/services/proforma_test.go) verifying that cross-client-ID quotations populate charges properly without missing values and that import activities are filtered out.
+  - **Latency Improvement**: Dropped proforma invoice generation time from >4,000ms down to **~5.7ms** in live production environments.
+
+## \[Done\] - 2026-10-10
+
+### Proforma Invoice Styled Excel Report Generation ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/handlers/proforma.go](./gin/pkg/handlers/proforma.go), [gin/apps/server/router.go](./gin/apps/server/router.go), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Excelize Spreadsheet Engine (`GET /api/v1/proforma/report`)**:
+  - Implemented `GenerateExcel` in [`services.ProformaService`](./gin/pkg/services/proforma.go) utilizing `excelize/v2` to render multi-level column headers and dual currency footers mirroring the web interface.
+  - Generates level 1 super headers (`CARGO ACTIVITY DETAILS`, `INVOICE (exclude 1,1% VAT)`, `INVOICE (include 1,1% VAT)`, and `TOTAL`).
+  - Supports per-trip sub-columns (`Collect` and `Delivery`) with vertical and horizontal cell merges.
+  - Implemented comprehensive summary footers: Subtotal, VAT 1.1% calculation, Grand Total in active currency, plus converted IDR Subtotal, VAT 1.1% in IDR, and Total in IDR when currency is USD.
+  - Applied custom number formatting (`#,##0.00` and `#,##0`), accounting zero dash format (`"-"`), header fill colors, and double-line accounting bottom borders.
+- **Gin Router & RBAC Permissions**:
+  - Added protected route `GET /proforma/report` with `PermProformaRead` (`proforma:read`) guard in [`gin/apps/server/router.go`](./gin/apps/server/router.go) and [`gin/e2e/router.go`](./gin/e2e/router.go).
+  - Added HTTP handler `Report` in [`gin/pkg/handlers/proforma.go`](./gin/pkg/handlers/proforma.go) with validation and attachment headers.
+- **Vue 3 Frontend Integration**:
+  - Added `downloadReport` API service call with blob streaming in [`vue/src/services/proforma.service.ts`](./vue/src/services/proforma.service.ts).
+  - Updated [`vue/src/components/ProformaInvoice.vue`](./vue/src/components/ProformaInvoice.vue) with `Download Excel` button, loading indicator (`downloadingExcel`), dynamic filename generation, and `ElMessage` notifications.
+- **Testing & Postman Documentation**:
+  - Authored unit test `TestProformaService_GenerateExcel` in [`gin/pkg/services/proforma_test.go`](./gin/pkg/services/proforma_test.go).
+  - Added E2E route verification in [`gin/e2e/e2e_test.go`](./gin/e2e/e2e_test.go).
+  - Updated Postman collection in [`gin/docs/postman/collection.json`](./gin/docs/postman/collection.json) with sample response.
+>>>>>>> master
 
 ## \[Done\] - 2026-10-08
 

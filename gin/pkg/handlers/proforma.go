@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -93,4 +94,59 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 	}
 
 	response.Success(c, http.StatusOK, "Proforma invoice generated successfully", result)
+}
+
+// Report handles downloading generated proforma invoices as formatted Excel (.xlsx) workbooks.
+//
+// Query parameters:
+//   - client_id: uint (optional)
+//   - client_name: string (optional)
+//   - start_date: string YYYY-MM-DD (required)
+//   - due_date: string YYYY-MM-DD (required)
+//   - exchange_rate: float64 (optional)
+//
+// Params:
+//   - c: *gin.Context containing request and response context.
+func (h *ProformaHandler) Report(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	var filter models.ProformaFilter
+
+	if clientIDStr := c.Query("client_id"); clientIDStr != "" {
+		if id, err := strconv.ParseUint(clientIDStr, 10, 32); err == nil && id > 0 {
+			uid := uint(id)
+			filter.ClientID = &uid
+		}
+	}
+	filter.ClientName = c.Query("client_name")
+	filter.StartDate = strings.TrimSpace(c.Query("start_date"))
+	filter.DueDate = strings.TrimSpace(c.Query("due_date"))
+	if rateStr := c.Query("exchange_rate"); rateStr != "" {
+		if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
+			filter.ExchangeRate = rate
+		}
+	}
+
+	if valErrors := validator.ValidateStruct(ctx, &filter); valErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
+		return
+	}
+
+	excelBytes, filename, err := h.service.GenerateExcel(ctx, filter)
+	if err != nil {
+		if errors.Is(err, services.ErrProformaNoActivities) {
+			response.Error(c, http.StatusNotFound, "No cargo activities found matching the specified client and date range", nil)
+			return
+		}
+		if errors.Is(err, services.ErrProformaDateRequired) {
+			response.Error(c, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to generate proforma excel report: "+err.Error(), nil)
+		return
+	}
+
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", excelBytes)
 }

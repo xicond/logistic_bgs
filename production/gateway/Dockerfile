@@ -1,20 +1,21 @@
-FROM nginx:1.27-alpine
+FROM haproxy:2.8-alpine
 
-RUN (sed -i 's/https/http/g' /etc/apk/repositories || true) && \
-    (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
-    apk add --no-cache openssl bash curl && \
-    mkdir -p /etc/nginx/certs /var/www/certbot
+USER root
 
-COPY nginx.conf /etc/nginx/nginx.conf
-COPY conf.d/ /etc/nginx/conf.d/
+RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
+    apk add --no-cache bash curl ca-certificates && \
+    mkdir -p /usr/local/etc/haproxy/maps
+
+COPY haproxy.cfg /usr/local/etc/haproxy/haproxy.cfg
+COPY maps/ /usr/local/etc/haproxy/maps/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 
 HEALTHCHECK --interval=10s --timeout=3s --retries=3 \
-  CMD wget -qO- http://127.0.0.1/gateway-healthz || exit 1
+  CMD curl -f http://127.0.0.1/gateway-healthz || exit 1
 
-# Expose HTTP (80/tcp), HTTPS (443/tcp), and HTTP/3 QUIC (443/udp)
-EXPOSE 80 443 443/udp
+# Expose Port 80 only (HTTP/1.1 & h2c)
+EXPOSE 80
 
 ENTRYPOINT ["/entrypoint.sh"]
-CMD ["nginx", "-g", "daemon off;"]
+CMD ["haproxy", "-W", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]

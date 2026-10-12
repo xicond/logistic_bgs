@@ -337,19 +337,19 @@
                         </td>
                         <td class="text-xs font-mono">
                           <span
-                            v-if="p.charge_matrix === 'per_additional_kg' && p.min_value_tier !== null && p.min_value_tier !== undefined">
+                            v-if="p.charge_matrix === 'per_additional_kg' && hasTierValue(p.min_value_tier)">
                             &gt; {{ p.min_value_tier }} Kg (excess)
                           </span>
                           <span
-                            v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined && p.max_value_tier !== null && p.max_value_tier !== undefined">
+                            v-else-if="isTieringMatrix(p.charge_matrix) && hasTierValue(p.min_value_tier) && hasMaxTierValue(p.max_value_tier)">
                             {{ p.min_value_tier }} - {{ p.max_value_tier }}
                           </span>
                           <span
-                            v-else-if="isTieringMatrix(p.charge_matrix) && p.min_value_tier !== null && p.min_value_tier !== undefined">
+                            v-else-if="isTieringMatrix(p.charge_matrix) && hasTierValue(p.min_value_tier)">
                             &gt;= {{ p.min_value_tier }} Up
                           </span>
                           <span
-                            v-else-if="isTieringMatrix(p.charge_matrix) && p.max_value_tier !== null && p.max_value_tier !== undefined">
+                            v-else-if="isTieringMatrix(p.charge_matrix) && hasMaxTierValue(p.max_value_tier)">
                             &lt;= {{ p.max_value_tier }}
                           </span>
                           <span v-else>-</span>
@@ -698,11 +698,12 @@
                     <div class="pi-tier-inputs">
                       <el-input-number v-model="pi.min_value_tier"
                         :placeholder="pi.charge_matrix === 'per_additional_kg' ? 'Min Kg' : 'Min'" :min="0" size="small"
-                        controls-position="right" class="pi-input-num"
+                        controls-position="right" class="pi-input-num" :value-on-clear="null"
                         :disabled="!isTieringMatrix(pi.charge_matrix) && pi.charge_matrix !== 'per_additional_kg'" />
                       <span class="pi-range-sep">–</span>
                       <el-input-number v-model="pi.max_value_tier" placeholder="Max" :min="0" size="small"
-                        controls-position="right" class="pi-input-num" :disabled="!isTieringMatrix(pi.charge_matrix)" />
+                        controls-position="right" class="pi-input-num" :value-on-clear="null"
+                        :disabled="!isTieringMatrix(pi.charge_matrix)" />
                     </div>
                   </div>
 
@@ -2271,6 +2272,18 @@ function isTieringMatrix(matrix?: string): boolean {
   return matrix === 'per_kg' || matrix === 'per_value'
 }
 
+function hasTierValue(val: any): boolean {
+  if (val === null || val === undefined || val === '') return false
+  const n = Number(val)
+  return !isNaN(n)
+}
+
+function hasMaxTierValue(val: any): boolean {
+  if (val === null || val === undefined || val === '') return false
+  const n = Number(val)
+  return !isNaN(n) && n > 0
+}
+
 function onChargeMatrixChange(pi: any) {
   if (pi.charge_matrix === 'per_additional_kg') {
     pi.max_value_tier = null
@@ -2356,9 +2369,9 @@ async function submitForm() {
               }
             }
             if (isTieringMatrix(pi.charge_matrix)) {
-              if (pi.min_value_tier !== null && pi.min_value_tier !== undefined &&
-                pi.max_value_tier !== null && pi.max_value_tier !== undefined &&
-                pi.min_value_tier > pi.max_value_tier) {
+              const minT = (pi.min_value_tier === '' || pi.min_value_tier === null || pi.min_value_tier === undefined) ? null : Number(pi.min_value_tier)
+              const maxT = (pi.max_value_tier === '' || pi.max_value_tier === null || pi.max_value_tier === undefined) ? null : Number(pi.max_value_tier)
+              if (minT !== null && maxT !== null && maxT > 0 && minT > maxT) {
                 visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
                 r.collapsed = false
                 ElMessage.error(`Item '${pi.charge_name}': Min Value Tier tidak boleh lebih besar dari Max Value Tier`)
@@ -2381,8 +2394,11 @@ async function submitForm() {
         destination_name: r.destination_name,
         sort_order: rIdx + 1,
         pricing_items: (r.pricing_items || []).map((pi, pIdx) => {
-          let minVal = pi.min_value_tier
-          let maxVal = pi.max_value_tier
+          let minVal: number | null = (pi.min_value_tier === '' || pi.min_value_tier === undefined || pi.min_value_tier === null) ? null : Number(pi.min_value_tier)
+          let maxVal: number | null = (pi.max_value_tier === '' || pi.max_value_tier === undefined || pi.max_value_tier === null) ? null : Number(pi.max_value_tier)
+          if (maxVal !== null && maxVal <= 0) {
+            maxVal = null
+          }
           if (pi.charge_matrix === 'per_additional_kg') {
             maxVal = null
           } else if (!isTieringMatrix(pi.charge_matrix)) {
