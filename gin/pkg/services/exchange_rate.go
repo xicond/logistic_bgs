@@ -23,6 +23,7 @@ import (
 
 // ExchangeRateService defines operations for querying, scraping, and managing currency exchange rates.
 type ExchangeRateService interface {
+	PreloadBatch(ctx context.Context, kurs models.KursType, minDate, maxDate *time.Time)
 	GetRate(ctx context.Context, kursType models.KursType, currencyCode string, targetDate *time.Time) (*models.ExchangeRate, error)
 	GetOrFetchAsync(ctx context.Context, kursType models.KursType, currencyCode string, targetDate *time.Time, fallbackRate float64) (float64, bool)
 	PrefetchRates(ctx context.Context, kursType models.KursType, targetDates []time.Time) error
@@ -31,10 +32,19 @@ type ExchangeRateService interface {
 	SaveRates(ctx context.Context, rates []models.ExchangeRate) error
 }
 
+type dateRate struct {
+	date time.Time
+	rate float64
+}
+
 type exchangeRateServiceImpl struct {
 	dbInstance      *database.DBInstance
 	httpClient      *http.Client
 	inFlightScrapes sync.Map
+
+	cacheMu sync.RWMutex
+	rates   map[string]float64
+	history map[string][]dateRate
 }
 
 // NewExchangeRateService creates a new instance of ExchangeRateService.
@@ -54,37 +64,148 @@ func NewExchangeRateService(dbInstance *database.DBInstance) ExchangeRateService
 	return &exchangeRateServiceImpl{
 		dbInstance: dbInstance,
 		httpClient: client,
+		rates:      make(map[string]float64, 64),
+		history:    make(map[string][]dateRate, 16),
 	}
 }
 
-// GetRate retrieves an exchange rate from the database matching kursType, currencyCode, and targetDate.
+// PreloadBatch loads all relevant exchange rates in a single SQL query and organizes them for in-memory retrieval.
+func (s *exchangeRateServiceImpl) PreloadBatch(ctx context.Context, kurs models.KursType, minDate, maxDate *time.Time) {
+	if minDate == nil || maxDate == nil {
+		return
+	}
+	kursClean := models.KursType(strings.ToLower(strings.TrimSpace(string(kurs))))
+	startBound := time.Date(minDate.Year(), minDate.Month(), minDate.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -35)
+	endBound := time.Date(maxDate.Year(), maxDate.Month(), maxDate.Day(), 23, 59, 59, 999999999, time.UTC)
+
+	var loadedRates []models.ExchangeRate
+	err := s.dbInstance.DB.WithContext(ctx).Model(&models.ExchangeRate{}).
+		Where("kurs_type = ? AND date_validity >= ? AND date_validity <= ?", kursClean, startBound, endBound).
+		Order("date_validity ASC, id ASC").
+		Find(&loadedRates).Error
+	if err != nil || len(loadedRates) == 0 {
+		return
+	}
+
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+
+	for _, r := range loadedRates {
+		curr := strings.ToUpper(strings.TrimSpace(r.CurrencyCode))
+		if curr == "CNH" {
+			curr = "CNY"
+		}
+		dateStr := r.DateValidity.Format("2006-01-02")
+		key := fmt.Sprintf("%s:%s:%s", kursClean, curr, dateStr)
+		s.rates[key] = r.Rate
+
+		s.history[curr] = append(s.history[curr], dateRate{
+			date: r.DateValidity,
+			rate: r.Rate,
+		})
+	}
+}
+
+// GetRate retrieves an exchange rate from in-memory cache/history or database matching kursType, currencyCode, and targetDate.
 func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.KursType, currencyCode string, targetDate *time.Time) (*models.ExchangeRate, error) {
 	if targetDate == nil {
 		return nil, errors.New("targetDate is nil")
 	}
-	startOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 0, 0, 0, 0, time.UTC)
-	endOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 23, 59, 59, 999999999, time.UTC)
 
 	kursClean := models.KursType(strings.ToLower(strings.TrimSpace(string(kursType))))
 	currClean := strings.ToUpper(strings.TrimSpace(currencyCode))
+	if currClean == "CNH" {
+		currClean = "CNY"
+	}
+	dateStr := targetDate.Format("2006-01-02")
+	key := fmt.Sprintf("%s:%s:%s", kursClean, currClean, dateStr)
+
+	normalizeRate := func(rate float64) float64 {
+		if currClean == "JPY" && rate > 1000 {
+			return rate / 100.0
+		}
+		return rate
+	}
+
+	// 1. Direct match in memoized cache
+	s.cacheMu.RLock()
+	val, ok := s.rates[key]
+	s.cacheMu.RUnlock()
+
+	if ok {
+		if val <= 0 {
+			return nil, errors.New("record not found (cached)")
+		}
+		normVal := normalizeRate(val)
+		if normVal != val {
+			s.cacheMu.Lock()
+			s.rates[key] = normVal
+			s.cacheMu.Unlock()
+		}
+		return &models.ExchangeRate{
+			KursType:     kursType,
+			CurrencyCode: currClean,
+			Rate:         normVal,
+			DateValidity: *targetDate,
+		}, nil
+	}
+
+	// 2. Search in preloaded history for latest date on or before targetDate
+	s.cacheMu.RLock()
+	historyList, hasHistory := s.history[currClean]
+	var bestRate float64
+	var bestDate time.Time
+	if hasHistory && len(historyList) > 0 {
+		targetEndOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 23, 59, 59, 999999999, time.UTC)
+		for i := len(historyList) - 1; i >= 0; i-- {
+			if !historyList[i].date.After(targetEndOfDay) {
+				bestRate = historyList[i].rate
+				bestDate = historyList[i].date
+				break
+			}
+		}
+	}
+	s.cacheMu.RUnlock()
+
+	if bestRate > 0 {
+		normBestRate := normalizeRate(bestRate)
+		s.cacheMu.Lock()
+		s.rates[key] = normBestRate
+		s.cacheMu.Unlock()
+		return &models.ExchangeRate{
+			KursType:     kursType,
+			CurrencyCode: currClean,
+			Rate:         normBestRate,
+			DateValidity: bestDate,
+		}, nil
+	}
+
+	// 3. Fallback to SQL DB queries
+	startOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 0, 0, 0, 0, time.UTC)
+	endOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 23, 59, 59, 999999999, time.UTC)
 
 	var exRate models.ExchangeRate
-	// 1. Try exact day match
+	// 3a. Exact day match
 	err := s.dbInstance.DB.WithContext(ctx).
 		Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity >= ? AND date_validity <= ?",
 			kursClean, currClean, startOfDay, endOfDay).
 		First(&exRate).Error
-	if err == nil {
-		return &exRate, nil
+
+	// 3b. Try latest date on or before targetDate
+	if err != nil {
+		err = s.dbInstance.DB.WithContext(ctx).
+			Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity <= ?",
+				kursClean, currClean, endOfDay).
+			Order("date_validity DESC").
+			First(&exRate).Error
 	}
 
-	// 2. Try latest date on or before targetDate
-	err = s.dbInstance.DB.WithContext(ctx).
-		Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity <= ?",
-			kursClean, currClean, endOfDay).
-		Order("date_validity DESC").
-		First(&exRate).Error
 	if err == nil {
+		exRate.CurrencyCode = currClean
+		exRate.Rate = normalizeRate(exRate.Rate)
+		s.cacheMu.Lock()
+		s.rates[key] = exRate.Rate
+		s.cacheMu.Unlock()
 		return &exRate, nil
 	}
 
@@ -166,13 +287,22 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 	// 2. Identify which dates are missing from the exchange_rates table
 	var missingDates []time.Time
 	for _, dNorm := range uniqueDateMap {
-		startOfDay := dNorm
 		endOfDay := time.Date(dNorm.Year(), dNorm.Month(), dNorm.Day(), 23, 59, 59, 999999999, time.UTC)
+		minDate := dNorm
+		if kursClean == models.KursKMK {
+			// KMK tax rates are weekly, so check if a rate exists on or within 7 days prior
+			minDate = dNorm.AddDate(0, 0, -7)
+		} else if kursClean == models.KursJisdor {
+			// Skip weekends as Bank Indonesia does not publish JISDOR on Sat/Sun
+			if dNorm.Weekday() == time.Saturday || dNorm.Weekday() == time.Sunday {
+				continue
+			}
+		}
 
 		var count int64
 		_ = s.dbInstance.DB.WithContext(ctx).Model(&models.ExchangeRate{}).
 			Where("kurs_type = ? AND UPPER(currency_code) = 'USD' AND date_validity >= ? AND date_validity <= ?",
-				kursClean, startOfDay, endOfDay).
+				kursClean, minDate, endOfDay).
 			Count(&count).Error
 
 		if count == 0 {
@@ -469,6 +599,15 @@ func (s *exchangeRateServiceImpl) SaveRates(ctx context.Context, rates []models.
 			existing.UpdatedAt = time.Now()
 			_ = s.dbInstance.DB.WithContext(ctx).Save(&existing).Error
 		}
+
+		s.cacheMu.Lock()
+		key := fmt.Sprintf("%s:%s:%s", kursClean, currClean, startOfDay.Format("2006-01-02"))
+		s.rates[key] = rate.Rate
+		s.history[currClean] = append(s.history[currClean], dateRate{
+			date: startOfDay,
+			rate: rate.Rate,
+		})
+		s.cacheMu.Unlock()
 	}
 	return nil
 }

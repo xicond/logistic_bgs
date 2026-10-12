@@ -41,7 +41,7 @@ Pastikan seluruh replica Green (`auth`, `server`, `client`) berjalan normal:
 ./deploy.sh status
 
 # Test langsung ke service internal Green via VIP Swarm
-docker exec -it $(docker ps -q -f name=bgs_gateway | head -n1) wget -qO- http://bgs_server_green:8080/ping
+docker exec -it $(docker ps -q -f name=bgs_gateway | head -n1) wget -qO- http://bgs_server_green:8080/api/ping
 ```
 
 ---

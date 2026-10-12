@@ -437,6 +437,8 @@ func runSchemaMigrations(db *gorm.DB) error {
 		db.Exec(`UPDATE quotation_pricing_items SET max_value_tier = max_weight WHERE max_value_tier IS NULL AND max_weight IS NOT NULL`)
 		_ = m.DropColumn(&models.QuotationPricingItem{}, "max_weight")
 	}
+	db.Exec(`UPDATE quotation_pricing_items SET max_value_tier = NULL WHERE max_value_tier = 0`)
+	db.Exec(`UPDATE quotation_pricing_items SET min_value_tier = NULL WHERE min_value_tier = 0 AND charge_matrix = 'per_shipment'`)
 	if m.HasColumn(&models.QuotationPricingItem{}, "rate_formula") {
 		db.Exec(`UPDATE quotation_pricing_items SET is_percentage = true WHERE rate_formula ILIKE '%percent%'`)
 		_ = m.DropColumn(&models.QuotationPricingItem{}, "rate_formula")

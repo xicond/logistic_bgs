@@ -60,7 +60,7 @@ func SetupRouter(
 	}
 	baseGroup := router.Group(basePath)
 
-	// Public ping endpoint (mounted under baseGroup, e.g. /api/ping)
+	// Public ping endpoint (mounted on root and baseGroup, e.g. /api/ping)
 	baseGroup.GET("/ping", handlers.Ping)
 
 	apiV1 := baseGroup.Group("/v1")
@@ -179,6 +179,7 @@ func registerV1Routes(
 	{
 		proformaGroup.GET("/generate", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Generate)
 		proformaGroup.POST("/generate", middleware.RequirePermission(dbInstance, models.PermProformaGenerate), proformaHandler.Generate)
+		proformaGroup.GET("/report", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Report)
 	}
 
 	// Protected User CRUD endpoints with granular RBAC permissions

@@ -45,7 +45,7 @@
 - configurable baseUrl in env
 - Auth using bearier: secret token
 - JWT_SECRET & REFRESH_SECRET using .pem (only pem file) file of openssl
-- create GET /ping return {"message":"pong"}
+- create GET /api/ping return `{"message":"pong"}`
 - able to generate and login by refresh token too
 - the restful contain basic interface: login (rate limiter use redis), ping as public url
 - connection to redis must singleton

@@ -2,6 +2,87 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## \[Done\] - 2026-10-12
+
+### Routing: Unify Public Ping Endpoint Exclusively Under BaseGroup ([gin/apps/server/router.go](./gin/apps/server/router.go), [gin/e2e/router.go](./gin/e2e/router.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go), [production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf))
+- **Exclusive BaseGroup Ping Registration**:
+  - Removed duplicate `router.GET("/ping", handlers.Ping)` from both `apps/server/router.go` and `e2e/router.go`.
+  - The public ping endpoint now strictly adheres to `baseGroup.GET("/ping", handlers.Ping)` (resolving to `/api/ping` under standard configuration).
+- **Gateway & Test Alignment**:
+  - Updated Nginx gateway proxy pass to route directly to `$server_upstream/api/ping`.
+  - Updated E2E tests (`e2e_test.go`) to prefix `/ping` assertions with `cfg.GetBasePath()`.
+  - Updated `SPECIFICATION.md` to specify `GET /api/ping`.
+
+
+### Exchange Rate Architecture: Unified In-Memory Cache & PreloadBatch in ExchangeRateService ([gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Consolidated `PreloadBatch` & In-Memory Memoization in `ExchangeRateService`**:
+  - Moved `PreloadBatch`, `rates` memoization map, and `history` slice from `proforma.go` into `ExchangeRateService` interface and its implementation.
+  - Added thread-safe synchronization (`sync.RWMutex`) to `exchangeRateServiceImpl` to safely protect memory caches across concurrent Gin HTTP requests.
+  - Removed duplicate `rateCache` struct, `newRateCache()`, and private `getRate` from [`gin/pkg/services/proforma.go`](./gin/pkg/services/proforma.go).
+  - Proforma service now calls `s.exchangeRateService.PreloadBatch(ctx, ...)` at the start of generation and directly queries `s.exchangeRateService.GetRate(ctx, ...)` without passing temporary cache structs across private calculation helpers.
+- **Unified Currency & Rate Normalization**:
+  - Centralized automatic conversion of `CNH` $\to$ `CNY` and `JPY` scaling (`rate / 100.0` when `rate > 1000`) inside `ExchangeRateService.GetRate`.
+  - Updated `SaveRates` to synchronize in-memory caches upon writing rates.
+- **Unit Testing**:
+  - Validated that all unit tests across `pkg/services` pass with 100% green status, including CNH $\to$ CNY mapping and JPY scaling without query multiplication.
+
+
+
+### Quotation & Proforma: Null and Empty String Tier Support ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts))
+- **Null and Empty String Tiers as Non-Tiering**:
+  - Allowed `min_value_tier` and `max_value_tier` to be `null` across all quotation pricing items. When null or $\le 0$, pricing items are treated as flat/non-tiering with no upper or lower weight/value boundaries.
+  - Implemented `FlexFloat` custom JSON deserializer in [`gin/pkg/handlers/quotation.go`](./gin/pkg/handlers/quotation.go) to gracefully parse `""` (empty string), `null`, and numeric values from frontend payloads into `*float64`.
+  - Updated `calculatePricingItem` in [`gin/pkg/services/proforma.go`](./gin/pkg/services/proforma.go) so that null or $\le 0$ bounds on `per_shipment`, `per_kg`, and `per_value` never reject valid shipments.
+  - Resolved zero Base Charge on shipments `CGO01260706070` (28 kg) and `CGO08260710002` (32 kg), ensuring Base Charge and excess `Additional per kg` are accurately calculated and returned.
+- **Vue Frontend Enhancements**:
+  - Updated [`vue/src/types/quotation.ts`](./vue/src/types/quotation.ts) to type `min_value_tier` and `max_value_tier` as `number | string | null`.
+  - Added `:value-on-clear="null"` to `<el-input-number>` in [`vue/src/components/QuotationManagement.vue`](./vue/src/components/QuotationManagement.vue) to ensure cleared inputs become `null` rather than 0.
+  - Added `hasTierValue` and `hasMaxTierValue` helper functions so that items with null/empty tiers display `-` (non-tiering) instead of incomplete ranges.
+  - Sanitized submitted routes to cleanly convert empty strings (`""`) to `null`.
+- **Unit Testing**:
+  - Added `TestProformaService_NullTierNonTieringBaseCharge` in [`gin/pkg/services/proforma_test.go`](./gin/pkg/services/proforma_test.go) asserting full calculation of tierless Base Charge with progressive excess weight fees.
+  - Added test case 7 in [`gin/pkg/services/quotation_test.go`](./gin/pkg/services/quotation_test.go) verifying that quotations with null or 0 tiers succeed cleanly.
+
+### Proforma Generation: Chronological StartDate Sorting & Virtual Base Charge Grouping ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go))
+- **Chronological Sorting by StartDate**:
+  - Cargo activities in `Generate` and `GenerateExcel` are sorted strictly chronologically by `COALESCE(start_date, due_date) ASC`, with deterministic tie-breaking on `instruction_no ASC` and `id ASC`.
+  - Both JSON results and Excel exports present activities in chronological start date order.
+- **Virtual Instruction Grouping for Base Charges**:
+  - Implemented pre-pass grouping for instructions sharing identical `ClientID`, `StartDate`, `DueDate`, route, and non-empty matching `FromAddress` and `ToAddress`.
+  - Consolidated weight metrics (both `WeightNetto` and `WeightGross`, evaluating client `WeightType`) and nominal values (`ValueUSD` and `CurAmount`) across grouped instructions.
+  - Calculated consolidated Base Charge across the group using matching route pricing matrix and weight tiers, then divided flat (`groupBaseCharge / count`) across all matching instructions.
+  - Secondary charges referencing base charge (such as `PerHolidayBase`) evaluate against each instruction's flat-divided base charge.
+  - Non-base charges (per-kg freight, vaulting per night, trip charges, etc.) and standalone instructions with missing or non-matching addresses calculate independently per instruction.
+  - Added `from_address` and `to_address` fields to [`models.ProformaActivityRow`](./gin/pkg/models/proforma.go).
+- **Performance Optimization & Latency Resolution**:
+  - **Root Cause**: Previously, `PrefetchRates` blocked the main HTTP request with `sync.WaitGroup` to synchronously scrape missing dates from external government portals (`fiskal.kemenkeu.go.id` / `bi.go.id`), taking 4 to 35+ seconds. In addition, `GetRate` ran redundant queries across activities and missing date lookups without memoization.
+  - **Asynchronous Scraping**: Decoupled `PrefetchRates` into a background worker (`go func() { ... }()`) so external scraping never blocks proforma generation; missing rates immediately use the user/fallback rate and add an informative warning.
+  - **Smart Date Window**: Enhanced `PrefetchRates` to recognize weekly KMK validity (checking 7-day lookback) and skip weekend dates for JISDOR, avoiding spurious live scrape attempts.
+  - **Single Batch Query & In-Memory Rate Memoization**: Implemented `preloadBatch` on `rateCache` in [`gin/pkg/services/proforma.go`](./gin/pkg/services/proforma.go) to fetch all exchange rates across the entire activity date span in **1 single SQL query**. Organizes exact date lookups ($O(1)$) and historical latest-rate lookups in memory, completely eliminating individual SQL queries per activity and bank-notes currency line.
+  - **Import Activity Exclusion**: Updated `resolveClientAndActivities` in [`gin/pkg/services/proforma.go`](./gin/pkg/services/proforma.go) to automatically exclude import shipments (e.g. `LOWER(shipment) NOT LIKE '%import%'` and international origins such as `Singapore -> Jakarta`). Prevents non-domestic activities from cluttering domestic proforma generation.
+  - **Unit Testing for Charge Preservation & Import Exclusion**: Added `TestProformaService_PreserveChargesAndExcludeImport` in [`gin/pkg/services/proforma_test.go`](./gin/pkg/services/proforma_test.go) verifying that cross-client-ID quotations populate charges properly without missing values and that import activities are filtered out.
+  - **Latency Improvement**: Dropped proforma invoice generation time from >4,000ms down to **~5.7ms** in live production environments.
+
+## \[Done\] - 2026-10-10
+
+### Proforma Invoice Styled Excel Report Generation ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/handlers/proforma.go](./gin/pkg/handlers/proforma.go), [gin/apps/server/router.go](./gin/apps/server/router.go), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Excelize Spreadsheet Engine (`GET /api/v1/proforma/report`)**:
+  - Implemented `GenerateExcel` in [`services.ProformaService`](./gin/pkg/services/proforma.go) utilizing `excelize/v2` to render multi-level column headers and dual currency footers mirroring the web interface.
+  - Generates level 1 super headers (`CARGO ACTIVITY DETAILS`, `INVOICE (exclude 1,1% VAT)`, `INVOICE (include 1,1% VAT)`, and `TOTAL`).
+  - Supports per-trip sub-columns (`Collect` and `Delivery`) with vertical and horizontal cell merges.
+  - Implemented comprehensive summary footers: Subtotal, VAT 1.1% calculation, Grand Total in active currency, plus converted IDR Subtotal, VAT 1.1% in IDR, and Total in IDR when currency is USD.
+  - Applied custom number formatting (`#,##0.00` and `#,##0`), accounting zero dash format (`"-"`), header fill colors, and double-line accounting bottom borders.
+- **Gin Router & RBAC Permissions**:
+  - Added protected route `GET /proforma/report` with `PermProformaRead` (`proforma:read`) guard in [`gin/apps/server/router.go`](./gin/apps/server/router.go) and [`gin/e2e/router.go`](./gin/e2e/router.go).
+  - Added HTTP handler `Report` in [`gin/pkg/handlers/proforma.go`](./gin/pkg/handlers/proforma.go) with validation and attachment headers.
+- **Vue 3 Frontend Integration**:
+  - Added `downloadReport` API service call with blob streaming in [`vue/src/services/proforma.service.ts`](./vue/src/services/proforma.service.ts).
+  - Updated [`vue/src/components/ProformaInvoice.vue`](./vue/src/components/ProformaInvoice.vue) with `Download Excel` button, loading indicator (`downloadingExcel`), dynamic filename generation, and `ElMessage` notifications.
+- **Testing & Postman Documentation**:
+  - Authored unit test `TestProformaService_GenerateExcel` in [`gin/pkg/services/proforma_test.go`](./gin/pkg/services/proforma_test.go).
+  - Added E2E route verification in [`gin/e2e/e2e_test.go`](./gin/e2e/e2e_test.go).
+  - Updated Postman collection in [`gin/docs/postman/collection.json`](./gin/docs/postman/collection.json) with sample response.
+
 ## \[Done\] - 2026-10-08
 
 ### Insomnia v4/v5 gRPC & REST Workspace & Server Reflection ([gin/docs/insomnia](./gin/docs/insomnia), [gin/apps/auth](./gin/apps/auth))

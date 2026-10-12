@@ -263,15 +263,17 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 				return fmt.Errorf("%w: invalid charge_matrix '%s'", ErrInvalidQuotationData, item.ChargeMatrix)
 			}
 			if item.ChargeMatrix == models.ChargeMatrixPerAdditionalKg {
-				if item.MaxValueTier != nil {
+				if item.MaxValueTier != nil && *item.MaxValueTier > 0 {
 					return fmt.Errorf("%w: charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed", ErrInvalidQuotationData)
 				}
 			} else if !item.ChargeMatrix.SupportsTiering() {
-				if item.MinValueTier != nil || item.MaxValueTier != nil {
+				hasMin := item.MinValueTier != nil && *item.MinValueTier > 0
+				hasMax := item.MaxValueTier != nil && *item.MaxValueTier > 0
+				if hasMin || hasMax {
 					return fmt.Errorf("%w: tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", ErrInvalidQuotationData, item.ChargeMatrix)
 				}
 			} else {
-				if item.MinValueTier != nil && item.MaxValueTier != nil && *item.MinValueTier > *item.MaxValueTier {
+				if item.MinValueTier != nil && item.MaxValueTier != nil && *item.MaxValueTier > 0 && *item.MinValueTier > *item.MaxValueTier {
 					return fmt.Errorf("%w: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
 				}
 			}
