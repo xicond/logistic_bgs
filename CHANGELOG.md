@@ -20,6 +20,21 @@ All notable changes to the Logistic BGS project will be documented in this file.
 - **Command & Script Compatibility**:
   - Maintained 100% identical orchestration commands across `Makefile` (`make gateway`, `make switch-green`, `make switch-blue`, `make switch-split`, `make rollback`, `make status`), `deploy.sh`, and `scripts/*.sh`.
 
+### Merge & Gateway: Sync Master into `feature/grpc-auth` & Align `/_check_auth` across Nginx and HAProxy ([gin/apps/auth-fasthttp/go.mod](./gin/apps/auth-fasthttp/go.mod), [vue/nginx.dev.conf](./vue/nginx.dev.conf), [vue/nginx.prod.conf](./vue/nginx.prod.conf), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [production/gateway/check_auth.lua](./production/gateway/check_auth.lua), [vue/check_auth.lua](./vue/check_auth.lua))
+- **Git Branch Merge**:
+  - Successfully merged `master` into `feature/grpc-auth`, resolving all merge conflicts cleanly across [`CHANGELOG.md`](./CHANGELOG.md), [`gin/Dockerfile`](./gin/Dockerfile), [`gin/apps/server/router.go`](./gin/apps/server/router.go), [`production/deploy.sh`](./production/deploy.sh), [`production/gateway/Dockerfile`](./production/gateway/Dockerfile), and [`production/scripts/build-images.sh`](./production/scripts/build-images.sh).
+- **`auth-fasthttp` Module Cleanup & Tests**:
+  - Cleaned up [`gin/apps/auth-fasthttp/go.mod`](./gin/apps/auth-fasthttp/go.mod) via `go mod tidy`, eliminating unneeded direct dependencies and updating [`go.sum`](./gin/apps/auth-fasthttp/go.sum).
+  - Validated all FastHTTP authentication unit tests passing with 100% success.
+- **Nginx `/_check_auth` Direct Path Alignment**:
+  - Updated [`vue/nginx.dev.conf`](./vue/nginx.dev.conf) and [`vue/nginx.prod.conf`](./vue/nginx.prod.conf) `location = /_check_auth` upstream proxy pass to point directly to `http://$auth_fast/_check_auth;`.
+- **HAProxy Lua Subrequest Authentication**:
+  - Created [`production/gateway/check_auth.lua`](./production/gateway/check_auth.lua) and [`vue/check_auth.lua`](./vue/check_auth.lua) utilizing HAProxy 2.8 native `core.httpclient()` for non-blocking HTTP subrequest authentication against `auth-fasthttp` on `/_check_auth`.
+  - Added extraction of `X-User-Id`, `X-User-Role`, and `X-User-Name` headers into HAProxy transaction variables (`txn.user_id`, `txn.user_role`, `txn.user_name`) and injected them downstream into the Gin server backend.
+  - Returns immediate 401 Unauthorized (`{"status":false,"message":"Unauthorized: Invalid or expired access token"}`) on invalid/missing credentials.
+  - Added direct backend routing for `path /_check_auth` to `be_auth_fast_blue` / `be_auth_fast_green` in [`production/gateway/haproxy.cfg`](./production/gateway/haproxy.cfg) and `be_auth_fast` in [`vue/haproxy.dev.cfg`](./vue/haproxy.dev.cfg).
+  - Updated [`production/gateway/Dockerfile`](./production/gateway/Dockerfile) and [`docker-compose.yml`](./docker-compose.yml) `client-ha` service to mount and package `check_auth.lua`.
+
 ### Docker Compose: Add `client-ha` HAProxy Dev Proxy Service ([docker-compose.yml](./docker-compose.yml), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg))
 - **`client-ha` Development Proxy**:
   - Added `client-ha` service to [`docker-compose.yml`](./docker-compose.yml) running `haproxy:2.8-alpine` on port 80.

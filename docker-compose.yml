@@ -163,8 +163,8 @@ services:
       - go-modules-cache:/go-mod-cache
     working_dir: /workspace/apps/auth-fasthttp
     command: [ "go", "run", "." ]
-    ports:
-      - "${AUTH_FASTHTTP_PORT:-8082}:8082"
+    # ports: # only enable when debugging
+    #   - "${AUTH_FASTHTTP_PORT:-8082}:8082"
     restart: unless-stopped
 
   vite:
@@ -212,6 +212,7 @@ services:
     #   - auth
     volumes:
       - ./vue/haproxy.dev.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+      - ./vue/check_auth.lua:/usr/local/etc/haproxy/check_auth.lua:ro
     ports:
       - "80:80"
     restart: unless-stopped

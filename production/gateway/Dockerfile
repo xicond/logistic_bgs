@@ -7,6 +7,7 @@ RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositor
     mkdir -p /usr/local/etc/haproxy/maps
 
 COPY haproxy.cfg /usr/local/etc/haproxy/haproxy.cfg
+COPY check_auth.lua /usr/local/etc/haproxy/check_auth.lua
 COPY maps/ /usr/local/etc/haproxy/maps/
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
