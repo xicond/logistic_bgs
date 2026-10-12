@@ -8,17 +8,17 @@ import (
 	"path/filepath"
 	"testing"
 
+	"logistic_bgs/pkg/auth"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/models"
-	"logistic_bgs/pkg/services"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func setupTestApp(t *testing.T) (*config.Config, *database.DBInstance, *jwt.JWTService, *services.AuthGRPCServer) {
+func setupTestApp(t *testing.T) (*config.Config, *database.DBInstance, *jwt.JWTService, *auth.AuthGRPCServer) {
 	cfg := config.LoadTestConfig()
 	cfg.DBDriver = "sqlite"
 	cfg.DBName = filepath.Join(t.TempDir(), "auth_test.db")
@@ -29,7 +29,7 @@ func setupTestApp(t *testing.T) (*config.Config, *database.DBInstance, *jwt.JWTS
 	jwtService, err := jwt.NewJWTService(cfg)
 	require.NoError(t, err)
 
-	grpcServer := services.NewAuthGRPCServer(dbInstance, jwtService, nil)
+	grpcServer := auth.NewAuthGRPCServer(dbInstance, jwtService, nil)
 	return cfg, dbInstance, jwtService, grpcServer
 }
 

@@ -4,6 +4,16 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ## \[Done\] - 2026-10-12
 
+### Architecture: Decouple Auth Microservice & Clean Up `apps/auth/go.mod` ([gin/apps/auth/go.mod](./gin/apps/auth/go.mod), [gin/pkg/auth/auth_handler.go](./gin/pkg/auth/auth_handler.go), [gin/pkg/auth/auth_grpc.go](./gin/pkg/auth/auth_grpc.go), [gin/pkg/auth/auth_test.go](./gin/pkg/auth/auth_test.go), [gin/pkg/handlers/auth.go](./gin/pkg/handlers/auth.go), [gin/pkg/services/auth_grpc.go](./gin/pkg/services/auth_grpc.go))
+- **Dedicated `pkg/auth` Package**:
+  - Extracted `AuthHandler` and `AuthGRPCServer` into an isolated package [`gin/pkg/auth`](./gin/pkg/auth) with unit test coverage ([`auth_test.go`](./gin/pkg/auth/auth_test.go)).
+  - Maintained full backward compatibility by re-exporting type aliases and constructor wrappers in [`gin/pkg/handlers/auth.go`](./gin/pkg/handlers/auth.go) and [`gin/pkg/services/auth_grpc.go`](./gin/pkg/services/auth_grpc.go).
+- **Dependency Pruning in `apps/auth/go.mod`**:
+  - Eliminated heavy indirect dependencies from `apps/auth/go.mod`, including `github.com/xuri/excelize/v2`, `github.com/xuri/efp`, `github.com/xuri/nfp`, `github.com/extrame/ole2`, `github.com/richardlehane/mscfb`, `github.com/richardlehane/msoleps`, `github.com/PuerkitoBio/goquery`, `github.com/andybalholm/cascadia`, `gorm.io/datatypes`, and MySQL drivers (`gorm.io/driver/mysql`, `github.com/go-sql-driver/mysql`).
+  - Aligned with microservice architecture to reduce binary footprint and memory overhead.
+- **Verification**:
+  - Verified tests across `apps/auth`, `pkg/auth`, and `pkg/services` with 100% pass rate.
+
 ### Routing: Unify Public Ping Endpoint Exclusively Under BaseGroup ([gin/apps/server/router.go](./gin/apps/server/router.go), [gin/e2e/router.go](./gin/e2e/router.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go), [production/gateway/conf.d/default.conf](./production/gateway/conf.d/default.conf))
 - **Exclusive BaseGroup Ping Registration**:
   - Removed duplicate `router.GET("/ping", handlers.Ping)` from both `apps/server/router.go` and `e2e/router.go`.
