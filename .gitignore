@@ -1,6 +1,7 @@
 # Binaries and compiled outputs
 gin/dist/
 gin/bin/
+gin/certs/
 *.exe
 *.exe~
 *.dll
