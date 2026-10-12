@@ -86,7 +86,7 @@ Jalankan stack Green versi `2.0.0` berdampingan dengan stack Blue yang masih akt
 Uji endpoint Green secara spesifik menggunakan header `X-Client-Version: 2.0.0` sebelum mengarahkan user umum:
 ```bash
 # Verifikasi server microservice Green
-curl -i -H "X-Client-Version: 2.0.0" http://localhost/ping
+curl -i -H "X-Client-Version: 2.0.0" http://localhost/api/ping
 
 # Cek response header:
 # X-Served-By-Pool: green
@@ -184,7 +184,7 @@ Jika Green v2.0.0 stabil dan seluruh klien telah bertransisi ke versi baru:
 ./deploy.sh green 2.0.0
 
 # 3. Test & Switch default traffic ke Green
-curl -i -H "X-Client-Version: 2.0.0" http://localhost/ping
+curl -i -H "X-Client-Version: 2.0.0" http://localhost/api/ping
 ./deploy.sh switch green
 
 # 4. Asesmen 1 Minggu...

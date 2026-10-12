@@ -157,7 +157,7 @@ When releasing a new version:
 Test Green internally or using the version header:
 ```bash
 # Test Ping endpoint directed to Green
-curl -i -H "X-Client-Version: 2.0.0" http://localhost/ping
+curl -i -H "X-Client-Version: 2.0.0" http://localhost/api/ping
 
 # Check response headers:
 # X-Served-By-Pool: green
@@ -198,13 +198,13 @@ Traffic instantly reverts to Blue with zero downtime.
 ### Direct Verification via curl
 ```bash
 # 1. Standard request (routes to configured ACTIVE_POOL)
-curl -sI http://localhost/ping | grep -E "X-Served-By-Pool|X-Server-Version"
+curl -sI http://localhost/api/ping | grep -E "X-Served-By-Pool|X-Server-Version"
 
 # 2. Force request to Blue pool
-curl -sI -H "X-Client-Version: 1.0.0" http://localhost/ping | grep -E "X-Served-By-Pool|X-Server-Version"
+curl -sI -H "X-Client-Version: 1.0.0" http://localhost/api/ping | grep -E "X-Served-By-Pool|X-Server-Version"
 
 # 3. Force request to Green pool
-curl -sI -H "X-Client-Version: 2.0.0" http://localhost/ping | grep -E "X-Served-By-Pool|X-Server-Version"
+curl -sI -H "X-Client-Version: 2.0.0" http://localhost/api/ping | grep -E "X-Served-By-Pool|X-Server-Version"
 ```
 
 ---
@@ -257,7 +257,7 @@ Schedule certificate renewal every month via crontab:
 Using modern `curl` with HTTP/3 support:
 ```bash
 # Verify HTTP/3 protocol negotiation
-curl -I --http3 https://localhost/ping -k
+curl -I --http3 https://localhost/api/ping -k
 
 # Output should include:
 # HTTP/3 200

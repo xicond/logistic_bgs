@@ -34,7 +34,7 @@ Examples:
   # Later, for zero-downtime Green release:
   ./deploy.sh build 2.0.0
   ./deploy.sh green 2.0.0
-  # (Test Green with: curl -H "X-Client-Version: 2.0.0" http://localhost/ping)
+  # (Test Green with: curl -H "X-Client-Version: 2.0.0" http://localhost/api/ping)
   ./deploy.sh switch green
   # (Or canary 50/50: ./deploy.sh switch split)
 EOF
