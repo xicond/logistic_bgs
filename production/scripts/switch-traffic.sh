@@ -19,7 +19,11 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-CONFIG_FILE="${PROD_DIR}/gateway/conf.d/active_pool.conf"
+MAPS_DIR="${PROD_DIR}/gateway/maps"
+mkdir -p "${MAPS_DIR}"
+
+ACTIVE_MAP="${MAPS_DIR}/active_pool.map"
+CANARY_MAP="${MAPS_DIR}/canary.map"
 
 echo "=========================================================="
 if [[ "${TARGET_POOL}" == "split" ]]; then
@@ -35,53 +39,61 @@ if [[ "${TARGET_POOL}" == "split" ]]; then
     ROUTING_MODE="percentage_only"
   fi
 
-  cat <<EOF > "${CONFIG_FILE}"
+  cat <<EOF > "${ACTIVE_MAP}"
 # ==============================================================================
 # ACTIVE POOL CONFIGURATION - CANARY TRAFFIC SPLIT
 # Generated on: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
 # Mode: ${ROUTING_MODE} (${PERCENT}% Green / $((100 - PERCENT))% Blue)
 # ==============================================================================
+mode ${ROUTING_MODE}
+pool split
+EOF
 
-map "" \$routing_mode {
-    default "${ROUTING_MODE}";
-}
-
-split_clients "\${remote_addr}\${http_user_agent}" \$target_active_pool {
-    ${PERCENT}%            "green";
-    *              "blue";
-}
+  cat <<EOF > "${CANARY_MAP}"
+# Canary hash distribution (src,crc32,mod(100))
+0:${PERCENT} green
+${PERCENT}:100 blue
 EOF
 else
-  cat <<EOF > "${CONFIG_FILE}"
+  cat <<EOF > "${ACTIVE_MAP}"
 # ==============================================================================
 # ACTIVE POOL CONFIGURATION - 100% ${TARGET_POOL^^}
 # Generated on: $(date -u +"%Y-%m-%dT%H:%M:%SZ")
 # ==============================================================================
+mode version_aware
+pool ${TARGET_POOL}
+EOF
 
-map "" \$routing_mode {
-    default "version_aware";
-}
-
-map "" \$target_active_pool {
-    default "${TARGET_POOL}";
-}
+  cat <<EOF > "${CANARY_MAP}"
+0:100 ${TARGET_POOL}
 EOF
 fi
 
-echo "==> Updated active_pool.conf successfully."
+# Compatibility: also update legacy conf.d/active_pool.conf if directory exists
+LEGACY_CONF_DIR="${PROD_DIR}/gateway/conf.d"
+if [[ -d "${LEGACY_CONF_DIR}" ]]; then
+  cat <<EOF > "${LEGACY_CONF_DIR}/active_pool.conf"
+# Legacy compatibility bridge
+default "${TARGET_POOL}"
+EOF
+fi
 
-# Trigger zero-downtime Nginx reload across running gateway tasks
+echo "==> Updated active_pool.map and canary.map successfully."
+
+# Trigger zero-downtime HAProxy reload across running gateway tasks
 GATEWAY_TASKS=$(docker service ps -f "name=bgs_gateway_gateway" -f "desired-state=running" -q bgs_gateway_gateway 2>/dev/null || true)
 
 if [[ -n "${GATEWAY_TASKS}" ]]; then
-  echo "==> Hot-reloading Nginx configuration on running Gateway Swarm service..."
+  echo "==> Hot-reloading HAProxy configuration on running Gateway Swarm service..."
   cd "${PROD_DIR}"
   docker stack deploy --compose-file "${PROD_DIR}/docker-stack.gateway.yml" bgs_gateway >/dev/null 2>&1 || true
 
   for CID in $(docker ps -q --filter "label=com.docker.swarm.service.name=bgs_gateway_gateway" 2>/dev/null || true); do
-    docker exec "${CID}" nginx -s reload 2>/dev/null || true
+    docker cp "${ACTIVE_MAP}" "${CID}:/usr/local/etc/haproxy/maps/active_pool.map" 2>/dev/null || true
+    docker cp "${CANARY_MAP}" "${CID}:/usr/local/etc/haproxy/maps/canary.map" 2>/dev/null || true
+    docker exec "${CID}" kill -USR2 1 2>/dev/null || true
   done
-  echo "==> Nginx reloaded successfully!"
+  echo "==> HAProxy reloaded successfully with zero downtime!"
 else
   echo "==> Note: Gateway stack not yet active. Setting will take effect upon deployment."
 fi

@@ -15,7 +15,7 @@ Commands:
   init                  Initialize Docker Swarm node & overlay network (bgs-net)
   build <version>       Build and tag microservices & gateway Docker images
   infra                 Deploy shared persistent infrastructure (Postgres + Redis)
-  gateway               Deploy Nginx Gateway reverse proxy
+  gateway               Deploy HAProxy Gateway reverse proxy
   blue [version]        Deploy Blue microservices stack (auth, server, client)
   green [version]       Deploy Green microservices stack (auth, server, client)
   switch <color|split>  Switch active traffic (green, blue, or split for 50/50 canary)

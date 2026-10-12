@@ -8,28 +8,15 @@ services:
         published: ${HTTP_PORT:-80}
         protocol: tcp
         mode: ingress
-      - target: 443
-        published: ${HTTPS_PORT:-443}
-        protocol: tcp
-        mode: ingress
-      - target: 443
-        published: ${QUIC_PORT:-443}
-        protocol: udp
-        mode: ingress
     networks:
       - bgs-net
-    volumes:
-      - gateway_certs:/etc/nginx/certs
-      - certbot_www:/var/www/certbot
     configs:
-      - source: gateway_nginx_conf
-        target: /etc/nginx/nginx.conf
-      - source: gateway_maps_conf
-        target: /etc/nginx/conf.d/00_maps.conf
-      - source: gateway_active_pool_conf
-        target: /etc/nginx/conf.d/active_pool.conf
-      - source: gateway_default_conf
-        target: /etc/nginx/conf.d/default.conf
+      - source: gateway_haproxy_cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+      - source: gateway_active_pool_map
+        target: /usr/local/etc/haproxy/maps/active_pool.map
+      - source: gateway_canary_map
+        target: /usr/local/etc/haproxy/maps/canary.map
     deploy:
       mode: replicated
       replicas: ${REPLICAS_GATEWAY:-2}
@@ -55,25 +42,19 @@ services:
           cpus: "0.2"
           memory: 128M
     healthcheck:
-      test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1/gateway-healthz || exit 1" ]
+      test: [ "CMD-SHELL", "curl -sf http://127.0.0.1/gateway-healthz || exit 1" ]
       interval: 5s
       timeout: 3s
       retries: 3
       start_period: 5s
 
 configs:
-  gateway_nginx_conf:
-    file: ./gateway/nginx.conf
-  gateway_maps_conf:
-    file: ./gateway/conf.d/00_maps.conf
-  gateway_active_pool_conf:
-    file: ./gateway/conf.d/active_pool.conf
-  gateway_default_conf:
-    file: ./gateway/conf.d/default.conf
-
-volumes:
-  gateway_certs:
-  certbot_www:
+  gateway_haproxy_cfg:
+    file: ./gateway/haproxy.cfg
+  gateway_active_pool_map:
+    file: ./gateway/maps/active_pool.map
+  gateway_canary_map:
+    file: ./gateway/maps/canary.map
 
 networks:
   bgs-net:

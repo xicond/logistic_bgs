@@ -68,7 +68,7 @@ Jika ingin memulai dengan porsi lebih kecil terlebih dahulu:
 ./deploy.sh switch split 50 pure
 ```
 
-Konfigurasi ini langsung aktif **secara instan dengan zero-downtime** melalui hot-reload Nginx Gateway.
+Konfigurasi ini langsung aktif **secara instan dengan zero-downtime** melalui hot-reload HAProxy Gateway.
 
 ---
 

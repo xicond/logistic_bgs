@@ -6,7 +6,7 @@ help:
 	@echo "  make build-v1      - Build all images for v1.0.0"
 	@echo "  make build-v2      - Build all images for v2.0.0"
 	@echo "  make infra         - Deploy Postgres & Redis stack"
-	@echo "  make gateway       - Deploy Nginx Gateway router"
+	@echo "  make gateway       - Deploy HAProxy Gateway router"
 	@echo "  make deploy-blue   - Deploy Blue microservices (v1.0.0)"
 	@echo "  make deploy-green  - Deploy Green microservices (v2.0.0)"
 	@echo "  make switch-green  - Direct standard traffic to Green"

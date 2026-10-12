@@ -7,7 +7,7 @@ Dokumen ini menjelaskan langkah demi langkah untuk menambahkan **microservice ba
 ## Ringkasan Alur
 
 ```
-[1. Golang Apps]           [2. Dockerfile]             [3. Swarm Stacks]          [4. Gateway Nginx]         [5. Vue Client]
+[1. Golang Apps]           [2. Dockerfile]             [3. Swarm Stacks]          [4. Gateway HAProxy]       [5. Vue Client]
 gin/apps/<service>/   ──>  Target Runtime Stage  ──>   docker-stack.blue.yml  ──>  00_maps.conf (Upstream) ──> vue/src/services/
 go.work + main.go          build-images.sh             docker-stack.green.yml      default.conf (Location)    api.ts (Auto Header)
 ```
@@ -222,50 +222,45 @@ Salin konfigurasi yang sama, ubah versi dan alias network:
 
 ---
 
-## Langkah 4: Daftarkan Routing di Nginx Gateway
+## Langkah 4: Daftarkan Routing di HAProxy Gateway
 
-1. **Tambahkan mapping upstream di [`production/gateway/conf.d/00_maps.conf`](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/conf.d/00_maps.conf):**
-   ```nginx
-   map $backend_pool $billing_upstream {
-       "blue"         http://bgs_billing_blue:8080;
-       "green"        http://bgs_billing_green:8080;
-       default        http://bgs_billing_green:8080;
-   }
-   ```
+1. **Tambahkan routing & backend di [`production/gateway/haproxy.cfg`](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/haproxy.cfg):**
 
-   # Jika microservice juga melayani gRPC (misal port 50051/50052):
-   map $backend_pool $billing_grpc_upstream {
-       "blue"         grpc://bgs_billing_blue:50052;
-       "green"        grpc://bgs_billing_green:50052;
-       default        grpc://bgs_billing_green:50052;
-   }
-   ```
-
-2. **Tambahkan location block di [`production/gateway/conf.d/default.conf`](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/conf.d/default.conf):**
-   ```nginx
-   location /api/v1/billing/ {
-       proxy_pass $billing_upstream;
-       proxy_http_version 1.1;
-       proxy_set_header Connection "";
-       proxy_set_header Host $host;
-       proxy_set_header X-Real-IP $remote_addr;
-       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-       proxy_set_header X-Forwarded-Proto $scheme;
-       proxy_set_header X-Client-Version $http_x_client_version;
-   }
+   Pada section `frontend gateway_http`:
+   ```haproxy
+   # REST API Billing
+   acl is_billing path_beg /api/v1/billing/
+   use_backend be_billing_blue if is_billing { var(txn.pool) -m str blue }
+   use_backend be_billing_green if is_billing { var(txn.pool) -m str green }
 
    # Jika microservice melayani gRPC:
-   location /v1.BillingService/ {
-       grpc_connect_timeout 5s;
-       grpc_read_timeout 30s;
-       grpc_send_timeout 30s;
-       grpc_pass $billing_grpc_upstream;
-       grpc_set_header Host $host;
-       grpc_set_header X-Client-Version $http_x_client_version;
-   }
+   acl is_billing_grpc path_beg /v1.BillingService/
+   use_backend be_billing_grpc_blue if is_billing_grpc { var(txn.pool) -m str blue }
+   use_backend be_billing_grpc_green if is_billing_grpc { var(txn.pool) -m str green }
    ```
 
-3. **Reload Gateway tanpa downtime:**
+   Pada section `BACKENDS`:
+   ```haproxy
+   # REST Backends
+   backend be_billing_blue
+       mode http
+       server billing_blue bgs_billing_blue:8080 check resolvers docker init-addr none
+
+   backend be_billing_green
+       mode http
+       server billing_green bgs_billing_green:8080 check resolvers docker init-addr none
+
+   # gRPC Backends (proto h2)
+   backend be_billing_grpc_blue
+       mode http
+       server billing_blue bgs_billing_blue:50052 check resolvers docker init-addr none proto h2
+
+   backend be_billing_grpc_green
+       mode http
+       server billing_green bgs_billing_green:50052 check resolvers docker init-addr none proto h2
+   ```
+
+2. **Deploy / Reload Gateway tanpa downtime:**
    ```bash
    cd production
    ./deploy.sh gateway

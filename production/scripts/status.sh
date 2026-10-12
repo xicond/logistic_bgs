@@ -3,28 +3,32 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-CONFIG_FILE="${PROD_DIR}/gateway/conf.d/active_pool.conf"
+MAP_FILE="${PROD_DIR}/gateway/maps/active_pool.map"
+CANARY_FILE="${PROD_DIR}/gateway/maps/canary.map"
 
 echo "=========================================================="
 echo "LOGISTIC BGS - DOCKER SWARM DEPLOYMENT STATUS"
 echo "=========================================================="
 
 echo -n "==> Active Gateway Pool: "
-if grep -q 'default "green"' "${CONFIG_FILE}" 2>/dev/null; then
+if grep -q '^pool green' "${MAP_FILE}" 2>/dev/null; then
   echo "GREEN (100% of new/standard traffic)"
-elif grep -q 'default "blue"' "${CONFIG_FILE}" 2>/dev/null; then
+elif grep -q '^pool blue' "${MAP_FILE}" 2>/dev/null; then
   echo "BLUE (100% of new/standard traffic)"
-# shellcheck disable=SC2016
-elif grep -q 'default $canary_pool' "${CONFIG_FILE}" 2>/dev/null; then
-  echo "CANARY SPLIT (50% Blue / 50% Green)"
+elif grep -q '^pool split' "${MAP_FILE}" 2>/dev/null; then
+  SPLIT_GREEN=$(grep -E '^[0-9]+:[0-9]+ green' "${CANARY_FILE}" 2>/dev/null | cut -d':' -f2 | awk '{print $1}' || echo "50")
+  echo "CANARY SPLIT (${SPLIT_GREEN}% Green / $((100 - SPLIT_GREEN))% Blue)"
 else
   echo "UNKNOWN"
 fi
 
 echo ""
-echo "==> Header Version Routing Matrix:"
+echo "==> Header & Cookie Version Routing Matrix:"
 echo "    - Client Header X-Client-Version: 1.x -> Pinned to BLUE"
 echo "    - Client Header X-Client-Version: 2.x -> Pinned to GREEN"
+echo "    - Client Cookie client_version: 1.x   -> Pinned to BLUE"
+echo "    - Client Cookie client_version: 2.x   -> Pinned to GREEN"
+echo "    - Gateway Protocol: Port 80 (HTTP/1.1 & cleartext HTTP/2 h2c fallback)"
 echo ""
 
 echo "==> Swarm Stacks & Services:"
@@ -36,7 +40,8 @@ for STACK in bgs_gateway bgs_blue bgs_green bgs_infra; do
   SERVICES=$(docker service ls --filter "name=${STACK}" -q 2>/dev/null || true)
   if [[ -n "${SERVICES}" ]]; then
     echo "--- Stack: ${STACK} ---"
-    docker service ps ${SERVICES[@]}" --filter "desired-state=running" 2>/dev/null || true
+    # shellcheck disable=SC2086
+    docker service ps ${SERVICES} --filter "desired-state=running" 2>/dev/null || true
   fi
 done
 echo "=========================================================="

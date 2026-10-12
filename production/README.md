@@ -1,20 +1,22 @@
 # Blue/Green Microservices Deployment with Docker Swarm
 
-This directory contains the production-grade deployment infrastructure for **Logistic BGS** utilizing **Docker Swarm**, **Nginx Gateway Traffic Routing**, and dual-pool **Blue/Green zero-downtime rollouts**.
+This directory contains the production-grade deployment infrastructure for **Logistic BGS** utilizing **Docker Swarm**, **HAProxy Gateway Traffic Routing**, and dual-pool **Blue/Green zero-downtime rollouts**.
 
 ---
 
 ## 1. Architecture Overview
 
 ```
-                      Internet / Browser / PWA Client
-                                    │
-                                    ▼
-                     ┌──────────────────────────────┐
-                     │     Nginx Gateway Router     │
-                     │  (Docker Swarm: bgs_gateway) │
-                     └──────────────┬───────────────┘
-                                    │
+                      External Reverse Proxy / Client (Port 80)
+                         (HTTP/1.1 or Cleartext HTTP/2 h2c)
+                                     │
+                                     ▼
+                      ┌──────────────────────────────┐
+                      │    HAProxy Gateway Router    │
+                      │  (Docker Swarm: bgs_gateway) │
+                      │         Port 80 Only         │
+                      └──────────────┬───────────────┘
+                                     │
          ┌──────────────────────────┴──────────────────────────┐
          │ Header: X-Client-Version = 1.x                      │ Header: X-Client-Version = 2.x
          │ (or Default when active_pool=blue)                  │ (or Default when active_pool=green)
@@ -42,10 +44,10 @@ This directory contains the production-grade deployment infrastructure for **Log
 ```
 
 ### Microservices Split
-1. **Auth Service (`auth`)**: Dedicated Go Gin microservice handling JWT creation, tokens, profile updates, and login rate limiting.
+1. **Auth Service (`auth`)**: Dedicated Go Gin microservice handling JWT creation, tokens, profile updates, login rate limiting, and gRPC token validation (`:50051`).
 2. **Server Service (`server`)**: Core Go Gin microservice handling quotations, proformas, clients, and role-based access control (RBAC).
-3. **Client Service (`client`)**: Vue 3 TypeScript PWA & SPA served via optimized Nginx with Brotli/Gzip, offline Service Worker handling, and client-version state preservation.
-4. **Gateway Router (`gateway`)**: High-performance reverse proxy that inspects `$http_x_client_version` and dynamically routes to the appropriate Blue or Green pool.
+3. **Client Service (`client`)**: Vue 3 TypeScript PWA & SPA served with Brotli/Gzip, offline Service Worker handling, and client-version state preservation.
+4. **Gateway Router (`gateway`)**: High-performance HAProxy 2.8 LTS reverse proxy on **Port 80 only** supporting **h2c** (cleartext HTTP/2) and automatic fallback to **HTTP/1.1** when fronted by another reverse proxy (Cloudflare, Traefik, AWS ALB, Nginx).
 5. **Shared Infra (`infra`)**: High-throughput PostgreSQL with write-ahead log optimizations and Redis caching singleton.
 
 ---
@@ -57,7 +59,7 @@ This directory contains the production-grade deployment infrastructure for **Log
 - **Gin Microservices**: Defined as `const AppVersion = "1.0.0"` in `apps/server/main.go` and `apps/auth/main.go`. Exposed on all HTTP responses via `X-Server-Version` header.
 
 ### B. Header & Cookie Inspection Matrix
-The Nginx Gateway evaluates requests using the following precedence:
+The HAProxy Gateway evaluates requests using the following precedence:
 
 | Condition / Header | Target Pool | Microservice Targets |
 | :--- | :--- | :--- |
@@ -65,10 +67,10 @@ The Nginx Gateway evaluates requests using the following precedence:
 | `X-Client-Version: 2.x.x` | **GREEN** | `bgs_auth_green`, `bgs_server_green`, `bgs_client_green` |
 | Cookie `client_version=1.x.x` | **BLUE** | Preserves session pool during page reloads |
 | Cookie `client_version=2.x.x` | **GREEN** | Preserves session pool during page reloads |
-| *No Version Header/Cookie* | **ACTIVE POOL** | Routes to active default (`green`, `blue`, or 50/50 split) |
+| *No Version Header/Cookie* | **ACTIVE POOL** | Routes to active default (`green`, `blue`, or canary split) |
 
 ### C. Seamless PWA / SPA Asset Fallback
-When a new Green version is activated while existing users have the Blue SPA loaded, subsequent requests for cached chunk files (`/assets/*.js`) that do not exist on Green will automatically fall back to Blue via Nginx `error_page 404 = @fallback_asset`. This completely eliminates `ChunkLoadError` disruptions.
+When a new Green version is activated while existing users have the Blue SPA loaded, subsequent requests for cached chunk files (`/assets/*.js`) that do not exist on Green will automatically fall back to Blue via HAProxy `retry-on 404` and `backup` server directives. This completely eliminates `ChunkLoadError` disruptions.
 
 ---
 
@@ -78,16 +80,16 @@ When a new Green version is activated while existing users have the Blue SPA loa
 production/
 ├── .env.production.example     # Configuration template
 ├── docker-stack.infra.yml       # Swarm stack: Postgres + Redis + Overlay Network
-├── docker-stack.gateway.yml     # Swarm stack: Nginx Ingress Gateway
+├── docker-stack.gateway.yml     # Swarm stack: HAProxy Ingress Gateway (Port 80)
 ├── docker-stack.blue.yml        # Swarm stack: Blue Microservices (v1.0.0)
 ├── docker-stack.green.yml       # Swarm stack: Green Microservices (v2.0.0)
 ├── gateway/
-│   ├── Dockerfile
-│   ├── nginx.conf               # High-concurrency Nginx tuning
-│   └── conf.d/
-│       ├── 00_maps.conf         # Version mapping and routing rules
-│       ├── active_pool.conf     # Dynamic active pool selector
-│       └── default.conf         # Upstream proxy blocks and fallback locations
+│   ├── Dockerfile              # HAProxy 2.8 LTS Alpine
+│   ├── haproxy.cfg             # HAProxy configuration (h2c, gRPC proto h2, REST)
+│   ├── entrypoint.sh           # Safe startup initializing dynamic maps
+│   └── maps/
+│       ├── active_pool.map     # Dynamic active pool selector (green, blue, split)
+│       └── canary.map          # Sticky client hash distribution (0-100)
 ├── scripts/
 │   ├── init-swarm.sh           # Initialize Swarm & overlay network
 │   ├── build-images.sh         # Build and tag microservice images
@@ -175,7 +177,7 @@ To ramp up traffic progressively:
 ```bash
 ./deploy.sh switch green
 ```
-The gateway hot-reloads Nginx instantly without dropping open connections.
+The gateway hot-reloads HAProxy instantly via master-worker mode (`kill -USR2 1`) without dropping open connections.
 
 ### 6. Emergency Rollback (If Needed)
 If any anomaly is detected on Green:
@@ -209,69 +211,33 @@ curl -sI -H "X-Client-Version: 2.0.0" http://localhost/api/ping | grep -E "X-Ser
 
 ---
 
-## 7. QUIC (HTTP/3) & gRPC Gateway Support
+## 7. Port 80, h2c, and Reverse Proxy Fallback Support
 
-The Production Gateway natively terminates **QUIC (HTTP/3)** over UDP port 443 and reverse-proxies **gRPC** over HTTP/2 and HTTP/3 with dynamic Blue/Green pool routing.
+The Gateway is configured for **Port 80 only**:
 
-### Protocols & Port Mapping
-
+### Protocols & Transport
 | Protocol | Transport | Port | Destination | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **HTTP/1.1** | TCP | `80` | Client / APIs | Includes ACME webroot challenge for Let's Encrypt |
-| **HTTPS (HTTP/1.1 & HTTP/2)** | TCP | `443` | Client / APIs / gRPC | Modern TLS 1.2 / 1.3 termination |
-| **HTTP/3 (QUIC)** | UDP | `443` | Client / APIs / gRPC | Zero-RTT connection migration, Alt-Svc advertised |
-| **gRPC (`/v1.AuthService/`)** | HTTP/2 / HTTP/3 | `443` | `bgs_auth_<pool>:50051` | Ultra-low latency token validation (`grpc_pass`) |
+| **HTTP/1.1** | TCP | `80` | Client / APIs | Standard HTTP/1.1 reverse proxy fallback |
+| **HTTP/2 Cleartext (`h2c`)** | TCP | `80` | Client / APIs / gRPC | Cleartext HTTP/2 prior knowledge (`PRI * HTTP/2.0...`) |
+| **gRPC (`/v1.AuthService/`)** | HTTP/2 Cleartext | `80` | `bgs_auth_<pool>:50051` | Upstream uses `proto h2` for native gRPC |
 
-### Free Automated TLS Certificates (Let's Encrypt / ZeroSSL)
+### Fronting by Another Reverse Proxy
+If another reverse proxy is deployed in front of HAProxy (e.g., Cloudflare, Traefik, AWS ALB, Nginx with TLS termination):
+- If the upstream reverse proxy connects using **HTTP/1.1**, HAProxy accepts and parses it as HTTP/1.1.
+- If the upstream reverse proxy connects using **cleartext HTTP/2 (h2c)**, HAProxy auto-detects the HTTP/2 connection preface and communicates over HTTP/2.
+- HAProxy forwards `X-Forwarded-For`, `X-Forwarded-Proto`, and `Host` headers to downstream microservices.
 
-The Gateway includes native support for obtaining and auto-renewing **100% free, trusted TLS certificates** from Let's Encrypt or ZeroSSL via ACME HTTP-01 challenges.
+### Testing h2c & HTTP/1.1 Locally
 
-#### 1. Initial Certificate Issuance
-Run the automated script with your public domain and contact email:
+#### Test Standard HTTP/1.1
 ```bash
-./scripts/init-letsencrypt.sh api.logistic-bgs.com admin@logistic-bgs.com
+curl -i http://localhost/gateway-healthz
+# Returns: HTTP/1.1 200 OK
 ```
 
-Options:
-- **Let's Encrypt Staging** (test run without rate limits):
-  ```bash
-  STAGING=1 ./scripts/init-letsencrypt.sh api.logistic-bgs.com admin@logistic-bgs.com
-  ```
-- **ZeroSSL** (alternative free 90-day provider):
-  ```bash
-  PROVIDER=zerossl ./scripts/init-letsencrypt.sh api.logistic-bgs.com admin@logistic-bgs.com
-  ```
-
-#### 2. Automatic Fallback for Local & Staging Swarms
-If no external domain or certificate is provided, the Gateway container automatically generates fallback self-signed certificates with SAN (`localhost`, `127.0.0.1`, `gateway`, `*.logistic-bgs.internal`), ensuring HTTPS, QUIC, and gRPC work immediately out-of-the-box.
-
-#### 3. Automated Renewal (Cron)
-Schedule certificate renewal every month via crontab:
+#### Test Cleartext HTTP/2 (h2c)
 ```bash
-0 3 1 * * /path/to/production/scripts/renew-certs.sh >> /var/log/certbot-renew.log 2>&1
+curl -i --http2-prior-knowledge http://localhost/gateway-healthz
+# Returns: HTTP/2 200
 ```
-
-### Testing QUIC (HTTP/3) & gRPC
-
-#### Test QUIC (HTTP/3)
-Using modern `curl` with HTTP/3 support:
-```bash
-# Verify HTTP/3 protocol negotiation
-curl -I --http3 https://localhost/api/ping -k
-
-# Output should include:
-# HTTP/3 200
-# alt-svc: h3=":443"; ma=86400
-# x-served-by-pool: green
-# x-protocol: HTTP/3.0
-```
-
-#### Test gRPC (`AuthService.Validate`)
-Using `grpcurl` or Insomnia:
-```bash
-# Test gRPC Validate method via Gateway (routes to active Blue/Green pool)
-grpcurl -insecure -proto ../gin/proto/v1/auth.proto \
-  -d '{"access_token": "YOUR_JWT_ACCESS_TOKEN"}' \
-  localhost:443 v1.AuthService/Validate
-```
-

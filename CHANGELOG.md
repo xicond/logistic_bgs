@@ -4,6 +4,29 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ## \[Done\] - 2026-10-12
 
+### Gateway: Migrate Gateway Router from Nginx to HAProxy (Port 80 Only, h2c & HTTP/1.1 Fallback) ([production/gateway/Dockerfile](./production/gateway/Dockerfile), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [production/gateway/maps/active_pool.map](./production/gateway/maps/active_pool.map), [production/gateway/maps/canary.map](./production/gateway/maps/canary.map), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml), [production/scripts/switch-traffic.sh](./production/scripts/switch-traffic.sh), [production/scripts/status.sh](./production/scripts/status.sh), [production/scripts/rollback.sh](./production/scripts/rollback.sh), [production/scripts/deploy-gateway.sh](./production/scripts/deploy-gateway.sh), [production/README.md](./production/README.md))
+- **HAProxy 2.8 LTS Migration**:
+  - Replaced Nginx reverse proxy with official HAProxy 2.8 LTS Alpine (`logistic_bgs/gateway:latest`).
+  - Restricted gateway listeners strictly to **Port 80** (`${HTTP_PORT:-80}`), removing obsolete HTTPS (443/tcp) and QUIC (443/udp) bindings.
+- **Cleartext HTTP/2 (`h2c`) & HTTP/1.1 Fallback**:
+  - Configured `bind *:80` in HAProxy to natively accept both standard HTTP/1.1 and cleartext HTTP/2 (`h2c`) via connection preface (`PRI * HTTP/2.0...`) auto-detection.
+  - Allows seamless fallback to HTTP/1.1 when fronted by an external reverse proxy (Cloudflare, Traefik, AWS ALB, Nginx with TLS termination).
+  - Configured internal gRPC upstream proxying (`/v1.AuthService/`) using `proto h2` to communicate directly with internal gRPC microservices on port 50051.
+  - Implemented static asset (`/assets/`) cross-color fallback via HAProxy `retry-on 404` and `backup` servers.
+- **Blue/Green & Dynamic Canary Traffic Management**:
+  - Implemented dynamic traffic maps in [`maps/active_pool.map`](./production/gateway/maps/active_pool.map) and [`maps/canary.map`](./production/gateway/maps/canary.map) for instant, sticky client IP hash routing (`src,crc32,mod(100)`).
+  - Preserved header inspection (`X-Client-Version: 1.x` $\to$ Blue, `2.x` $\to$ Green) and cookie inspection (`client_version`).
+  - Implemented zero-downtime hot reload via HAProxy master-worker mode (`kill -USR2 1`).
+- **Command & Script Compatibility**:
+  - Maintained 100% identical orchestration commands across `Makefile` (`make gateway`, `make switch-green`, `make switch-blue`, `make switch-split`, `make rollback`, `make status`), `deploy.sh`, and `scripts/*.sh`.
+
+### Docker Compose: Add `client-ha` HAProxy Dev Proxy Service ([docker-compose.yml](./docker-compose.yml), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg))
+- **`client-ha` Development Proxy**:
+  - Added `client-ha` service to [`docker-compose.yml`](./docker-compose.yml) running `haproxy:2.8-alpine` on port 80.
+  - Created [`vue/haproxy.dev.cfg`](./vue/haproxy.dev.cfg) routing frontend root `/` to Vite (`vite:5173`) with full WebSocket / HMR support (`timeout tunnel 1h`), REST `/api/v1/auth/` to `auth:8081`, REST `/api/` to `api:8080`, and gRPC `/v1.AuthService/` to `auth:50051` via `proto h2`.
+  - Added Docker Compose profile `[ "ha", "haproxy" ]` to enable seamless alternating execution between `client` (Nginx) and `client-ha` (HAProxy) on port 80.
+
+
 ### Architecture: Decouple Auth Microservice & Clean Up `apps/auth/go.mod` ([gin/apps/auth/go.mod](./gin/apps/auth/go.mod), [gin/pkg/auth/auth_handler.go](./gin/pkg/auth/auth_handler.go), [gin/pkg/auth/auth_grpc.go](./gin/pkg/auth/auth_grpc.go), [gin/pkg/auth/auth_test.go](./gin/pkg/auth/auth_test.go), [gin/pkg/handlers/auth.go](./gin/pkg/handlers/auth.go), [gin/pkg/services/auth_grpc.go](./gin/pkg/services/auth_grpc.go))
 - **Dedicated `pkg/auth` Package**:
   - Extracted `AuthHandler` and `AuthGRPCServer` into an isolated package [`gin/pkg/auth`](./gin/pkg/auth) with unit test coverage ([`auth_test.go`](./gin/pkg/auth/auth_test.go)).

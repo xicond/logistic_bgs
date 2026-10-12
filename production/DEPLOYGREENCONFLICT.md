@@ -2,7 +2,7 @@
 
 Dokumen ini menjelaskan prosedur deployment **Green Release dengan perubahan mayor / breaking changes** (perubahan schema payload API, breaking changes data, redesign UI, atau major migration dari v1.x ke v2.x).
 
-Pada skenario ini, **klien lama (v1.x) dan klien baru (v2.x) tidak kompatibel jika tertukar pool**. Sistem memanfaatkan header `X-Client-Version`, cookie `client_version`, dan fallback aset Nginx Gateway untuk memastikan transisi berjalan mulus tanpa mengganggu pengguna aktif.
+Pada skenario ini, **klien lama (v1.x) dan klien baru (v2.x) tidak kompatibel jika tertukar pool**. Sistem memanfaatkan header `X-Client-Version`, cookie `client_version`, dan fallback aset HAProxy Gateway untuk memastikan transisi berjalan mulus tanpa mengganggu pengguna aktif.
 
 ---
 
@@ -102,7 +102,7 @@ Arahkan trafik standar (user baru / tanpa header khusus) ke Green:
 > **Bagaimana sistem menangani konflik versi saat ini?**
 > 1. **Client Baru (v2.x):** Mengirim header `X-Client-Version: 2.0.0` -> Masuk ke **Green**.
 > 2. **Client Lama (v1.x):** PWA user yang masih terbuka di browser lama tetap mengirim `X-Client-Version: 1.0.0` -> Dipaksa masuk ke **Blue** tanpa error.
-> 3. **Aset Chunk Lama:** Jika user lama meminta `/assets/old-chunk-v1.js`, Gateway Nginx otomatis fallback (`@fallback_asset`) ke Blue jika Green mengembalikan 404, mencegah `ChunkLoadError`.
+> 3. **Aset Chunk Lama:** Jika user lama meminta `/assets/old-chunk-v1.js`, Gateway HAProxy otomatis fallback (`retry-on 404 backup`) ke Blue jika Green mengembalikan 404, mencegah `ChunkLoadError`.
 
 ---
 
