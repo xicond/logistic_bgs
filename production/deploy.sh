@@ -85,26 +85,37 @@ case "${CMD}" in
     ;;
   stop)
     TARGET="${1:-}"
+    if [[ -f "${PROD_DIR}/.env.production" ]]; then
+      set -a
+      # shellcheck disable=SC1090
+      source "${PROD_DIR}/.env.production"
+      set +a
+    fi
+    STACK_BLUE="${STACK_NAME_BLUE:-bgs_blue}"
+    STACK_GREEN="${STACK_NAME_GREEN:-bgs_green}"
+    STACK_GATEWAY="${STACK_NAME_GATEWAY:-bgs_gateway}"
+    STACK_INFRA="${STACK_NAME_INFRA:-bgs_infra}"
+
     case "${TARGET}" in
       blue)
-        echo "==> Removing Blue stack (bgs_blue)..."
-        docker stack rm bgs_blue
+        echo "==> Removing Blue stack (${STACK_BLUE})..."
+        docker stack rm "${STACK_BLUE}"
         ;;
       green)
-        echo "==> Removing Green stack (bgs_green)..."
-        docker stack rm bgs_green
+        echo "==> Removing Green stack (${STACK_GREEN})..."
+        docker stack rm "${STACK_GREEN}"
         ;;
       gateway)
-        echo "==> Removing Gateway stack (bgs_gateway)..."
-        docker stack rm bgs_gateway
+        echo "==> Removing Gateway stack (${STACK_GATEWAY})..."
+        docker stack rm "${STACK_GATEWAY}"
         ;;
       infra)
-        echo "==> Removing Infrastructure stack (bgs_infra)..."
-        docker stack rm bgs_infra
+        echo "==> Removing Infrastructure stack (${STACK_INFRA})..."
+        docker stack rm "${STACK_INFRA}"
         ;;
       all)
         echo "==> Removing all Logistic BGS stacks..."
-        docker stack rm bgs_blue bgs_green bgs_gateway bgs_infra || true
+        docker stack rm "${STACK_BLUE}" "${STACK_GREEN}" "${STACK_GATEWAY}" "${STACK_INFRA}" || true
         ;;
       *)
         echo "Usage: ./deploy.sh stop <blue|green|gateway|infra|all>"

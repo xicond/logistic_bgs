@@ -31,12 +31,32 @@ echo "    - Client Cookie client_version: 2.x   -> Pinned to GREEN"
 echo "    - Gateway Protocol: Port 80 (HTTP/1.1 & cleartext HTTP/2 h2c fallback)"
 echo ""
 
+# Load environment configuration for dynamic stack names
+if [[ -f "${PROD_DIR}/.env.production" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.production"
+  set +a
+elif [[ -f "${PROD_DIR}/.env.production.example" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.production.example"
+  set +a
+fi
+
+if [[ -f "${PROD_DIR}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env"
+  set +a
+fi
+
 echo "==> Swarm Stacks & Services:"
-docker service ls --filter "name=bgs_" || echo "No bgs_ services currently active."
+docker service ls || echo "No services currently active."
 
 echo ""
 echo "==> Detailed Replica & Task Overview:"
-for STACK in bgs_gateway bgs_blue bgs_green bgs_infra; do
+for STACK in "${STACK_NAME_GATEWAY:-bgs_gateway}" "${STACK_NAME_BLUE:-bgs_blue}" "${STACK_NAME_GREEN:-bgs_green}" "${STACK_NAME_INFRA:-bgs_infra}"; do
   SERVICES=$(docker service ls --filter "name=${STACK}" -q 2>/dev/null || true)
   if [[ -n "${SERVICES}" ]]; then
     echo "--- Stack: ${STACK} ---"

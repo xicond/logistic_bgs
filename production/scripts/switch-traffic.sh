@@ -80,22 +80,45 @@ fi
 
 echo "==> Updated active_pool.map and canary.map successfully."
 
+# Load environment configuration for dynamic stack and service names
+if [[ -f "${PROD_DIR}/.env.production" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.production"
+  set +a
+elif [[ -f "${PROD_DIR}/.env.production.example" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.production.example"
+  set +a
+fi
+
+if [[ -f "${PROD_DIR}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env"
+  set +a
+fi
+
+STACK_NAME_GATEWAY="${STACK_NAME_GATEWAY:-bgs_gateway}"
+GATEWAY_SVC="${STACK_NAME_GATEWAY}_gateway"
+
 # Trigger zero-downtime HAProxy reload across running gateway tasks
-GATEWAY_TASKS=$(docker service ps -f "name=bgs_gateway_gateway" -f "desired-state=running" -q bgs_gateway_gateway 2>/dev/null || true)
+GATEWAY_TASKS=$(docker service ps -f "name=${GATEWAY_SVC}" -f "desired-state=running" -q "${GATEWAY_SVC}" 2>/dev/null || true)
 
 if [[ -n "${GATEWAY_TASKS}" ]]; then
-  echo "==> Hot-reloading HAProxy configuration on running Gateway Swarm service..."
+  echo "==> Hot-reloading HAProxy configuration on running Gateway Swarm service (${GATEWAY_SVC})..."
   cd "${PROD_DIR}"
-  docker stack deploy --compose-file "${PROD_DIR}/docker-stack.gateway.yml" bgs_gateway >/dev/null 2>&1 || true
+  docker stack deploy --compose-file "${PROD_DIR}/docker-stack.gateway.yml" "${STACK_NAME_GATEWAY}" >/dev/null 2>&1 || true
 
-  for CID in $(docker ps -q --filter "label=com.docker.swarm.service.name=bgs_gateway_gateway" 2>/dev/null || true); do
+  for CID in $(docker ps -q --filter "label=com.docker.swarm.service.name=${GATEWAY_SVC}" 2>/dev/null || true); do
     docker cp "${ACTIVE_MAP}" "${CID}:/usr/local/etc/haproxy/maps/active_pool.map" 2>/dev/null || true
     docker cp "${CANARY_MAP}" "${CID}:/usr/local/etc/haproxy/maps/canary.map" 2>/dev/null || true
     docker exec "${CID}" kill -USR2 1 2>/dev/null || true
   done
   echo "==> HAProxy reloaded successfully with zero downtime!"
 else
-  echo "==> Note: Gateway stack not yet active. Setting will take effect upon deployment."
+  echo "==> Note: Gateway stack (${STACK_NAME_GATEWAY}) not yet active. Setting will take effect upon deployment."
 fi
 
 echo "=========================================================="
