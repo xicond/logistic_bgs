@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+REGISTRY="${1:-}"
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
@@ -13,6 +15,10 @@ set -a
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
 set +a
+
+if [[ -n "${REGISTRY}" ]]; then
+  export IMAGE_REGISTRY="${REGISTRY}"
+fi
 
 STACK_NAME="${STACK_NAME_GATEWAY:-bgs_gateway}"
 

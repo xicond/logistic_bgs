@@ -54,13 +54,13 @@ docker build \
   -f "${ROOT_DIR}/gin/Dockerfile" \
   "${ROOT_DIR}"
 
-echo "==> [4/7] Building Vue SPA & PWA Client (runtime)..."
-docker build \
-  -t "${REGISTRY}/client:${VERSION}" \
-  --build-arg APP_VERSION="${VERSION}" \
-  --target runtime \
-  -f "${ROOT_DIR}/vue/Dockerfile" \
-  "${ROOT_DIR}/vue"
+# echo "==> [4/7] Building Vue SPA & PWA Client (runtime)..."
+# docker build \
+#   -t "${REGISTRY}/client:${VERSION}" \
+#   --build-arg APP_VERSION="${VERSION}" \
+#   --target runtime \
+#   -f "${ROOT_DIR}/vue/Dockerfile" \
+#   "${ROOT_DIR}/vue"
 
 echo "==> [5/7] Building HAProxy Gateway Router..."
 docker build \
@@ -68,13 +68,13 @@ docker build \
   -f "${PROD_DIR}/gateway/Dockerfile" \
   "${PROD_DIR}/gateway"
 
-echo "==> [6/7] Building SPA Go Static Asset Server..."
-docker build \
-  -t "${REGISTRY}/spa-go:${VERSION}" \
-  --build-arg APP_VERSION="${VERSION}" \
-  --target runtime \
-  -f "${ROOT_DIR}/gin/apps/spa/Dockerfile" \
-  "${ROOT_DIR}"
+# echo "==> [6/7] Building SPA Go Static Asset Server..."
+# docker build \
+#   -t "${REGISTRY}/spa-go:${VERSION}" \
+#   --build-arg APP_VERSION="${VERSION}" \
+#   --target runtime \
+#   -f "${ROOT_DIR}/gin/apps/spa/Dockerfile" \
+#   "${ROOT_DIR}"
 
 echo "==> [7/7] Building SPA Go FastHTTP Static Asset Server..."
 docker build \

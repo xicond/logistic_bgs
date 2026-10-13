@@ -3,10 +3,11 @@ set -euo pipefail
 
 COLOR="${1:-}"
 VERSION="${2:-}"
+REGISTRY="${3:-}"
 
 if [[ "${COLOR}" != "blue" && "${COLOR}" != "green" ]]; then
-  echo "Usage: $0 <blue|green> [version]"
-  echo "Example: $0 blue 1.0.0"
+  echo "Usage: $0 <blue|green> [version] [registry]"
+  echo "Example: $0 blue 1.0.0 registry.gitlab.com/xicond-group/brinks"
   echo "Example: $0 green 2.0.0"
   exit 1
 fi
@@ -23,6 +24,11 @@ set -a
 # shellcheck disable=SC1090
 source "${ENV_FILE}"
 set +a
+
+# Override IMAGE_REGISTRY if passed as 3rd parameter
+if [[ -n "${REGISTRY}" ]]; then
+  export IMAGE_REGISTRY="${REGISTRY}"
+fi
 
 # Set version according to color
 if [[ -n "${VERSION}" ]]; then
@@ -56,7 +62,7 @@ docker stack deploy \
   "${STACK_NAME}"
 
 echo "==> Verifying replica convergence for ${STACK_NAME}..."
-SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_auth-fasthttp" "${STACK_NAME}_server" "${STACK_NAME}_client")
+SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_auth-fasthttp" "${STACK_NAME}_server")
 
 for SVC in "${SERVICES[@]}"; do
   echo "==> Checking service ${SVC}..."

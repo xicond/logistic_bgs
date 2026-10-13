@@ -1,6 +1,6 @@
 # ==============================================================================
-# ACTIVE POOL CONFIGURATION - 100% GREEN
+# ACTIVE POOL CONFIGURATION - 100% BLUE
 # Generated on: 2026-10-12T15:32:26Z
 # ==============================================================================
 mode version_aware
-pool green
+pool blue

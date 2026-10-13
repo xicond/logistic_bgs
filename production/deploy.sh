@@ -61,7 +61,7 @@ case "${CMD}" in
     "${SCRIPTS_DIR}/deploy-infra.sh"
     ;;
   gateway)
-    "${SCRIPTS_DIR}/deploy-gateway.sh"
+    "${SCRIPTS_DIR}/deploy-gateway.sh" "$@"
     ;;
   blue)
     "${SCRIPTS_DIR}/deploy-color.sh" blue "$@"
