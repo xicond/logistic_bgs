@@ -101,9 +101,6 @@ export default defineConfig({
           ) {
             return 'vendor-element'
           }
-          if (id.includes('node_modules/axios/')) {
-            return 'vendor-axios'
-          }
         },
       },
     },

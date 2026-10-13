@@ -49,8 +49,8 @@ services:
           cpus: "2.0"
           memory: 2048M
         reservations:
-          cpus: "0.5"
-          memory: 512M
+          cpus: "0.2"
+          memory: 256M
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-bgs_admin} -d ${DB_NAME:-logistic_bgs_prod}" ]
       interval: 10s
@@ -83,8 +83,8 @@ services:
           cpus: "1.0"
           memory: 512M
         reservations:
-          cpus: "0.2"
-          memory: 128M
+          cpus: "0.05"
+          memory: 64M
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 10s
@@ -100,5 +100,5 @@ volumes:
 
 networks:
   bgs-net:
-    driver: overlay
-    attachable: true
+    name: ${SWARM_NETWORK:-bgs-net}
+    external: true

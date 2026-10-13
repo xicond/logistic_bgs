@@ -70,6 +70,11 @@ func NewAuthFastHTTPServer(cfg *Config, dbInstance ...*database.DBInstance) *Aut
 	}
 }
 
+// SetDBInstance dynamically sets or updates the database instance (e.g. after background reconnect).
+func (s *AuthFastHTTPServer) SetDBInstance(db *database.DBInstance) {
+	s.dbInstance = db
+}
+
 // HandleRequest routes incoming HTTP requests to their appropriate handlers.
 //
 // Params:
@@ -80,7 +85,7 @@ func (s *AuthFastHTTPServer) HandleRequest(ctx *fasthttp.RequestCtx) {
 	switch path {
 	case "/api/v1/auth/validate-token", "/v1/auth/validate-token", "/validate-token", "/_check_auth", "/api/v1/auth/validate", "/validate":
 		s.handleValidateToken(ctx)
-	case "/ping", "/healthz":
+	case "/ping", "/healthz", "/api/ping":
 		s.handlePing(ctx)
 	default:
 		// If path ends with /validate-token or is root "/" when proxied directly

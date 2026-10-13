@@ -39,8 +39,8 @@ services:
           cpus: "1.0"
           memory: 512M
         reservations:
-          cpus: "0.2"
-          memory: 128M
+          cpus: "0.05"
+          memory: 64M
     healthcheck:
       test: [ "CMD-SHELL", "curl -sf http://127.0.0.1/gateway-healthz || exit 1" ]
       interval: 5s
@@ -58,4 +58,5 @@ configs:
 
 networks:
   bgs-net:
+    name: ${SWARM_NETWORK:-bgs-net}
     external: true

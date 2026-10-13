@@ -3,13 +3,13 @@ version: "3.8"
 services:
   # Blue Auth Microservice (Dedicated Authentication & JWT)
   auth:
-    image: ${IMAGE_REGISTRY:-logistic_bgs}/auth:${VERSION_BLUE:-1.0.0}
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/auth:${VERSION_AUTH:-1.0.0}
     environment:
       PORT: 8080
       REST_PORT: 8080
       GRPC_PORT: 50051
       APP_ENV: ${APP_ENV:-production}
-      BASE_URL: ${BASE_URL:-http://localhost}
+      BASE_URL: ${BASE_URL:-http://localhost/api}
       DB_DRIVER: postgres
       DB_HOST: ${DB_HOST:-postgres}
       DB_PORT: ${DB_PORT:-5432}
@@ -58,10 +58,10 @@ services:
           cpus: "1.0"
           memory: 512M
         reservations:
-          cpus: "0.2"
-          memory: 128M
+          cpus: "0.05"
+          memory: 64M
     healthcheck:
-      test: [ "CMD", "/app/healthcheck" ]
+      test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8080/api/ping" ]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -69,9 +69,9 @@ services:
 
   # Blue Auth FastHTTP Microservice (Ultra-fast Zero-Copy Token Validation)
   auth-fasthttp:
-    image: ${IMAGE_REGISTRY:-logistic_bgs}/auth-fasthttp:${VERSION_BLUE:-1.0.0}
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/auth-fasthttp:${VERSION_AUTH_FAST:-1.0.0}
     environment:
-      PORT: 8082
+      PORT: 8080
       APP_ENV: ${APP_ENV:-production}
       JWT_ACCESS_PUBLIC_KEY_PATH: ${JWT_ACCESS_PUBLIC_KEY_PATH:-/app/certs/jwt_access_public.pem}
       DB_DRIVER: postgres
@@ -115,10 +115,10 @@ services:
           cpus: "1.0"
           memory: 256M
         reservations:
-          cpus: "0.1"
-          memory: 64M
+          cpus: "0.05"
+          memory: 32M
     healthcheck:
-      test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8082/healthz" ]
+      test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8080/ping" ]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -126,11 +126,11 @@ services:
 
   # Blue Server Microservice (Business Logic, Quotations, Proformas, Clients, RBAC)
   server:
-    image: ${IMAGE_REGISTRY:-logistic_bgs}/server:${VERSION_BLUE:-1.0.0}
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/server:${VERSION_SERVER:-1.0.0}
     environment:
       PORT: 8080
       APP_ENV: ${APP_ENV:-production}
-      BASE_URL: ${BASE_URL:-http://localhost}
+      BASE_URL: ${BASE_URL:-http://localhost/api}
       DB_DRIVER: postgres
       DB_HOST: ${DB_HOST:-postgres}
       DB_PORT: ${DB_PORT:-5432}
@@ -179,25 +179,33 @@ services:
           cpus: "2.0"
           memory: 1024M
         reservations:
-          cpus: "0.5"
-          memory: 256M
+          cpus: "0.1"
+          memory: 128M
     healthcheck:
-      test: [ "CMD", "/app/healthcheck" ]
+      test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8080/api/ping" ]
       interval: 10s
       timeout: 3s
       retries: 3
       start_period: 10s
 
-  # Blue Client Microservice (Vue 3 SPA & PWA)
+  # Blue Client Microservice (Vue 3 SPA & PWA via High-Performance Go FastHTTP)
   client:
-    image: ${IMAGE_REGISTRY:-logistic_bgs}/client:${VERSION_BLUE:-1.0.0}
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/spa-go-fasthttp:${VERSION_CLIENT:-1.0.0}
+    environment:
+      PORT: 80
+      STATIC_DIR: /app/dist
+      COMPRESSED: auto
+      GOGC: 100
+      GOMEMLIMIT: 256MiB
     networks:
       bgs-net:
         aliases:
           - bgs_client_blue
+          - bgs_spa_blue
+          - bgs_spa_fast_blue
     deploy:
       mode: replicated
-      replicas: ${REPLICAS_CLIENT:-2}
+      replicas: ${REPLICAS_CLIENT:-1}
       update_config:
         parallelism: 1
         delay: 5s
@@ -217,10 +225,10 @@ services:
           cpus: "0.5"
           memory: 256M
         reservations:
-          cpus: "0.1"
-          memory: 64M
+          cpus: "0.05"
+          memory: 32M
     healthcheck:
-      test: [ "CMD-SHELL", "wget -qO- http://127.0.0.1/healthz || exit 1" ]
+      test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:80/ping" ]
       interval: 10s
       timeout: 3s
       retries: 3
@@ -228,4 +236,5 @@ services:
 
 networks:
   bgs-net:
+    name: ${SWARM_NETWORK:-bgs-net}
     external: true

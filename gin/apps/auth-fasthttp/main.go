@@ -32,7 +32,7 @@ func main() {
 	if cfg.PkgConfig != nil && cfg.PkgConfig.DBHost != "" {
 		db, err := database.Connect(cfg.PkgConfig)
 		if err != nil {
-			log.Printf("[Auth-FastHTTP] Warning: DB connection unavailable: %v", err)
+			log.Printf("[Auth-FastHTTP] Warning: DB connection unavailable at startup: %v. Will retry in background...", err)
 		} else {
 			dbInstance = db
 			log.Println("[Auth-FastHTTP] Connected to database with RBAC permission cache enabled")
@@ -40,6 +40,21 @@ func main() {
 	}
 
 	authServer := NewAuthFastHTTPServer(cfg, dbInstance)
+
+	// If DB connection failed at startup, retry in background until connected
+	if dbInstance == nil && cfg.PkgConfig != nil && cfg.PkgConfig.DBHost != "" {
+		go func() {
+			for {
+				time.Sleep(3 * time.Second)
+				db, err := database.Connect(cfg.PkgConfig)
+				if err == nil {
+					authServer.SetDBInstance(db)
+					log.Println("[Auth-FastHTTP] Background reconnect to database succeeded!")
+					return
+				}
+			}
+		}()
+	}
 	addr := fmt.Sprintf(":%s", cfg.Port)
 
 	server := &fasthttp.Server{

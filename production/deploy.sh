@@ -12,34 +12,39 @@ Usage:
   ./deploy.sh <command> [arguments...]
 
 Commands:
-  init                  Initialize Docker Swarm node & overlay network (bgs-net)
-  build <version>       Build and tag microservices & gateway Docker images
-  push <version>        Push built images to remote container registry
-  infra                 Deploy shared persistent infrastructure (Postgres + Redis)
-  gateway               Deploy HAProxy Gateway reverse proxy
-  blue [version]        Deploy Blue microservices stack (auth, auth-fasthttp, server, client)
-  green [version]       Deploy Green microservices stack (auth, auth-fasthttp, server, client)
-  switch <color|split>  Switch active traffic (green, blue, or split for 50/50 canary)
-  rollback              Instantly switch active traffic to previous color
-  status                Show Swarm service states, replicas, and active pool
-  stop <blue|green|all> Remove specific stack from Swarm cluster
+  init                                 Initialize Docker Swarm node & overlay network (bgs-net)
+  build <version> [service] [repo]     Build Docker image(s) (services: auth, auth-fasthttp, server, client, gateway, all)
+  push <version> [service] [repo]      Push Docker image(s) to registry (services: auth, auth-fasthttp, server, client, gateway, all)
+  infra                                Deploy shared persistent infrastructure (Postgres + Redis)
+  gateway                              Deploy HAProxy Gateway reverse proxy
+  blue [version] [service] [repo]      Deploy Blue stack or specific microservice
+  green [version] [service] [repo]     Deploy Green stack or specific microservice
+  switch <color|split>                 Switch active traffic (green, blue, or split for 50/50 canary)
+  rollback                             Instantly switch active traffic to previous color
+  status                               Show Swarm service states, replicas, and active pool
+  stop <blue|green|gateway|infra|all>  Remove specific stack from Swarm cluster
 
 Examples:
+  # Deploy full Blue stack:
   ./deploy.sh init
-  ./deploy.sh build 1.0.0
-  ./deploy.sh push 1.0.0
   ./deploy.sh infra
-  ./deploy.sh blue 1.0.0
+  ./deploy.sh build 1.0.0
+  ./deploy.sh push 1.0.0 registry.gitlab.com/xicond-group/brinks
+  ./deploy.sh blue 1.0.0 registry.gitlab.com/xicond-group/brinks
   ./deploy.sh gateway
   ./deploy.sh switch blue
 
-  # Later, for zero-downtime Green release:
-  ./deploy.sh build 2.0.0
-  ./deploy.sh push 2.0.0
-  ./deploy.sh green 2.0.0
-  # (Test Green with: curl -H "X-Client-Version: 2.0.0" http://localhost/api/ping)
+  # Deploy single service update (e.g. server only):
+  ./deploy.sh build 1.0.1 server registry.gitlab.com/xicond-group/brinks
+  ./deploy.sh push 1.0.1 server registry.gitlab.com/xicond-group/brinks
+  ./deploy.sh blue 1.0.1 server registry.gitlab.com/xicond-group/brinks
+
+  # Zero-downtime Green release (full or per-service):
+  ./deploy.sh build 2.0.0 all registry.gitlab.com/xicond-group/brinks
+  ./deploy.sh push 2.0.0 all registry.gitlab.com/xicond-group/brinks
+  ./deploy.sh green 2.0.0 registry.gitlab.com/xicond-group/brinks
+  # Test Green: curl -H "X-Client-Version: 2.0.0" http://localhost/api/ping
   ./deploy.sh switch green
-  # (Or canary 50/50: ./deploy.sh switch split)
 EOF
   exit 1
 }
@@ -89,12 +94,20 @@ case "${CMD}" in
         echo "==> Removing Green stack (bgs_green)..."
         docker stack rm bgs_green
         ;;
+      gateway)
+        echo "==> Removing Gateway stack (bgs_gateway)..."
+        docker stack rm bgs_gateway
+        ;;
+      infra)
+        echo "==> Removing Infrastructure stack (bgs_infra)..."
+        docker stack rm bgs_infra
+        ;;
       all)
         echo "==> Removing all Logistic BGS stacks..."
         docker stack rm bgs_blue bgs_green bgs_gateway bgs_infra || true
         ;;
       *)
-        echo "Usage: ./deploy.sh stop <blue|green|all>"
+        echo "Usage: ./deploy.sh stop <blue|green|gateway|infra|all>"
         exit 1
         ;;
     esac

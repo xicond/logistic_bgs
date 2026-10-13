@@ -2,14 +2,55 @@
 set -euo pipefail
 
 COLOR="${1:-}"
-VERSION="${2:-}"
-REGISTRY="${3:-}"
+ARG2="${2:-}"
+ARG3="${3:-}"
+ARG4="${4:-}"
 
 if [[ "${COLOR}" != "blue" && "${COLOR}" != "green" ]]; then
-  echo "Usage: $0 <blue|green> [version] [registry]"
-  echo "Example: $0 blue 1.0.0 registry.gitlab.com/xicond-group/brinks"
-  echo "Example: $0 green 2.0.0"
+  echo "Usage: $0 <blue|green> [version] [service] [registry]"
+  echo "Services: auth | auth-fasthttp | server | client | all (default)"
+  echo "Examples:"
+  echo "  $0 blue 1.0.0"
+  echo "  $0 blue 1.0.0 server"
+  echo "  $0 blue 1.0.0 server registry.gitlab.com/xicond-group/brinks"
+  echo "  $0 green 2.0.0"
+  echo "  $0 green 2.0.0 auth-fasthttp"
   exit 1
+fi
+
+is_service() {
+  case "$1" in
+    auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|all) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+normalize_service() {
+  case "$1" in
+    spa|spa-fasthttp|spa-go-fasthttp) echo "client" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+SERVICE="all"
+VERSION=""
+REGISTRY=""
+
+if is_service "${ARG2}"; then
+  # Format: <color> <service> [version] [registry]
+  SERVICE="$(normalize_service "${ARG2}")"
+  VERSION="${ARG3}"
+  REGISTRY="${ARG4}"
+elif is_service "${ARG3}"; then
+  # Format: <color> <version> <service> [registry]
+  VERSION="${ARG2}"
+  SERVICE="$(normalize_service "${ARG3}")"
+  REGISTRY="${ARG4}"
+else
+  # Format: <color> [version] [registry]
+  VERSION="${ARG2}"
+  REGISTRY="${ARG3}"
+  SERVICE="all"
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,7 +66,7 @@ set -a
 source "${ENV_FILE}"
 set +a
 
-# Override IMAGE_REGISTRY if passed as 3rd parameter
+# Override IMAGE_REGISTRY if passed
 if [[ -n "${REGISTRY}" ]]; then
   export IMAGE_REGISTRY="${REGISTRY}"
 fi
@@ -46,36 +87,113 @@ elif [[ "${COLOR}" == "green" && -z "${TARGET_VERSION}" ]]; then
   TARGET_VERSION="${VERSION_GREEN:-2.0.0}"
 fi
 
+export VERSION_AUTH="${VERSION_AUTH:-${TARGET_VERSION}}"
+export VERSION_AUTH_FAST="${VERSION_AUTH_FAST:-${TARGET_VERSION}}"
+export VERSION_SERVER="${VERSION_SERVER:-${TARGET_VERSION}}"
+export VERSION_CLIENT="${VERSION_CLIENT:-${TARGET_VERSION}}"
+
 STACK_NAME="bgs_${COLOR}"
 COMPOSE_FILE="${PROD_DIR}/docker-stack.${COLOR}.yml"
 
-echo "=========================================================="
-echo "Deploying [${COLOR^^}] Microservices Stack"
-echo "Stack: ${STACK_NAME}"
-echo "Version: ${TARGET_VERSION}"
-echo "Compose File: ${COMPOSE_FILE}"
-echo "=========================================================="
+if [[ "${SERVICE}" != "all" ]]; then
+  case "${SERVICE}" in
+    auth)
+      IMAGE_NAME="auth"
+      SWARM_SVC="${STACK_NAME}_auth"
+      export VERSION_AUTH="${TARGET_VERSION}"
+      ;;
+    auth-fasthttp)
+      IMAGE_NAME="auth-fasthttp"
+      SWARM_SVC="${STACK_NAME}_auth-fasthttp"
+      export VERSION_AUTH_FAST="${TARGET_VERSION}"
+      ;;
+    server)
+      IMAGE_NAME="server"
+      SWARM_SVC="${STACK_NAME}_server"
+      export VERSION_SERVER="${TARGET_VERSION}"
+      ;;
+    client)
+      IMAGE_NAME="spa-go-fasthttp"
+      SWARM_SVC="${STACK_NAME}_client"
+      export VERSION_CLIENT="${TARGET_VERSION}"
+      ;;
+    *)
+      echo "Unknown service: ${SERVICE}"
+      exit 1
+      ;;
+  esac
 
-cd "${PROD_DIR}"
-docker stack deploy \
-  --compose-file "${COMPOSE_FILE}" \
-  "${STACK_NAME}"
+  TARGET_IMAGE="${IMAGE_REGISTRY}/${IMAGE_NAME}:${TARGET_VERSION}"
 
-echo "==> Verifying replica convergence for ${STACK_NAME}..."
-SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_auth-fasthttp" "${STACK_NAME}_server")
+  echo "=========================================================="
+  echo "Deploying Single Service [${SERVICE}] to [${COLOR^^}] Pool"
+  echo "Stack Name:     ${STACK_NAME}"
+  echo "Swarm Service:  ${SWARM_SVC}"
+  echo "Target Image:   ${TARGET_IMAGE}"
+  echo "=========================================================="
 
-for SVC in "${SERVICES[@]}"; do
-  echo "==> Checking service ${SVC}..."
+  # If service already exists in Swarm, perform direct rolling update
+  if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
+    echo "==> Performing rolling update on existing Swarm service: ${SWARM_SVC}..."
+    docker service update \
+      --force \
+      --with-registry-auth \
+      --image "${TARGET_IMAGE}" \
+      "${SWARM_SVC}"
+  else
+    echo "==> Service ${SWARM_SVC} does not exist in Swarm yet; deploying stack via compose..."
+    cd "${PROD_DIR}"
+    docker stack deploy \
+      --with-registry-auth \
+      --resolve-image always \
+      --compose-file "${COMPOSE_FILE}" \
+      "${STACK_NAME}"
+  fi
+
+  echo "==> Verifying replica convergence for ${SWARM_SVC}..."
   RETRY=0
   MAX_RETRIES=20
-  until docker service ls --filter "name=${SVC}" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
+  until docker service ls --filter "name=^${SWARM_SVC}$" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
     sleep 3
     RETRY=$((RETRY+1))
   done
-done
 
-echo "=========================================================="
-echo "Deployment of [${COLOR^^}] (v${TARGET_VERSION}) completed successfully!"
-echo "You can now test this pool via header: X-Client-Version: ${TARGET_VERSION}"
-echo "Or switch global traffic using: ./scripts/switch-traffic.sh ${COLOR}"
-echo "=========================================================="
+  echo "=========================================================="
+  echo "Deployment of [${SWARM_SVC}] (image: ${TARGET_IMAGE}) completed successfully!"
+  echo "=========================================================="
+
+else
+  echo "=========================================================="
+  echo "Deploying All Microservices in [${COLOR^^}] Stack"
+  echo "Stack:        ${STACK_NAME}"
+  echo "Version:      ${TARGET_VERSION}"
+  echo "Registry:     ${IMAGE_REGISTRY}"
+  echo "Compose File: ${COMPOSE_FILE}"
+  echo "=========================================================="
+
+  cd "${PROD_DIR}"
+  docker stack deploy \
+    --with-registry-auth \
+    --resolve-image always \
+    --compose-file "${COMPOSE_FILE}" \
+    "${STACK_NAME}"
+
+  echo "==> Verifying replica convergence for ${STACK_NAME}..."
+  SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_auth-fasthttp" "${STACK_NAME}_server" "${STACK_NAME}_client")
+
+  for SVC in "${SERVICES[@]}"; do
+    echo "==> Checking service ${SVC}..."
+    RETRY=0
+    MAX_RETRIES=20
+    until docker service ls --filter "name=^${SVC}$" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
+      sleep 3
+      RETRY=$((RETRY+1))
+    done
+  done
+
+  echo "=========================================================="
+  echo "Deployment of [${COLOR^^}] (v${TARGET_VERSION}) completed successfully!"
+  echo "You can now test this pool via header: X-Client-Version: ${TARGET_VERSION}"
+  echo "Or switch global traffic using: ./scripts/switch-traffic.sh ${COLOR}"
+  echo "=========================================================="
+fi

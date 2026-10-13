@@ -16,7 +16,8 @@ core.register_action("check_auth", { "http-req" }, function(txn)
 
     -- 2. Bypass public, ping, healthcheck, and direct auth routes
     local path = txn.sf:path()
-    if path == "/api/ping" or path == "/ping" or path == "/healthz" or path == "/gateway-healthz" or path == "/_check_auth" or path:find("^/api/v1/auth/") then
+    if path == "/api/ping" or path == "/ping" or path == "/gateway-healthz" or path == "/_check_auth" or path:find("^/api/v1/auth/") then
+        txn:set_var("txn.auth_ok", true)
         return
     end
 
@@ -36,11 +37,11 @@ core.register_action("check_auth", { "http-req" }, function(txn)
 
     -- 4. Target pool resolution for blue/green routing
     local pool = txn:get_var("txn.pool")
-    local auth_host = "auth-fasthttp:8082"
+    local auth_host = "auth-fasthttp:8080"
     if pool == "blue" then
-        auth_host = "bgs_auth_fast_blue:8082"
+        auth_host = "bgs_auth_fast_blue:8080"
     elseif pool == "green" then
-        auth_host = "bgs_auth_fast_green:8082"
+        auth_host = "bgs_auth_fast_green:8080"
     end
 
     local env_host = os.getenv("AUTH_FAST_HOST")

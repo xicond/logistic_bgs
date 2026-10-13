@@ -56,9 +56,31 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 		gormDialector = postgres.Open(dsn)
 	}
 
-	db, err := gorm.Open(gormDialector, gormConfig)
+	var db *gorm.DB
+	var err error
+	maxAttempts := 12
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		db, err = gorm.Open(gormDialector, gormConfig)
+		if err == nil {
+			if sqlDB, dbErr := db.DB(); dbErr == nil {
+				pingCtx, pingCancel := context.WithTimeout(context.Background(), 3*time.Second)
+				err = sqlDB.PingContext(pingCtx)
+				pingCancel()
+				if err == nil {
+					break
+				}
+			}
+		}
+
+		if attempt < maxAttempts {
+			log.Printf("[Database] Connecting to %s:%s (attempt %d/%d) failed: %v. Retrying in 2s...",
+				cfg.DBHost, cfg.DBPort, attempt, maxAttempts, err)
+			time.Sleep(3 * time.Second)
+		}
+	}
+
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to database: %w", err)
+		return nil, fmt.Errorf("failed to connect to database after %d attempts: %w", maxAttempts, err)
 	}
 
 	sqlDB, err := db.DB()
@@ -70,6 +92,7 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 	sqlDB.SetMaxOpenConns(cfg.DBMaxOpenConns)
 	sqlDB.SetMaxIdleConns(cfg.DBMaxIdleConns)
 	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeMinutes) * time.Minute)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 
 	// Initialize database custom enum types before AutoMigrate runs
 	if err := initDatabaseEnums(db, cfg.DBDriver); err != nil {
@@ -768,7 +791,6 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_activities_id_active ON activities (id DESC) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_activities_client_active ON activities (client) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_activities_client_id ON activities (client_id)",
-		"CREATE INDEX IF NOT EXISTS idx_activities_customer_id ON activities (customer_id)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_from ON activities (from_location)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_to ON activities (to_location)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_or_number ON activities (or_number)",

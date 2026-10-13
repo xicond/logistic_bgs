@@ -57,6 +57,10 @@ func SetupRouter(
 		basePath = cfg.GetBasePath()
 	}
 	baseGroup := router.Group(basePath)
+	pingHandler := func(c *gin.Context) {
+		c.JSON(200, gin.H{"status": "ok", "service": "auth"})
+	}
+	baseGroup.GET("/ping", pingHandler)
 
 	registerAuthRoutes := func(g *gin.RouterGroup) {
 		authGroup := g.Group("/auth")
