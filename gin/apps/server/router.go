@@ -7,6 +7,7 @@ import (
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/handlers"
 	"logistic_bgs/pkg/middleware"
+	"logistic_bgs/pkg/models"
 	v1 "logistic_bgs/pkg/proto/v1"
 	"logistic_bgs/pkg/services"
 
