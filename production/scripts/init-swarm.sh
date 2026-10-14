@@ -4,13 +4,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# Load environment configuration if available
-if [[ -f "${PROD_DIR}/.env.production" ]]; then
+# Load environment configuration (.env first, then .env.example fallback)
+if [[ -f "${PROD_DIR}/.env" ]]; then
   # shellcheck disable=SC1090,SC1091
-  source "${PROD_DIR}/.env.production"
-elif [[ -f "${PROD_DIR}/.env.production.example" ]]; then
+  source "${PROD_DIR}/.env"
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   # shellcheck disable=SC1090,SC1091
-  source "${PROD_DIR}/.env.production.example"
+  source "${PROD_DIR}/.env.example"
 fi
 
 NETWORK_NAME="${SWARM_NETWORK:-bgs-net}"

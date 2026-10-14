@@ -56,15 +56,17 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-ENV_FILE="${PROD_DIR}/.env.production"
-if [[ ! -f "${ENV_FILE}" ]]; then
-  cp "${PROD_DIR}/.env.production.example" "${ENV_FILE}"
+if [[ -f "${PROD_DIR}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env"
+  set +a
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.example"
+  set +a
 fi
-
-set -a
-# shellcheck disable=SC1090
-source "${ENV_FILE}"
-set +a
 
 # Override IMAGE_REGISTRY if passed
 if [[ -n "${REGISTRY}" ]]; then
@@ -92,7 +94,11 @@ export VERSION_AUTH_FAST="${VERSION_AUTH_FAST:-${TARGET_VERSION}}"
 export VERSION_SERVER="${VERSION_SERVER:-${TARGET_VERSION}}"
 export VERSION_CLIENT="${VERSION_CLIENT:-${TARGET_VERSION}}"
 
-STACK_NAME="bgs_${COLOR}"
+if [[ "${COLOR}" == "blue" ]]; then
+  STACK_NAME="${STACK_NAME_BLUE:-bgs_blue}"
+else
+  STACK_NAME="${STACK_NAME_GREEN:-bgs_green}"
+fi
 COMPOSE_FILE="${PROD_DIR}/docker-stack.${COLOR}.yml"
 
 if [[ "${SERVICE}" != "all" ]]; then
@@ -132,31 +138,50 @@ if [[ "${SERVICE}" != "all" ]]; then
   echo "Target Image:   ${TARGET_IMAGE}"
   echo "=========================================================="
 
-  # If service already exists in Swarm, perform direct rolling update
-  if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
-    echo "==> Performing rolling update on existing Swarm service: ${SWARM_SVC}..."
-    docker service update \
-      --force \
-      --with-registry-auth \
-      --image "${TARGET_IMAGE}" \
-      "${SWARM_SVC}"
-  else
-    echo "==> Service ${SWARM_SVC} does not exist in Swarm yet; deploying stack via compose..."
-    cd "${PROD_DIR}"
-    docker stack deploy \
-      --with-registry-auth \
-      --resolve-image always \
-      --compose-file "${COMPOSE_FILE}" \
-      "${STACK_NAME}"
-  fi
+  TARGET_REP=""
+  case "${SERVICE}" in
+    auth) TARGET_REP="${REPLICAS_AUTH:-2}" ;;
+    auth-fasthttp) TARGET_REP="${REPLICAS_AUTH_FAST:-2}" ;;
+    server) TARGET_REP="${REPLICAS_SERVER:-3}" ;;
+    client) TARGET_REP="${REPLICAS_CLIENT:-1}" ;;
+  esac
 
-  echo "==> Verifying replica convergence for ${SWARM_SVC}..."
-  RETRY=0
-  MAX_RETRIES=20
-  until docker service ls --filter "name=^${SWARM_SVC}$" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
-    sleep 3
-    RETRY=$((RETRY+1))
-  done
+  # If replicas is 0, scale down/stop the service directly
+  if [[ "${TARGET_REP}" -eq 0 ]]; then
+    if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
+      echo "==> Replicas for ${SERVICE} is 0. Scaling down/stopping ${SWARM_SVC} to 0 replicas..."
+      docker service scale "${SWARM_SVC}=0"
+    else
+      echo "==> Service ${SWARM_SVC} does not exist and replicas is 0. Nothing to start."
+    fi
+  else
+    # If service already exists in Swarm, perform direct rolling update
+    if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
+      echo "==> Performing rolling update on existing Swarm service: ${SWARM_SVC}..."
+      docker service update \
+        --force \
+        --with-registry-auth \
+        --image "${TARGET_IMAGE}" \
+        --replicas "${TARGET_REP}" \
+        "${SWARM_SVC}"
+    else
+      echo "==> Service ${SWARM_SVC} does not exist in Swarm yet; deploying stack via compose..."
+      cd "${PROD_DIR}"
+      docker stack deploy \
+        --with-registry-auth \
+        --resolve-image always \
+        --compose-file "${COMPOSE_FILE}" \
+        "${STACK_NAME}"
+    fi
+
+    echo "==> Verifying replica convergence for ${SWARM_SVC}..."
+    RETRY=0
+    MAX_RETRIES=20
+    until docker service ls --filter "name=^${SWARM_SVC}$" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
+      sleep 3
+      RETRY=$((RETRY+1))
+    done
+  fi
 
   echo "=========================================================="
   echo "Deployment of [${SWARM_SVC}] (image: ${TARGET_IMAGE}) completed successfully!"
@@ -182,13 +207,32 @@ else
   SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_auth-fasthttp" "${STACK_NAME}_server" "${STACK_NAME}_client")
 
   for SVC in "${SERVICES[@]}"; do
-    echo "==> Checking service ${SVC}..."
-    RETRY=0
-    MAX_RETRIES=20
-    until docker service ls --filter "name=^${SVC}$" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
-      sleep 3
-      RETRY=$((RETRY+1))
-    done
+    TARGET_REP=""
+    case "${SVC}" in
+      *_auth) TARGET_REP="${REPLICAS_AUTH:-2}" ;;
+      *_auth-fasthttp) TARGET_REP="${REPLICAS_AUTH_FAST:-2}" ;;
+      *_server) TARGET_REP="${REPLICAS_SERVER:-3}" ;;
+      *_client) TARGET_REP="${REPLICAS_CLIENT:-1}" ;;
+    esac
+
+    if [[ "${TARGET_REP}" -eq 0 ]]; then
+      echo "==> Service ${SVC} configured with 0 replicas (scaled down/stopped)."
+      RETRY=0
+      MAX_RETRIES=15
+      until docker service ls --filter "name=^${SVC}$" --format "{{.Replicas}}" | grep -E "^0/0" || [ $RETRY -ge $MAX_RETRIES ]; do
+        sleep 2
+        RETRY=$((RETRY+1))
+      done
+      echo "==> Service ${SVC} successfully stopped (0/0 replicas)."
+    else
+      echo "==> Checking service ${SVC} (target: ${TARGET_REP} replicas)..."
+      RETRY=0
+      MAX_RETRIES=20
+      until docker service ls --filter "name=^${SVC}$" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
+        sleep 3
+        RETRY=$((RETRY+1))
+      done
+    fi
   done
 
   echo "=========================================================="

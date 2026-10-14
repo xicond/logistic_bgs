@@ -80,23 +80,16 @@ fi
 
 echo "==> Updated active_pool.map and canary.map successfully."
 
-# Load environment configuration for dynamic stack and service names
-if [[ -f "${PROD_DIR}/.env.production" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.production"
-  set +a
-elif [[ -f "${PROD_DIR}/.env.production.example" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.production.example"
-  set +a
-fi
-
+# Load environment configuration (.env first, then .env.example fallback)
 if [[ -f "${PROD_DIR}/.env" ]]; then
   set -a
   # shellcheck disable=SC1090
   source "${PROD_DIR}/.env"
+  set +a
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.example"
   set +a
 fi
 

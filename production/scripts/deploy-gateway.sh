@@ -18,23 +18,16 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# Load .env.production first, then allow .env overrides if present
-if [[ -f "${PROD_DIR}/.env.production" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.production"
-  set +a
-elif [[ -f "${PROD_DIR}/.env.production.example" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.production.example"
-  set +a
-fi
-
+# Load environment configuration (.env first, then .env.example fallback)
 if [[ -f "${PROD_DIR}/.env" ]]; then
   set -a
   # shellcheck disable=SC1090
   source "${PROD_DIR}/.env"
+  set +a
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.example"
   set +a
 fi
 
@@ -67,18 +60,30 @@ if [[ -n "${CURRENT_PORT}" && "${CURRENT_PORT}" != "${TARGET_PORT}" ]]; then
   sleep 4
 fi
 
-cd "${PROD_DIR}"
-if ! docker stack deploy \
-  --with-registry-auth \
-  --compose-file "${PROD_DIR}/docker-stack.gateway.yml" \
-  "${STACK_NAME}"; then
-  echo "==> Notice: Config update rejected by Swarm (immutable config). Recreating gateway stack..."
-  docker stack rm "${STACK_NAME}" || true
-  sleep 4
-  docker stack deploy \
+TARGET_REP="${REPLICAS_GATEWAY:-1}"
+
+if [[ "${TARGET_REP}" -eq 0 ]]; then
+  echo "==> REPLICAS_GATEWAY is 0. Scaling down/stopping gateway service..."
+  if docker service inspect "${STACK_NAME}_gateway" >/dev/null 2>&1; then
+    docker service scale "${STACK_NAME}_gateway=0"
+    echo "==> Gateway service stopped (0 replicas)."
+  else
+    echo "==> Gateway service does not exist and replicas is 0. Nothing to start."
+  fi
+else
+  cd "${PROD_DIR}"
+  if ! docker stack deploy \
     --with-registry-auth \
     --compose-file "${PROD_DIR}/docker-stack.gateway.yml" \
-    "${STACK_NAME}"
-fi
+    "${STACK_NAME}"; then
+    echo "==> Notice: Config update rejected by Swarm (immutable config). Recreating gateway stack..."
+    docker stack rm "${STACK_NAME}" || true
+    sleep 4
+    docker stack deploy \
+      --with-registry-auth \
+      --compose-file "${PROD_DIR}/docker-stack.gateway.yml" \
+      "${STACK_NAME}"
+  fi
 
-echo "==> Gateway router deployed on port HTTP:${HTTP_PORT:-80} (HAProxy h2c & HTTP/1.1 enabled)."
+  echo "==> Gateway router deployed on port HTTP:${HTTP_PORT:-80} (HAProxy h2c & HTTP/1.1 enabled, ${TARGET_REP} replicas)."
+fi

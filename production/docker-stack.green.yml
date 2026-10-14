@@ -32,6 +32,19 @@ services:
       JWT_REFRESH_PUBLIC_KEY_PATH: ${JWT_REFRESH_PUBLIC_KEY_PATH:-/app/certs/jwt_refresh_public.pem}
       GOGC: ${GOGC:-100}
       GOMEMLIMIT: ${GOMEMLIMIT:-512MiB}
+    configs:
+      - source: jwt_access_private_pem
+        target: /app/certs/jwt_access_private.pem
+        mode: 0400
+      - source: jwt_access_public_pem
+        target: /app/certs/jwt_access_public.pem
+        mode: 0444
+      - source: jwt_refresh_private_pem
+        target: /app/certs/jwt_refresh_private.pem
+        mode: 0400
+      - source: jwt_refresh_public_pem
+        target: /app/certs/jwt_refresh_public.pem
+        mode: 0444
     networks:
       bgs-net:
         aliases:
@@ -89,6 +102,10 @@ services:
       REDIS_DB: ${REDIS_DB:-0}
       GOGC: ${GOGC:-100}
       GOMEMLIMIT: ${GOMEMLIMIT:-128MiB}
+    configs:
+      - source: jwt_access_public_pem
+        target: /app/certs/jwt_access_public.pem
+        mode: 0444
     networks:
       bgs-net:
         aliases:
@@ -153,6 +170,19 @@ services:
       GOMEMLIMIT: ${GOMEMLIMIT:-512MiB}
       PYTHON_BIN: /usr/bin/python3
       QUOTATION_PARSER_SCRIPT: /app/python/parse_quotation.py
+    configs:
+      - source: jwt_access_private_pem
+        target: /app/certs/jwt_access_private.pem
+        mode: 0400
+      - source: jwt_access_public_pem
+        target: /app/certs/jwt_access_public.pem
+        mode: 0444
+      - source: jwt_refresh_private_pem
+        target: /app/certs/jwt_refresh_private.pem
+        mode: 0400
+      - source: jwt_refresh_public_pem
+        target: /app/certs/jwt_refresh_public.pem
+        mode: 0444
     networks:
       bgs-net:
         aliases:
@@ -233,6 +263,16 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
+
+configs:
+  jwt_access_private_pem:
+    file: ./certs/jwt_access_private.pem
+  jwt_access_public_pem:
+    file: ./certs/jwt_access_public.pem
+  jwt_refresh_private_pem:
+    file: ./certs/jwt_refresh_private.pem
+  jwt_refresh_public_pem:
+    file: ./certs/jwt_refresh_public.pem
 
 networks:
   bgs-net:

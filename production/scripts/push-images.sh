@@ -4,13 +4,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-ENV_FILE="${PROD_DIR}/.env.production"
-if [[ -f "${ENV_FILE}" ]]; then
+if [[ -f "${PROD_DIR}/.env" ]]; then
   # shellcheck disable=SC1090
-  source "${ENV_FILE}"
-elif [[ -f "${PROD_DIR}/.env.production.example" ]]; then
+  source "${PROD_DIR}/.env"
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.production.example"
+  source "${PROD_DIR}/.env.example"
 fi
 
 VERSION="${1:-}"

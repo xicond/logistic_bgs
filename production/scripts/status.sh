@@ -31,23 +31,16 @@ echo "    - Client Cookie client_version: 2.x   -> Pinned to GREEN"
 echo "    - Gateway Protocol: Port 80 (HTTP/1.1 & cleartext HTTP/2 h2c fallback)"
 echo ""
 
-# Load environment configuration for dynamic stack names
-if [[ -f "${PROD_DIR}/.env.production" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.production"
-  set +a
-elif [[ -f "${PROD_DIR}/.env.production.example" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.production.example"
-  set +a
-fi
-
+# Load environment configuration (.env first, then .env.example fallback)
 if [[ -f "${PROD_DIR}/.env" ]]; then
   set -a
   # shellcheck disable=SC1090
   source "${PROD_DIR}/.env"
+  set +a
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.example"
   set +a
 fi
 

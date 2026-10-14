@@ -183,6 +183,10 @@ Tambahkan definisi service ke kedua file stack:
       REDIS_PORT: 6379
       GOGC: ${GOGC:-100}
       GOMEMLIMIT: ${GOMEMLIMIT:-512MiB}
+    configs:
+      - source: jwt_access_public_pem
+        target: /app/certs/jwt_access_public.pem
+        mode: 0444
     networks:
       bgs-net:
         aliases:

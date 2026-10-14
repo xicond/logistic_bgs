@@ -29,6 +29,11 @@ services:
       -c max_parallel_workers_per_gather=2
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    ports:
+      - target: 5432
+        published: ${DB_EXPOSE_PORT:-5432}
+        protocol: tcp
+        mode: ingress
     networks:
       bgs-net:
         aliases:

@@ -78,7 +78,7 @@ When a new Green version is activated while existing users have the Blue SPA loa
 
 ```
 production/
-├── .env.production.example     # Configuration template
+├── .env.example                # Configuration template
 ├── docker-stack.infra.yml       # Swarm stack: Postgres + Redis + Overlay Network
 ├── docker-stack.gateway.yml     # Swarm stack: HAProxy Ingress Gateway (Port 80)
 ├── docker-stack.blue.yml        # Swarm stack: Blue Microservices (v1.0.0)
@@ -112,8 +112,8 @@ production/
 ```bash
 cd production
 ./deploy.sh init
-cp .env.production.example .env.production
-# Adjust passwords and secrets in .env.production as needed
+cp .env.example .env
+# Adjust passwords and secrets in .env as needed
 ```
 
 ### Step 2: Build Version 1.0.0 Images
