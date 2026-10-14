@@ -288,8 +288,8 @@
                   <div class="meta-value">
                     {{ previewItem.quotation_validity || (previewItem.validity_date ?
                       formatDate(previewItem.validity_date)
-                    :
-                    '-')
+                      :
+                      '-')
                     }}
                   </div>
                 </div>
@@ -336,20 +336,17 @@
                             VAT</el-tag>
                         </td>
                         <td class="text-xs font-mono">
-                          <span
-                            v-if="p.charge_matrix === 'per_additional_kg' && hasTierValue(p.min_value_tier)">
+                          <span v-if="p.charge_matrix === 'per_additional_kg' && hasTierValue(p.min_value_tier)">
                             &gt; {{ p.min_value_tier }} Kg (excess)
                           </span>
                           <span
                             v-else-if="isTieringMatrix(p.charge_matrix) && hasTierValue(p.min_value_tier) && hasMaxTierValue(p.max_value_tier)">
                             {{ p.min_value_tier }} - {{ p.max_value_tier }}
                           </span>
-                          <span
-                            v-else-if="isTieringMatrix(p.charge_matrix) && hasTierValue(p.min_value_tier)">
+                          <span v-else-if="isTieringMatrix(p.charge_matrix) && hasTierValue(p.min_value_tier)">
                             &gt;= {{ p.min_value_tier }} Up
                           </span>
-                          <span
-                            v-else-if="isTieringMatrix(p.charge_matrix) && hasMaxTierValue(p.max_value_tier)">
+                          <span v-else-if="isTieringMatrix(p.charge_matrix) && hasMaxTierValue(p.max_value_tier)">
                             &lt;= {{ p.max_value_tier }}
                           </span>
                           <span v-else>-</span>
@@ -1858,7 +1855,7 @@ function openCreateDialog() {
       pricing_items: [
         {
           _uid: generateUid(),
-          charge_name: 'Base price (per shipment)',
+          charge_name: 'Base price',
           min_value_tier: null,
           max_value_tier: null,
           rate_amount: 3000,
@@ -1868,7 +1865,7 @@ function openCreateDialog() {
         },
         {
           _uid: generateUid(),
-          charge_name: 'Airfreight/kg',
+          charge_name: 'Airfreight',
           min_value_tier: null,
           max_value_tier: null,
           rate_amount: 10.55,
@@ -1878,7 +1875,7 @@ function openCreateDialog() {
         },
         {
           _uid: generateUid(),
-          charge_name: 'Transit Insurance',
+          charge_name: 'Insurance',
           min_value_tier: null,
           max_value_tier: null,
           rate_amount: 0.01,
@@ -1888,7 +1885,7 @@ function openCreateDialog() {
         },
         {
           _uid: generateUid(),
-          charge_name: 'Vaulting/shipment/night',
+          charge_name: 'Vaulting',
           min_value_tier: null,
           max_value_tier: null,
           rate_amount: 64.65,
@@ -1898,7 +1895,7 @@ function openCreateDialog() {
         },
         {
           _uid: generateUid(),
-          charge_name: 'Additional Charge Security',
+          charge_name: 'Additional Charge',
           min_value_tier: null,
           max_value_tier: null,
           rate_amount: 500,

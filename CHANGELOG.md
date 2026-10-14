@@ -2,7 +2,7 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
-## [Done] - 2026-10-12
+## \[Done\] - 2026-10-12
 
 ### Gateway: Migrate Gateway Router from Nginx to HAProxy (Port 80 Only, h2c & HTTP/1.1 Fallback) ([production/gateway/Dockerfile](./production/gateway/Dockerfile), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [production/gateway/maps/active_pool.map](./production/gateway/maps/active_pool.map), [production/gateway/maps/canary.map](./production/gateway/maps/canary.map), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml), [production/scripts/switch-traffic.sh](./production/scripts/switch-traffic.sh), [production/scripts/status.sh](./production/scripts/status.sh), [production/scripts/rollback.sh](./production/scripts/rollback.sh), [production/scripts/deploy-gateway.sh](./production/scripts/deploy-gateway.sh), [production/README.md](./production/README.md))
 - **HAProxy 2.8 LTS Migration**:
@@ -43,7 +43,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Created [`vue/haproxy.dev.cfg`](./vue/haproxy.dev.cfg) routing frontend root `/` to Vite (`vite:5173`) with full WebSocket / HMR support (`timeout tunnel 1h`), REST `/api/v1/auth/` to `auth:8081`, REST `/api/` to `api:8080`, and gRPC `/v1.AuthService/` to `auth:50051` via `proto h2`.
   - Added Docker Compose profile `[ "ha", "haproxy" ]` to enable seamless alternating execution between `client` (Nginx) and `client-ha` (HAProxy) on port 80.
 
-## [Done] - 2026-10-10
+## \[Done\] - 2026-10-10
 
 ### Fixed /api/ping Gateway 502 Bad Gateway & 404 Routing Mismatch ([vue/nginx.dev.conf](./vue/nginx.dev.conf), [gin/apps/server/router.go](./gin/apps/server/router.go))
 - **Root Cause Resolution**:
