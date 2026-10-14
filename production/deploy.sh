@@ -63,7 +63,7 @@ case "${CMD}" in
     "${SCRIPTS_DIR}/push-images.sh" "$@"
     ;;
   infra)
-    "${SCRIPTS_DIR}/deploy-infra.sh"
+    "${SCRIPTS_DIR}/deploy-infra.sh" "$@"
     ;;
   gateway)
     "${SCRIPTS_DIR}/deploy-gateway.sh" "$@"
@@ -85,10 +85,15 @@ case "${CMD}" in
     ;;
   stop)
     TARGET="${1:-}"
-    if [[ -f "${PROD_DIR}/.env.production" ]]; then
+    if [[ -f "${PROD_DIR}/.env" ]]; then
       set -a
       # shellcheck disable=SC1090
-      source "${PROD_DIR}/.env.production"
+      source "${PROD_DIR}/.env"
+      set +a
+    elif [[ -f "${PROD_DIR}/.env.example" ]]; then
+      set -a
+      # shellcheck disable=SC1090
+      source "${PROD_DIR}/.env.example"
       set +a
     fi
     STACK_BLUE="${STACK_NAME_BLUE:-bgs_blue}"
