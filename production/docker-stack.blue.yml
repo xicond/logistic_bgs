@@ -35,15 +35,23 @@ services:
     configs:
       - source: jwt_access_private_pem
         target: /app/certs/jwt_access_private.pem
-        mode: 0400
+        uid: "65532"
+        gid: "65532"
+        mode: 0444
       - source: jwt_access_public_pem
         target: /app/certs/jwt_access_public.pem
+        uid: "65532"
+        gid: "65532"
         mode: 0444
       - source: jwt_refresh_private_pem
         target: /app/certs/jwt_refresh_private.pem
-        mode: 0400
+        uid: "65532"
+        gid: "65532"
+        mode: 0444
       - source: jwt_refresh_public_pem
         target: /app/certs/jwt_refresh_public.pem
+        uid: "65532"
+        gid: "65532"
         mode: 0444
     networks:
       bgs-net:
@@ -105,6 +113,8 @@ services:
     configs:
       - source: jwt_access_public_pem
         target: /app/certs/jwt_access_public.pem
+        uid: "65532"
+        gid: "65532"
         mode: 0444
     networks:
       bgs-net:
@@ -173,15 +183,23 @@ services:
     configs:
       - source: jwt_access_private_pem
         target: /app/certs/jwt_access_private.pem
-        mode: 0400
+        uid: "65532"
+        gid: "65532"
+        mode: 0444
       - source: jwt_access_public_pem
         target: /app/certs/jwt_access_public.pem
+        uid: "65532"
+        gid: "65532"
         mode: 0444
       - source: jwt_refresh_private_pem
         target: /app/certs/jwt_refresh_private.pem
-        mode: 0400
+        uid: "65532"
+        gid: "65532"
+        mode: 0444
       - source: jwt_refresh_public_pem
         target: /app/certs/jwt_refresh_public.pem
+        uid: "65532"
+        gid: "65532"
         mode: 0444
     networks:
       bgs-net:

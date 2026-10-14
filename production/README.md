@@ -241,3 +241,116 @@ curl -i http://localhost/gateway-healthz
 curl -i --http2-prior-knowledge http://localhost/gateway-healthz
 # Returns: HTTP/2 200
 ```
+
+---
+
+## 8. Troubleshooting Guide
+
+Saat melakukan deployment (`./deploy.sh blue`, `green`, `gateway`, atau `infra`), Anda dapat memantau status swarm service menggunakan:
+```bash
+./deploy.sh status
+# atau
+docker service ls
+```
+
+### Masalah 1: Replicas Tertahan di `0/1`, `0/2`, atau `Pending`
+
+Contoh tampilan di `docker service ls`:
+```text
+ID             NAME                 MODE         REPLICAS   IMAGE
+j2w0qtclv73t   bgs_prod_blue_auth   replicated   0/1        registry.gitlab.com/xicond-group/brinks/auth:0.0.1
+```
+
+#### Langkah 1: Cek Alasan Task Gagal / Pending (`docker service ps`)
+Jalankan perintah ini menggunakan Service ID atau Service Name dengan flag `--no-trunc` agar pesan error tidak terpotong:
+```bash
+# Menggunakan ID service:
+docker service ps j2w0qtclv73t --no-trunc
+
+# Atau menggunakan nama service:
+docker service ps bgs_prod_blue_auth --no-trunc
+```
+
+Perhatikan kolom **`CURRENT STATE`** dan **`ERROR`**:
+- **`"no suitable node (insufficient resources on 1 node)"`**:
+  Host kehabisan RAM atau CPU reservation. Cek alokasi resources di `docker-stack.blue.yml` atau gunakan perintah `docker node inspect self --pretty` untuk melihat kapasitas node.
+- **`"starting container failed: ... connection refused"` atau `"containerd/shim failure"`**:
+  Container crash saat bootstrap. Periksa logs container di bawah ini.
+- **`"invalid mount config ... config not found"`**:
+  Docker Swarm Config (misal certs `.pem` atau map HAProxy) belum terbuat atau path file salah.
+
+#### Langkah 2: Cek Logs Container / Microservice (`docker service logs`)
+Untuk melihat log error spesifik aplikasi (misal DB connection failure, panic, port bentrok):
+```bash
+# 100 baris log terakhir:
+docker service logs --tail 100 j2w0qtclv73t
+
+# Atau follow log secara realtime:
+docker service logs -f bgs_prod_blue_auth
+```
+
+---
+
+### Masalah 2: Error Database Connection / DNS Resolver (`no such host`)
+
+Contoh log error:
+```text
+failed to connect to `user=... host=postgres`: lookup postgres on 127.0.0.11:53: no such host
+```
+**Penyebab & Solusi:**
+1. **Network Overlay Belum Terhubung:**
+   Pastikan service terhubung ke overlay network yang sama (`SWARM_NETWORK` di `.env`):
+   ```bash
+   docker network ls --filter "driver=overlay"
+   ```
+2. **Postgres Service Belum Berjalan:**
+   Pastikan stack infrastruktur sudah aktif:
+   ```bash
+   ./deploy.sh infra
+   docker service ls --filter "name=postgres"
+   ```
+
+---
+
+### Masalah 3: Image Baru Tidak Ter-update (Stale Image Tag)
+
+Jika Anda push update image dengan tag yang sama (misal `0.0.1` atau `latest`), Docker Swarm secara default mungkin tidak menarik layer baru jika image lokal sudah ada.
+
+**Solusi:**
+Deploy ulang dengan flag `--force` & resolve-image:
+```bash
+# Deploy per service:
+./deploy.sh blue 0.0.1 auth
+
+# Atau paksa update langsung ke Swarm service:
+docker service update --force --with-registry-auth --image registry.gitlab.com/xicond-group/brinks/auth:0.0.1 bgs_prod_blue_auth
+```
+
+---
+
+### Masalah 4: Cek Konfigurasi dan Status Task Detail
+
+```bash
+# 1. Cek detail konfigurasi service (environment variables, mounts, limits):
+docker service inspect --pretty bgs_prod_blue_auth
+
+# 2. Cek task container aktif di node saat ini:
+docker ps --filter "name=bgs_prod_blue_auth"
+
+# 3. Masuk ke dalam container yang sedang berjalan untuk debug langsung:
+docker exec -it <CONTAINER_ID> sh
+```
+
+---
+
+### Masalah 5: Changing or Update yml
+
+```bash
+# 1. must execute first
+./deploy.sh blue 0.0.1
+
+# 2. Command ini hanya eksekusi docker service update --image ...
+./deploy.sh blue 0.0.1 auth
+
+```
+

@@ -155,23 +155,22 @@ if [[ "${SERVICE}" != "all" ]]; then
       echo "==> Service ${SWARM_SVC} does not exist and replicas is 0. Nothing to start."
     fi
   else
-    # If service already exists in Swarm, perform direct rolling update
+    echo "==> Updating Swarm stack configuration for ${STACK_NAME}..."
+    cd "${PROD_DIR}"
+    docker stack deploy \
+      --with-registry-auth \
+      --resolve-image always \
+      --compose-file "${COMPOSE_FILE}" \
+      "${STACK_NAME}"
+
     if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
-      echo "==> Performing rolling update on existing Swarm service: ${SWARM_SVC}..."
+      echo "==> Forcing rolling update on ${SWARM_SVC} with image ${TARGET_IMAGE}..."
       docker service update \
         --force \
         --with-registry-auth \
         --image "${TARGET_IMAGE}" \
         --replicas "${TARGET_REP}" \
         "${SWARM_SVC}"
-    else
-      echo "==> Service ${SWARM_SVC} does not exist in Swarm yet; deploying stack via compose..."
-      cd "${PROD_DIR}"
-      docker stack deploy \
-        --with-registry-auth \
-        --resolve-image always \
-        --compose-file "${COMPOSE_FILE}" \
-        "${STACK_NAME}"
     fi
 
     echo "==> Verifying replica convergence for ${SWARM_SVC}..."
@@ -203,8 +202,16 @@ else
     --compose-file "${COMPOSE_FILE}" \
     "${STACK_NAME}"
 
-  echo "==> Verifying replica convergence for ${STACK_NAME}..."
   SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_auth-fasthttp" "${STACK_NAME}_server" "${STACK_NAME}_client")
+
+  # Force update services so any updated Swarm configs take effect immediately
+  for SVC in "${SERVICES[@]}"; do
+    if docker service inspect "${SVC}" >/dev/null 2>&1; then
+      docker service update --force "${SVC}" >/dev/null 2>&1 || true
+    fi
+  done
+
+  echo "==> Verifying replica convergence for ${STACK_NAME}..."
 
   for SVC in "${SERVICES[@]}"; do
     TARGET_REP=""
