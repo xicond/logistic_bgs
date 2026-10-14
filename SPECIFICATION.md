@@ -104,6 +104,7 @@
 
 ## documentation
  - task that done, immediately put in CHANGELOG.md ( done only )
+ - use escape char properly for markdown, example `\[Done\]` instead of `[Done]`
  - create postman json (./gin/docs/postman/), and always update it
  - postman: add sample response 200 for GET, 200 and 400 for POST, PATCH, DELETE
  - postman: grouping GET, POST, PATCH, DELETE to the name of endpoint CRUD
