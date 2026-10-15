@@ -2,7 +2,27 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
-## \[Done\] - 2026-10-12
+## \[Done\] - 2026-10-15
+
+### Frontend: Direct State Refresh for Role Permissions from Edit Response ([vue/src/components/RoleManagement.vue](./vue/src/components/RoleManagement.vue))
+- **Direct State Synchronization from API Return**:
+  - Updated [`RoleManagement.vue`](./vue/src/components/RoleManagement.vue) so that `submitRoleForm` and `submitQuickPermissions` immediately synchronize `roles.value` and `rolePermissions.value` using the response object returned by `updateRole`, `createRole`, and `syncRolePermissions`.
+  - Refactored `openEditDialog` and `openPermissionsDialog` to prioritize `role.permissions` directly before falling back to `rolePermissions.value`.
+  - Updated `getRolePermCount` to calculate permission counts from `role.permissions` for immediate, zero-latency badge reactivity without waiting on re-reading entire lists.
+  - Verified TypeScript compilation and Vite production build passing with 100% success.
+
+### Gateway & Auth: Restrict Public Auth Bypass to Login & Refresh Only ([vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](./vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [vue/check_auth.lua](./vue/check_auth.lua), [production/gateway/check_auth.lua](./production/gateway/check_auth.lua), [vue/nginx.dev.conf](./vue/nginx.dev.conf), [vue/nginx.prod.conf](./vue/nginx.prod.conf))
+- **Gateway Subrequest Auth Alignment**:
+  - Fixed 403 error on protected auth endpoints (`POST /api/v1/auth/change-password` and `GET /api/v1/auth/me`).
+  - Restricted public unauthenticated route bypass strictly to `/api/v1/auth/login`, `/api/v1/auth/refresh`, and `/api/ping` (along with health check / subrequest paths).
+  - All protected auth endpoints now pass through FastHTTP `/_check_auth` validation, properly injecting `X-User-Id`, `X-User-Role`, and `X-User-Name` upstream headers before reaching `auth:8081`.
+  - Verified `POST /api/v1/auth/change-password` and `GET /api/v1/auth/me` with valid bearer tokens.
+
+### Production: Gateway Build & Push CLI Support ([production/scripts/build-images.sh](./production/scripts/build-images.sh), [production/scripts/push-images.sh](./production/scripts/push-images.sh), [production/gateway/Dockerfile](./production/gateway/Dockerfile))
+- **Dedicated Gateway Build and Push Commands**:
+  - Enhanced [`production/scripts/build-images.sh`](./production/scripts/build-images.sh) and [`production/scripts/push-images.sh`](./production/scripts/push-images.sh) to accept `gateway` as first argument (e.g. `./deploy.sh build gateway [registry] [version]` and `./deploy.sh push gateway [registry] [version]`).
+  - Automatically defaults version to `latest` while allowing custom tags if provided.
+  - Removed buggy `dl-4.alpinelinux.org` mirror replacement in [`production/gateway/Dockerfile`](./production/gateway/Dockerfile) that previously caused Docker build to hang on `apk add`.
 
 ### Gateway: Migrate Gateway Router from Nginx to HAProxy (Port 80 Only, h2c & HTTP/1.1 Fallback) ([production/gateway/Dockerfile](./production/gateway/Dockerfile), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [production/gateway/maps/active_pool.map](./production/gateway/maps/active_pool.map), [production/gateway/maps/canary.map](./production/gateway/maps/canary.map), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml), [production/scripts/switch-traffic.sh](./production/scripts/switch-traffic.sh), [production/scripts/status.sh](./production/scripts/status.sh), [production/scripts/rollback.sh](./production/scripts/rollback.sh), [production/scripts/deploy-gateway.sh](./production/scripts/deploy-gateway.sh), [production/README.md](./production/README.md))
 - **HAProxy 2.8 LTS Migration**:

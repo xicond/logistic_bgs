@@ -237,50 +237,50 @@ services:
       start_period: 10s
 
   # Green Client Microservice (Vue 3 SPA & PWA via High-Performance Go FastHTTP)
-  client:
-    image: ${IMAGE_REGISTRY:-logistic_bgs}/spa-go-fasthttp:${VERSION_CLIENT:-2.0.0}
-    environment:
-      PORT: 80
-      STATIC_DIR: /app/dist
-      COMPRESSED: auto
-      GOGC: 100
-      GOMEMLIMIT: 256MiB
-    networks:
-      bgs-net:
-        aliases:
-          - bgs_client_green
-          - bgs_spa_green
-          - bgs_spa_fast_green
-    deploy:
-      mode: replicated
-      replicas: ${REPLICAS_CLIENT:-1}
-      update_config:
-        parallelism: 1
-        delay: 5s
-        failure_action: rollback
-        order: start-first
-      rollback_config:
-        parallelism: 1
-        delay: 5s
-        order: stop-first
-      restart_policy:
-        condition: on-failure
-        delay: 5s
-        max_attempts: 3
-        window: 60s
-      resources:
-        limits:
-          cpus: "0.5"
-          memory: 256M
-        reservations:
-          cpus: "0.05"
-          memory: 32M
-    healthcheck:
-      test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:80/ping" ]
-      interval: 10s
-      timeout: 3s
-      retries: 3
-      start_period: 5s
+  # client:
+  #   image: ${IMAGE_REGISTRY:-logistic_bgs}/spa-go-fasthttp:${VERSION_CLIENT:-2.0.0}
+  #   environment:
+  #     PORT: 80
+  #     STATIC_DIR: /app/dist
+  #     COMPRESSED: auto
+  #     GOGC: 100
+  #     GOMEMLIMIT: 256MiB
+  #   networks:
+  #     bgs-net:
+  #       aliases:
+  #         - bgs_client_green
+  #         - bgs_spa_green
+  #         - bgs_spa_fast_green
+  #   deploy:
+  #     mode: replicated
+  #     replicas: ${REPLICAS_CLIENT:-1}
+  #     update_config:
+  #       parallelism: 1
+  #       delay: 5s
+  #       failure_action: rollback
+  #       order: start-first
+  #     rollback_config:
+  #       parallelism: 1
+  #       delay: 5s
+  #       order: stop-first
+  #     restart_policy:
+  #       condition: on-failure
+  #       delay: 5s
+  #       max_attempts: 3
+  #       window: 60s
+  #     resources:
+  #       limits:
+  #         cpus: "0.5"
+  #         memory: 256M
+  #       reservations:
+  #         cpus: "0.05"
+  #         memory: 32M
+  #   healthcheck:
+  #     test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:80/ping" ]
+  #     interval: 10s
+  #     timeout: 3s
+  #     retries: 3
+  #     start_period: 5s
 
 configs:
   jwt_access_private_pem:

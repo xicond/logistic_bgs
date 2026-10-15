@@ -13,50 +13,62 @@ elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   source "${PROD_DIR}/.env.example"
 fi
 
-VERSION="${1:-}"
-
-if [[ -z "${VERSION}" ]]; then
-  echo "Usage: $0 <version> [service] [registry] [--py]"
-  echo "Services: auth | auth-fasthttp | server | client | gateway | all (default)"
-  echo "Examples:"
-  echo "  $0 1.0.0"
-  echo "  $0 1.0.0 server"
-  echo "  $0 1.0.0 server registry.gitlab.com/xicond-group/brinks"
-  echo "  $0 1.0.0 all registry.gitlab.com/xicond-group/brinks"
-  exit 1
-fi
-
+ARG1="${1:-}"
 ARG2="${2:-}"
 ARG3="${3:-}"
 ARG4="${4:-}"
 
 SERVICE="all"
+VERSION=""
 REGISTRY="${IMAGE_REGISTRY:-logistic_bgs}"
 WITH_PY=""
 
-case "${ARG2}" in
-  auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|gateway|all)
-    SERVICE="${ARG2}"
-    if [[ "${SERVICE}" == "spa" || "${SERVICE}" == "spa-fasthttp" || "${SERVICE}" == "spa-go-fasthttp" ]]; then
-      SERVICE="client"
-    fi
+if [[ "${ARG1}" == "gateway" ]]; then
+  SERVICE="gateway"
+  VERSION="latest"
+  if [[ -n "${ARG2}" && "${ARG2}" != "--py" && "${ARG2}" != "--with-py" ]]; then
+    REGISTRY="${ARG2}"
     if [[ -n "${ARG3}" && "${ARG3}" != "--py" && "${ARG3}" != "--with-py" ]]; then
-      REGISTRY="${ARG3}"
-      WITH_PY="${ARG4}"
-    elif [[ "${ARG3}" == "--py" || "${ARG3}" == "--with-py" ]]; then
-      WITH_PY="${ARG3}"
+      VERSION="${ARG3}"
     fi
-    ;;
-  --py|--with-py)
-    WITH_PY="${ARG2}"
-    ;;
-  *)
-    if [[ -n "${ARG2}" ]]; then
-      REGISTRY="${ARG2}"
-      WITH_PY="${ARG3}"
-    fi
-    ;;
-esac
+  fi
+elif [[ -z "${ARG1}" ]]; then
+  echo "Usage: $0 <version> [service] [registry] [--py]"
+  echo "   or: $0 gateway [registry] [version]"
+  echo "Services: auth | auth-fasthttp | server | client | gateway | all (default)"
+  echo "Examples:"
+  echo "  $0 1.0.0"
+  echo "  $0 1.0.0 server"
+  echo "  $0 1.0.0 server registry.gitlab.com/xicond-group/brinks"
+  echo "  $0 gateway 10.228.72.4:5000/brinks"
+  echo "  $0 1.0.0 all registry.gitlab.com/xicond-group/brinks"
+  exit 1
+else
+  VERSION="${ARG1}"
+  case "${ARG2}" in
+    auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|gateway|all)
+      SERVICE="${ARG2}"
+      if [[ "${SERVICE}" == "spa" || "${SERVICE}" == "spa-fasthttp" || "${SERVICE}" == "spa-go-fasthttp" ]]; then
+        SERVICE="client"
+      fi
+      if [[ -n "${ARG3}" && "${ARG3}" != "--py" && "${ARG3}" != "--with-py" ]]; then
+        REGISTRY="${ARG3}"
+        WITH_PY="${ARG4}"
+      elif [[ "${ARG3}" == "--py" || "${ARG3}" == "--with-py" ]]; then
+        WITH_PY="${ARG3}"
+      fi
+      ;;
+    --py|--with-py)
+      WITH_PY="${ARG2}"
+      ;;
+    *)
+      if [[ -n "${ARG2}" ]]; then
+        REGISTRY="${ARG2}"
+        WITH_PY="${ARG3}"
+      fi
+      ;;
+  esac
+fi
 
 AUTH_TARGET="auth-runtime"
 SERVER_TARGET="server-runtime"
@@ -108,6 +120,10 @@ build_gateway() {
     -t "${REGISTRY}/gateway:latest" \
     -f "${PROD_DIR}/gateway/Dockerfile" \
     "${PROD_DIR}/gateway"
+
+  if [[ -n "${VERSION}" && "${VERSION}" != "latest" ]]; then
+    docker tag "${REGISTRY}/gateway:latest" "${REGISTRY}/gateway:${VERSION}"
+  fi
 }
 
 build_client() {

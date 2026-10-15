@@ -57,9 +57,9 @@
         <el-table-column label="Permissions" min-width="200">
           <template #default="{ row }">
             <div class="permissions-cell">
-              <el-tag v-if="getRolePermCount(row.id) > 0" type="info" effect="plain" round size="small"
+              <el-tag v-if="getRolePermCount(row) > 0" type="info" effect="plain" round size="small"
                 class="perm-count-badge">
-                {{ getRolePermCount(row.id) }} permissions
+                {{ getRolePermCount(row) }} permissions
               </el-tag>
               <span v-else class="text-muted">None assigned</span>
             </div>
@@ -357,8 +357,11 @@ const filteredQuickPermissions = computed(() => {
   )
 })
 
-const getRolePermCount = (roleId: number): number => {
-  return rolePermissions.value.filter((rp) => rp.role_id === roleId).length
+const getRolePermCount = (role: Role): number => {
+  if (role.permissions && role.permissions.length > 0) {
+    return role.permissions.length
+  }
+  return rolePermissions.value.filter((rp) => rp.role_id === role.id).length
 }
 
 const getErrorMessage = (err: unknown, fallback: string): string => {
@@ -445,10 +448,13 @@ const openEditDialog = (role: Role) => {
   editingRoleId.value = role.id
   roleForm.name = role.name
   roleForm.description = role.description || ''
-  // Pre-fill existing permissions assigned to this role
-  roleForm.permission_ids = rolePermissions.value
-    .filter((rp) => rp.role_id === role.id)
-    .map((rp) => rp.permission_id)
+  // Pre-fill existing permissions assigned to this role (prefer role.permissions)
+  const assignedPermIds = role.permissions && role.permissions.length > 0
+    ? role.permissions.map((p) => p.id)
+    : rolePermissions.value
+        .filter((rp) => rp.role_id === role.id)
+        .map((rp) => rp.permission_id)
+  roleForm.permission_ids = [...assignedPermIds]
   permSearchQuery.value = ''
   roleDialogVisible.value = true
 }
@@ -456,9 +462,12 @@ const openEditDialog = (role: Role) => {
 const openPermissionsDialog = (role: Role) => {
   activeRole.value = role
   quickPermSearch.value = ''
-  quickSelectedPermIds.value = rolePermissions.value
-    .filter((rp) => rp.role_id === role.id)
-    .map((rp) => rp.permission_id)
+  const assignedPermIds = role.permissions && role.permissions.length > 0
+    ? role.permissions.map((p) => p.id)
+    : rolePermissions.value
+        .filter((rp) => rp.role_id === role.id)
+        .map((rp) => rp.permission_id)
+  quickSelectedPermIds.value = [...assignedPermIds]
   permDialogVisible.value = true
 }
 
@@ -487,18 +496,48 @@ const submitRoleForm = async () => {
     submitting.value = true
     try {
       if (isEditing.value && editingRoleId.value) {
-        await rbacService.updateRole(editingRoleId.value, {
+        const res = await rbacService.updateRole(editingRoleId.value, {
           name: roleForm.name.trim(),
           description: roleForm.description.trim(),
           permission_ids: roleForm.permission_ids,
         })
+        if (res.data) {
+          const updatedRole = res.data
+          const idx = roles.value.findIndex((r) => r.id === updatedRole.id)
+          if (idx !== -1) {
+            roles.value[idx] = updatedRole
+          }
+          // Synchronize rolePermissions cache for this role
+          rolePermissions.value = [
+            ...rolePermissions.value.filter((rp) => rp.role_id !== updatedRole.id),
+            ...(updatedRole.permissions || []).map((p) => ({
+              role_id: updatedRole.id,
+              permission_id: p.id,
+              permission: p,
+              created_at: new Date().toISOString(),
+            })),
+          ]
+        }
         ElMessage.success(`Role '${roleForm.name}' updated successfully`)
       } else {
-        await rbacService.createRole({
+        const res = await rbacService.createRole({
           name: roleForm.name.trim(),
           description: roleForm.description.trim(),
           permission_ids: roleForm.permission_ids,
         })
+        if (res.data) {
+          const createdRole = res.data
+          roles.value.unshift(createdRole)
+          rolePermissions.value = [
+            ...rolePermissions.value,
+            ...(createdRole.permissions || []).map((p) => ({
+              role_id: createdRole.id,
+              permission_id: p.id,
+              permission: p,
+              created_at: new Date().toISOString(),
+            })),
+          ]
+        }
         ElMessage.success(`Role '${roleForm.name}' created successfully`)
       }
       roleDialogVisible.value = false
@@ -516,11 +555,38 @@ const submitRoleForm = async () => {
 const submitQuickPermissions = async () => {
   if (!activeRole.value) return
   submitting.value = true
+  const roleId = activeRole.value.id
   try {
-    await rbacService.syncRolePermissions({
-      role_id: activeRole.value.id,
+    const res = await rbacService.syncRolePermissions({
+      role_id: roleId,
       permission_ids: quickSelectedPermIds.value,
     })
+    if (res.data) {
+      // Update permissions in activeRole and roles list
+      const permMap = new Map(permissions.value.map((p) => [p.id, p]))
+      const updatedPerms = quickSelectedPermIds.value
+        .map((pid) => permMap.get(pid))
+        .filter((p): p is Permission => !!p)
+
+      // Update rolePermissions cache
+      rolePermissions.value = [
+        ...rolePermissions.value.filter((rp) => rp.role_id !== roleId),
+        ...updatedPerms.map((p) => ({
+          role_id: roleId,
+          permission_id: p.id,
+          permission: p,
+          created_at: new Date().toISOString(),
+        })),
+      ]
+
+      const roleIdx = roles.value.findIndex((r) => r.id === roleId)
+      if (roleIdx !== -1) {
+        roles.value[roleIdx].permissions = updatedPerms
+      }
+      if (activeRole.value) {
+        activeRole.value.permissions = updatedPerms
+      }
+    }
     ElMessage.success(`Permissions synchronized for '${activeRole.value.name}'`)
     permDialogVisible.value = false
     await fetchRolesAndPermissions()
