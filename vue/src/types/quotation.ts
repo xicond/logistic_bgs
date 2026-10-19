@@ -49,6 +49,7 @@ export interface QuotationRoute {
 
 export interface Quotation {
   quotation_id: number
+  id?: number
   client_id?: number | null
   client_name: string
   quotation_no: string
@@ -124,3 +125,18 @@ export interface ImportJobStatus {
   filename?: string
   created_at?: string
 }
+
+export interface QuotationImportWarning {
+  row: number
+  quotation_no?: string
+  warning: string
+}
+
+export interface QuotationImportResult {
+  total_rows: number
+  imported_count: number
+  error_count: number
+  warnings: QuotationImportWarning[]
+  quotation_ids?: number[]
+}
+

@@ -1051,6 +1051,48 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		t.Errorf("Expected status 'Accepted', got '%s'", updRes.Data.Status)
 	}
 
+	// 7a. Download Quotation Excel Template
+	req, _ = http.NewRequest(http.MethodGet, "/api/v1/quotations/xls-template", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for xls-template, got %d: %s", w.Code, w.Body.String())
+	}
+	templateBytes := w.Body.Bytes()
+	if len(templateBytes) == 0 {
+		t.Fatal("Expected non-empty template bytes from /api/v1/quotations/xls-template")
+	}
+
+	// 7b. Export Quotation to Excel
+	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/quotations/%d/xlxs", quoID), nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for export quotation xlxs, got %d: %s", w.Code, w.Body.String())
+	}
+	exportedBytes := w.Body.Bytes()
+	if len(exportedBytes) == 0 {
+		t.Fatal("Expected non-empty exported quotation bytes")
+	}
+
+	// 7c. Import Quotation from Excel (PUT /api/v1/quotations/xls)
+	importBody := &bytes.Buffer{}
+	importWriter := multipart.NewWriter(importBody)
+	part, _ := importWriter.CreateFormFile("file", "quotation_import.xlsx")
+	part.Write(exportedBytes)
+	importWriter.Close()
+
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/quotations/xls", importBody)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", importWriter.FormDataContentType())
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for import quotation xls, got %d: %s", w.Code, w.Body.String())
+	}
+
 	// 8. Delete Quotation
 	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("/api/v1/quotations/%d", quoID), nil)
 	req.Header.Set("Authorization", "Bearer "+token)

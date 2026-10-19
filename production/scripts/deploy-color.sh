@@ -155,22 +155,30 @@ if [[ "${SERVICE}" != "all" ]]; then
       echo "==> Service ${SWARM_SVC} does not exist and replicas is 0. Nothing to start."
     fi
   else
-    echo "==> Updating Swarm stack configuration for ${STACK_NAME}..."
-    cd "${PROD_DIR}"
-    docker stack deploy \
-      --with-registry-auth \
-      --resolve-image always \
-      --compose-file "${COMPOSE_FILE}" \
-      "${STACK_NAME}"
-
     if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
-      echo "==> Forcing rolling update on ${SWARM_SVC} with image ${TARGET_IMAGE}..."
+      echo "==> Updating service ${SWARM_SVC} directly with image ${TARGET_IMAGE}..."
       docker service update \
-        --force \
         --with-registry-auth \
         --image "${TARGET_IMAGE}" \
         --replicas "${TARGET_REP}" \
         "${SWARM_SVC}"
+    else
+      echo "==> Service ${SWARM_SVC} not found in swarm. Initializing Swarm stack configuration for ${STACK_NAME}..."
+      cd "${PROD_DIR}"
+      docker stack deploy \
+        --with-registry-auth \
+        --resolve-image always \
+        --compose-file "${COMPOSE_FILE}" \
+        "${STACK_NAME}"
+
+      if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
+        echo "==> Updating ${SWARM_SVC} with image ${TARGET_IMAGE}..."
+        docker service update \
+          --with-registry-auth \
+          --image "${TARGET_IMAGE}" \
+          --replicas "${TARGET_REP}" \
+          "${SWARM_SVC}"
+      fi
     fi
 
     echo "==> Verifying replica convergence for ${SWARM_SVC}..."
@@ -204,15 +212,40 @@ else
 
   SERVICES=("${STACK_NAME}_auth" "${STACK_NAME}_auth-fasthttp" "${STACK_NAME}_server" "${STACK_NAME}_client")
 
-  # Force update services so any updated Swarm configs take effect immediately
+  # Force update services concurrently (Promise.all pattern)
+  echo "==> Triggering concurrent rolling updates for microservices in ${STACK_NAME}..."
   for SVC in "${SERVICES[@]}"; do
     if docker service inspect "${SVC}" >/dev/null 2>&1; then
-      docker service update --force "${SVC}" >/dev/null 2>&1 || true
+      docker service update --detach=true --force "${SVC}" >/dev/null 2>&1 &
     fi
   done
+  wait
 
-  echo "==> Verifying replica convergence for ${STACK_NAME}..."
+  echo "==> Concurrently verifying replica convergence for ${STACK_NAME}..."
 
+  verify_service() {
+    local SVC="$1"
+    local TARGET_REP="$2"
+    if [[ "${TARGET_REP}" -eq 0 ]]; then
+      local RETRY=0
+      local MAX_RETRIES=15
+      until docker service ls --filter "name=^${SVC}$" --format "{{.Replicas}}" | grep -E "^0/0" || [ $RETRY -ge $MAX_RETRIES ]; do
+        sleep 2
+        RETRY=$((RETRY+1))
+      done
+      echo "  [OK] Service ${SVC} stopped (0/0 replicas)."
+    else
+      local RETRY=0
+      local MAX_RETRIES=20
+      until docker service ls --filter "name=^${SVC}$" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
+        sleep 2
+        RETRY=$((RETRY+1))
+      done
+      echo "  [OK] Service ${SVC} converged (${TARGET_REP} replicas)."
+    fi
+  }
+
+  pids=()
   for SVC in "${SERVICES[@]}"; do
     TARGET_REP=""
     case "${SVC}" in
@@ -221,25 +254,13 @@ else
       *_server) TARGET_REP="${REPLICAS_SERVER:-3}" ;;
       *_client) TARGET_REP="${REPLICAS_CLIENT:-1}" ;;
     esac
+    verify_service "${SVC}" "${TARGET_REP}" &
+    pids+=($!)
+  done
 
-    if [[ "${TARGET_REP}" -eq 0 ]]; then
-      echo "==> Service ${SVC} configured with 0 replicas (scaled down/stopped)."
-      RETRY=0
-      MAX_RETRIES=15
-      until docker service ls --filter "name=^${SVC}$" --format "{{.Replicas}}" | grep -E "^0/0" || [ $RETRY -ge $MAX_RETRIES ]; do
-        sleep 2
-        RETRY=$((RETRY+1))
-      done
-      echo "==> Service ${SVC} successfully stopped (0/0 replicas)."
-    else
-      echo "==> Checking service ${SVC} (target: ${TARGET_REP} replicas)..."
-      RETRY=0
-      MAX_RETRIES=20
-      until docker service ls --filter "name=^${SVC}$" --format "{{.Replicas}}" | grep -E "^[1-9][0-9]*/[1-9][0-9]*" || [ $RETRY -ge $MAX_RETRIES ]; do
-        sleep 3
-        RETRY=$((RETRY+1))
-      done
-    fi
+  # Wait for all background checks to finish (Promise.all)
+  for pid in "${pids[@]}"; do
+    wait "$pid"
   done
 
   echo "=========================================================="

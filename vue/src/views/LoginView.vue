@@ -151,7 +151,13 @@ async function handleLogin() {
 
     const success = await authStore.login(form.username, form.password)
     if (success) {
-      const redirectPath = (route.query.redirect as string) || '/dashboard'
+      const redirectQuery = route.query.redirect as string | undefined
+      const isSafeRedirect =
+        redirectQuery &&
+        redirectQuery.startsWith('/') &&
+        !redirectQuery.startsWith('//') &&
+        !redirectQuery.includes('://')
+      const redirectPath = isSafeRedirect ? redirectQuery : '/dashboard'
       router.push(redirectPath)
     }
   })

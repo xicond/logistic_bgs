@@ -1,14 +1,18 @@
 package services_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
 
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/services"
+
+	"github.com/xuri/excelize/v2"
 )
 
 func TestQuotationService_CRUD(t *testing.T) {
@@ -965,6 +969,208 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 	}
 	if err := svc.Create(ctx, &qPerShipmentNull); err != nil {
 		t.Fatalf("Expected per_shipment with null/zero tier to succeed, got: %v", err)
+	}
+}
+
+func TestQuotationService_ExcelTemplate(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+
+	data, filename, err := svc.GenerateExcelTemplate()
+	if err != nil {
+		t.Fatalf("GenerateExcelTemplate failed: %v", err)
+	}
+	if filename != "quotation_template.xlsx" {
+		t.Errorf("Expected filename quotation_template.xlsx, got %s", filename)
+	}
+	if len(data) == 0 {
+		t.Fatal("Expected non-empty template bytes")
+	}
+
+	// Verify valid Excel file
+	f, err := excelize.OpenReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("Failed to open generated Excel template: %v", err)
+	}
+	defer f.Close()
+
+	sheets := f.GetSheetList()
+	if len(sheets) < 2 {
+		t.Fatalf("Expected at least 2 sheets, got %v", sheets)
+	}
+
+	rows, err := f.GetRows("Quotations")
+	if err != nil {
+		t.Fatalf("Failed to get rows from Quotations sheet: %v", err)
+	}
+	if len(rows) < 6 { // 1 header + 5 default rows
+		t.Fatalf("Expected at least 6 rows in Quotations template, got %d", len(rows))
+	}
+
+	// Verify merged cells for Route columns (A to E) across rows 11 to 15
+	mergeCells, err := f.GetMergeCells("Quotations")
+	if err != nil {
+		t.Fatalf("Failed to get merge cells from template: %v", err)
+	}
+
+	expectedMerges := map[string]bool{
+		"A11:A15": false,
+		"B11:B15": false,
+		"C11:C15": false,
+		"D11:D15": false,
+		"E11:E15": false,
+	}
+
+	for _, mc := range mergeCells {
+		ref := fmt.Sprintf("%s:%s", mc.GetStartAxis(), mc.GetEndAxis())
+		if _, ok := expectedMerges[ref]; ok {
+			expectedMerges[ref] = true
+		}
+	}
+
+	for ref, found := range expectedMerges {
+		if !found {
+			t.Errorf("Expected merged cells for %s with rowspan in template, but was not found", ref)
+		}
+	}
+}
+
+func TestQuotationService_ExcelExportAndImport(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Create client
+	client := models.Client{
+		Nama: "PT Amman Mineral Nusa Tenggara",
+		Kurs: models.KursKMK,
+	}
+	if err := dbInstance.DB.Create(&client).Error; err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	rate := 2500.0
+	rate2 := 120.0
+	// 2. Create test quotation with 2 pricing items on 1 route to test rowspan merge
+	q := models.Quotation{
+		ClientID:          &client.ClientID,
+		ClientName:        client.Nama,
+		QuotationNo:       "BGS/QUO/TEST/001",
+		ShippingMethod:    "Air Domestic",
+		Commodity:         "Silver",
+		QuotationValidity: "30 Days",
+		Status:            "Draft",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta to Benete",
+				CarrierCode:     "GA",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Benete",
+				SortOrder:       1,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Transport",
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Handling Fee",
+						RateAmount:   &rate2,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						SortOrder:    2,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &q); err != nil {
+		t.Fatalf("Failed to create quotation: %v", err)
+	}
+
+	// 3. Export to Excel
+	excelBytes, filename, err := svc.ExportExcel(ctx, q.QuotationID)
+	if err != nil {
+		t.Fatalf("ExportExcel failed: %v", err)
+	}
+	if len(excelBytes) == 0 {
+		t.Fatal("Exported Excel bytes should not be empty")
+	}
+	if filename != "Quotation_BGS_QUO_TEST_001.xlsx" {
+		t.Errorf("Unexpected export filename: %s", filename)
+	}
+
+	// Verify exported Excel contains merged cells A11:A12 to E11:E12 for the route with 2 items
+	fExp, err := excelize.OpenReader(bytes.NewReader(excelBytes))
+	if err != nil {
+		t.Fatalf("Failed to open exported Excel: %v", err)
+	}
+	defer fExp.Close()
+
+	expMerges, err := fExp.GetMergeCells("Quotations")
+	if err != nil {
+		t.Fatalf("Failed to read merge cells from exported Excel: %v", err)
+	}
+
+	expectedExportMerges := map[string]bool{
+		"A11:A12": false,
+		"B11:B12": false,
+		"C11:C12": false,
+		"D11:D12": false,
+		"E11:E12": false,
+	}
+	for _, mc := range expMerges {
+		ref := fmt.Sprintf("%s:%s", mc.GetStartAxis(), mc.GetEndAxis())
+		if _, ok := expectedExportMerges[ref]; ok {
+			expectedExportMerges[ref] = true
+		}
+	}
+	for ref, found := range expectedExportMerges {
+		if !found {
+			t.Errorf("Expected merged cells for %s in exported quotation, but was not found", ref)
+		}
+	}
+
+	// 4. Import the exported Excel file (Update operation)
+	res, err := svc.ImportExcel(ctx, bytes.NewReader(excelBytes), filename, "test_admin")
+	if err != nil {
+		t.Fatalf("ImportExcel failed: %v", err)
+	}
+	if res.ImportedCount != 1 {
+		t.Errorf("Expected 1 imported/updated quotation, got %d", res.ImportedCount)
+	}
+	if res.ErrorCount != 0 {
+		t.Errorf("Expected 0 error count, got %d (warnings: %v)", res.ErrorCount, res.Warnings)
+	}
+
+	// 5. Import the standard template (Create new quotation with merged route and 5 items)
+	templateBytes, tmplFilename, err := svc.GenerateExcelTemplate()
+	if err != nil {
+		t.Fatalf("Failed to generate template for import test: %v", err)
+	}
+	resTemplate, err := svc.ImportExcel(ctx, bytes.NewReader(templateBytes), tmplFilename, "test_admin")
+	if err != nil {
+		t.Fatalf("ImportExcel with template failed: %v", err)
+	}
+	if resTemplate.ImportedCount < 1 {
+		t.Errorf("Expected at least 1 imported quotation from template, got %d", resTemplate.ImportedCount)
+	}
+
+	// Verify template import created 1 quotation with 1 route having all 5 pricing items intact
+	var importedQuo models.Quotation
+	expectedTmplNo := fmt.Sprintf("BGS/QUO/%d/001", time.Now().Year())
+	err = dbInstance.DB.Preload("Routes.PricingItems").Where("quotation_no = ?", expectedTmplNo).First(&importedQuo).Error
+	if err != nil {
+		t.Fatalf("Failed to find quotation imported from template (%s): %v", expectedTmplNo, err)
+	}
+	if len(importedQuo.Routes) != 1 {
+		t.Fatalf("Expected 1 route from template import, got %d", len(importedQuo.Routes))
+	}
+	if len(importedQuo.Routes[0].PricingItems) != 5 {
+		t.Errorf("Expected 5 pricing items under merged route from template import, got %d", len(importedQuo.Routes[0].PricingItems))
 	}
 }
 

@@ -158,9 +158,12 @@ func TestAuthHandler_LoginAndEndpoints(t *testing.T) {
 		accessToken := data["access_token"].(string)
 		refreshToken := data["refresh_token"].(string)
 
-		// Test /me with Bearer token
+		// Test /me with gateway headers
 		reqMe, _ := http.NewRequest(http.MethodGet, "/me", nil)
 		reqMe.Header.Set("Authorization", "Bearer "+accessToken)
+		reqMe.Header.Set("X-User-Id", "1")
+		reqMe.Header.Set("X-User-Role", "Admin")
+		reqMe.Header.Set("X-User-Name", "admin")
 		wMe := httptest.NewRecorder()
 		r.ServeHTTP(wMe, reqMe)
 		assert.Equal(t, http.StatusOK, wMe.Code)
@@ -183,6 +186,9 @@ func TestAuthHandler_LoginAndEndpoints(t *testing.T) {
 		})
 		reqPwd, _ := http.NewRequest(http.MethodPost, "/change-password", bytes.NewBuffer(pwdBody))
 		reqPwd.Header.Set("Authorization", "Bearer "+accessToken)
+		reqPwd.Header.Set("X-User-Id", "1")
+		reqPwd.Header.Set("X-User-Role", "Admin")
+		reqPwd.Header.Set("X-User-Name", "admin")
 		reqPwd.Header.Set("Content-Type", "application/json")
 		wPwd := httptest.NewRecorder()
 		r.ServeHTTP(wPwd, reqPwd)
@@ -191,6 +197,9 @@ func TestAuthHandler_LoginAndEndpoints(t *testing.T) {
 		// Test /logout
 		reqLogout, _ := http.NewRequest(http.MethodPost, "/logout", nil)
 		reqLogout.Header.Set("Authorization", "Bearer "+accessToken)
+		reqLogout.Header.Set("X-User-Id", "1")
+		reqLogout.Header.Set("X-User-Role", "Admin")
+		reqLogout.Header.Set("X-User-Name", "admin")
 		wLogout := httptest.NewRecorder()
 		r.ServeHTTP(wLogout, reqLogout)
 		assert.Equal(t, http.StatusOK, wLogout.Code)

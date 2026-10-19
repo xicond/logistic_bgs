@@ -133,7 +133,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    ENV TZ=Asia/Jakarta
    WORKDIR /app
    COPY --from=builder /workspace/bin/billing /app/billing
-   COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
+   COPY healthcheck/dist/healthcheck /app/healthcheck
    COPY gin/certs /app/certs
    EXPOSE 8080
    CMD ["/app/billing"]
@@ -144,7 +144,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    ENV TZ=Asia/Jakarta
    WORKDIR /app
    COPY --from=builder /workspace/bin/billing /app/billing
-   COPY --from=builder /workspace/bin/healthcheck /app/healthcheck
+   COPY healthcheck/dist/healthcheck /app/healthcheck
    COPY gin/certs /app/certs
    EXPOSE 8080
    CMD ["/app/billing"]

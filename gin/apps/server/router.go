@@ -68,9 +68,6 @@ func SetupRouter(
 	// Development profiling with go tool pprof
 	if cfg != nil && cfg.AppEnv != "production" {
 		registerPprofRoutes(baseGroup.Group("/debug/pprof"))
-		if basePath != "" {
-			registerPprofRoutes(router.Group("/debug/pprof"))
-		}
 	}
 
 	return router
@@ -106,12 +103,17 @@ func registerV1Routes(
 	quotationGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		quotationGroup.GET("", quotationHandler.List)
+		quotationGroup.GET("/xls-template", quotationHandler.ExportTemplate)
 		quotationGroup.GET("/:id", quotationHandler.Get)
+		quotationGroup.GET("/:id/xlxs", quotationHandler.ExportExcel)
+		quotationGroup.GET("/:id/xlsx", quotationHandler.ExportExcel)
 		quotationGroup.GET("/client/:clientId", quotationHandler.ListByClient)
 		quotationGroup.POST("", quotationHandler.Create)
 		quotationGroup.PATCH("/:id", quotationHandler.Update)
 		quotationGroup.PUT("/:id", quotationHandler.Update)
 		quotationGroup.DELETE("/:id", quotationHandler.Delete)
+		quotationGroup.PUT("/xls", quotationHandler.ImportExcel)
+		quotationGroup.POST("/xls", quotationHandler.ImportExcel)
 		quotationGroup.POST("/import-pdf", quotationHandler.ImportPDF)
 		quotationGroup.GET("/import-progress/:jobId", quotationHandler.StreamProgress)
 		quotationGroup.GET("/import-jobs", quotationHandler.ListImportJobs)

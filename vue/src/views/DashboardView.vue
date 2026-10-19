@@ -95,7 +95,7 @@
           </el-menu-item>
         </el-sub-menu>
 
-        <el-menu-item index="diagnostics">
+        <el-menu-item v-if="isAdmin" index="diagnostics">
           <el-icon>
             <Odometer />
           </el-icon>
@@ -198,7 +198,7 @@
             </el-menu-item>
           </el-sub-menu>
 
-          <el-menu-item index="diagnostics">
+        <el-menu-item v-if="isAdmin" index="diagnostics">
             <el-icon>
               <Connection />
             </el-icon>
@@ -446,10 +446,10 @@
                   Built-in <code>net/http/pprof</code> development endpoints on Gin Gonic:
                 </p>
                 <ul class="pprof-list">
-                  <li><a href="/debug/pprof/" target="_blank">/debug/pprof/ (Index)</a></li>
-                  <li><a href="/debug/pprof/heap" target="_blank">/debug/pprof/heap (Heap Profile)</a></li>
-                  <li><a href="/debug/pprof/goroutine" target="_blank">/debug/pprof/goroutine (Goroutines)</a></li>
-                  <li><a href="/debug/pprof/allocs" target="_blank">/debug/pprof/allocs (Memory Allocations)</a></li>
+                  <li><a href="/api/debug/pprof/" target="_blank">/api/debug/pprof/ (Index)</a></li>
+                  <li><a href="/api/debug/pprof/heap" target="_blank">/api/debug/pprof/heap (Heap Profile)</a></li>
+                  <li><a href="/api/debug/pprof/goroutine" target="_blank">/api/debug/pprof/goroutine (Goroutines)</a></li>
+                  <li><a href="/api/debug/pprof/allocs" target="_blank">/api/debug/pprof/allocs (Memory Allocations)</a></li>
                 </ul>
               </div>
             </div>
@@ -587,6 +587,7 @@ const {
   canAccessActivity,
   canAccessQuotation,
   canAccessProforma,
+  isAdmin,
 } = usePermissions()
 
 const isCollapse = ref(false)
@@ -616,6 +617,7 @@ const isTabAuthorized = (tab: string): boolean => {
   if (tab === 'activities') return canAccessActivity.value
   if (tab === 'quotations') return canAccessQuotation.value
   if (tab === 'proforma') return canAccessProforma.value
+  if (tab === 'diagnostics') return isAdmin.value
   return true
 }
 

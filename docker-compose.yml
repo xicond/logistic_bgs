@@ -261,6 +261,21 @@ services:
              CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags='-w -s' -o bin/generate_cert.exe ./apps/generate_cert &&
              echo '==> Binary generated at ./gin/bin/generate_cert.exe'"
 
+  # Healthcheck Zig compiler (manual invoke: docker compose run --rm compile_healthcheck)
+  compile_healthcheck:
+    image: kassany/alpine-ziglang:0.13.0
+    container_name: logistic_bgs_compile_healthcheck
+    profiles: [ "tools" ]
+    working_dir: /workspace
+    volumes:
+      - ./healthcheck:/workspace
+    command: >
+      sh -c "mkdir -p dist &&
+             echo '==> Compiling static Zig healthcheck binary (x86_64-linux-musl)...' &&
+             zig build-exe main.zig -O ReleaseSmall -fstrip -target x86_64-linux-musl -femit-bin=dist/healthcheck &&
+             chmod +x dist/healthcheck &&
+             echo '==> Binary generated at ./healthcheck/dist/healthcheck'"
+
   # SPA Go Static Asset Server Tool (build image for docker hub & standalone runtime)
   spa-go:
     build:

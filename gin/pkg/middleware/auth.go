@@ -7,9 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/response"
 
 	"github.com/gin-gonic/gin"
+	golangJwt "github.com/golang-jwt/jwt/v5"
 	"github.com/sony/gobreaker"
 )
 
@@ -74,24 +76,23 @@ func AuthMiddleware(_ ...any) gin.HandlerFunc {
 			}
 		}
 
-		// disable fallback temporary
 		// Fallback for standalone/direct test execution without gateway: parse Bearer token claims
-		// authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
-		// if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
-		// 	tokenStr := strings.TrimSpace(authHeader[7:])
-		// 	parser := golangJwt.NewParser()
-		// 	var claims jwt.CustomClaims
-		// 	token, _, err := parser.ParseUnverified(tokenStr, &claims)
-		// 	if err == nil && token != nil && claims.UserID > 0 {
-		// 		c.Set(ContextKeyUserID, claims.UserID)
-		// 		c.Set(ContextKeyRole, claims.Role)
-		// 		if claims.Username != "" {
-		// 			c.Set(ContextKeyUsername, claims.Username)
-		// 		}
-		// 		c.Next()
-		// 		return
-		// 	}
-		// }
+		authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
+		if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+			tokenStr := strings.TrimSpace(authHeader[7:])
+			parser := golangJwt.NewParser()
+			var claims jwt.CustomClaims
+			token, _, err := parser.ParseUnverified(tokenStr, &claims)
+			if err == nil && token != nil && claims.UserID > 0 {
+				c.Set(ContextKeyUserID, claims.UserID)
+				c.Set(ContextKeyRole, claims.Role)
+				if claims.Username != "" {
+					c.Set(ContextKeyUsername, claims.Username)
+				}
+				c.Next()
+				return
+			}
+		}
 
 		response.Error(c, http.StatusForbidden, "Missing authentication headers", "X-User-Id and X-User-Role headers are required")
 		c.Abort()

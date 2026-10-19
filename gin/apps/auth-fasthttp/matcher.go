@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path"
 	"strings"
 
 	"logistic_bgs/pkg/models"
@@ -12,17 +13,29 @@ func ResolveRequiredPermission(method, uri string) string {
 	method = strings.ToUpper(strings.TrimSpace(method))
 
 	// Strip query parameters (?token=... or ?page=1)
-	path := uri
-	if idx := strings.Index(path, "?"); idx != -1 {
-		path = path[:idx]
+	p := uri
+	if idx := strings.Index(p, "?"); idx != -1 {
+		p = p[:idx]
 	}
 
-	// Normalize leading path prefixes
-	path = strings.TrimPrefix(path, "/api")
-	path = strings.TrimPrefix(path, "/v1")
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
+	// Canonicalize and clean path to prevent traversal or normalization bypasses (e.g. //api/v1/users, /api/v1//users)
+	p = path.Clean(p)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
 	}
+
+	// Strip leading /api and /v1 segments cleanly
+	p = strings.TrimPrefix(p, "/api")
+	p = path.Clean(p)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = strings.TrimPrefix(p, "/v1")
+	p = path.Clean(p)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	path := p
 
 	// Public / Health check / ping endpoints
 	if path == "/ping" || path == "/healthz" || path == "/gateway-healthz" {
@@ -40,7 +53,7 @@ func ResolveRequiredPermission(method, uri string) string {
 	}
 
 	// Quotation import endpoints
-	if strings.HasPrefix(path, "/quotations/import-jobs") || path == "/quotations/import-pdf" {
+	if strings.HasPrefix(path, "/quotations/import-jobs") || path == "/quotations/import-pdf" || path == "/quotations/xls" {
 		return models.PermQuotationImport
 	}
 

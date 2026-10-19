@@ -87,7 +87,15 @@ echo "Registry Prefix: ${REGISTRY}"
 echo "Runtime Flavor:  ${RUNTIME_DESC}"
 echo "=========================================================="
 
+ensure_healthcheck() {
+  if [[ ! -f "${ROOT_DIR}/healthcheck/dist/healthcheck" ]]; then
+    echo "==> Healthcheck binary not found. Compiling via Docker Compose..."
+    docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compile_healthcheck
+  fi
+}
+
 build_auth() {
+  ensure_healthcheck
   echo "==> Building Auth Microservice (${AUTH_TARGET})..."
   docker build \
     -t "${REGISTRY}/auth:${VERSION}" \
@@ -97,6 +105,7 @@ build_auth() {
 }
 
 build_auth_fasthttp() {
+  ensure_healthcheck
   echo "==> Building Auth FastHTTP Microservice (auth-fasthttp-runtime)..."
   docker build \
     -t "${REGISTRY}/auth-fasthttp:${VERSION}" \
@@ -106,6 +115,7 @@ build_auth_fasthttp() {
 }
 
 build_server() {
+  ensure_healthcheck
   echo "==> Building Server Microservice (${SERVER_TARGET})..."
   docker build \
     -t "${REGISTRY}/server:${VERSION}" \
@@ -127,6 +137,7 @@ build_gateway() {
 }
 
 build_client() {
+  ensure_healthcheck
   echo "==> Building SPA Go FastHTTP Static Asset Server..."
   echo "    VITE_API_BASE_URL: ${VITE_API_BASE_URL:-${BASE_URL:-(default /)}}"
   docker build \

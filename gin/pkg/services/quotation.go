@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -38,6 +39,9 @@ type QuotationService interface {
 	ListByClient(ctx context.Context, clientID uint) ([]models.Quotation, error)
 	ImportPDF(ctx context.Context, clientID *uint, pdfPath string, createdBy string) (*models.Quotation, error)
 	SaveQuotationFromRawJSON(ctx context.Context, rawJSON []byte, clientID *uint, createdBy string) (*models.Quotation, error)
+	GenerateExcelTemplate() ([]byte, string, error)
+	ExportExcel(ctx context.Context, id uint) ([]byte, string, error)
+	ImportExcel(ctx context.Context, r io.Reader, filename string, importedBy string) (*models.QuotationImportResult, error)
 }
 
 // quotationServiceImpl implements QuotationService using GORM.

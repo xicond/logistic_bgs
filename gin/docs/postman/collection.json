@@ -3723,6 +3723,222 @@
 							"body": "{\n    \"status\": true,\n    \"message\": \"Active import jobs retrieved\",\n    \"data\": [\n        {\n            \"job_id\": \"c85a216f-1bfd-4672-9b27-52627e36c535\",\n            \"status\": \"PROCESSING\",\n            \"progress\": 45,\n            \"step\": \"Mengekstrak teks & OCR Halaman 1 dari 2...\",\n            \"filename\": \"Quotation.pdf\",\n            \"created_at\": \"2026-10-01T09:00:00Z\"\n        }\n    ]\n}"
 						}
 					]
+				},
+				{
+					"name": "[GET] Download Quotation Excel Template",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Content-Type is Excel spreadsheet', function () {",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('spreadsheetml.sheet');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/xls-template",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"xls-template"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Quotation Excel Template Generated",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "binary",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+								},
+								{
+									"key": "Content-Disposition",
+									"value": "attachment; filename=\"quotation_template.xlsx\""
+								}
+							],
+							"body": ""
+						}
+					]
+				},
+				{
+					"name": "[GET] Export Quotation to Excel",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Content-Type is Excel spreadsheet', function () {",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('spreadsheetml.sheet');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/{{quotationId}}/xlxs",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"{{quotationId}}",
+								"xlxs"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Quotation Exported to Excel",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "binary",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+								},
+								{
+									"key": "Content-Disposition",
+									"value": "attachment; filename=\"quotation_1.xlsx\""
+								}
+							],
+							"body": ""
+						},
+						{
+							"name": "404 Not Found - Quotation Not Found",
+							"status": "Not Found",
+							"code": 404,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"Quotation not found\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[PUT] Import Quotations from Excel",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Import response returns imported count and warnings array', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.status).to.be.true;",
+									"    pm.expect(jsonData.data.imported_count).to.be.above(0);",
+									"    pm.expect(jsonData.data.warnings).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "PUT",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}",
+								"type": "text"
+							}
+						],
+						"body": {
+							"mode": "formdata",
+							"formdata": [
+								{
+									"key": "file",
+									"type": "file",
+									"src": ""
+								}
+							]
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/quotations/xls",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"quotations",
+								"xls"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Quotations Imported Successfully",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"Import processed successfully: 1 quotations created/updated\",\n    \"data\": {\n        \"total_rows\": 2,\n        \"imported_count\": 1,\n        \"error_count\": 0,\n        \"warnings\": [],\n        \"quotation_ids\": [1]\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Missing or Invalid Excel File",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"File upload failed\",\n    \"errors\": {\n        \"file\": [\"File Excel wajib diunggah (multipart form field 'file')\"]\n    }\n}"
+						}
+					]
 				}
 			]
 		},

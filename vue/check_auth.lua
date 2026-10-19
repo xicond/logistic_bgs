@@ -16,7 +16,7 @@ core.register_action("check_auth", { "http-req" }, function(txn)
 
     -- 2. Bypass public, ping, healthcheck, login, and refresh routes
     local path = txn.sf:path()
-    if path == "/api/ping" or path == "/ping" or path == "/healthz" or path == "/gateway-healthz" or path == "/_check_auth" or path == "/api/v1/auth/login" or path == "/api/v1/auth/refresh" then
+    if path == "/api/ping" or path == "/ping" or path == "/healthz" or path == "/gateway-healthz" or path == "/api/v1/auth/login" or path == "/api/v1/auth/refresh" then
         txn:set_var("txn.auth_ok", true)
         return
     end

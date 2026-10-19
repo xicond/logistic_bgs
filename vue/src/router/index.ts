@@ -63,7 +63,7 @@ const routes = [
     path: '/diagnostics',
     name: 'Diagnostics',
     component: DashboardView,
-    meta: { requiresAuth: true },
+    meta: { requiresAuth: true, requiresAdmin: true },
   },
   {
     path: '/profile',
@@ -123,6 +123,8 @@ router.beforeEach((to, _from) => {
   if (to.meta.requiresAuth && !authStore.isAuthenticated) {
     return { name: 'Login', query: { redirect: to.fullPath } }
   } else if (to.meta.guestOnly && authStore.isAuthenticated) {
+    return { path: '/dashboard' }
+  } else if (to.meta.requiresAdmin && authStore.user?.role !== 'admin') {
     return { path: '/dashboard' }
   }
 })

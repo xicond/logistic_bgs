@@ -675,10 +675,20 @@ func (h *QuotationHandler) ImportPDF(c *gin.Context) {
 		return
 	}
 
+	const maxPDFSize = 20 << 20 // 20 MB limit
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxPDFSize)
+
 	file, err := c.FormFile("file")
 	if err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "File upload failed", map[string][]string{
-			"file": {"File PDF wajib diunggah (multipart form field 'file')"},
+		response.ValidationError(c, http.StatusBadRequest, "File upload failed or exceeds maximum size (20MB)", map[string][]string{
+			"file": {"File PDF wajib diunggah (multipart form field 'file', max 20MB)"},
+		})
+		return
+	}
+
+	if file.Size > maxPDFSize {
+		response.ValidationError(c, http.StatusBadRequest, "File size exceeds limit", map[string][]string{
+			"file": {"file size exceeds maximum allowed limit of 20MB"},
 		})
 		return
 	}
@@ -1059,4 +1069,122 @@ func (h *QuotationHandler) DeleteImportJob(c *gin.Context) {
 	}
 
 	response.Success(c, http.StatusOK, "Job removed successfully", gin.H{"job_id": jobID})
+}
+
+// ExportTemplate generates and downloads the standard Quotation Excel template pre-filled with default sample values.
+//
+// Route: GET /v1/quotations/xls-template
+func (h *QuotationHandler) ExportTemplate(c *gin.Context) {
+	data, filename, err := h.service.GenerateExcelTemplate()
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Failed to generate Excel template", err.Error())
+		return
+	}
+
+	c.Header("Content-Description", "File Transfer")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Transfer-Encoding", "binary")
+	c.Header("Expires", "0")
+	c.Header("Cache-Control", "must-revalidate")
+	c.Header("Pragma", "public")
+	c.Header("Content-Length", strconv.Itoa(len(data)))
+
+	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", data)
+}
+
+// ExportExcel exports an existing quotation along with its routes and pricing items into an Excel workbook.
+//
+// Route: GET /v1/quotations/:id/xlxs (and /v1/quotations/:id/xlsx)
+func (h *QuotationHandler) ExportExcel(c *gin.Context) {
+	ctx := c.Request.Context()
+	idParam := c.Param("id")
+	id, err := strconv.ParseUint(idParam, 10, 32)
+	if err != nil || id == 0 {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid quotation ID", map[string][]string{
+			"id": {"quotation ID must be a positive integer"},
+		})
+		return
+	}
+
+	data, filename, err := h.service.ExportExcel(ctx, uint(id))
+	if err != nil {
+		if errors.Is(err, services.ErrQuotationNotFound) {
+			response.Error(c, http.StatusNotFound, "Quotation not found", "No quotation exists with provided ID")
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to export quotation to Excel", err.Error())
+		return
+	}
+
+	c.Header("Content-Description", "File Transfer")
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
+	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+	c.Header("Content-Transfer-Encoding", "binary")
+	c.Header("Expires", "0")
+	c.Header("Cache-Control", "must-revalidate")
+	c.Header("Pragma", "public")
+	c.Header("Content-Length", strconv.Itoa(len(data)))
+
+	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", data)
+}
+
+// ImportExcel handles importing quotations from an uploaded Excel (.xlsx or .xls) file.
+//
+// Route: PUT /v1/quotations/xls (and POST /v1/quotations/xls)
+func (h *QuotationHandler) ImportExcel(c *gin.Context) {
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	const maxUploadSize = 20 << 20 // 20 MB limit
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadSize)
+
+	file, err := c.FormFile("file")
+	if err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Missing file parameter or file exceeds size limit (20MB)", map[string][]string{
+			"file": {"excel file is required (multipart field 'file', max 20MB)"},
+		})
+		return
+	}
+
+	if file.Size > maxUploadSize {
+		response.ValidationError(c, http.StatusBadRequest, "File size exceeds limit", map[string][]string{
+			"file": {"file size exceeds maximum allowed limit of 20MB"},
+		})
+		return
+	}
+
+	ext := strings.ToLower(filepath.Ext(file.Filename))
+	if ext != ".xlsx" && ext != ".xls" {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid file format", map[string][]string{
+			"file": {"only .xlsx and .xls Excel files are supported"},
+		})
+		return
+	}
+
+	fileHandle, err := file.Open()
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Failed to open uploaded file", err.Error())
+		return
+	}
+	defer fileHandle.Close()
+
+	username, _ := c.Get(middleware.ContextKeyUsername)
+	usernameStr, _ := username.(string)
+
+	res, err := h.service.ImportExcel(ctx, fileHandle, file.Filename, usernameStr)
+	if err != nil {
+		if errors.Is(err, ctx.Err()) {
+			c.AbortWithStatus(http.StatusRequestTimeout)
+			return
+		}
+		response.Error(c, http.StatusBadRequest, "Failed to process quotation Excel import", err.Error())
+		return
+	}
+
+	msg := fmt.Sprintf("Quotation import completed: %d imported/updated, %d warnings", res.ImportedCount, res.ErrorCount)
+	response.Success(c, http.StatusOK, msg, res)
 }

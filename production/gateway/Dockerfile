@@ -2,8 +2,7 @@ FROM haproxy:2.8-alpine
 
 USER root
 
-RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
-  apk add --no-cache bash curl ca-certificates && \
+RUN apk add --no-cache bash curl ca-certificates && \
   mkdir -p /usr/local/etc/haproxy/maps
 
 COPY haproxy.cfg /usr/local/etc/haproxy/haproxy.cfg

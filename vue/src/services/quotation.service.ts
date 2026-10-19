@@ -7,6 +7,7 @@ import type {
   CreateQuotationDTO,
   UpdateQuotationDTO,
   ImportJobStatus,
+  QuotationImportResult,
 } from '@/types/quotation'
 
 export const quotationService = {
@@ -118,6 +119,47 @@ export const quotationService = {
    */
   async deleteImportJob(jobId: string): Promise<ApiResponse<{ job_id: string }>> {
     const response = await api.delete<ApiResponse<{ job_id: string }>>(`/api/v1/quotations/import-jobs/${jobId}`)
+    return response.data
+  },
+
+  /**
+   * Downloads the standard Quotation Excel template (.xlsx) with default sample values.
+   */
+  async downloadTemplate(signal?: AbortSignal): Promise<Blob> {
+    const response = await api.get('/api/v1/quotations/xls-template', {
+      responseType: 'blob',
+      signal,
+    })
+    return response.data
+  },
+
+  /**
+   * Exports a specific quotation along with all its routes and pricing items into an Excel file (.xlsx).
+   */
+  async exportExcel(id: number, signal?: AbortSignal): Promise<Blob> {
+    const response = await api.get(`/api/v1/quotations/${id}/xlxs`, {
+      responseType: 'blob',
+      signal,
+    })
+    return response.data
+  },
+
+  /**
+   * Uploads and imports quotations from an Excel workbook (.xlsx or .xls).
+   */
+  async importExcel(file: File): Promise<ApiResponse<QuotationImportResult>> {
+    const formData = new FormData()
+    formData.append('file', file)
+
+    const response = await api.put<ApiResponse<QuotationImportResult>>(
+      '/api/v1/quotations/xls',
+      formData,
+      {
+        headers: {
+          'Content-Type': 'multipart/form-data',
+        },
+      }
+    )
     return response.data
   },
 }

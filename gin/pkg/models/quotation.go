@@ -238,3 +238,19 @@ type QuotationPagination struct {
 	Limit int         `json:"limit"`
 	Items []Quotation `json:"items"`
 }
+
+// QuotationImportWarning describes a warning or parsing failure encountered during Excel import.
+type QuotationImportWarning struct {
+	Row         int    `json:"row"`
+	QuotationNo string `json:"quotation_no,omitempty"`
+	Warning     string `json:"warning"`
+}
+
+// QuotationImportResult summarizes the outcome of the Quotation Excel import operation.
+type QuotationImportResult struct {
+	TotalRows     int                      `json:"total_rows"`
+	ImportedCount int                      `json:"imported_count"`
+	ErrorCount    int                      `json:"error_count"`
+	Warnings      []QuotationImportWarning `json:"warnings"`
+	QuotationIDs  []uint                   `json:"quotation_ids,omitempty"`
+}

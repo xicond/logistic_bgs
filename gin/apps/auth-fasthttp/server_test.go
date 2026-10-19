@@ -374,4 +374,25 @@ func TestAuthFastHTTPServer_PermissionValidation(t *testing.T) {
 			t.Fatalf("expected 403 Forbidden, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
 		}
 	})
+
+	t.Run("DB disconnected fail-closed: returns 503 Service Unavailable when DB is nil on protected route", func(t *testing.T) {
+		cfgNoDB := &Config{
+			Port:            "8082",
+			AppEnv:          "test",
+			ParsedPublicKey: pubKey,
+		}
+		serverNoDB := NewAuthFastHTTPServer(cfgNoDB)
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/_check_auth")
+		ctx.Request.Header.Set("Authorization", "Bearer "+clientReadToken)
+		ctx.Request.Header.Set("X-Original-Method", "POST")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/quotations")
+
+		serverNoDB.HandleRequest(ctx)
+		if ctx.Response.StatusCode() != fasthttp.StatusServiceUnavailable {
+			t.Fatalf("expected 503 Service Unavailable when DB is disconnected, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		}
+	})
 }
+

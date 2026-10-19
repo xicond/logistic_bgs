@@ -75,6 +75,17 @@ func (s *AuthFastHTTPServer) SetDBInstance(db *database.DBInstance) {
 	s.dbInstance = db
 }
 
+// Close gracefully terminates open resources (e.g. database connection pool).
+func (s *AuthFastHTTPServer) Close() error {
+	if s.dbInstance != nil && s.dbInstance.DB != nil {
+		sqlDB, err := s.dbInstance.DB.DB()
+		if err == nil && sqlDB != nil {
+			return sqlDB.Close()
+		}
+	}
+	return nil
+}
+
 // HandleRequest routes incoming HTTP requests to their appropriate handlers.
 //
 // Params:
@@ -176,9 +187,15 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 		origURI = string(ctx.QueryArgs().Peek("uri"))
 	}
 
-	if origMethod != "" && origURI != "" && s.dbInstance != nil {
+	if origMethod != "" && origURI != "" {
 		requiredSlug := ResolveRequiredPermission(origMethod, origURI)
 		if requiredSlug != "" {
+			if s.dbInstance == nil {
+				ctx.SetStatusCode(fasthttp.StatusServiceUnavailable)
+				ctx.SetContentType("application/json; charset=utf-8")
+				ctx.SetBodyString(`{"status":false,"message":"Service Unavailable: Database connection not ready for authorization"}`)
+				return
+			}
 			reqCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			hasPerm, err := s.dbInstance.UserHasPermission(reqCtx, claims.UserID, requiredSlug)
 			cancel()

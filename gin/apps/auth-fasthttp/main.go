@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"runtime/debug"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -28,6 +32,9 @@ func main() {
 		log.Printf("[Auth-FastHTTP] Runtime GOGC tuned to %d%%", gogcVal)
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	var dbInstance *database.DBInstance
 	if cfg.PkgConfig != nil && cfg.PkgConfig.DBHost != "" {
 		db, err := database.Connect(cfg.PkgConfig)
@@ -41,16 +48,22 @@ func main() {
 
 	authServer := NewAuthFastHTTPServer(cfg, dbInstance)
 
-	// If DB connection failed at startup, retry in background until connected
+	// If DB connection failed at startup, retry in background until connected or context cancelled
 	if dbInstance == nil && cfg.PkgConfig != nil && cfg.PkgConfig.DBHost != "" {
 		go func() {
+			ticker := time.NewTicker(3 * time.Second)
+			defer ticker.Stop()
 			for {
-				time.Sleep(3 * time.Second)
-				db, err := database.Connect(cfg.PkgConfig)
-				if err == nil {
-					authServer.SetDBInstance(db)
-					log.Println("[Auth-FastHTTP] Background reconnect to database succeeded!")
+				select {
+				case <-ctx.Done():
 					return
+				case <-ticker.C:
+					db, err := database.Connect(cfg.PkgConfig)
+					if err == nil {
+						authServer.SetDBInstance(db)
+						log.Println("[Auth-FastHTTP] Background reconnect to database succeeded!")
+						return
+					}
 				}
 			}
 		}()
@@ -71,21 +84,45 @@ func main() {
 	}
 
 	stopChan := make(chan os.Signal, 1)
-	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
+
+	var isShuttingDown atomic.Bool
 
 	go func() {
 		log.Printf("[Auth-FastHTTP] Server v%s listening on %s (env: %s, endpoint: /api/v1/auth/validate-token)",
 			AppVersion, addr, cfg.AppEnv)
-		if err := server.ListenAndServe(addr); err != nil {
+		if err := server.ListenAndServe(addr); err != nil && !isShuttingDown.Load() && !errors.Is(err, net.ErrClosed) {
 			log.Fatalf("[Auth-FastHTTP] Server fatal error: %v", err)
 		}
 	}()
 
 	<-stopChan
+	isShuttingDown.Store(true)
+	cancel() // Cancel background reconnection goroutine
 	log.Println("[Auth-FastHTTP] Graceful shutdown initiated...")
 
-	if err := server.Shutdown(); err != nil {
-		log.Fatalf("[Auth-FastHTTP] Forced shutdown: %v", err)
+	// FastHTTP graceful shutdown with a safety deadline
+	shutdownDone := make(chan error, 1)
+	go func() {
+		shutdownDone <- server.Shutdown()
+	}()
+
+	select {
+	case err := <-shutdownDone:
+		if err != nil {
+			log.Printf("[Auth-FastHTTP] Server shutdown error: %v", err)
+		} else {
+			log.Println("[Auth-FastHTTP] FastHTTP server stopped gracefully.")
+		}
+	case <-time.After(10 * time.Second):
+		log.Println("[Auth-FastHTTP] Graceful shutdown timed out (10s), forcing termination...")
+	}
+
+	// Close database connection pool cleanly
+	if err := authServer.Close(); err != nil {
+		log.Printf("[Auth-FastHTTP] Warning: error closing database connection pool: %v", err)
+	} else {
+		log.Println("[Auth-FastHTTP] Database connection pool closed cleanly.")
 	}
 
 	log.Println("[Auth-FastHTTP] Server exited cleanly.")

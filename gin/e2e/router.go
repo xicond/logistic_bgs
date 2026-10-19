@@ -60,9 +60,6 @@ func SetupRouter(
 	// Development profiling with go tool pprof
 	if cfg != nil && cfg.AppEnv != "production" {
 		registerPprofRoutes(baseGroup.Group("/debug/pprof"))
-		if basePath != "" {
-			registerPprofRoutes(router.Group("/debug/pprof"))
-		}
 	}
 
 	return router
@@ -138,12 +135,17 @@ func registerV1Routes(
 	quotationGroup.Use(middleware.AuthMiddleware(authClient))
 	{
 		quotationGroup.GET("", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.List)
+		quotationGroup.GET("/xls-template", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.ExportTemplate)
 		quotationGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.Get)
+		quotationGroup.GET("/:id/xlxs", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.ExportExcel)
+		quotationGroup.GET("/:id/xlsx", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.ExportExcel)
 		quotationGroup.GET("/client/:clientId", middleware.RequirePermission(dbInstance, models.PermQuotationRead), quotationHandler.ListByClient)
 		quotationGroup.POST("", middleware.RequirePermission(dbInstance, models.PermQuotationWrite), quotationHandler.Create)
 		quotationGroup.PATCH("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationWrite), quotationHandler.Update)
 		quotationGroup.PUT("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationWrite), quotationHandler.Update)
 		quotationGroup.DELETE("/:id", middleware.RequirePermission(dbInstance, models.PermQuotationDelete), quotationHandler.Delete)
+		quotationGroup.PUT("/xls", middleware.RequirePermission(dbInstance, models.PermQuotationImport), quotationHandler.ImportExcel)
+		quotationGroup.POST("/xls", middleware.RequirePermission(dbInstance, models.PermQuotationImport), quotationHandler.ImportExcel)
 		quotationGroup.POST("/import-pdf", middleware.RequirePermission(dbInstance, models.PermQuotationImport), quotationHandler.ImportPDF)
 		quotationGroup.GET("/import-progress/:jobId", quotationHandler.StreamProgress)
 		quotationGroup.GET("/import-jobs", middleware.RequirePermission(dbInstance, models.PermQuotationImport), quotationHandler.ListImportJobs)

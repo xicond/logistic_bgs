@@ -103,8 +103,18 @@
             <Upload />
           </el-icon>&nbsp;Import PDF
         </el-button>
+        <el-button v-if="canImportQuotation" type="warning" plain tabindex="10" @click="openImportExcelDialog">
+          <el-icon>
+            <UploadFilled />
+          </el-icon>&nbsp;Import Excel
+        </el-button>
+        <el-button type="info" plain tabindex="11" :loading="templateLoading" @click="downloadExcelTemplate">
+          <el-icon>
+            <Download />
+          </el-icon>&nbsp;Excel Template
+        </el-button>
         <el-badge v-if="canImportQuotation" :value="pendingJobsCount" :hidden="pendingJobsCount === 0" type="primary">
-          <el-button plain tabindex="10" @click="openJobsDrawer">
+          <el-button plain tabindex="12" @click="openJobsDrawer">
             <el-icon>
               <Timer />
             </el-icon>&nbsp;Import Jobs ({{ pendingJobsCount }})
@@ -178,13 +188,21 @@
           </template>
         </el-table-column>
 
-        <el-table-column label="Actions" width="190" align="right" :fixed="isDesktop ? 'right' : false">
+        <el-table-column label="Actions" width="220" align="right" :fixed="isDesktop ? 'right' : false">
           <template #default="{ row }">
             <div class="action-btn-group">
               <el-tooltip content="View Quotation Document" placement="top">
                 <el-button size="small" type="primary" plain circle @click="openPreviewDialog(row)">
                   <el-icon>
                     <Document />
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
+
+              <el-tooltip content="Export to Excel" placement="top">
+                <el-button size="small" type="success" plain circle :loading="exportingId === (row.quotation_id || row.id)" @click="handleExportExcel(row)">
+                  <el-icon>
+                    <Download />
                   </el-icon>
                 </el-button>
               </el-tooltip>
@@ -375,6 +393,11 @@
       </div>
       <template #footer>
         <el-button @click="previewDialogVisible = false">Close</el-button>
+        <el-button v-if="previewItem" type="success" plain :loading="exportingId === (previewItem.quotation_id || previewItem.id)" @click="handleExportExcel(previewItem)">
+          <el-icon>
+            <Download />
+          </el-icon> Export Excel
+        </el-button>
         <el-button type="primary" @click="handlePrint">
           <el-icon>
             <Printer />
@@ -736,6 +759,11 @@
 
       <template #footer>
         <el-button @click="editDialogVisible = false">Cancel</el-button>
+        <el-button v-if="isEditing && editingId" type="success" plain :loading="exportingId === editingId" @click="handleExportExcelById(editingId)">
+          <el-icon>
+            <Download />
+          </el-icon> Export Excel
+        </el-button>
         <el-button type="primary" :loading="submitLoading" :disabled="editDialogLoading" @click="submitForm">
           <el-icon>
             <Check />
@@ -837,6 +865,73 @@
       </template>
     </el-dialog>
 
+    <!-- Import Excel Modal -->
+    <el-dialog v-if="importExcelMounted" v-model="importExcelVisible" title="Import Quotations from Excel"
+      width="650px" class="import-excel-dialog" destroy-on-close>
+      <div class="import-dialog-body">
+        <p class="import-dialog-desc">
+          Upload an Excel workbook (<code>.xlsx</code> or <code>.xls</code>) adhering to the standard Quotation Template.
+          Quotation details (Quotation No, Client Name, Shipping Method, Commodity, Validity) are configured in the top form, with routes and pricing items listed below.
+          Imported quotations will automatically have their status set to <strong>Draft</strong>. Max 20MB.
+        </p>
+
+        <el-upload ref="excelUploadRef" drag action="#" accept=".xlsx,.xls" :auto-upload="false" :limit="1"
+          :on-change="handleExcelFileChange" :on-remove="handleExcelFileRemove" class="upload-area">
+          <el-icon class="el-icon--upload">
+            <UploadFilled />
+          </el-icon>
+          <div class="el-upload__text">
+            Drop Excel file here or <em>click to browse</em>
+          </div>
+          <template #tip>
+            <div class="el-upload__tip text-xs text-muted" style="margin-top: 8px;">
+              Supported formats: .xlsx (Excelize) and .xls. Limit: 20MB per file.
+            </div>
+          </template>
+        </el-upload>
+
+        <!-- Import Results & Warnings -->
+        <div v-if="importExcelResult" class="import-result-summary" style="margin-top: 16px;">
+          <el-alert
+            :title="`Import Complete: ${importExcelResult.imported_count} quotations created/updated successfully.`"
+            type="success" :closable="false" show-icon />
+
+          <div v-if="importExcelResult.warnings && importExcelResult.warnings.length > 0" class="warnings-box" style="margin-top: 12px;">
+            <h4 class="warning-title" style="display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 8px;">
+              <el-icon color="#e6a23c">
+                <WarningFilled />
+              </el-icon> Warnings Collected ({{ importExcelResult.warnings.length }})
+            </h4>
+            <el-table :data="importExcelResult.warnings" size="small" max-height="220" style="width: 100%" border>
+              <el-table-column prop="row" label="Row" width="70" align="center" />
+              <el-table-column prop="quotation_no" label="Quotation No." width="170">
+                <template #default="{ row }">
+                  <span class="font-mono font-bold">{{ row.quotation_no || '-' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="warning" label="Warning Note" min-width="220" />
+            </el-table>
+          </div>
+        </div>
+      </div>
+
+      <template #footer>
+        <span class="dialog-footer">
+          <el-button @click="importExcelVisible = false">Close</el-button>
+          <el-button type="info" plain :loading="templateLoading" @click="downloadExcelTemplate">
+            <el-icon>
+              <Download />
+            </el-icon> Download Template
+          </el-button>
+          <el-button type="primary" :loading="importExcelLoading" :disabled="!importExcelFile" @click="executeImportExcel">
+            <el-icon>
+              <Upload />
+            </el-icon> Start Import
+          </el-button>
+        </span>
+      </template>
+    </el-dialog>
+
     <!-- Active / Pending Import Jobs Drawer -->
     <el-drawer v-if="jobsDrawerMounted" v-model="jobsDrawerVisible" title="Quotation PDF Import Jobs" size="440px"
       direction="rtl">
@@ -907,6 +1002,9 @@ import {
   Close,
   Check,
   Upload,
+  UploadFilled,
+  Download,
+  WarningFilled,
   Timer,
   Loading,
   ArrowLeft,
@@ -922,7 +1020,7 @@ import { clientService } from '@/services/client.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
-import type { Quotation, QuotationFilter, QuotationRoute, ImportJobStatus } from '@/types/quotation'
+import type { Quotation, QuotationFilter, QuotationRoute, ImportJobStatus, QuotationImportResult } from '@/types/quotation'
 import type { Client } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete, canImportQuotation } = usePermissions()
@@ -1034,6 +1132,16 @@ const activeJobId = ref('')
 const completedQuotationId = ref<number | null>(null)
 const importPdfFile = ref<File | null>(null)
 const importPdfClientId = ref<number | undefined>(undefined)
+
+// Excel Template, Export & Import State
+const templateLoading = ref(false)
+const exportingId = ref<number | null>(null)
+const importExcelMounted = ref(false)
+const importExcelVisible = ref(false)
+const importExcelLoading = ref(false)
+const importExcelFile = ref<File | null>(null)
+const importExcelResult = ref<QuotationImportResult | null>(null)
+const excelUploadRef = ref<{ clearFiles: () => void }>()
 
 // Background Jobs Drawer State (Lazy Mounted)
 const jobsDrawerMounted = ref(false)
@@ -1619,9 +1727,111 @@ function openImportPdfDialog() {
   })
 }
 
-function handlePdfFileChange(uploadFile: any) {
+function handlePdfFileChange(uploadFile: { raw?: File }) {
   if (uploadFile && uploadFile.raw) {
     importPdfFile.value = uploadFile.raw
+  }
+}
+
+// Excel Handlers
+function downloadBlob(blob: Blob, filename: string) {
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.setAttribute('download', filename)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  window.URL.revokeObjectURL(url)
+}
+
+async function downloadExcelTemplate() {
+  templateLoading.value = true
+  try {
+    const blob = await quotationService.downloadTemplate()
+    downloadBlob(blob, 'quotation_template.xlsx')
+    ElMessage.success('Template Excel quotation berhasil diunduh')
+  } catch {
+    ElMessage.error('Gagal mengunduh template Excel quotation')
+  } finally {
+    templateLoading.value = false
+  }
+}
+
+async function handleExportExcel(item: Quotation) {
+  const qId = item.quotation_id || item.id
+  if (!qId) return
+  exportingId.value = qId
+  try {
+    const blob = await quotationService.exportExcel(qId)
+    const sanitizedNo = (item.quotation_no || `quotation_${qId}`).replace(/[/\\?%*:|"<>]/g, '_')
+    downloadBlob(blob, `Quotation_${sanitizedNo}.xlsx`)
+    ElMessage.success(`Quotation ${item.quotation_no} berhasil diexport ke Excel`)
+  } catch {
+    ElMessage.error(`Gagal mengexport quotation ${item.quotation_no}`)
+  } finally {
+    exportingId.value = null
+  }
+}
+
+async function handleExportExcelById(id: number) {
+  const item = quotations.value.find((q) => q.quotation_id === id || q.id === id) || ({
+    quotation_id: id,
+    quotation_no: form.quotation_no || `quotation_${id}`,
+    client_name: '',
+    shipping_method: '',
+    commodity: '',
+    status: 'Draft',
+    created_at: '',
+    updated_at: '',
+  } as Quotation)
+  await handleExportExcel(item)
+}
+
+function openImportExcelDialog() {
+  if (!canImportQuotation.value) return
+  importExcelMounted.value = true
+  importExcelFile.value = null
+  importExcelResult.value = null
+  excelUploadRef.value?.clearFiles()
+  requestAnimationFrame(() => {
+    importExcelVisible.value = true
+  })
+}
+
+function handleExcelFileChange(uploadFile: { raw?: File }) {
+  if (uploadFile && uploadFile.raw) {
+    if (uploadFile.raw.size > 20 * 1024 * 1024) {
+      ElMessage.warning('Ukuran file melebihi batas maksimal 20MB')
+      importExcelFile.value = null
+      return
+    }
+    importExcelFile.value = uploadFile.raw
+  }
+}
+
+function handleExcelFileRemove() {
+  importExcelFile.value = null
+}
+
+async function executeImportExcel() {
+  if (!importExcelFile.value) {
+    ElMessage.warning('Silakan pilih file Excel (.xlsx atau .xls) untuk diimport')
+    return
+  }
+  importExcelLoading.value = true
+  try {
+    const res = await quotationService.importExcel(importExcelFile.value)
+    if (res.data) {
+      importExcelResult.value = res.data
+      ElMessage.success(res.message || 'Quotation berhasil diimport dari Excel')
+      loadQuotations()
+    }
+  } catch (err: unknown) {
+    const errorMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Import Excel gagal'
+    ElMessage.error(errorMsg)
+  } finally {
+    importExcelLoading.value = false
   }
 }
 

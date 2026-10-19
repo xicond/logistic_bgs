@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +29,47 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 )
+
+// gatewayTransport simulates an API Gateway edge proxy by extracting valid JWT claims
+// and injecting X-User-Id, X-User-Role, and X-User-Name upstream headers, avoiding any
+// fallback logic inside microservices or routers.
+type gatewayTransport struct {
+	base       http.RoundTripper
+	jwtService *jwt.JWTService
+}
+
+func (g *gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	if clone.Header.Get("X-User-Id") == "" {
+		authHeader := strings.TrimSpace(clone.Header.Get("Authorization"))
+		if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
+			tokenStr := strings.TrimSpace(authHeader[7:])
+			claims, err := g.jwtService.ValidateAccessToken(tokenStr)
+			if err == nil && claims != nil && claims.UserID > 0 {
+				clone.Header.Set("X-User-Id", strconv.FormatUint(uint64(claims.UserID), 10))
+				clone.Header.Set("X-User-Role", claims.Role)
+				if claims.Username != "" {
+					clone.Header.Set("X-User-Name", claims.Username)
+				}
+			}
+		}
+	}
+	base := g.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(clone)
+}
+
+func newGatewayTestClient(jwtService *jwt.JWTService) *http.Client {
+	return &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &gatewayTransport{
+			base:       http.DefaultTransport,
+			jwtService: jwtService,
+		},
+	}
+}
 
 func TestEndToEndApiFlow(t *testing.T) {
 	// Setup isolated test database using .env.test configuration
@@ -53,7 +96,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 	ts := httptest.NewServer(engine)
 	defer ts.Close()
 
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := newGatewayTestClient(jwtService)
 
 	// 1. E2E Ping
 	t.Run("E2E GET /api/ping", func(t *testing.T) {
@@ -79,8 +122,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 	})
 
 	// 2. E2E Development pprof check
-	t.Run("E2E GET /debug/pprof/", func(t *testing.T) {
-		resp, err := client.Get(ts.URL + "/debug/pprof/")
+	t.Run("E2E GET /api/debug/pprof/", func(t *testing.T) {
+		resp, err := client.Get(ts.URL + "/api/debug/pprof/")
 		if err != nil {
 			t.Fatalf("pprof request failed: %v", err)
 		}
@@ -756,7 +799,7 @@ func TestRBACE2EFlow(t *testing.T) {
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := newGatewayTestClient(jwtService)
 
 	// Seed test role "Staff" and test user "staff_user"
 	staffRole := models.Role{Name: "Staff", Description: "Support staff"}

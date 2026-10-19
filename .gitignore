@@ -2,6 +2,7 @@
 gin/dist/
 gin/bin/
 gin/certs/
+healthcheck/dist/
 *.exe
 *.exe~
 *.dll
@@ -12,6 +13,7 @@ gin/certs/
 *.log
 dist/
 /data/
+.zig-cache
 
 # Databases
 *.db
@@ -30,6 +32,8 @@ __pycache__
 python/*.json
 python/*.pdf
 python/venv/
+strix/venv/
+strix/strix_runs/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

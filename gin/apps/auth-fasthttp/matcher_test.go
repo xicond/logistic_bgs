@@ -56,6 +56,12 @@ func TestResolveRequiredPermission(t *testing.T) {
 		{"GET ping", "GET", "/api/ping", ""},
 		{"GET healthz", "GET", "/healthz", ""},
 		{"POST auth login", "POST", "/api/v1/auth/login", ""},
+
+		// Path normalization & bypass prevention tests
+		{"GET users with double slash prefix", "GET", "//api/v1/users", models.PermUserLoginRead},
+		{"GET users with double slash between segments", "GET", "/api/v1//users", models.PermUserLoginRead},
+		{"GET users with dot-dot traversal", "GET", "/api/v1/../v1/users", models.PermUserLoginRead},
+		{"GET roles with trailing slash", "GET", "/api/v1/roles/", models.PermUserLoginRead},
 	}
 
 	for _, tc := range tests {

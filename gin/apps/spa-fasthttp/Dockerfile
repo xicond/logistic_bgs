@@ -32,9 +32,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
   --mount=type=cache,target=/root/.cache/go-build \
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOWORK=off go build -ldflags="-w -s" -o /workspace/bin/spa-fasthttp .
 
-# Build static healthcheck tool for distroless compatibility
-RUN echo 'package main; import ("net/http"; "os"); func main() { url := "http://127.0.0.1:80/ping"; if len(os.Args) > 1 { url = os.Args[1] }; resp, err := http.Get(url); if err != nil || resp.StatusCode >= 400 { os.Exit(1) }; os.Exit(0) }' > /workspace/healthcheck.go && \
-  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOWORK=off go build -ldflags="-w -s" -o /workspace/bin/healthcheck /workspace/healthcheck.go
 
 # Stage 3: Ultra-lean Production Runtime
 FROM gcr.io/distroless/static-debian12 AS runtime
@@ -50,7 +47,7 @@ WORKDIR /app
 
 # Copy binary and healthcheck from go-builder
 COPY --from=go-builder /workspace/bin/spa-fasthttp /app/spa-fasthttp
-COPY --from=go-builder /workspace/bin/healthcheck /app/healthcheck
+COPY healthcheck/dist/healthcheck /app/healthcheck
 
 # Copy compiled Vue static assets from vue-builder
 COPY --from=vue-builder /app/dist /app/dist

@@ -37,7 +37,8 @@ export function setupPWA(router: Router) {
       if (updateServiceWorker) {
         updateServiceWorker(false).catch(() => {})
       }
-      window.location.href = to.fullPath
+      const targetPath = to.fullPath.startsWith('/') && !to.fullPath.startsWith('//') ? to.fullPath : '/dashboard'
+      window.location.href = targetPath
       return false
     }
   })

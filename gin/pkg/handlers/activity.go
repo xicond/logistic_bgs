@@ -268,10 +268,20 @@ func (h *ActivityHandler) Import(c *gin.Context) {
 		return
 	}
 
+	const maxUploadSize = 20 << 20 // 20 MB limit
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadSize)
+
 	file, err := c.FormFile("file")
 	if err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Missing file parameter", map[string][]string{
-			"file": {"excel file is required (multipart field 'file')"},
+		response.ValidationError(c, http.StatusBadRequest, "Missing file parameter or file exceeds size limit (20MB)", map[string][]string{
+			"file": {"excel file is required (multipart field 'file', max 20MB)"},
+		})
+		return
+	}
+
+	if file.Size > maxUploadSize {
+		response.ValidationError(c, http.StatusBadRequest, "File size exceeds limit", map[string][]string{
+			"file": {"file size exceeds maximum allowed limit of 20MB"},
 		})
 		return
 	}

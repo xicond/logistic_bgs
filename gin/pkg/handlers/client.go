@@ -316,8 +316,17 @@ func (h *ClientHandler) SeedFromExcel(c *gin.Context) {
 	}
 
 	var fileBytes []byte
+	const maxUploadSize = 20 << 20 // 20 MB limit
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadSize)
+
 	file, err := c.FormFile("file")
 	if err == nil && file != nil {
+		if file.Size > maxUploadSize {
+			response.ValidationError(c, http.StatusBadRequest, "File size exceeds limit", map[string][]string{
+				"file": {"file size exceeds maximum allowed limit of 20MB"},
+			})
+			return
+		}
 		f, openErr := file.Open()
 		if openErr != nil {
 			response.Error(c, http.StatusBadRequest, "Failed to open uploaded file", openErr.Error())
