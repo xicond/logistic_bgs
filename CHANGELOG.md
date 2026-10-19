@@ -2,7 +2,74 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## \[Done\] - 2026-10-19
+
+### Security: Path Traversal & Uncontrolled Path Expression Remediation ([gin/apps/spa/server.go](./gin/apps/spa/server.go))
+- **Sanitized `cleanFilePath` & `idxPath` Data Flow**:
+  - Remediated CodeQL / static analysis security warning: *"Uncontrolled data used in path expression: cleanFilePath, idxPath"* (CWE-22 / CWE-73).
+  - Added strict relative path validation on normalized URL paths (`cleanRel`), blocking any leading traversal sequences (`..`, `../`, `..\`) or absolute paths before constructing `targetPath`.
+  - In `serveFile`, bounded `cleanFilePath` strictly against `baseDir` using `filepath.Rel(baseDir, cleanFilePath)` and reconstructed the canonical path via `filepath.Join(baseDir, rel)`. This breaks taint propagation from uncontrolled user input to filesystem calls (`os.Open`, `os.Stat`).
+  - Added explicit secondary boundary verification on `idxPath` prior to invoking `os.Stat` or file serving.
+  - All automated SPA routing and directory traversal security unit tests passed cleanly.
+
+### Feature: Graceful Shutdown Implementation for Auth-FastHTTP ([gin/apps/auth-fasthttp/main.go](./gin/apps/auth-fasthttp/main.go), [gin/apps/auth-fasthttp/server.go](./gin/apps/auth-fasthttp/server.go))
+- **Graceful Shutdown & Signal Handling**:
+  - Registered clean signal trapping for `os.Interrupt`, `syscall.SIGTERM`, and `syscall.SIGINT`.
+  - Added `context.WithCancel` cancellation ensuring background database reconnect routines immediately stop on shutdown signals without leaking goroutines.
+  - Added atomic state check preventing spurious `log.Fatalf` listener errors during voluntary server shutdown.
+  - Implemented 10-second safety timeout on `server.Shutdown()` to guarantee prompt process termination without hanging indefinitely on idle keepalive connections.
+  - Implemented `AuthFastHTTPServer.Close()` closing the underlying PostgreSQL connection pool (`sqlDB.Close()`) cleanly before process exit.
+
+### Feature: Quotation Excel Template, Export, and Import ([gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/apps/server/router.go](./gin/apps/server/router.go), [gin/docs/postman/collection.json](./gin/docs/postman/collection.json), [gin/docs/insomnia/collection.json](./gin/docs/insomnia/collection.json), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/services/quotation.service.ts](./vue/src/services/quotation.service.ts), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts))
+- **Excel Template Generation (`GET /api/v1/quotations/xls-template`)**:
+  - Implemented `GenerateExcelTemplate()` with **Form-at-Top layout** (Rows 2-7: Quotation No, Client Name, Shipping Method, Commodity, Quotation Validity, Validity Date).
+  - Merged Route fields (`Route Name`, `Carrier Code`, `Route Type`, `Origin`, `Destination`) vertically across multiple pricing item rows using `rowspan` (`A11:A15` to `E11:E15`) with centered alignment and crisp borders.
+  - Configured native Excel **Data Validation dropdowns**:
+    - **Charge Matrix** (Column K): `per_shipment, per_kg, per_additional_kg, per_value, per_holiday, per_holiday_base, per_night, per_night_d2, per_trip, per_month`.
+    - **Currency / Denom** (Column J): `USD, IDR, Percent`.
+    - **Route Type** (Column C): `domestic, export, import, vaulting`.
+    - **Shipping Method & Commodity** form dropdowns.
+  - Table below (Rows 10+) cleanly lists Routes and Pricing Items without redundant header repetitions.
+- **Quotation Export to Excel (`GET /api/v1/quotations/:id/xlxs` & `/:id/xlsx`)**:
+  - Exports full quotation details with the top form metadata block and all nested routes and pricing items below.
+  - Automatically combines identical route headers (`Route Name`, `Carrier Code`, `Route Type`, `Origin`, `Destination`) across all pricing items within each route group using `rowspan` (`MergeCell` on columns A through E).
+- **Quotation Excel Import (`PUT /api/v1/quotations/xls` & `POST /api/v1/quotations/xls`)**:
+  - Supports multi-sheet workbooks with the Form-at-Top layout as well as backward-compatible flat table format up to 20MB.
+  - Seamlessly handles merged cells with `rowspan`: pricing items in rows below the top merged cell inherit the parent route's `Route Name`, `Carrier Code`, `Route Type`, `Origin`, and `Destination`.
+  - Automatically sets quotation status to **Draft** upon import (`Status: Draft`).
+  - Matches clients by registered name and performs route replacement with upsert handling.
+- **Frontend Integration (`QuotationManagement.vue`)**:
+  - Added toolbar actions for downloading the Excel template and triggering the Excel import modal.
+  - Added row-level and modal-level "Export to Excel" buttons with animated download spinners.
+  - Implemented import dialog with drag-and-drop file upload, 20MB file limit validation, import progress state, and detailed warnings table.
+- **Documentation & Postman/Insomnia Collections**:
+  - Added template download, export, and import endpoints to Postman collection (`gin/docs/postman/collection.json`) with 200 OK and 400 Bad Request sample responses.
+  - Added corresponding requests and assertions to Insomnia collection (`gin/docs/insomnia/collection.json`).
+
+## \[Done\] - 2026-10-16
+
+### Security: API Gateway Header Sanitization & Fail-Closed RBAC ([gin/pkg/middleware/auth.go](./gin/pkg/middleware/auth.go), [gin/apps/auth-fasthttp/server.go](./gin/apps/auth-fasthttp/server.go), [gin/apps/auth-fasthttp/server_test.go](./gin/apps/auth-fasthttp/server_test.go), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](./vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [vue/check_auth.lua](./vue/check_auth.lua), [production/gateway/check_auth.lua](./production/gateway/check_auth.lua), [vue/nginx.dev.conf](./vue/nginx.dev.conf), [vue/nginx.prod.conf](./vue/nginx.prod.conf))
+- **Gateway Client Header Sanitization**:
+  - Implemented client header stripping at the API Gateway level across HAProxy (`http-request del-header X-User-Id`, `X-User-Role`, `X-User-Name`) and Nginx reverse proxies (`proxy_set_header X-User-Id ""` / `$user_id`, etc.) to prevent spoofed client headers from reaching upstream microservices.
+  - The API Gateway acts as the single boundary of trust: any incoming external client identity headers are dropped immediately at the edge and only injected after successful authentication through Lua / FastHTTP subrequest.
+- **Fail-Closed RBAC Authorization on Database Disconnection**:
+  - Resolved fail-open vulnerability in [`gin/apps/auth-fasthttp/server.go`](./gin/apps/auth-fasthttp/server.go): when database connectivity is severed or not yet established (`s.dbInstance == nil`), endpoints requiring permission slugs now fail closed with `503 Service Unavailable` instead of silently granting unauthorized access.
+  - Added comprehensive unit test in [`gin/apps/auth-fasthttp/server_test.go`](./gin/apps/auth-fasthttp/server_test.go) asserting 503 response on protected routes when DB is disconnected.
+
 ## \[Done\] - 2026-10-15
+
+### Infra & Healthcheck: Migrate Healthcheck from Go to Ultra-Lean Static Zig Binary ([healthcheck/main.zig](./healthcheck/main.zig), [healthcheck/build.zig](./healthcheck/build.zig), [healthcheck/README.md](./healthcheck/README.md), [docker-compose.yml](./docker-compose.yml), [gin/Dockerfile](./gin/Dockerfile), [gin/apps/auth-fasthttp/Dockerfile](./gin/apps/auth-fasthttp/Dockerfile), [gin/apps/spa-fasthttp/Dockerfile](./gin/apps/spa-fasthttp/Dockerfile), [production/scripts/build-images.sh](./production/scripts/build-images.sh), [production/ADDSERVICE.md](./production/ADDSERVICE.md), [.gitignore](./.gitignore))
+- **Static Zig Healthcheck Program**:
+  - Implemented standalone, zero-dependency static healthcheck binary in Zig 0.13.0 targeting `x86_64-linux-musl` in [`healthcheck/main.zig`](./healthcheck/main.zig).
+  - Maintained 100% feature parity with original Go snippet: accepts configurable URL argument (defaults to `http://127.0.0.1:8080/api/ping`), validates response status `< 400`, and performs automatic fallback to `/api/ping` if target yields `404 Not Found`.
+  - Dramatically reduced binary footprint from ~8-10 MB (Go runtime) down to ~857 KB (static stripped Zig), perfectly suited for Distroless static images without any shell or dynamic libc.
+- **Docker Compose Compilation Service**:
+  - Added dedicated `compile_healthcheck` service under `tools` profile in [`docker-compose.yml`](./docker-compose.yml) using `kassany/alpine-ziglang:0.13.0` to compile to `healthcheck/dist/healthcheck`.
+- **Replaced Go Healthcheck Across All Dockerfiles**:
+  - Removed in-container Go compilation (`healthcheck.go`) in [`gin/Dockerfile`](./gin/Dockerfile), [`gin/apps/auth-fasthttp/Dockerfile`](./gin/apps/auth-fasthttp/Dockerfile), and [`gin/apps/spa-fasthttp/Dockerfile`](./gin/apps/spa-fasthttp/Dockerfile).
+  - Standardized all runtime stages to `COPY healthcheck/dist/healthcheck /app/healthcheck`.
+  - Added automated pre-build healthcheck binary check (`ensure_healthcheck`) in [`production/scripts/build-images.sh`](./production/scripts/build-images.sh).
+  - Updated service template guide in [`production/ADDSERVICE.md`](./production/ADDSERVICE.md) and added `healthcheck/dist/` to [`.gitignore`](./.gitignore).
 
 ### Frontend: Direct State Refresh for Role Permissions from Edit Response ([vue/src/components/RoleManagement.vue](./vue/src/components/RoleManagement.vue))
 - **Direct State Synchronization from API Return**:

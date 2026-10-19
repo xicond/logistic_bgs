@@ -1,5 +1,6 @@
 :root {
   color-scheme: dark;
+
   --bg-primary: #0a0f1d;
   --bg-secondary: #111827;
   --bg-card: rgba(17, 24, 39, 0.75);
@@ -43,6 +44,7 @@
 html.light,
 [data-theme='light'] {
   color-scheme: light;
+
   --bg-primary: #f8fafc;
   --bg-secondary: #ffffff;
   --bg-card: rgba(255, 255, 255, 0.95);
@@ -269,6 +271,7 @@ body {
 /* Table Overrides */
 .el-table {
   background-color: transparent !important;
+
   --el-table-bg-color: transparent;
   --el-table-tr-bg-color: transparent;
   --el-table-header-bg-color: var(--bg-table-header);
@@ -281,8 +284,10 @@ body {
 
 html.light .el-table,
 [data-theme='light'] .el-table {
+
   --el-table-fixed-right-column: inset -10px 0 10px -10px rgba(0, 0, 0, 0.12);
   --el-table-fixed-left-column: inset 10px 0 10px -10px rgba(0, 0, 0, 0.12);
+
 }
 
 .el-table th.el-table__cell {
@@ -359,8 +364,10 @@ html.light .el-table,
 
 /* Pagination Overrides */
 .el-pagination {
+
   --el-pagination-text-color: var(--text-secondary);
   --el-pagination-hover-color: var(--accent-primary);
+
 }
 
 .el-pagination button:disabled {
@@ -435,6 +442,7 @@ html.light .el-table,
 }
 
 @media (max-width: 768px) {
+
   .pagination-footer,
   .pagination-container {
     flex-direction: column !important;
@@ -442,12 +450,14 @@ html.light .el-table,
     justify-content: center !important;
     gap: 10px !important;
   }
+
   .pagination-footer .total-text,
   .pagination-container .total-text {
     width: 100% !important;
     text-align: center !important;
     white-space: normal;
   }
+
   .el-pagination {
     justify-content: center !important;
   }
@@ -456,6 +466,7 @@ html.light .el-table,
 
 /* 4. Mobile & Tablet Buttons & Toolbars: Wrap down and avoid horizontal cut-off */
 @media (max-width: 1024px) {
+
   .action-toolbar,
   .filter-actions,
   .filter-panel,
@@ -478,11 +489,11 @@ html.light .el-table,
     gap: 8px !important;
   }
 
-  .action-toolbar .el-button + .el-button,
-  .filter-actions .el-button + .el-button,
-  .toolbar-actions .el-button + .el-button,
-  .dialog-footer .el-button + .el-button,
-  .action-buttons .el-button + .el-button {
+  .action-toolbar .el-button+.el-button,
+  .filter-actions .el-button+.el-button,
+  .toolbar-actions .el-button+.el-button,
+  .dialog-footer .el-button+.el-button,
+  .action-buttons .el-button+.el-button {
     margin-left: 0 !important;
   }
 }

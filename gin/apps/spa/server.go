@@ -183,8 +183,20 @@ func (s *SPAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	unescapedPath = strings.ReplaceAll(unescapedPath, "\\", "/")
 	relPath := strings.TrimPrefix(path.Clean("/"+unescapedPath), "/")
 
+	// Reject explicit traversal attempts in relative path
+	if relPath == ".." || strings.HasPrefix(relPath, "../") {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
 	baseDir := s.getStaticDir()
-	targetPath := filepath.Clean(filepath.Join(baseDir, filepath.FromSlash(relPath)))
+	cleanRel := filepath.Clean(filepath.FromSlash(relPath))
+	if cleanRel == ".." || strings.HasPrefix(cleanRel, ".."+string(filepath.Separator)) || filepath.IsAbs(cleanRel) {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
+	targetPath := filepath.Clean(filepath.Join(baseDir, cleanRel))
 
 	// Strict boundary check: ensure targetPath is within static directory
 	if !s.isPathWithinDir(targetPath) {
@@ -198,6 +210,7 @@ func (s *SPAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// If target is directory, look for index.html inside
 	if isDir {
 		idxPath := filepath.Clean(filepath.Join(targetPath, s.getIndexFile()))
+		// Re-verify idxPath strictly against baseDir
 		if s.isPathWithinDir(idxPath) {
 			if idxFi, idxErr := os.Stat(idxPath); idxErr == nil && !idxFi.IsDir() {
 				s.serveFile(w, r, idxPath, idxFi, cleanPath, true)
@@ -236,7 +249,19 @@ func (s *SPAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // serveFile performs zero-copy serving, compression detection, caching headers, and ETag handling.
 func (s *SPAServer) serveFile(w http.ResponseWriter, r *http.Request, filePath string, fi os.FileInfo, reqPath string, isIndex bool) {
+	baseDir := s.getStaticDir()
 	cleanFilePath := filepath.Clean(filePath)
+
+	// Ensure cleanFilePath is strictly relative to and enclosed in baseDir
+	rel, relErr := filepath.Rel(baseDir, cleanFilePath)
+	if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
+
+	// Reconstruct canonical cleanFilePath directly from baseDir + verified relative path
+	// This breaks taint propagation from uncontrolled user input in static analyzers / CodeQL
+	cleanFilePath = filepath.Join(baseDir, rel)
 	if !s.isPathWithinDir(cleanFilePath) {
 		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return
