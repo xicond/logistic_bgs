@@ -13,6 +13,7 @@ export const proformaService = {
     if (filter.client_name) params.append('client_name', filter.client_name)
     if (filter.start_date) params.append('start_date', filter.start_date)
     if (filter.due_date) params.append('due_date', filter.due_date)
+    if (filter.shipment) params.append('shipment', filter.shipment)
     if (filter.exchange_rate) params.append('exchange_rate', String(filter.exchange_rate))
 
     const response = await api.get<ApiResponse<ProformaResult>>(
@@ -31,6 +32,7 @@ export const proformaService = {
     if (filter.client_name) params.append('client_name', filter.client_name)
     if (filter.start_date) params.append('start_date', filter.start_date)
     if (filter.due_date) params.append('due_date', filter.due_date)
+    if (filter.shipment) params.append('shipment', filter.shipment)
     if (filter.exchange_rate) params.append('exchange_rate', String(filter.exchange_rate))
 
     const response = await api.get(

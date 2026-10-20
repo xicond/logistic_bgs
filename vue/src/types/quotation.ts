@@ -29,7 +29,7 @@ export interface QuotationPricingItem {
   rate_amount?: number | null
   charge_denom: ChargeDenom
   charge_matrix: ChargeMatrix
-  is_include_vat?: boolean
+  is_include_vat?: '1_1' | '11' | null
   sort_order?: number
 }
 
@@ -42,6 +42,9 @@ export interface QuotationRoute {
   route_type?: RouteType
   origin_name?: string
   destination_name?: string
+  origin_post_code?: string
+  dest_post_code?: string
+  viseverse?: boolean
   sort_order?: number
   collapsed?: boolean
   pricing_items?: QuotationPricingItem[]
@@ -57,6 +60,7 @@ export interface Quotation {
   commodity: string // Silver | Gold | General Cargo
   quotation_validity?: string
   validity_date?: string | null
+  remark?: string
   status: 'Draft' | 'Issued' | 'Accepted' | 'Rejected' | 'Expired' | string
   created_by?: string
   modified_by?: string
@@ -94,6 +98,7 @@ export interface CreateQuotationDTO {
   commodity: string
   quotation_validity?: string
   validity_date?: string | null
+  remark?: string
   status?: string
   routes: QuotationRoute[]
 }
@@ -106,6 +111,7 @@ export interface UpdateQuotationDTO {
   commodity?: string
   quotation_validity?: string
   validity_date?: string | null
+  remark?: string
   status?: string
   routes?: QuotationRoute[]
 }

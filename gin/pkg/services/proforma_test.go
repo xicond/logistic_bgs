@@ -22,6 +22,10 @@ func stringPtr(s string) *string {
 	return &s
 }
 
+func vatPtr(v models.VatType) *models.VatType {
+	return &v
+}
+
 func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 	dbInstance := setupTestDB(t)
 	svc := services.NewProformaService(dbInstance)
@@ -55,7 +59,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerShipment,
 						RateAmount:   floatPtr(3000.0),
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    1,
 					},
 					{
@@ -63,7 +67,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerKg,
 						RateAmount:   floatPtr(10.55),
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    2,
 					},
 					{
@@ -71,7 +75,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerNight,
 						RateAmount:   floatPtr(64.65),
-						IsIncludeVAT: true,
+						IsIncludeVAT: vatPtr(models.VatType11),
 						SortOrder:    3,
 					},
 					{
@@ -79,7 +83,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomPercent,
 						ChargeMatrix: models.ChargeMatrixPercentageBase,
 						RateAmount:   floatPtr(0.01), // 0.01%
-						IsIncludeVAT: true,
+						IsIncludeVAT: vatPtr(models.VatType11),
 						SortOrder:    4,
 					},
 					{
@@ -87,7 +91,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerHoliday,
 						RateAmount:   floatPtr(250.0),
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    5,
 					},
 					{
@@ -95,7 +99,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerMonth,
 						RateAmount:   floatPtr(1200.0),
-						IsIncludeVAT: true,
+						IsIncludeVAT: vatPtr(models.VatType11),
 						SortOrder:    6,
 					},
 				},
@@ -226,7 +230,7 @@ func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
 						RateAmount:   floatPtr(2805.0),
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerShipment,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    1,
 					},
 					{
@@ -236,7 +240,7 @@ func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
 						RateAmount:   floatPtr(5.50),
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerKg,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    2,
 					},
 					{
@@ -246,7 +250,7 @@ func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
 						RateAmount:   floatPtr(4.55),
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerKg,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    3,
 					},
 				},
@@ -277,6 +281,7 @@ func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
 		ClientID:  &client.ClientID,
 		StartDate: "2026-06-01",
 		DueDate:   "2026-06-30",
+		Shipment:  "Export",
 	}
 
 	res, err := svc.Generate(ctx, filter)
@@ -341,7 +346,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 						RateAmount:   floatPtr(3000.0),
 						ChargeDenom:  models.ChargeDenomIDR,
 						ChargeMatrix: models.ChargeMatrixPerShipment,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    1,
 					},
 					{
@@ -350,7 +355,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 						RateAmount:   floatPtr(50.0),
 						ChargeDenom:  models.ChargeDenomIDR,
 						ChargeMatrix: models.ChargeMatrixPerAdditionalKg,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    2,
 					},
 					{
@@ -358,7 +363,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 						RateAmount:   floatPtr(35.0),
 						ChargeDenom:  models.ChargeDenomPercent,
 						ChargeMatrix: models.ChargeMatrixPerHolidayBase,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    3,
 					},
 					{
@@ -366,7 +371,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 						RateAmount:   floatPtr(0.005),
 						ChargeDenom:  models.ChargeDenomPercent,
 						ChargeMatrix: models.ChargeMatrixPerValue,
-						IsIncludeVAT: true,
+						IsIncludeVAT: nil,
 						SortOrder:    4,
 					},
 					{
@@ -374,7 +379,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 						RateAmount:   floatPtr(0.0),
 						ChargeDenom:  models.ChargeDenomIDR,
 						ChargeMatrix: models.ChargeMatrixPerNight,
-						IsIncludeVAT: true,
+						IsIncludeVAT: nil,
 						SortOrder:    5,
 					},
 				},
@@ -719,7 +724,7 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerTrip,
 						RateAmount:   floatPtr(150.0),
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    1,
 					},
 					{
@@ -727,7 +732,7 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerKg,
 						RateAmount:   floatPtr(8.5),
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    2,
 					},
 					{
@@ -735,7 +740,7 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerNight,
 						RateAmount:   floatPtr(50.0),
-						IsIncludeVAT: true,
+						IsIncludeVAT: nil,
 						SortOrder:    3,
 					},
 				},
@@ -809,10 +814,20 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "Instruction No.", valB5)
 
+	// Commodity in D5
+	valD5, err := f.GetCellValue("Proforma Invoice", "D5")
+	require.NoError(t, err)
+	assert.Equal(t, "Commodity", valD5)
+
 	// Data row 1 instruction number in B7 (since super-header and trip columns expand headers to rows 4, 5, 6)
 	valB7, err := f.GetCellValue("Proforma Invoice", "B7")
 	require.NoError(t, err)
 	assert.Equal(t, "CGO-EXCEL-001", valB7)
+
+	// Data row 1 commodity in D7
+	valD7, err := f.GetCellValue("Proforma Invoice", "D7")
+	require.NoError(t, err)
+	assert.Equal(t, "Valuable Cargo", valD7)
 
 	// Verify merged cells exist
 	mergedCells, err := f.GetMergeCells("Proforma Invoice")
@@ -861,7 +876,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 						MinValueTier: &minTier1,
 						MaxValueTier: &maxTier1,
 						RateAmount:   &baseRateTier1,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    1,
 					},
 					{
@@ -871,7 +886,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 						MinValueTier: &minTier2,
 						MaxValueTier: &maxTier2,
 						RateAmount:   &baseRateTier2,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    1,
 					},
 					{
@@ -879,7 +894,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomUSD,
 						ChargeMatrix: models.ChargeMatrixPerKg,
 						RateAmount:   &airfreightRate,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    2,
 					},
 				},
@@ -1046,7 +1061,7 @@ func TestProformaService_PreserveChargesAndExcludeImport(t *testing.T) {
 						RateAmount:   floatPtr(3000.0),
 						ChargeDenom:  models.ChargeDenomIDR,
 						ChargeMatrix: models.ChargeMatrixPerShipment,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    1,
 					},
 					{
@@ -1055,7 +1070,7 @@ func TestProformaService_PreserveChargesAndExcludeImport(t *testing.T) {
 						RateAmount:   floatPtr(100.0),
 						ChargeDenom:  models.ChargeDenomIDR,
 						ChargeMatrix: models.ChargeMatrixPerAdditionalKg,
-						IsIncludeVAT: false,
+						IsIncludeVAT: vatPtr(models.VatType1_1),
 						SortOrder:    2,
 					},
 				},
@@ -1295,6 +1310,282 @@ func TestProformaService_Generate_CNHandJPYConversion(t *testing.T) {
 	// Total Insurance: 11,500 + 55,383 = 66,883
 	assert.Equal(t, 66883.0, row.Charges["Insurance"])
 	assert.Equal(t, 1000.0+66883.0, row.Total)
+}
+
+func TestProformaService_ViseverseRouteMatching(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama:       "PT Viseverse Test",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-VISE-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Benete - Bali/Jakarta",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
+				Viseverse:       true,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(2500.0),
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	actDate := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
+	// Cargo activity direction is Jakarta -> Benete (reverse of route Origin=Benete, Dest=Jakarta)
+	act := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-VISE-001",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Benete",
+		Shipment:      "Domestic",
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		WeightGross:   50.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	res, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-08-01",
+		DueDate:   "2026-08-31",
+		Shipment:  "domestic",
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Rows, 1)
+	assert.Equal(t, "Benete - Bali/Jakarta", res.Rows[0].MatchedRouteName)
+	assert.Equal(t, 2500.0, res.Rows[0].Total)
+}
+
+func TestProformaService_ShipmentFilter(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama:       "PT Shipment Filter Test",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "Q-SHIP-001",
+		ShippingMethod: "Air International",
+		Commodity:      "Gold",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Singapore - Jakarta by SQ",
+				RouteType:       models.RouteImport,
+				OriginName:      "Singapore",
+				DestinationName: "Jakarta",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(4000.0),
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	actDate := time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC)
+	actImport := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-IMPORT-99",
+		FromLocation:  "Singapore",
+		ToLocation:    "Jakarta",
+		Shipment:      "Import",
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		WeightGross:   80.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actImport).Error)
+
+	actDomestic := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-DOMESTIC-99",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		WeightGross:   30.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actDomestic).Error)
+
+	// Filter by 'import' should return ONLY actImport
+	resImport, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-09-01",
+		DueDate:   "2026-09-30",
+		Shipment:  "import",
+	})
+	require.NoError(t, err)
+	require.Len(t, resImport.Rows, 1)
+	assert.Equal(t, "CGO-IMPORT-99", resImport.Rows[0].InstructionNo)
+	assert.Equal(t, "Singapore - Jakarta by SQ", resImport.Rows[0].MatchedRouteName)
+
+	// Default/empty shipment filter should return ONLY domestic activities
+	resDomestic, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-09-01",
+		DueDate:   "2026-09-30",
+	})
+	require.NoError(t, err)
+	require.Len(t, resDomestic.Rows, 1)
+	assert.Equal(t, "CGO-DOMESTIC-99", resDomestic.Rows[0].InstructionNo)
+}
+
+func TestMatchRoute_PostCodePrecedence(t *testing.T) {
+	route1Names := models.QuotationRoute{
+		RouteID:         1,
+		RouteName:       "Route 1: Names (Jakarta - Surabaya)",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Jakarta",
+		DestinationName: "Surabaya",
+	}
+	route2PostCodes := models.QuotationRoute{
+		RouteID:         2,
+		RouteName:       "Route 2: PostCodes (10110 - 60111)",
+		RouteType:       models.RouteDomestic,
+		OriginPostCode:  "10110",
+		DestPostCode:    "60111",
+	}
+	route3OrigPostDestName := models.QuotationRoute{
+		RouteID:         3,
+		RouteName:       "Route 3: OriginPostCode - DestName (10110 - Surabaya)",
+		RouteType:       models.RouteDomestic,
+		OriginPostCode:  "10110",
+		DestinationName: "Surabaya",
+	}
+	route4OrigNameDestPost := models.QuotationRoute{
+		RouteID:         4,
+		RouteName:       "Route 4: OriginName - DestPostCode (Jakarta - 60111)",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Jakarta",
+		DestPostCode:    "60111",
+	}
+
+	fromPost := "10110"
+	toPost := "60111"
+
+	// Precedence 1: When all 4 match, Combo 1 (OriginName - DestinationName) wins
+	allRoutes := []models.QuotationRoute{route4OrigNameDestPost, route3OrigPostDestName, route2PostCodes, route1Names}
+	matched := services.MatchRoute(allRoutes, models.RouteDomestic, "Jakarta", "Surabaya", &fromPost, &toPost, nil)
+	require.NotNil(t, matched)
+	assert.Equal(t, uint(1), matched.RouteID)
+
+	// Precedence 2: When Combo 1 does not match, Combo 2 (OriginPostCode - DestPostCode) wins
+	routesWithout1 := []models.QuotationRoute{route4OrigNameDestPost, route3OrigPostDestName, route2PostCodes}
+	matched = services.MatchRoute(routesWithout1, models.RouteDomestic, "Bandung", "Medan", &fromPost, &toPost, nil)
+	require.NotNil(t, matched)
+	assert.Equal(t, uint(2), matched.RouteID)
+
+	// Precedence 3: When Combos 1 & 2 do not match, Combo 3 (OriginPostCode - DestinationName) wins
+	routesWithout1And2 := []models.QuotationRoute{route4OrigNameDestPost, route3OrigPostDestName}
+	matched = services.MatchRoute(routesWithout1And2, models.RouteDomestic, "Bandung", "Surabaya", &fromPost, &toPost, nil)
+	require.NotNil(t, matched)
+	assert.Equal(t, uint(3), matched.RouteID)
+
+	// Precedence 4: Combo 4 (OriginName - DestPostCode) wins
+	routes4Only := []models.QuotationRoute{route4OrigNameDestPost}
+	matched = services.MatchRoute(routes4Only, models.RouteDomestic, "Jakarta", "Medan", nil, &toPost, nil)
+	require.NotNil(t, matched)
+	assert.Equal(t, uint(4), matched.RouteID)
+
+	// Viseverse: route with Viseverse=true matches in reverse
+	routeViseverse := models.QuotationRoute{
+		RouteID:        5,
+		RouteName:      "Route 5: Viseverse PostCodes",
+		RouteType:      models.RouteDomestic,
+		OriginPostCode: "10110",
+		DestPostCode:   "60111",
+		Viseverse:      true,
+	}
+	revFromPost := "60111"
+	revToPost := "10110"
+	matchedRev := services.MatchRoute([]models.QuotationRoute{routeViseverse}, models.RouteDomestic, "Surabaya", "Jakarta", &revFromPost, &revToPost, nil)
+	require.NotNil(t, matchedRev)
+	assert.Equal(t, uint(5), matchedRev.RouteID)
+}
+
+func TestQuotationRoute_ValidationRules(t *testing.T) {
+	// 1. Both OriginName and DestinationName -> Valid
+	validRoute1 := []models.QuotationRoute{{
+		RouteName:       "R1",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Jakarta",
+		DestinationName: "Surabaya",
+	}}
+	require.NoError(t, services.ValidateQuotationRoutesAndItems(validRoute1))
+
+	// 2. OriginPostCode and DestPostCode -> Valid
+	validRoute2 := []models.QuotationRoute{{
+		RouteName:      "R2",
+		RouteType:      models.RouteDomestic,
+		OriginPostCode: "10110",
+		DestPostCode:   "60111",
+	}}
+	require.NoError(t, services.ValidateQuotationRoutesAndItems(validRoute2))
+
+	// 3. OriginName and DestPostCode -> Valid
+	validRoute3 := []models.QuotationRoute{{
+		RouteName:    "R3",
+		RouteType:    models.RouteDomestic,
+		OriginName:   "Jakarta",
+		DestPostCode: "60111",
+	}}
+	require.NoError(t, services.ValidateQuotationRoutesAndItems(validRoute3))
+
+	// 4. Missing OriginName AND OriginPostCode -> Error
+	invalidOrigin := []models.QuotationRoute{{
+		RouteName:       "R4",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "",
+		OriginPostCode:  "",
+		DestinationName: "Surabaya",
+	}}
+	err := services.ValidateQuotationRoutesAndItems(invalidOrigin)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must have either OriginName or OriginPostCode")
+
+	// 5. Missing DestinationName AND DestPostCode -> Error
+	invalidDest := []models.QuotationRoute{{
+		RouteName:       "R5",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Jakarta",
+		DestinationName: "",
+		DestPostCode:    "",
+	}}
+	err = services.ValidateQuotationRoutesAndItems(invalidDest)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must have either DestinationName or DestPostCode")
 }
 
 

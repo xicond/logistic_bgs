@@ -331,6 +331,42 @@ func (d *DBInstance) GetUserPermissions(ctx context.Context, userID uint) ([]str
 	return slugs, nil
 }
 
+// GetUserRoles queries distinct role names assigned to a user across user_roles.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - userID: uint user primary key.
+//
+// Returns:
+//   - []string: slice of distinct role name strings (never nil).
+//   - error: database query error if any.
+func (d *DBInstance) GetUserRoles(ctx context.Context, userID uint) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var roles []string
+	err := d.DB.WithContext(ctx).Table("roles").
+		Where("EXISTS (?)",
+			d.DB.Table("user_roles").
+				Select("1").
+				Where("user_roles.role_id = roles.id").
+				Where("user_roles.user_id = ?", userID),
+		).
+		Pluck("name", &roles).Error
+
+	if err != nil {
+		return nil, err
+	}
+
+	if roles == nil {
+		roles = make([]string, 0)
+	}
+
+	return roles, nil
+}
+
+
 type permCacheItem struct {
 	slugs     map[string]struct{}
 	expiresAt time.Time
@@ -499,6 +535,8 @@ func runSchemaMigrations(db *gorm.DB) error {
 		if db.Dialector.Name() == "postgres" {
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_address text`)
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_address text`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_post_code varchar(32)`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_post_code varchar(32)`)
 		} else {
 			if m.HasColumn(&models.Activity{}, "line_no") {
 				_ = m.DropColumn(&models.Activity{}, "line_no")
@@ -506,6 +544,14 @@ func runSchemaMigrations(db *gorm.DB) error {
 			if m.HasColumn(&models.Activity{}, "period") {
 				_ = m.DropColumn(&models.Activity{}, "period")
 			}
+		}
+	}
+
+	// 7. QuotationRoutes: ensure origin_post_code and dest_post_code exist
+	if m.HasTable(&models.QuotationRoute{}) {
+		if db.Dialector.Name() == "postgres" {
+			db.Exec(`ALTER TABLE quotation_routes ADD COLUMN IF NOT EXISTS origin_post_code varchar(32)`)
+			db.Exec(`ALTER TABLE quotation_routes ADD COLUMN IF NOT EXISTS dest_post_code varchar(32)`)
 		}
 	}
 
@@ -686,7 +732,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 				WHERE table_name = 'clients' AND column_name = 'kurs' AND udt_name != 'kurs_type'
 			) THEN
 				ALTER TABLE clients ALTER COLUMN kurs DROP DEFAULT;
-				UPDATE clients SET kurs = 'kmk' WHERE kurs IS NULL OR kurs::text NOT IN ('kmk', 'jisdor', 'bca', 'ondemand');
+				UPDATE clients SET kurs = 'kmk' WHERE kurs IS NULL OR kurs::text NOT IN ('kmk', 'jisdor', 'ondemand');
 				ALTER TABLE clients ALTER COLUMN kurs TYPE kurs_type USING kurs::kurs_type;
 				ALTER TABLE clients ALTER COLUMN kurs SET DEFAULT 'kmk'::kurs_type;
 				ALTER TABLE clients ALTER COLUMN kurs SET NOT NULL;
@@ -709,7 +755,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 				SELECT 1 FROM information_schema.columns 
 				WHERE table_name = 'exchange_rates' AND column_name = 'kurs_type' AND udt_name != 'kurs_type'
 			) THEN
-				UPDATE exchange_rates SET kurs_type = 'kmk' WHERE kurs_type IS NULL OR kurs_type::text NOT IN ('kmk', 'jisdor', 'bca', 'ondemand');
+				UPDATE exchange_rates SET kurs_type = 'kmk' WHERE kurs_type IS NULL OR kurs_type::text NOT IN ('kmk', 'jisdor', 'ondemand');
 				ALTER TABLE exchange_rates ALTER COLUMN kurs_type TYPE kurs_type USING kurs_type::kurs_type;
 				ALTER TABLE exchange_rates ALTER COLUMN kurs_type SET NOT NULL;
 			END IF;
@@ -771,6 +817,54 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	`
 	if err := db.Exec(migrateActivityUoMSQL).Error; err != nil {
 		return fmt.Errorf("failed to migrate activities.uo_m column to activity_uom: %w", err)
+	}
+
+	// 9. Create or ensure vat_type enum and migrate quotation_pricing_items.is_include_vat
+	var vatVals []string
+	for _, v := range models.AllVatTypes {
+		vatVals = append(vatVals, fmt.Sprintf("'%s'", v))
+	}
+	createVatSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'vat_type') THEN
+				CREATE TYPE vat_type AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(vatVals, ", "))
+
+	if err := db.Exec(createVatSQL).Error; err != nil {
+		return fmt.Errorf("failed to create vat_type enum type: %w", err)
+	}
+
+	for _, v := range models.AllVatTypes {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE vat_type ADD VALUE IF NOT EXISTS '%s'", v)).Error
+	}
+
+	migrateVatColsSQL := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' 
+				  AND column_name = 'is_include_vat' 
+				  AND data_type = 'boolean'
+			) THEN
+				ALTER TABLE quotation_pricing_items ALTER COLUMN is_include_vat DROP DEFAULT;
+				ALTER TABLE quotation_pricing_items 
+					ALTER COLUMN is_include_vat TYPE vat_type 
+					USING (
+						CASE 
+							WHEN is_include_vat = false THEN '1_1'::vat_type
+							WHEN is_include_vat = true THEN NULL::vat_type
+							ELSE NULL::vat_type
+						END
+					);
+			END IF;
+		END$$;
+	`
+	if err := db.Exec(migrateVatColsSQL).Error; err != nil {
+		return fmt.Errorf("failed to migrate quotation_pricing_items.is_include_vat column: %w", err)
 	}
 
 	return nil

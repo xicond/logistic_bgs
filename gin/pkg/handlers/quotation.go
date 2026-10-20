@@ -81,7 +81,7 @@ type QuotationPricingItemRequest struct {
 	RateAmount   *float64            `json:"rate_amount" validate:"omitempty,gte=0"`
 	ChargeDenom  models.ChargeDenom  `json:"charge_denom" validate:"required,oneof=USD IDR Percent"`
 	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg per_base per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
-	IsIncludeVAT bool                `json:"is_include_vat"`
+	IsIncludeVAT *models.VatType     `json:"is_include_vat" validate:"omitempty,oneof=1_1 11"`
 	SortOrder    int                 `json:"sort_order"`
 }
 
@@ -92,6 +92,9 @@ type QuotationRouteRequest struct {
 	RouteType       models.RouteType              `json:"route_type" validate:"omitempty,oneof=domestic export import vaulting"`
 	OriginName      string                        `json:"origin_name" validate:"omitempty,max=64"`
 	DestinationName string                        `json:"destination_name" validate:"omitempty,max=64"`
+	OriginPostCode  string                        `json:"origin_post_code" validate:"omitempty,max=32"`
+	DestPostCode    string                        `json:"dest_post_code" validate:"omitempty,max=32"`
+	Viseverse       bool                          `json:"viseverse"`
 	SortOrder       int                           `json:"sort_order"`
 	PricingItems    []QuotationPricingItemRequest `json:"pricing_items" validate:"omitempty,dive"`
 }
@@ -105,6 +108,7 @@ type CreateQuotationRequest struct {
 	Commodity         string                  `json:"commodity" validate:"required,max=128"`
 	QuotationValidity string                  `json:"quotation_validity" validate:"omitempty,max=64"`
 	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,date"`
+	Remark            string                  `json:"remark"`
 	Status            string                  `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
 	Routes            []QuotationRouteRequest `json:"routes" validate:"omitempty,dive"`
 }
@@ -118,6 +122,7 @@ type UpdateQuotationRequest struct {
 	Commodity         *string                 `json:"commodity" validate:"omitempty,max=128"`
 	QuotationValidity *string                 `json:"quotation_validity" validate:"omitempty,max=64"`
 	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,date"`
+	Remark            *string                 `json:"remark"`
 	Status            *string                 `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
 	Routes            []QuotationRouteRequest `json:"routes" validate:"omitempty,dive"`
 }
@@ -250,9 +255,7 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 
 	var req CreateQuotationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", map[string][]string{
-			"body": {"Failed to parse JSON body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
 	}
 
@@ -341,6 +344,10 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 					return
 				}
 			}
+			var vatType *models.VatType = pi.IsIncludeVAT
+			if vatType != nil && *vatType == "" {
+				vatType = nil
+			}
 			items = append(items, models.QuotationPricingItem{
 				ChargeName:   pi.ChargeName,
 				MinValueTier: minTier,
@@ -348,7 +355,7 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 				RateAmount:   pi.RateAmount,
 				ChargeDenom:  cDenom,
 				ChargeMatrix: cMatrix,
-				IsIncludeVAT: pi.IsIncludeVAT,
+				IsIncludeVAT: vatType,
 				SortOrder:    pi.SortOrder,
 			})
 		}
@@ -359,6 +366,9 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 			RouteType:       rType,
 			OriginName:      r.OriginName,
 			DestinationName: r.DestinationName,
+			OriginPostCode:  r.OriginPostCode,
+			DestPostCode:    r.DestPostCode,
+			Viseverse:       r.Viseverse,
 			SortOrder:       r.SortOrder,
 			PricingItems:    items,
 		})
@@ -377,6 +387,7 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 		Commodity:         strings.TrimSpace(req.Commodity),
 		QuotationValidity: strings.TrimSpace(req.QuotationValidity),
 		ValidityDate:      validityDate,
+		Remark:            strings.TrimSpace(req.Remark),
 		Status:            status,
 		CreatedBy:         createdBy,
 		ModifiedBy:        createdBy,
@@ -425,9 +436,7 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 
 	var req UpdateQuotationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", map[string][]string{
-			"body": {"Failed to parse JSON body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
 	}
 
@@ -469,6 +478,13 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 	}
 	if validityDate != nil {
 		quotation.ValidityDate = validityDate
+	}
+	if req.Remark != nil {
+		if strings.TrimSpace(*req.Remark) == "" {
+			quotation.Remark = " "
+		} else {
+			quotation.Remark = strings.TrimSpace(*req.Remark)
+		}
 	}
 	if req.Status != nil {
 		quotation.Status = *req.Status
@@ -534,6 +550,10 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 						return
 					}
 				}
+				var vatType *models.VatType = pi.IsIncludeVAT
+				if vatType != nil && *vatType == "" {
+					vatType = nil
+				}
 				items = append(items, models.QuotationPricingItem{
 					ChargeName:   pi.ChargeName,
 					MinValueTier: minTier,
@@ -541,7 +561,7 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 					RateAmount:   pi.RateAmount,
 					ChargeDenom:  cDenom,
 					ChargeMatrix: cMatrix,
-					IsIncludeVAT: pi.IsIncludeVAT,
+					IsIncludeVAT: vatType,
 					SortOrder:    pi.SortOrder,
 				})
 			}
@@ -552,6 +572,9 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 				RouteType:       rType,
 				OriginName:      r.OriginName,
 				DestinationName: r.DestinationName,
+				OriginPostCode:  r.OriginPostCode,
+				DestPostCode:    r.DestPostCode,
+				Viseverse:       r.Viseverse,
 				SortOrder:       r.SortOrder,
 				PricingItems:    items,
 			})

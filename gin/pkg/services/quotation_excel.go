@@ -195,7 +195,7 @@ func applyQuotationDataValidation(f *excelize.File, sheet string, maxRow int) {
 	// 4. Include VAT Dropdown (Column L: L11 to LmaxRow)
 	dvVAT := excelize.NewDataValidation(true)
 	dvVAT.Sqref = fmt.Sprintf("L11:L%d", maxRow)
-	_ = dvVAT.SetDropList([]string{"No", "Yes"})
+	_ = dvVAT.SetDropList([]string{"No VAT", "1.1%", "11%"})
 	_ = f.AddDataValidation(sheet, dvVAT)
 
 	// 5. Shipping Method Dropdown in Form Header (Cell B4:D4)
@@ -244,14 +244,14 @@ func addQuotationInstructionsSheet(f *excelize.File, headerStyle, cellTextLeft i
 	_ = f.SetCellStyle(instSheet, "A1", "B1", headerStyle)
 
 	instructions := [][]string{
-		{"Header Form (Rows 2-7)", "Quotation No, Client Name, Shipping Method, Commodity, Quotation Validity, and Validity Date are configured once at the top."},
+		{"Header Form (Rows 2-7)", "Quotation No, Client Name, Shipping Method, Commodity, Quotation Validity, Validity Date, and Note Reference are configured once at the top."},
 		{"Status", "Automatically set to 'Draft' upon import."},
 		{"Shipping Method", "Air Domestic, Air International, Cargo Domestic, Cargo International, Sea Domestic, Sea International"},
 		{"Commodity", "Silver, Gold, General Cargo, Dore, Jewelery, Diamond, Sapphire, Document, Security Items, Crucible, Slag/Sample, Bag / Pouch, Blue Box"},
 		{"Route Type", "domestic, export, import, vaulting"},
 		{"Currency / Denom", "USD, IDR, Percent"},
 		{"Charge Matrix", "Dropdown selectable: per_shipment, per_kg, per_additional_kg, per_value, per_holiday, per_holiday_base, per_night, per_night_d2, per_trip, per_month"},
-		{"Include VAT", "No, Yes (or true / false)"},
+		{"Include VAT", "No VAT, 1.1%, 11%"},
 		{"Routes & Pricing Items", "Rows starting from Row 11 list pricing items for the quotation. Rows sharing the same Route Name are grouped under the same Route."},
 		{"Client Matching", "Client Name is matched against registered clients. If not found, a null client ID is used with the provided client name."},
 	}
@@ -308,8 +308,20 @@ func (s *quotationServiceImpl) GenerateExcelTemplate() ([]byte, string, error) {
 	writeFormRow(3, "Client Name", clientName)
 	writeFormRow(4, "Shipping Method", shippingMethod)
 	writeFormRow(5, "Commodity", commodity)
-	writeFormRow(6, "Quotation Validity", quotationValidity)
-	writeFormRow(7, "Validity Date", validityDate)
+
+	// Row 6: Quotation Validity (Col A: label, Col B: val) & Validity Date (Col C: label, Col D: val)
+	_ = f.SetRowHeight(sheet, 6, 20)
+	_ = f.SetCellValue(sheet, "A6", "Quotation Validity")
+	_ = f.SetCellStyle(sheet, "A6", "A6", formLabelStyle)
+	_ = f.SetCellValue(sheet, "B6", quotationValidity)
+	_ = f.SetCellStyle(sheet, "B6", "B6", formValueStyle)
+	_ = f.SetCellValue(sheet, "C6", "Validity Date")
+	_ = f.SetCellStyle(sheet, "C6", "C6", formLabelStyle)
+	_ = f.SetCellValue(sheet, "D6", validityDate)
+	_ = f.SetCellStyle(sheet, "D6", "D6", formValueStyle)
+
+	// Row 7: Note Reference (Col A: label, Col B-D: val)
+	writeFormRow(7, "Note Reference", "")
 
 	// Row 8: Blank Separator
 	_ = f.SetRowHeight(sheet, 8, 12)
@@ -468,8 +480,20 @@ func (s *quotationServiceImpl) ExportExcel(ctx context.Context, id uint) ([]byte
 	writeFormRow(3, "Client Name", q.ClientName)
 	writeFormRow(4, "Shipping Method", q.ShippingMethod)
 	writeFormRow(5, "Commodity", q.Commodity)
-	writeFormRow(6, "Quotation Validity", q.QuotationValidity)
-	writeFormRow(7, "Validity Date", validityDateStr)
+
+	// Row 6: Quotation Validity & Validity Date
+	_ = f.SetRowHeight(sheet, 6, 20)
+	_ = f.SetCellValue(sheet, "A6", "Quotation Validity")
+	_ = f.SetCellStyle(sheet, "A6", "A6", formLabelStyle)
+	_ = f.SetCellValue(sheet, "B6", q.QuotationValidity)
+	_ = f.SetCellStyle(sheet, "B6", "B6", formValueStyle)
+	_ = f.SetCellValue(sheet, "C6", "Validity Date")
+	_ = f.SetCellStyle(sheet, "C6", "C6", formLabelStyle)
+	_ = f.SetCellValue(sheet, "D6", validityDateStr)
+	_ = f.SetCellStyle(sheet, "D6", "D6", formValueStyle)
+
+	// Row 7: Note Reference
+	writeFormRow(7, "Note Reference", q.Remark)
 
 	// Row 8: Blank
 	_ = f.SetRowHeight(sheet, 8, 12)
@@ -501,13 +525,21 @@ func (s *quotationServiceImpl) ExportExcel(ctx context.Context, id uint) ([]byte
 	var groups []exportRouteGroup
 	for _, route := range q.Routes {
 		rType := string(route.RouteType)
+		orig := route.OriginName
+		if orig == "" {
+			orig = route.OriginPostCode
+		}
+		dest := route.DestinationName
+		if dest == "" {
+			dest = route.DestPostCode
+		}
 		if len(groups) > 0 {
 			last := &groups[len(groups)-1]
 			if last.routeName == route.RouteName &&
 				last.carrierCode == route.CarrierCode &&
 				last.routeType == rType &&
-				last.originName == route.OriginName &&
-				last.destinationName == route.DestinationName {
+				last.originName == orig &&
+				last.destinationName == dest {
 				last.items = append(last.items, route.PricingItems...)
 				continue
 			}
@@ -516,8 +548,8 @@ func (s *quotationServiceImpl) ExportExcel(ctx context.Context, id uint) ([]byte
 			routeName:       route.RouteName,
 			carrierCode:     route.CarrierCode,
 			routeType:       rType,
-			originName:      route.OriginName,
-			destinationName: route.DestinationName,
+			originName:      orig,
+			destinationName: dest,
 			items:           append([]models.QuotationPricingItem(nil), route.PricingItems...),
 		})
 	}
@@ -616,9 +648,13 @@ func (s *quotationServiceImpl) ExportExcel(ctx context.Context, id uint) ([]byte
 			f.SetCellValue(sheet, fmt.Sprintf("K%d", r), string(item.ChargeMatrix))
 			f.SetCellStyle(sheet, fmt.Sprintf("K%d", r), fmt.Sprintf("K%d", r), cellTextCenter)
 
-			vatStr := "No"
-			if item.IsIncludeVAT {
-				vatStr = "Yes"
+			vatStr := "No VAT"
+			if item.IsIncludeVAT != nil {
+				if *item.IsIncludeVAT == models.VatType1_1 {
+					vatStr = "1.1%"
+				} else if *item.IsIncludeVAT == models.VatType11 {
+					vatStr = "11%"
+				}
 			}
 			f.SetCellValue(sheet, fmt.Sprintf("L%d", r), vatStr)
 			f.SetCellStyle(sheet, fmt.Sprintf("L%d", r), fmt.Sprintf("L%d", r), cellTextCenter)
@@ -650,6 +686,7 @@ type quotationRowData struct {
 	quotationValidity string
 	validityDate      string
 	status            string // Always "Draft" upon import
+	remark            string
 	routeName         string
 	carrierCode       string
 	routeType         string
@@ -722,10 +759,26 @@ func normalizeQuotationMatrix(val string) models.ChargeMatrix {
 	}
 }
 
-// parseQuotationVAT parses boolean representation for VAT column.
-func parseQuotationVAT(val string) bool {
+// parseQuotationVAT parses VAT representation into *models.VatType.
+func parseQuotationVAT(val string) *models.VatType {
 	v := strings.ToLower(strings.TrimSpace(val))
-	return v == "yes" || v == "y" || v == "true" || v == "1" || v == "ya"
+	switch v {
+	case "1.1", "1.1%", "1,1", "1,1%", "1_1":
+		res := models.VatType1_1
+		return &res
+	case "11", "11%":
+		res := models.VatType11
+		return &res
+	case "no", "false", "0":
+		// legacy: false migrated to 1_1
+		res := models.VatType1_1
+		return &res
+	case "yes", "true", "1", "ya":
+		// legacy: true migrated to null
+		return nil
+	default:
+		return nil
+	}
 }
 
 // parseQuotationSheetRows parses rows from a single sheet, supporting both Form-at-Top and flat legacy tables.
@@ -745,7 +798,7 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 	}
 
 	// 1. Detect if Form Header exists at the top (scan rows 0-9)
-	var formQuoNo, formClientName, formShippingMethod, formCommodity, formQuotationValidity, formValidityDate string
+	var formQuoNo, formClientName, formShippingMethod, formCommodity, formQuotationValidity, formValidityDate, formRemark string
 	var formFound bool
 
 	for r := 0; r < len(sheetRows) && r < 10; r++ {
@@ -771,6 +824,9 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 				formFound = true
 			case cell == "validity date" || cell == "valid until":
 				formValidityDate = getValueInRow(row, c+1)
+				formFound = true
+			case cell == "remark" || cell == "remarks" || cell == "note reference" || cell == "note":
+				formRemark = getValueInRow(row, c+1)
 				formFound = true
 			}
 		}
@@ -919,6 +975,7 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 				quotationValidity: formQuotationValidity,
 				validityDate:      formValidityDate,
 				status:            "Draft", // Status: auto draft upon import
+				remark:            formRemark,
 				routeName:         curRouteName,
 				carrierCode:       curCarrierCode,
 				routeType:         curRouteType,
@@ -1028,6 +1085,9 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 			case strings.Contains(headerName, "vat"):
 				tempMap["include_vat"] = cIdx
 				matchedCount++
+			case strings.Contains(headerName, "remark") || strings.Contains(headerName, "note"):
+				tempMap["remark"] = cIdx
+				matchedCount++
 			}
 		}
 
@@ -1101,6 +1161,7 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 			quotationValidity: getData(row, "quotation_validity"),
 			validityDate:      getData(row, "validity_date"),
 			status:            "Draft", // Auto draft upon import
+			remark:            getData(row, "remark"),
 			routeName:         curRouteName,
 			carrierCode:       curCarrierCode,
 			routeType:         curRouteType,
@@ -1274,6 +1335,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 					Commodity:         commodity,
 					QuotationValidity: item.quotationValidity,
 					ValidityDate:      vDate,
+					Remark:            item.remark,
 					Status:            status, // Auto draft
 					CreatedBy:         importedBy,
 					ModifiedBy:        importedBy,
@@ -1304,6 +1366,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 					SortOrder:       len(quo.routesOrder),
 					PricingItems:    make([]models.QuotationPricingItem, 0),
 				}
+				route.Normalize()
 				quo.routesMap[currentRouteKey] = route
 			}
 
@@ -1350,6 +1413,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 		routes := make([]models.QuotationRoute, 0, len(quo.routesOrder))
 		for _, rKey := range quo.routesOrder {
 			r := quo.routesMap[rKey]
+			r.Normalize()
 			routes = append(routes, *r)
 		}
 		quo.header.Routes = routes

@@ -106,7 +106,7 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		q := db.Model(&models.Quotation{})
 		if filter.Search != "" {
 			term := "%" + strings.ToLower(strings.TrimSpace(filter.Search)) + "%"
-			q = q.Where("LOWER(quotation_no) LIKE ? OR LOWER(client_name) LIKE ? OR LOWER(commodity) LIKE ?", term, term, term)
+			q = q.Where("LOWER(quotation_no) LIKE ? OR LOWER(client_name) LIKE ? OR LOWER(commodity) LIKE ? OR LOWER(remark) LIKE ?", term, term, term, term)
 		}
 		clientID := filter.ClientID
 		if clientID > 0 {
@@ -238,10 +238,17 @@ func (s *quotationServiceImpl) GetByQuotationNo(ctx context.Context, quotationNo
 	return &q, nil
 }
 
+// ValidateQuotationRoutesAndItems verifies route uniqueness and validates route types and pricing item rules.
+func ValidateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
+	return validateQuotationRoutesAndItems(routes)
+}
+
 // validateQuotationRoutesAndItems verifies route uniqueness and validates route types and pricing item rules.
 func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 	seenRoutes := make(map[string]bool)
-	for _, r := range routes {
+	for i := range routes {
+		routes[i].Normalize()
+		r := &routes[i]
 		rName := strings.TrimSpace(r.RouteName)
 		cCode := strings.TrimSpace(r.CarrierCode)
 		key := fmt.Sprintf("%s|%s", strings.ToLower(rName), strings.ToLower(cCode))
@@ -254,7 +261,24 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 			return fmt.Errorf("%w: invalid route_type '%s'", ErrInvalidQuotationData, r.RouteType)
 		}
 
+		if strings.TrimSpace(r.OriginName) == "" && strings.TrimSpace(r.OriginPostCode) == "" {
+			return fmt.Errorf("%w: route '%s' must have either OriginName or OriginPostCode", ErrInvalidQuotationData, rName)
+		}
+		if strings.TrimSpace(r.DestinationName) == "" && strings.TrimSpace(r.DestPostCode) == "" {
+			return fmt.Errorf("%w: route '%s' must have either DestinationName or DestPostCode", ErrInvalidQuotationData, rName)
+		}
+
+		hasPerBaseMatrix := false
+		hasBaseChargeName := false
 		for _, item := range r.PricingItems {
+			cNameLower := strings.ToLower(strings.TrimSpace(item.ChargeName))
+			if item.ChargeMatrix == models.ChargeMatrixPercentageBase || item.ChargeMatrix == models.ChargeMatrixPerHolidayBase {
+				hasPerBaseMatrix = true
+			}
+			if strings.Contains(cNameLower, "base charge") {
+				hasBaseChargeName = true
+			}
+
 			if item.ChargeDenom == models.ChargeDenomPercent {
 				if item.RateAmount == nil || *item.RateAmount <= 0 || *item.RateAmount > 100 {
 					return fmt.Errorf("%w: rate_amount must be greater than 0 and less than or equal to 100 when charge_denom is Percent", ErrInvalidQuotationData)
@@ -281,6 +305,10 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 					return fmt.Errorf("%w: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
 				}
 			}
+		}
+
+		if hasPerBaseMatrix && !hasBaseChargeName {
+			return fmt.Errorf("%w: route '%s' with 'per_base' matrix must have a pricing item with Charge Name 'Base Charge'", ErrInvalidQuotationData, rName)
 		}
 	}
 	return nil
@@ -463,6 +491,9 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 		if q.Status != "" {
 			existing.Status = strings.TrimSpace(q.Status)
 		}
+		if q.Remark != "" {
+			existing.Remark = strings.TrimSpace(q.Remark)
+		}
 		existing.ModifiedBy = modifiedBy
 		existing.UpdatedAt = time.Now()
 
@@ -591,6 +622,9 @@ type parsedQuotationRoutePayload struct {
 	RouteType       models.RouteType                    `json:"route_type"`
 	OriginName      string                              `json:"origin_name"`
 	DestinationName string                              `json:"destination_name"`
+	OriginPostCode  string                              `json:"origin_post_code"`
+	DestPostCode    string                              `json:"dest_post_code"`
+	Viseverse       bool                                `json:"viseverse"`
 	OriginCode      string                              `json:"origin_code,omitempty"`
 	DestinationCode string                              `json:"destination_code,omitempty"`
 	SortOrder       int                                 `json:"sort_order"`
@@ -604,7 +638,7 @@ type parsedQuotationPricingItemPayload struct {
 	RateAmount   *float64             `json:"rate_amount"`
 	ChargeDenom  models.ChargeDenom   `json:"charge_denom"`
 	ChargeMatrix models.ChargeMatrix  `json:"charge_matrix"`
-	IsIncludeVAT bool                 `json:"is_include_vat"`
+	IsIncludeVAT *models.VatType      `json:"is_include_vat"`
 	SortOrder    int                  `json:"sort_order"`
 	// Deprecated / legacy parse fields
 	ChargeCategory string   `json:"charge_category,omitempty"`
@@ -853,6 +887,9 @@ func (s *quotationServiceImpl) SaveQuotationFromRawJSON(ctx context.Context, raw
 				RouteType:       rType,
 				OriginName:      orig,
 				DestinationName: dest,
+				OriginPostCode:  r.OriginPostCode,
+				DestPostCode:    r.DestPostCode,
+				Viseverse:       r.Viseverse,
 				SortOrder:       r.SortOrder,
 				PricingItems:    pItems,
 			})

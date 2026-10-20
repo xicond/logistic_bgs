@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"logistic_bgs/pkg/middleware"
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/response"
+	appValidator "logistic_bgs/pkg/validator"
 
 	"github.com/gin-gonic/gin"
 	"github.com/go-playground/validator/v10"
@@ -81,13 +83,15 @@ type RefreshRequest struct {
 	RefreshToken string `json:"refresh_token" validate:"required"`
 }
 
-// UserDTO provides a sanitized public representation of a user account with RBAC permissions.
+// UserDTO provides a sanitized public representation of a user account with RBAC permissions, roles, and accessible menus.
 type UserDTO struct {
 	ID          uint     `json:"id"`
 	Username    string   `json:"username"`
 	FullName    string   `json:"full_name"`
 	Role        string   `json:"role"`
+	Roles       []string `json:"roles"`
 	Permissions []string `json:"permissions"`
+	Menus       []string `json:"menus"`
 }
 
 // LoginResponseData encapsulates issued access/refresh tokens, sanitized user info, and RBAC permissions.
@@ -97,8 +101,97 @@ type LoginResponseData struct {
 	TokenType    string   `json:"token_type"`
 	ExpiresIn    int64    `json:"expires_in"`
 	User         *UserDTO `json:"user"`
+	Roles        []string `json:"roles,omitempty"`
 	Permissions  []string `json:"permissions"`
+	Menus        []string `json:"menus,omitempty"`
 }
+
+// computeUserMenus calculates the accessible navigation menu tabs based on user permissions and roles.
+func computeUserMenus(role string, roles []string, permissions []string) []string {
+	menus := []string{"dashboard", "profile"}
+
+	isAdmin := strings.EqualFold(role, "admin")
+	for _, r := range roles {
+		if strings.EqualFold(r, "admin") {
+			isAdmin = true
+			break
+		}
+	}
+
+	hasPerm := func(targetSlug string) bool {
+		if isAdmin {
+			return true
+		}
+		for _, p := range permissions {
+			if models.MatchPermission(p, targetSlug) {
+				return true
+			}
+		}
+		return false
+	}
+
+	if hasPerm("user_login:read") {
+		menus = append(menus, "users", "rbac")
+	}
+	if hasPerm("client:read") {
+		menus = append(menus, "clients")
+	}
+	if hasPerm("quotation:read") {
+		menus = append(menus, "quotations")
+	}
+	if hasPerm("activity:read") {
+		menus = append(menus, "activities")
+	}
+	if hasPerm("proforma:read") {
+		menus = append(menus, "proforma")
+	}
+	if isAdmin {
+		menus = append(menus, "diagnostics")
+	}
+
+	return menus
+}
+
+func (h *AuthHandler) buildUserDTOAndResponse(ctx context.Context, user *models.User) (*UserDTO, []string, []string, []string) {
+	permissions, _ := h.dbInstance.GetUserPermissions(ctx, user.ID)
+	roles, _ := h.dbInstance.GetUserRoles(ctx, user.ID)
+
+	// Ensure user's primary role is accounted for in roles slice
+	if len(roles) == 0 && user.Role != "" {
+		roles = []string{user.Role}
+	} else if user.Role != "" {
+		hasPrimary := false
+		for _, r := range roles {
+			if strings.EqualFold(r, user.Role) {
+				hasPrimary = true
+				break
+			}
+		}
+		if !hasPrimary {
+			roles = append([]string{user.Role}, roles...)
+		}
+	}
+
+	primaryRole := user.Role
+	if primaryRole == "" && len(roles) > 0 {
+		primaryRole = roles[0]
+	}
+
+	menus := computeUserMenus(primaryRole, roles, permissions)
+
+	userDTO := &UserDTO{
+		ID:          user.ID,
+		Username:    user.Username,
+		FullName:    user.FullName,
+		Role:        primaryRole,
+		Roles:       roles,
+		Permissions: permissions,
+		Menus:       menus,
+	}
+
+	return userDTO, roles, permissions, menus
+}
+
 
 // formatAuthValidationErrors groups validator.ValidationErrors into map[string][]string.
 func formatAuthValidationErrors(err error) map[string][]string {
@@ -246,15 +339,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	permissions, _ := h.dbInstance.GetUserPermissions(ctx, user.ID)
-
-	userDTO := &UserDTO{
-		ID:          user.ID,
-		Username:    user.Username,
-		FullName:    user.FullName,
-		Role:        user.Role,
-		Permissions: permissions,
-	}
+	userDTO, roles, permissions, menus := h.buildUserDTOAndResponse(ctx, &user)
 
 	response.Success(c, http.StatusOK, "Login successful", &LoginResponseData{
 		AccessToken:  tokenPair.AccessToken,
@@ -262,7 +347,9 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		TokenType:    tokenPair.TokenType,
 		ExpiresIn:    tokenPair.ExpiresIn,
 		User:         userDTO,
+		Roles:        roles,
 		Permissions:  permissions,
+		Menus:        menus,
 	})
 }
 
@@ -276,7 +363,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 
 	var req RefreshRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Invalid request body", err.Error())
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", appValidator.FormatBindError(err))
 		return
 	}
 
@@ -353,15 +440,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	permissions, _ := h.dbInstance.GetUserPermissions(ctx, user.ID)
-
-	userDTO := &UserDTO{
-		ID:          user.ID,
-		Username:    user.Username,
-		FullName:    user.FullName,
-		Role:        user.Role,
-		Permissions: permissions,
-	}
+	userDTO, roles, permissions, menus := h.buildUserDTOAndResponse(ctx, &user)
 
 	response.Success(c, http.StatusOK, "Token refreshed successfully", &LoginResponseData{
 		AccessToken:  newTokenPair.AccessToken,
@@ -369,7 +448,9 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		TokenType:    newTokenPair.TokenType,
 		ExpiresIn:    newTokenPair.ExpiresIn,
 		User:         userDTO,
+		Roles:        roles,
 		Permissions:  permissions,
+		Menus:        menus,
 	})
 }
 
@@ -404,15 +485,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		return
 	}
 
-	permissions, _ := h.dbInstance.GetUserPermissions(ctx, user.ID)
-
-	userDTO := &UserDTO{
-		ID:          user.ID,
-		Username:    user.Username,
-		FullName:    user.FullName,
-		Role:        user.Role,
-		Permissions: permissions,
-	}
+	userDTO, _, _, _ := h.buildUserDTOAndResponse(ctx, &user)
 
 	response.Success(c, http.StatusOK, "Profile retrieved", userDTO)
 }
@@ -548,12 +621,8 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 		}
 	}
 
-	response.Success(c, http.StatusOK, "Profile updated successfully", &UserDTO{
-		ID:       user.ID,
-		Username: user.Username,
-		FullName: user.FullName,
-		Role:     user.Role,
-	})
+	userDTO, _, _, _ := h.buildUserDTOAndResponse(ctx, &user)
+	response.Success(c, http.StatusOK, "Profile updated successfully", userDTO)
 }
 
 // DeleteAccount performs a soft delete on the authenticated user record via GORM.

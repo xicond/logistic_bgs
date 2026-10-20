@@ -44,6 +44,7 @@ func TestQuotationService_CRUD(t *testing.T) {
 		Commodity:         "Silver",
 		QuotationValidity: "20th May 2025",
 		ValidityDate:      &validityDate,
+		Remark:            "Initial Note Reference",
 		Status:            "Draft",
 		CreatedBy:         "admin",
 		Routes: []models.QuotationRoute{
@@ -100,6 +101,9 @@ func TestQuotationService_CRUD(t *testing.T) {
 	if fetched.ClientName != client.Nama {
 		t.Errorf("Expected ClientName '%s', got '%s'", client.Nama, fetched.ClientName)
 	}
+	if fetched.Remark != "Initial Note Reference" {
+		t.Errorf("Expected Remark 'Initial Note Reference', got '%s'", fetched.Remark)
+	}
 	if len(fetched.Routes) != 1 {
 		t.Fatalf("Expected 1 route, got %d", len(fetched.Routes))
 	}
@@ -134,6 +138,7 @@ func TestQuotationService_CRUD(t *testing.T) {
 	newStatus := "Issued"
 	updated, err := svc.Update(ctx, q1.QuotationID, &models.Quotation{
 		Status: newStatus,
+		Remark: "Updated Note Reference",
 	}, "editor_user")
 	if err != nil {
 		t.Fatalf("Update failed: %v", err)
@@ -141,8 +146,24 @@ func TestQuotationService_CRUD(t *testing.T) {
 	if updated.Status != "Issued" {
 		t.Errorf("Expected status 'Issued', got '%s'", updated.Status)
 	}
+	if updated.Remark != "Updated Note Reference" {
+		t.Errorf("Expected Remark 'Updated Note Reference', got '%s'", updated.Remark)
+	}
 	if updated.ModifiedBy != "editor_user" {
 		t.Errorf("Expected ModifiedBy 'editor_user', got '%s'", updated.ModifiedBy)
+	}
+
+	// 6b. Search by Remark
+	searchRemarkRes, err := svc.List(ctx, models.QuotationFilter{
+		Search: "Updated Note",
+		Page:   1,
+		Limit:  10,
+	})
+	if err != nil {
+		t.Fatalf("List by remark failed: %v", err)
+	}
+	if searchRemarkRes.Total != 1 {
+		t.Errorf("Expected 1 result searching by remark, got %d", searchRemarkRes.Total)
 	}
 
 	// 7. Delete Quotation (soft delete)
@@ -544,9 +565,10 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 		Commodity:      "Silver",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName:  "Benete - Jakarta",
-				RouteType:  models.RouteDomestic,
-				OriginName: "Benete",
+				RouteName:       "Benete - Jakarta",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Insurance",
@@ -570,9 +592,10 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 		Commodity:      "Silver",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName:  "Benete - Jakarta",
-				RouteType:  models.RouteDomestic,
-				OriginName: "Benete",
+				RouteName:       "Benete - Jakarta",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Insurance",
@@ -596,9 +619,10 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 		Commodity:      "Silver",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName:  "Benete - Jakarta",
-				RouteType:  models.RouteDomestic,
-				OriginName: "Benete",
+				RouteName:       "Benete - Jakarta",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Insurance",
@@ -614,18 +638,26 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 		t.Fatalf("Expected error when ChargeDenom=Percent and RateAmount=105, got nil")
 	}
 
-	// 4. Valid: ChargeDenom Percent and 0 < RateAmount <= 100
+	// 4. Valid: ChargeDenom Percent and 0 < RateAmount <= 100 with Base Charge
 	rateValid := 0.01
+	rateBase := 5000000.0
 	q4 := models.Quotation{
 		QuotationNo:    "Q-PERC-004",
 		ShippingMethod: "Air Domestic",
 		Commodity:      "Silver",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName:  "Benete - Jakarta",
-				RouteType:  models.RouteDomestic,
-				OriginName: "Benete",
+				RouteName:       "Benete - Jakarta",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
 				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						RateAmount:   &rateBase,
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+					},
 					{
 						ChargeName:   "Insurance",
 						RateAmount:   &rateValid,
@@ -637,10 +669,10 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 		},
 	}
 	if err := svc.Create(ctx, &q4); err != nil {
-		t.Fatalf("Expected success when ChargeDenom=Percent and RateAmount=0.01, got: %v", err)
+		t.Fatalf("Expected success when ChargeDenom=Percent and RateAmount=0.01 with Base Charge, got: %v", err)
 	}
 
-	// 5. Valid: Secure Transport Asuransi with rate_amount=0.005, ChargeDenom=Percent
+	// 5. Valid: Secure Transport Asuransi with rate_amount=0.005, ChargeDenom=Percent and Base Charge
 	rateAsuransi := 0.005
 	q5 := models.Quotation{
 		QuotationNo:    "Q-PERC-005",
@@ -648,9 +680,10 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 		Commodity:      "Valas",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName:  "Lhokseumawe - Medan by Darat",
-				RouteType:  models.RouteDomestic,
-				OriginName: "Lhokseumawe",
+				RouteName:       "Lhokseumawe - Medan by Darat",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Lhokseumawe",
+				DestinationName: "Medan",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Secure Transport Asuransi",
@@ -658,12 +691,18 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 						ChargeDenom:  models.ChargeDenomPercent,
 						ChargeMatrix: models.ChargeMatrixPercentageBase,
 					},
+					{
+						ChargeName:   "Base Charge",
+						RateAmount:   &rateBase,
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+					},
 				},
 			},
 		},
 	}
 	if err := svc.Create(ctx, &q5); err != nil {
-		t.Fatalf("Expected success when Secure Transport Asuransi rate_amount=0.005 and ChargeDenom=Percent, got: %v", err)
+		t.Fatalf("Expected success when Secure Transport Asuransi rate_amount=0.005 and ChargeDenom=Percent with Base Charge, got: %v", err)
 	}
 	fetched5, err := svc.GetByID(ctx, q5.QuotationID)
 	if err != nil {
@@ -671,6 +710,32 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 	}
 	if len(fetched5.Routes) == 0 || len(fetched5.Routes[0].PricingItems) == 0 {
 		t.Fatalf("Expected routes and pricing items in q5")
+	}
+
+	// 6. Invalid: route with per_base matrix but missing 'Base Charge'
+	q6 := models.Quotation{
+		QuotationNo:    "Q-PERC-006",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Denpasar - Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Denpasar",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Insurance Only",
+						RateAmount:   &rateValid,
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPercentageBase,
+					},
+				},
+			},
+		},
+	}
+	if err := svc.Create(ctx, &q6); err == nil {
+		t.Fatalf("Expected validation error when per_base matrix has no Base Charge, got nil")
 	}
 	pi5 := fetched5.Routes[0].PricingItems[0]
 	if pi5.RateAmount == nil || *pi5.RateAmount != 0.005 {
@@ -779,7 +844,9 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName: "Route 1",
+				RouteName:       "Route 1",
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Airfreight Tier",
@@ -806,7 +873,9 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName: "Route 1",
+				RouteName:       "Route 1",
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Insurance Tier",
@@ -833,7 +902,9 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName: "Route 1",
+				RouteName:       "Route 1",
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Additional Weight",
@@ -859,7 +930,9 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName: "Route 1",
+				RouteName:       "Route 1",
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Additional Weight Invalid Max",
@@ -887,7 +960,9 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName: "Route 1",
+				RouteName:       "Route 1",
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Handling Charge invalid tier",
@@ -916,7 +991,9 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName: "Route 1",
+				RouteName:       "Route 1",
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Airfreight Inverted Tier",
@@ -945,7 +1022,9 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
-				RouteName: "Route 1",
+				RouteName:       "Route 1",
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Handling Charge Null Tier",
@@ -1173,5 +1252,194 @@ func TestQuotationService_ExcelExportAndImport(t *testing.T) {
 		t.Errorf("Expected 5 pricing items under merged route from template import, got %d", len(importedQuo.Routes[0].PricingItems))
 	}
 }
+
+func TestQuotationRoute_Normalize(t *testing.T) {
+	tests := []struct {
+		name         string
+		in           models.QuotationRoute
+		wantOrigName string
+		wantOrigPost string
+		wantDestName string
+		wantDestPost string
+	}{
+		{
+			name: "5 digit origin and dest converted to post codes",
+			in: models.QuotationRoute{
+				OriginName:      "12345",
+				DestinationName: "54321",
+			},
+			wantOrigName: "",
+			wantOrigPost: "12345",
+			wantDestName: "",
+			wantDestPost: "54321",
+		},
+		{
+			name: "named origin and dest preserved",
+			in: models.QuotationRoute{
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+			},
+			wantOrigName: "Jakarta",
+			wantOrigPost: "",
+			wantDestName: "Surabaya",
+			wantDestPost: "",
+		},
+		{
+			name: "postcode specified clears non-postcode name",
+			in: models.QuotationRoute{
+				OriginName:      "Jakarta",
+				OriginPostCode:  "12345",
+				DestinationName: "Surabaya",
+				DestPostCode:    "54321",
+			},
+			wantOrigName: "",
+			wantOrigPost: "12345",
+			wantDestName: "",
+			wantDestPost: "54321",
+		},
+		{
+			name: "only postcodes specified",
+			in: models.QuotationRoute{
+				OriginPostCode: "12345",
+				DestPostCode:   "54321",
+			},
+			wantOrigName: "",
+			wantOrigPost: "12345",
+			wantDestName: "",
+			wantDestPost: "54321",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			route := tt.in
+			route.Normalize()
+			if route.OriginName != tt.wantOrigName {
+				t.Errorf("OriginName = %q, want %q", route.OriginName, tt.wantOrigName)
+			}
+			if route.OriginPostCode != tt.wantOrigPost {
+				t.Errorf("OriginPostCode = %q, want %q", route.OriginPostCode, tt.wantOrigPost)
+			}
+			if route.DestinationName != tt.wantDestName {
+				t.Errorf("DestinationName = %q, want %q", route.DestinationName, tt.wantDestName)
+			}
+			if route.DestPostCode != tt.wantDestPost {
+				t.Errorf("DestPostCode = %q, want %q", route.DestPostCode, tt.wantDestPost)
+			}
+		})
+	}
+}
+
+func TestQuotationService_RoutePostCodeAutoDetect(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama: "PT PostCode Detection Test",
+		Kurs: models.KursKMK,
+	}
+	if err := dbInstance.DB.Create(&client).Error; err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	rate := 150.0
+	// Create quotation where OriginName is 5 digits and Destination is a normal city name
+	q := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "BGS/QUO/POSTCODE/001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         "Draft",
+		CreatedBy:      "test_admin",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Route 12345 to CGK",
+				CarrierCode:     "GA",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "12345", // Should auto-detect as OriginPostCode
+				DestinationName: "Jakarta",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Airfreight",
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						ChargeDenom:  models.ChargeDenomUSD,
+						RateAmount:   &rate,
+					},
+				},
+			},
+		},
+	}
+
+	err := svc.Create(ctx, &q)
+	if err != nil {
+		t.Fatalf("Failed to create quotation: %v", err)
+	}
+
+	created, err := svc.GetByID(ctx, q.QuotationID)
+	if err != nil {
+		t.Fatalf("Failed to retrieve created quotation: %v", err)
+	}
+
+	if len(created.Routes) != 1 {
+		t.Fatalf("Expected 1 route, got %d", len(created.Routes))
+	}
+	r := created.Routes[0]
+	if r.OriginPostCode != "12345" {
+		t.Errorf("Expected OriginPostCode = '12345', got %q", r.OriginPostCode)
+	}
+	if r.OriginName != "" {
+		t.Errorf("Expected OriginName = '', got %q", r.OriginName)
+	}
+	if r.DestinationName != "Jakarta" {
+		t.Errorf("Expected DestinationName = 'Jakarta', got %q", r.DestinationName)
+	}
+	if r.DestPostCode != "" {
+		t.Errorf("Expected DestPostCode = '', got %q", r.DestPostCode)
+	}
+
+	// Update quotation: replace route where DestinationName is 5 digits "54321" and Origin is "Surabaya"
+	updatePayload := *created
+	updatePayload.Routes = []models.QuotationRoute{
+		{
+			RouteName:       "Route Surabaya to 54321",
+			CarrierCode:     "GA",
+			RouteType:       models.RouteDomestic,
+			OriginName:      "Surabaya",
+			DestinationName: "54321", // Should auto-detect as DestPostCode
+			PricingItems: []models.QuotationPricingItem{
+				{
+					ChargeName:   "Handling",
+					ChargeMatrix: models.ChargeMatrixPerShipment,
+					ChargeDenom:  models.ChargeDenomUSD,
+					RateAmount:   &rate,
+				},
+			},
+		},
+	}
+
+	updated, err := svc.Update(ctx, created.QuotationID, &updatePayload, "test_admin")
+	if err != nil {
+		t.Fatalf("Failed to update quotation: %v", err)
+	}
+	if len(updated.Routes) != 1 {
+		t.Fatalf("Expected 1 route after update, got %d", len(updated.Routes))
+	}
+	ur := updated.Routes[0]
+	if ur.OriginName != "Surabaya" {
+		t.Errorf("Expected OriginName = 'Surabaya', got %q", ur.OriginName)
+	}
+	if ur.OriginPostCode != "" {
+		t.Errorf("Expected OriginPostCode = '', got %q", ur.OriginPostCode)
+	}
+	if ur.DestPostCode != "54321" {
+		t.Errorf("Expected DestPostCode = '54321', got %q", ur.DestPostCode)
+	}
+	if ur.DestinationName != "" {
+		t.Errorf("Expected DestinationName = '', got %q", ur.DestinationName)
+	}
+}
+
 
 

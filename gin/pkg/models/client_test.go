@@ -14,7 +14,6 @@ func TestKursType_ValidationAndScanner(t *testing.T) {
 	validKurs := []models.KursType{
 		models.KursKMK,
 		models.KursJisdor,
-		models.KursBCA,
 		models.KursOnDemand,
 	}
 	for _, k := range validKurs {
@@ -23,7 +22,7 @@ func TestKursType_ValidationAndScanner(t *testing.T) {
 		}
 	}
 
-	invalidKurs := []models.KursType{"", "invalid", "usd", "idr"}
+	invalidKurs := []models.KursType{"", "invalid", "usd", "idr", "bca"}
 	for _, k := range invalidKurs {
 		if models.IsValidKurs(k) {
 			t.Errorf("Expected IsValidKurs(%q) to be false", k)
@@ -52,8 +51,8 @@ func TestKursType_ValidationAndScanner(t *testing.T) {
 		t.Errorf("Expected scanned to be jisdor, got %v, err=%v", scanned, err)
 	}
 
-	if err := scanned.Scan([]byte("bca")); err != nil || scanned != models.KursBCA {
-		t.Errorf("Expected scanned to be bca, got %v, err=%v", scanned, err)
+	if err := scanned.Scan([]byte("ondemand")); err != nil || scanned != models.KursOnDemand {
+		t.Errorf("Expected scanned to be ondemand, got %v, err=%v", scanned, err)
 	}
 
 	if err := scanned.Scan(nil); err != nil || scanned != models.KursKMK {
@@ -141,7 +140,7 @@ func TestClient_EnumPersistence(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Logistik Nusantara",
 		NPWP:       "01.234.567.8-123.000",
-		Kurs:       models.KursBCA,
+		Kurs:       models.KursOnDemand,
 		WeightType: models.WeightGross,
 		Alamat:     "Jakarta",
 		ModifiedBy: "admin",
@@ -156,8 +155,8 @@ func TestClient_EnumPersistence(t *testing.T) {
 		t.Fatalf("Failed to fetch client: %v", err)
 	}
 
-	if fetched.Kurs != models.KursBCA {
-		t.Errorf("Expected Kurs=bca, got %s", fetched.Kurs)
+	if fetched.Kurs != models.KursOnDemand {
+		t.Errorf("Expected Kurs=ondemand, got %s", fetched.Kurs)
 	}
 	if fetched.WeightType != models.WeightGross {
 		t.Errorf("Expected WeightType=gross, got %s", fetched.WeightType)

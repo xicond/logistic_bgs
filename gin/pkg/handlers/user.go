@@ -132,9 +132,7 @@ func (h *UserHandler) Create(c *gin.Context) {
 
 	var req CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
@@ -196,9 +194,7 @@ func (h *UserHandler) Update(c *gin.Context) {
 
 	var req UpdateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
@@ -293,9 +289,7 @@ func (h *UserHandler) AssignRoles(c *gin.Context) {
 
 	var req AssignUserRolesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.Error(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 

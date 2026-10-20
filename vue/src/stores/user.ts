@@ -7,11 +7,13 @@ export const useUserStore = defineStore('user', () => {
 
   const user = computed(() => authStore.user)
   const permissions = computed<string[]>(() => authStore.permissions)
-  const roles = computed<string[]>(() => authStore.user?.roles || [])
+  const roles = computed<string[]>(() => authStore.roles)
+  const menus = computed<string[]>(() => authStore.menus)
 
   return {
     user,
     permissions,
     roles,
+    menus,
   }
 })

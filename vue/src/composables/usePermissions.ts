@@ -51,8 +51,13 @@ export function usePermissions() {
   const userStore = useUserStore()
 
   const permissions = computed<string[]>(() => userStore.permissions)
+  const roles = computed<string[]>(() => userStore.roles)
+  const menus = computed<string[]>(() => userStore.menus)
   const isAdmin = computed<boolean>(() => {
-    return userStore.user?.role?.toLowerCase() === 'admin'
+    return (
+      userStore.user?.role?.toLowerCase() === 'admin' ||
+      userStore.roles.some((r) => r.toLowerCase() === 'admin')
+    )
   })
 
   /**
@@ -136,16 +141,16 @@ export function usePermissions() {
    * Master Activity => activity
    * Master Quotations => quotation
    */
-  const canAccessUserManagement = computed<boolean>(() => canRead('user_login'))
-  const canAccessClient = computed<boolean>(() => canRead('client') || hasPermission('client:*'))
-  const canAccessRbac = computed<boolean>(() => hasPermission('user_login:write'))
-  const canAccessActivity = computed<boolean>(() => canRead('activity'))
-  const canAccessQuotation = computed<boolean>(() => canRead('quotation'))
+  const canAccessUserManagement = computed<boolean>(() => menus.value.includes('users') || canRead('user_login'))
+  const canAccessClient = computed<boolean>(() => menus.value.includes('clients') || canRead('client') || hasPermission('client:*'))
+  const canAccessRbac = computed<boolean>(() => menus.value.includes('rbac') || hasPermission('user_login:write'))
+  const canAccessActivity = computed<boolean>(() => menus.value.includes('activities') || canRead('activity'))
+  const canAccessQuotation = computed<boolean>(() => menus.value.includes('quotations') || canRead('quotation'))
   const canImportQuotation = computed<boolean>(() => {
     if (isAdmin.value) return true
     return hasPermission('quotation:import') || hasPermission('quotation:*')
   })
-  const canAccessProforma = computed<boolean>(() => canRead('proforma') || canRead('activity') || canRead('quotation'))
+  const canAccessProforma = computed<boolean>(() => menus.value.includes('proforma') || canRead('proforma') || canRead('activity') || canRead('quotation'))
   const canAccessAdmin = computed<boolean>(() => {
     return (
       canAccessUserManagement.value ||
@@ -167,6 +172,8 @@ export function usePermissions() {
 
   return {
     permissions,
+    roles,
+    menus,
     isAdmin,
     hasPermission,
     hasAnyPermission,

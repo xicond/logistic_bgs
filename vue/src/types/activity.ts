@@ -16,6 +16,8 @@ export interface Activity {
   to?: string
   from_address?: string
   to_address?: string
+  from_post_code?: string | null
+  to_post_code?: string | null
   method?: string
   shipment?: string
   shipment_no?: string
@@ -85,6 +87,8 @@ export interface CreateActivityDTO {
   to?: string
   from_address?: string
   to_address?: string
+  from_post_code?: string | null
+  to_post_code?: string | null
   method?: string
   shipment?: string
   shipment_no?: string

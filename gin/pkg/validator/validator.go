@@ -2,9 +2,12 @@ package validator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -455,7 +458,188 @@ func FormatValidationErrors(err error) map[string][]string {
 		}
 		return errMap
 	}
-	errMap["request"] = []string{err.Error()}
+	return FormatBindError(err)
+}
+
+var (
+	unmarshalStructRegex = regexp.MustCompile(`cannot unmarshal\s+([^\s]+)\s+into Go struct field\s+([^\s]+)\s+of type\s+([^\s:]+)(?::\s*(.+))?`)
+	unmarshalValueRegex  = regexp.MustCompile(`cannot unmarshal\s+([^\s]+)\s+into Go value of type\s+([^\s:]+)(?::\s*(.+))?`)
+)
+
+// cleanFieldName strips any Go struct package/name prefixes from the field path.
+func cleanFieldName(structName, fieldPath string) string {
+	field := strings.TrimSpace(fieldPath)
+	if structName != "" && strings.HasPrefix(field, structName+".") {
+		field = strings.TrimPrefix(field, structName+".")
+	}
+	parts := strings.Split(field, ".")
+	for len(parts) > 1 {
+		first := parts[0]
+		if len(first) > 0 && first[0] >= 'A' && first[0] <= 'Z' {
+			parts = parts[1:]
+		} else {
+			break
+		}
+	}
+	field = strings.Join(parts, ".")
+	field = strings.TrimPrefix(field, ".")
+	if field == "" {
+		return "body"
+	}
+	return field
+}
+
+// friendlyTypeName converts Go reflection type descriptions to friendly consumer messages.
+func friendlyTypeName(t reflect.Type) string {
+	if t == nil {
+		return "valid value"
+	}
+	switch t.Kind() {
+	case reflect.Bool:
+		return "boolean"
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return "number"
+	case reflect.String:
+		typeName := t.Name()
+		if strings.Contains(strings.ToLower(typeName), "vat") {
+			return "valid VAT option ('1_1', '11', or null)"
+		}
+		return "string"
+	case reflect.Slice, reflect.Array:
+		return "array"
+	case reflect.Map, reflect.Struct:
+		return "object"
+	default:
+		return t.String()
+	}
+}
+
+// friendlyTypeString converts a raw type string (from error message) to a user-friendly label.
+func friendlyTypeString(rawType string) string {
+	lower := strings.ToLower(rawType)
+	switch {
+	case strings.Contains(lower, "bool"):
+		return "boolean"
+	case strings.Contains(lower, "int"), strings.Contains(lower, "float"), strings.Contains(lower, "number"):
+		return "number"
+	case strings.Contains(lower, "vat"):
+		return "valid VAT option ('1_1', '11', or null)"
+	case strings.Contains(lower, "string"):
+		return "string"
+	case strings.Contains(lower, "slice"), strings.Contains(lower, "[]"):
+		return "array"
+	case strings.Contains(lower, "map"):
+		return "object"
+	default:
+		return rawType
+	}
+}
+
+// FormatBindError parses any JSON unmarshaling, syntax, or binding error into a structured
+// field error map {fieldname: [error1, ...]}. It ensures technical runtime phrases like
+// "cannot unmarshal" are replaced with user-friendly validation messages.
+func FormatBindError(err error) map[string][]string {
+	if err == nil {
+		return nil
+	}
+
+	errMap := make(map[string][]string)
+
+	// 1. If it's already validator.ValidationErrors, format using FormatValidationErrors
+	var valErrors validator.ValidationErrors
+	if errors.As(err, &valErrors) {
+		return FormatValidationErrors(valErrors)
+	}
+
+	// 2. If it's *json.UnmarshalTypeError from standard library
+	var unmarshalTypeError *json.UnmarshalTypeError
+	if errors.As(err, &unmarshalTypeError) {
+		var fieldName string
+		if matches := unmarshalStructRegex.FindStringSubmatch(err.Error()); len(matches) > 2 {
+			fieldName = cleanFieldName("", matches[2])
+		} else {
+			fieldName = cleanFieldName(unmarshalTypeError.Struct, unmarshalTypeError.Field)
+		}
+
+		expectedType := friendlyTypeName(unmarshalTypeError.Type)
+		receivedVal := unmarshalTypeError.Value
+		if receivedVal == "" {
+			receivedVal = "invalid value"
+		}
+
+		msg := fmt.Sprintf("%s must be a valid %s (received %s)", fieldName, expectedType, receivedVal)
+		errMap[fieldName] = []string{msg}
+		return errMap
+	}
+
+	// 3. If it's *json.SyntaxError
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		errMap["body"] = []string{fmt.Sprintf("Invalid JSON syntax at byte offset %d", syntaxErr.Offset)}
+		return errMap
+	}
+
+	// 4. If it's EOF
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || err.Error() == "EOF" {
+		errMap["body"] = []string{"Request body cannot be empty"}
+		return errMap
+	}
+
+	// 5. Check regex matches for unmarshaling errors in error string
+	errStr := err.Error()
+	if matches := unmarshalStructRegex.FindStringSubmatch(errStr); len(matches) > 3 {
+		receivedVal := matches[1]
+		fieldName := cleanFieldName("", matches[2])
+		rawType := matches[3]
+		customMsg := ""
+		if len(matches) > 4 {
+			customMsg = strings.TrimSpace(matches[4])
+		}
+
+		var msg string
+		if customMsg != "" && !strings.Contains(customMsg, "cannot unmarshal") {
+			msg = fmt.Sprintf("%s %s", fieldName, customMsg)
+		} else {
+			expectedType := friendlyTypeString(rawType)
+			msg = fmt.Sprintf("%s must be a valid %s (received %s)", fieldName, expectedType, receivedVal)
+		}
+		errMap[fieldName] = []string{msg}
+		return errMap
+	}
+
+	if matches := unmarshalValueRegex.FindStringSubmatch(errStr); len(matches) > 2 {
+		receivedVal := matches[1]
+		rawType := matches[2]
+		customMsg := ""
+		if len(matches) > 3 {
+			customMsg = strings.TrimSpace(matches[3])
+		}
+
+		var msg string
+		if customMsg != "" && !strings.Contains(customMsg, "cannot unmarshal") {
+			msg = customMsg
+		} else {
+			expectedType := friendlyTypeString(rawType)
+			msg = fmt.Sprintf("Body must be a valid %s (received %s)", expectedType, receivedVal)
+		}
+		errMap["body"] = []string{msg}
+		return errMap
+	}
+
+	// 6. Generic cleaning: strip "json: ", "Failed to parse JSON body: ", etc.
+	cleanMsg := errStr
+	cleanMsg = strings.TrimPrefix(cleanMsg, "Failed to parse JSON body: ")
+	cleanMsg = strings.TrimPrefix(cleanMsg, "failed to parse request body: ")
+	cleanMsg = strings.TrimPrefix(cleanMsg, "json: ")
+
+	// Ensure phrase "cannot unmarshal" never leaks to user
+	if strings.Contains(cleanMsg, "cannot unmarshal") {
+		cleanMsg = "Invalid field value or type mismatch in request payload"
+	}
+
+	errMap["body"] = []string{cleanMsg}
 	return errMap
 }
 

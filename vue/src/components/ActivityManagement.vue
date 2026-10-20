@@ -159,6 +159,7 @@
                   <Right />
                 </el-icon>
                 <span class="loc dest">{{ row.to || '-' }}</span>
+                <span v-if="row.from_post_code || row.to_post_code" class="text-xs text-muted font-mono ml-1">({{ row.from_post_code || '-' }} → {{ row.to_post_code || '-' }})</span>
               </div>
               <div v-if="row.from_address || row.to_address" class="route-address-details">
                 <el-tooltip v-if="row.from_address" :content="'Origin: ' + row.from_address" placement="top">
@@ -469,6 +470,19 @@
 
             <el-row :gutter="16">
               <el-col :xs="24" :sm="12">
+                <el-form-item label="From Post Code" prop="from_post_code">
+                  <el-input v-model="form.from_post_code" placeholder="Origin postal code (e.g. 10110)" />
+                </el-form-item>
+              </el-col>
+              <el-col :xs="24" :sm="12">
+                <el-form-item label="To Post Code" prop="to_post_code">
+                  <el-input v-model="form.to_post_code" placeholder="Destination postal code (e.g. 60111)" />
+                </el-form-item>
+              </el-col>
+            </el-row>
+
+            <el-row :gutter="16">
+              <el-col :xs="24" :sm="12">
                 <el-form-item label="Start Date" prop="start">
                   <el-date-picker v-model="form.start" type="date" placeholder="Start Date" value-format="YYYY-MM-DD"
                     format="YYYY-MM-DD" style="width: 100%" tabindex="27" />
@@ -717,6 +731,10 @@
               '-' }}</span></div>
             <div class="kv-item"><span class="k">From (City):</span><span class="v">{{ selectedActivity.from || '-' }}</span></div>
             <div class="kv-item"><span class="k">To (City):</span><span class="v">{{ selectedActivity.to || '-' }}</span></div>
+            <div v-if="selectedActivity.from_post_code || selectedActivity.to_post_code" class="kv-item full-width">
+              <span class="k">Postal Codes:</span>
+              <span class="v font-mono">{{ selectedActivity.from_post_code || '-' }} → {{ selectedActivity.to_post_code || '-' }}</span>
+            </div>
             <div v-if="selectedActivity.from_address" class="kv-item full-width">
               <span class="k">From Address:</span>
               <span class="v text-muted">{{ selectedActivity.from_address }}</span>
@@ -1008,6 +1026,8 @@ const form = reactive<CreateActivityDTO>({
   to: '',
   from_address: '',
   to_address: '',
+  from_post_code: null,
+  to_post_code: null,
   method: 'Air Cargo',
   shipment: 'Domestic',
   shipment_no: '',
@@ -1228,6 +1248,8 @@ const openCreateDialog = () => {
     to: '',
     from_address: '',
     to_address: '',
+    from_post_code: null,
+    to_post_code: null,
     method: 'Air Cargo',
     shipment: 'Domestic',
     shipment_no: '',
@@ -1279,6 +1301,8 @@ const openEditDialog = (row: Activity) => {
     to: row.to || '',
     from_address: row.from_address || '',
     to_address: row.to_address || '',
+    from_post_code: row.from_post_code || null,
+    to_post_code: row.to_post_code || null,
     method: row.method || 'Air Cargo',
     shipment: row.shipment || 'Domestic',
     shipment_no: row.shipment_no || '',

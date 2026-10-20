@@ -537,3 +537,105 @@ func TestActivityServiceLegacyXLSImport(t *testing.T) {
 	}
 }
 
+func TestExtractPostCode(t *testing.T) {
+	tests := []struct {
+		input string
+		want  *string
+	}{
+		{
+			input: "Jl. Sudirman No. 45, Jakarta Selatan 12190",
+			want:  strPtr("12190"),
+		},
+		{
+			input: "Komplek Pergudangan Soekarno Hatta No. 8, Tangerang 15126, Banten",
+			want:  strPtr("15126"),
+		},
+		{
+			input: "Jakarta Pusat",
+			want:  nil,
+		},
+		{
+			input: "No 1234 or 123456",
+			want:  nil,
+		},
+		{
+			input: "",
+			want:  nil,
+		},
+	}
+
+	for _, tt := range tests {
+		got := services.ExtractPostCode(tt.input)
+		if tt.want == nil {
+			if got != nil {
+				t.Errorf("ExtractPostCode(%q) = %q, want nil", tt.input, *got)
+			}
+		} else {
+			if got == nil || *got != *tt.want {
+				t.Errorf("ExtractPostCode(%q) = %v, want %q", tt.input, got, *tt.want)
+			}
+		}
+	}
+}
+
+func strPtr(s string) *string {
+	return &s
+}
+
+func TestActivityService_PostCodeExtraction(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewActivityService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama: "PT PostCode Extraction Client",
+		Kurs: models.KursKMK,
+	}
+	if err := dbInstance.DB.Create(&client).Error; err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	// 1. Create with addresses containing 5-digit post codes
+	req := models.CreateActivityRequest{
+		Client:        client.Nama,
+		InstructionNo: "INS-POSTCODE-001",
+		FromLocation:  "Jakarta",
+		FromAddress:   "Gedung Artha Graha Lt. 15, Jl. Jend Sudirman Kav 52-53, Jakarta 12190",
+		ToLocation:    "Surabaya",
+		ToAddress:     "Jl. Pemuda No. 33-37, Surabaya 60271",
+	}
+
+	created, err := svc.Create(ctx, &req, "test_admin")
+	if err != nil {
+		t.Fatalf("Failed to create activity: %v", err)
+	}
+
+	if created.FromPostCode == nil || *created.FromPostCode != "12190" {
+		t.Errorf("Expected FromPostCode = '12190', got %v", created.FromPostCode)
+	}
+	if created.ToPostCode == nil || *created.ToPostCode != "60271" {
+		t.Errorf("Expected ToPostCode = '60271', got %v", created.ToPostCode)
+	}
+
+	// 2. Update location/address to new values with different post codes
+	newFromAddr := "Kawasan Industri MM2100, Cikarang Barat 17530"
+	newToAddr := "Jl. Asia Afrika No. 8, Bandung 40111"
+	updateReq := models.UpdateActivityRequest{
+		FromAddress: &newFromAddr,
+		ToAddress:   &newToAddr,
+	}
+
+	updated, err := svc.Update(ctx, created.ID, &updateReq, "test_admin")
+	if err != nil {
+		t.Fatalf("Failed to update activity: %v", err)
+	}
+
+	if updated.FromPostCode == nil || *updated.FromPostCode != "17530" {
+		t.Errorf("Expected updated FromPostCode = '17530', got %v", updated.FromPostCode)
+	}
+	if updated.ToPostCode == nil || *updated.ToPostCode != "40111" {
+		t.Errorf("Expected updated ToPostCode = '40111', got %v", updated.ToPostCode)
+	}
+}
+
+

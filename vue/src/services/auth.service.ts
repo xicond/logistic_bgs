@@ -1,4 +1,4 @@
-import { api } from './api'
+import { api, applyRefreshedSession } from './api'
 import type { ApiResponse, User, LoginResponseData } from '@/types/auth'
 
 export interface LoginPayload {
@@ -33,6 +33,9 @@ export class AuthService {
     const response = await api.post<ApiResponse<LoginResponseData>>('/api/v1/auth/refresh', {
       refresh_token: refreshToken,
     })
+    if (response.data.success && response.data.data) {
+      applyRefreshedSession(response.data.data)
+    }
     return response.data
   }
 

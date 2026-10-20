@@ -5,6 +5,7 @@ export interface User {
   role: string
   roles?: string[]
   permissions?: string[]
+  menus?: string[]
 }
 
 export interface LoginResponseData {
@@ -13,7 +14,9 @@ export interface LoginResponseData {
   token_type: string
   expires_in: number
   user: User
+  roles?: string[]
   permissions?: string[]
+  menus?: string[]
 }
 
 export interface ApiResponse<T = unknown> {

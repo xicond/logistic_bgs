@@ -17,7 +17,6 @@
           <el-option label="All Kurs Rates" value="" />
           <el-option label="KMK (Kementerian Keuangan)" value="kmk" />
           <el-option label="JISDOR (Bank Indonesia)" value="jisdor" />
-          <el-option label="BCA (Bank Central Asia)" value="bca" />
           <el-option label="On Demand (Negotiated)" value="ondemand" />
         </el-select>
 
@@ -168,7 +167,6 @@
           <el-select v-model="form.kurs" placeholder="Select Kurs classification" style="width: 100%">
             <el-option label="KMK (Kementerian Keuangan)" value="kmk" />
             <el-option label="JISDOR (Bank Indonesia)" value="jisdor" />
-            <el-option label="BCA (Bank Central Asia)" value="bca" />
             <el-option label="On Demand (Negotiated Rate)" value="ondemand" />
           </el-select>
         </el-form-item>
@@ -296,8 +294,6 @@ function getKursTagType(kurs: KursType): 'primary' | 'success' | 'warning' | 'in
       return 'primary'
     case 'jisdor':
       return 'success'
-    case 'bca':
-      return 'warning'
     case 'ondemand':
       return 'info'
     default:

@@ -1,4 +1,4 @@
-export type KursType = 'kmk' | 'jisdor' | 'bca' | 'ondemand'
+export type KursType = 'kmk' | 'jisdor' | 'ondemand'
 export type WeightType = 'net' | 'gross' | 'tryounce'
 
 export interface Client {

@@ -50,7 +50,7 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 	// Check if JSON body is provided
 	if c.Request.Method == http.MethodPost && c.ContentType() == "application/json" {
 		if err := c.ShouldBindJSON(&filter); err != nil {
-			response.Error(c, http.StatusBadRequest, "Invalid JSON payload: "+err.Error(), nil)
+			response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 			return
 		}
 	} else {
@@ -64,6 +64,7 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 		filter.ClientName = c.Query("client_name")
 		filter.StartDate = c.Query("start_date")
 		filter.DueDate = c.Query("due_date")
+		filter.Shipment = c.Query("shipment")
 		if rateStr := c.Query("exchange_rate"); rateStr != "" {
 			if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
 				filter.ExchangeRate = rate
@@ -121,6 +122,7 @@ func (h *ProformaHandler) Report(c *gin.Context) {
 	filter.ClientName = c.Query("client_name")
 	filter.StartDate = strings.TrimSpace(c.Query("start_date"))
 	filter.DueDate = strings.TrimSpace(c.Query("due_date"))
+	filter.Shipment = strings.TrimSpace(c.Query("shipment"))
 	if rateStr := c.Query("exchange_rate"); rateStr != "" {
 		if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
 			filter.ExchangeRate = rate

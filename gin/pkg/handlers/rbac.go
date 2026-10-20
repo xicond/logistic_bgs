@@ -76,9 +76,7 @@ func (h *RBACHandler) AssignRolePermission(c *gin.Context) {
 
 	var req models.CreateRolePermissionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
@@ -117,9 +115,7 @@ func (h *RBACHandler) SyncRolePermissions(c *gin.Context) {
 
 	var req models.SyncRolePermissionsRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
@@ -220,9 +216,7 @@ func (h *RBACHandler) AssignUserRole(c *gin.Context) {
 
 	var req models.CreateUserRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
@@ -259,9 +253,7 @@ func (h *RBACHandler) SyncUserRoles(c *gin.Context) {
 
 	var req models.SyncUserRolesRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
@@ -342,9 +334,7 @@ func (h *RBACHandler) CreateRole(c *gin.Context) {
 
 	var req models.CreateRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
@@ -386,9 +376,7 @@ func (h *RBACHandler) UpdateRole(c *gin.Context) {
 
 	var req models.UpdateRoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {"failed to parse request body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 

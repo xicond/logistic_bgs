@@ -14,7 +14,6 @@ type KursType string
 const (
 	KursKMK      KursType = "kmk"
 	KursJisdor   KursType = "jisdor"
-	KursBCA      KursType = "bca"
 	KursOnDemand KursType = "ondemand"
 )
 
@@ -22,7 +21,6 @@ const (
 var AllKursTypes = []KursType{
 	KursKMK,
 	KursJisdor,
-	KursBCA,
 	KursOnDemand,
 }
 
@@ -35,7 +33,7 @@ var AllKursTypes = []KursType{
 //   - bool: true if valid, false otherwise.
 func IsValidKurs(k KursType) bool {
 	switch k {
-	case KursKMK, KursJisdor, KursBCA, KursOnDemand:
+	case KursKMK, KursJisdor, KursOnDemand:
 		return true
 	default:
 		return false

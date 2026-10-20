@@ -2,6 +2,9 @@ package validator
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -204,3 +207,76 @@ func TestValidator_LinkedTableID_DbExists(t *testing.T) {
 	require.NotNil(t, errMap4)
 	assert.Contains(t, errMap4, "role_ids")
 }
+
+func TestFormatBindError_UnmarshalTypeError(t *testing.T) {
+	var target struct {
+		IsIncludeVAT bool `json:"is_include_vat"`
+	}
+	err := json.Unmarshal([]byte(`{"is_include_vat": "1_1"}`), &target)
+	require.Error(t, err)
+
+	errMap := FormatBindError(err)
+	require.NotNil(t, errMap)
+	assert.Contains(t, errMap, "is_include_vat")
+	for _, msgs := range errMap {
+		for _, msg := range msgs {
+			assert.NotContains(t, msg, "cannot unmarshal")
+		}
+	}
+}
+
+func TestFormatBindError_NestedStructError(t *testing.T) {
+	err := errors.New("json: cannot unmarshal string into Go struct field UpdateQuotationRequest.routes.0.pricing_items.0.is_include_vat of type bool")
+	errMap := FormatBindError(err)
+	require.NotNil(t, errMap)
+	assert.Contains(t, errMap, "routes.0.pricing_items.0.is_include_vat")
+	for _, msgs := range errMap {
+		for _, msg := range msgs {
+			assert.NotContains(t, msg, "cannot unmarshal")
+		}
+	}
+}
+
+func TestFormatBindError_EOF(t *testing.T) {
+	errMap := FormatBindError(io.EOF)
+	require.NotNil(t, errMap)
+	assert.Contains(t, errMap, "body")
+	assert.Equal(t, "Request body cannot be empty", errMap["body"][0])
+}
+
+func TestFormatBindError_SyntaxError(t *testing.T) {
+	var target struct{}
+	err := json.Unmarshal([]byte(`{invalid`), &target)
+	require.Error(t, err)
+
+	errMap := FormatBindError(err)
+	require.NotNil(t, errMap)
+	assert.Contains(t, errMap, "body")
+	assert.Contains(t, errMap["body"][0], "Invalid JSON syntax")
+}
+
+func TestFormatBindError_NestedUnmarshalTypeError(t *testing.T) {
+	type Item struct {
+		IsIncludeVAT bool `json:"is_include_vat"`
+	}
+	type Route struct {
+		PricingItems []Item `json:"pricing_items"`
+	}
+	type Req struct {
+		Routes []Route `json:"routes"`
+	}
+	var req Req
+	err := json.Unmarshal([]byte(`{"routes":[{"pricing_items":[{"is_include_vat":"1_1"}]}]}`), &req)
+	require.Error(t, err)
+
+	errMap := FormatBindError(err)
+	require.NotNil(t, errMap)
+	assert.Contains(t, errMap, "routes.0.pricing_items.0.is_include_vat")
+	for _, msgs := range errMap {
+		for _, msg := range msgs {
+			assert.NotContains(t, msg, "cannot unmarshal")
+		}
+	}
+}
+
+

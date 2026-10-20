@@ -101,6 +101,18 @@ var districtCityMap = map[string]string{
 
 var addressKeywordRegex = regexp.MustCompile(`(?i)\b(jl|jln|jalan|kav|blok|no|lt|gedung|ruko|komp|komplek|kec|kab|kel|desa|kawasan|mall|boutique|butik|tower|building|branch|plaza|raya|timur|barat|selatan|utara|pusat|unit|suite)\b`)
 var nonAlphaRegex = regexp.MustCompile(`[^a-zA-Z\s]`)
+var fiveDigitPostCodeRegex = regexp.MustCompile(`\b\d{5}\b`)
+
+// ExtractPostCode extracts the first 5-digit postal code found in a string.
+// Returns a pointer to the extracted postal code, or nil if none found.
+func ExtractPostCode(s string) *string {
+	match := fiveDigitPostCodeRegex.FindString(s)
+	if match != "" {
+		res := strings.TrimSpace(match)
+		return &res
+	}
+	return nil
+}
 
 // ExtractCityAndAddress automatically detects if a location value contains an address.
 // If it is long (>20 chars) and contains non-alphabetic characters, or contains address keywords:
@@ -368,6 +380,8 @@ func (s *activityServiceImpl) List(ctx context.Context, filter models.ActivityFi
 		"due_date":       "due_date",
 		"from":           "from_location",
 		"to":             "to_location",
+		"from_post_code": "from_post_code",
+		"to_post_code":   "to_post_code",
 	}
 	if col, ok := allowedSorts[filter.SortBy]; ok {
 		sortBy = col
@@ -493,6 +507,21 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 		uom = req.UoM
 	}
 
+	fromPostCode := req.FromPostCode
+	if fromPostCode == nil || *fromPostCode == "" {
+		fromPostCode = ExtractPostCode(fromAddr)
+		if fromPostCode == nil {
+			fromPostCode = ExtractPostCode(req.FromLocation)
+		}
+	}
+	toPostCode := req.ToPostCode
+	if toPostCode == nil || *toPostCode == "" {
+		toPostCode = ExtractPostCode(toAddr)
+		if toPostCode == nil {
+			toPostCode = ExtractPostCode(req.ToLocation)
+		}
+	}
+
 	act := models.Activity{
 		ClientID:            matchedClientID,
 		Client:              clientName,
@@ -505,6 +534,8 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 		ToLocation:          toCity,
 		FromAddress:         fromAddr,
 		ToAddress:           toAddr,
+		FromPostCode:        fromPostCode,
+		ToPostCode:          toPostCode,
 		Method:              req.Method,
 		Shipment:            req.Shipment,
 		ShipmentNo:          req.ShipmentNo,
@@ -632,6 +663,35 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.U
 		}
 	} else if req.ToAddress != nil {
 		updates["to_address"] = *req.ToAddress
+	}
+
+	if req.FromPostCode != nil {
+		updates["from_post_code"] = req.FromPostCode
+	} else if req.FromAddress != nil || req.FromLocation != nil {
+		fromAddrVal := ""
+		if req.FromAddress != nil {
+			fromAddrVal = *req.FromAddress
+		}
+		if fromAddrVal == "" && req.FromLocation != nil {
+			fromAddrVal = *req.FromLocation
+		}
+		if code := ExtractPostCode(fromAddrVal); code != nil {
+			updates["from_post_code"] = code
+		}
+	}
+	if req.ToPostCode != nil {
+		updates["to_post_code"] = req.ToPostCode
+	} else if req.ToAddress != nil || req.ToLocation != nil {
+		toAddrVal := ""
+		if req.ToAddress != nil {
+			toAddrVal = *req.ToAddress
+		}
+		if toAddrVal == "" && req.ToLocation != nil {
+			toAddrVal = *req.ToLocation
+		}
+		if code := ExtractPostCode(toAddrVal); code != nil {
+			updates["to_post_code"] = code
+		}
 	}
 
 	if req.Method != nil {
@@ -931,6 +991,15 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 		rawTo := getCell(row, 9)
 		toCity, toAddr := ExtractCityAndAddress(rawTo)
 
+		fromPostCode := ExtractPostCode(fromAddr)
+		if fromPostCode == nil {
+			fromPostCode = ExtractPostCode(rawFrom)
+		}
+		toPostCode := ExtractPostCode(toAddr)
+		if toPostCode == nil {
+			toPostCode = ExtractPostCode(rawTo)
+		}
+
 		// Client lookup and auto-create rule:
 		// Look up in cache. If missing, automatically add new client to clients table
 		// with address extracted from From (col 8) or To (col 9).
@@ -1000,6 +1069,8 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 			ToLocation:          toCity,
 			FromAddress:         fromAddr,
 			ToAddress:           toAddr,
+			FromPostCode:        fromPostCode,
+			ToPostCode:          toPostCode,
 			Method:              getCell(row, 10),
 			Shipment:            getCell(row, 11),
 			ShipmentNo:          getCell(row, 12),
@@ -1057,7 +1128,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 		Columns: []clause.Column{{Name: "instruction_no"}},
 		DoUpdates: clause.AssignmentColumns([]string{
 			"client_id", "client", "sub_client", "category", "bill_to1", "bill_to2",
-			"ref_no", "from_location", "to_location", "from_address", "to_address", "method", "shipment", "shipment_no",
+			"ref_no", "from_location", "to_location", "from_address", "to_address", "from_post_code", "to_post_code", "method", "shipment", "shipment_no",
 			"cash_advance_no", "req_form", "or_number", "uo_m", "crews_outgoing", "crews_incoming",
 			"weight_netto", "weight_gross", "box", "cur_amount", "value_usd", "metal_type",
 			"troy_ounce", "metal_cur", "metal_price", "metal_value_id_r", "awbsmu", "start_date",

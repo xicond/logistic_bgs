@@ -1,5 +1,5 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
-import type { ApiResponse, LoginResponseData } from '@/types/auth'
+import type { ApiResponse, LoginResponseData, User } from '@/types/auth'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -45,6 +45,56 @@ export const clearSessionAndLogout = () => {
   if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
     window.location.href = '/login'
   }
+}
+
+type SessionUpdateListener = (data: LoginResponseData) => void
+const sessionListeners: SessionUpdateListener[] = []
+
+export const onSessionUpdated = (listener: SessionUpdateListener) => {
+  sessionListeners.push(listener)
+  return () => {
+    const idx = sessionListeners.indexOf(listener)
+    if (idx !== -1) sessionListeners.splice(idx, 1)
+  }
+}
+
+export const notifySessionUpdated = (data: LoginResponseData) => {
+  for (const listener of sessionListeners) {
+    try {
+      listener(data)
+    } catch (e) {
+      console.error('Session update listener error:', e)
+    }
+  }
+}
+
+export const applyRefreshedSession = (resp: LoginResponseData) => {
+  if (resp.access_token) {
+    localStorage.setItem('access_token', resp.access_token)
+  }
+  if (resp.refresh_token) {
+    localStorage.setItem('refresh_token', resp.refresh_token)
+  }
+
+  // Merge user, roles, permissions, menus
+  const existingUserStr = localStorage.getItem('user')
+  const existingUser: Partial<User> = existingUserStr ? JSON.parse(existingUserStr) : {}
+
+  const mergedUser: User = {
+    id: resp.user?.id ?? existingUser.id ?? 0,
+    username: resp.user?.username ?? existingUser.username ?? '',
+    full_name: resp.user?.full_name ?? existingUser.full_name ?? '',
+    role: resp.user?.role ?? existingUser.role ?? '',
+    roles: resp.user?.roles ?? resp.roles ?? existingUser.roles ?? (existingUser.role ? [existingUser.role] : []),
+    permissions: resp.user?.permissions ?? resp.permissions ?? existingUser.permissions ?? [],
+    menus: resp.user?.menus ?? resp.menus ?? existingUser.menus ?? [],
+  }
+
+  localStorage.setItem('user', JSON.stringify(mergedUser))
+  notifySessionUpdated({
+    ...resp,
+    user: mergedUser,
+  })
 }
 
 // Response interceptor: handle token refresh or logout on 401 / 403
@@ -123,11 +173,10 @@ api.interceptors.response.use(
           )
 
           if (data.success && data.data) {
-            const newAccessToken = data.data.access_token
-            const newRefreshToken = data.data.refresh_token
+            const resp = data.data
+            const newAccessToken = resp.access_token
 
-            localStorage.setItem('access_token', newAccessToken)
-            localStorage.setItem('refresh_token', newRefreshToken)
+            applyRefreshedSession(resp)
 
             if (originalRequest.headers) {
               originalRequest.headers.Authorization = `Bearer ${newAccessToken}`

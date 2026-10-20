@@ -10,6 +10,7 @@ type ProformaFilter struct {
 	ClientName   string  `form:"client_name" json:"client_name" validate:"omitempty,max=255"`
 	StartDate    string  `form:"start_date" json:"start_date" validate:"required,date"`
 	DueDate      string  `form:"due_date" json:"due_date" validate:"required,date,date_gte_field=StartDate"`
+	Shipment     string  `form:"shipment" json:"shipment" validate:"omitempty,oneof=domestic import export Domestic Import Export"`
 	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate" validate:"omitempty,gte=0"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
 }
 
@@ -18,9 +19,9 @@ type ProformaChargeColumn struct {
 	ChargeName   string   `json:"charge_name"`
 	ChargeDenom  string   `json:"charge_denom,omitempty"`
 	ChargeMatrix string   `json:"charge_matrix,omitempty"`
-	IsIncludeVAT bool     `json:"is_include_vat"`
+	IsIncludeVAT *string  `json:"is_include_vat"`
 	SortOrder    int      `json:"sort_order"`
-	SubColumns    []string `json:"sub_columns,omitempty"`
+	SubColumns   []string `json:"sub_columns,omitempty"`
 }
 
 // ProformaActivityRow represents an activity row augmented with calculated dynamic quotation charges.
@@ -28,6 +29,7 @@ type ProformaActivityRow struct {
 	ActivityID            uint                      `json:"activity_id"`
 	InstructionNo         string                    `json:"instruction_no"`
 	ORNumber              string                    `json:"or_number"`
+	Category              string                    `json:"category,omitempty"`
 	AWBSMU                string                    `json:"awb_smu"`
 	Client                string                    `json:"client"`
 	ClientID              *uint                     `json:"client_id,omitempty"`
@@ -35,6 +37,8 @@ type ProformaActivityRow struct {
 	ToLocation            string                    `json:"to"`
 	FromAddress           string                    `json:"from_address,omitempty"`
 	ToAddress             string                    `json:"to_address,omitempty"`
+	FromPostCode          *string                   `json:"from_post_code,omitempty"`
+	ToPostCode            *string                   `json:"to_post_code,omitempty"`
 	Shipment              string                    `json:"shipment"`
 	Method                string                    `json:"method"`
 	StartDate             *time.Time                `json:"start"`
@@ -46,11 +50,17 @@ type ProformaActivityRow struct {
 	ValueUSD              float64                   `json:"value_usd"`
 	CurAmount             string                    `json:"cur_amount,omitempty"`
 	MatchedRouteName      string                    `json:"matched_route_name"`
-	Currency              string                    `json:"currency"`                // Active currency: "IDR" or "USD"
-	Charges               map[string]any            `json:"charges"`                 // Map containing currency, value, and calculated charges
-	SubtotalExcludeVAT    float64                   `json:"subtotal_exclude_vat"`    // 1.1% VAT category subtotal in active currency
-	SubtotalIncludeVAT    float64                   `json:"subtotal_include_vat"`    // 11% / include VAT category subtotal in active currency
-	Total                 float64                   `json:"total"`                   // Row total in active currency
+	Currency              string                    `json:"currency"` // Active currency: "IDR" or "USD"
+	Charges               map[string]any            `json:"charges"`  // Map containing currency, value, and calculated charges
+	SubtotalNoVAT         float64                   `json:"subtotal_no_vat"`
+	SubtotalVAT1_1        float64                   `json:"subtotal_vat_1_1"`
+	SubtotalVAT11         float64                   `json:"subtotal_vat_11"`
+	SubtotalExcludeVAT    float64                   `json:"subtotal_exclude_vat"` // Alias to SubtotalVAT1_1
+	SubtotalIncludeVAT    float64                   `json:"subtotal_include_vat"` // Alias to SubtotalVAT11
+	Total                 float64                   `json:"total"`                // Row total in active currency
+	SubtotalNoVATIDR      float64                   `json:"subtotal_no_vat_idr,omitempty"`
+	SubtotalVAT1_1IDR     float64                   `json:"subtotal_vat_1_1_idr,omitempty"`
+	SubtotalVAT11IDR      float64                   `json:"subtotal_vat_11_idr,omitempty"`
 	SubtotalExcludeVATIDR float64                   `json:"subtotal_exclude_vat_idr,omitempty"`
 	SubtotalIncludeVATIDR float64                   `json:"subtotal_include_vat_idr,omitempty"`
 	TotalIDR              float64                   `json:"total_idr,omitempty"`
@@ -71,9 +81,15 @@ type ProformaInsuranceDetail struct {
 type ProformaSummary struct {
 	Currency           string         `json:"currency"`
 	ColumnTotals       map[string]any `json:"column_totals"`
-	TotalExcludeVAT    float64        `json:"total_exclude_vat"`
-	TotalIncludeVAT    float64        `json:"total_include_vat"`
+	TotalNoVAT         float64        `json:"total_no_vat"`
+	TotalVAT1_1        float64        `json:"total_vat_1_1"`
+	TotalVAT11         float64        `json:"total_vat_11"`
+	TotalExcludeVAT    float64        `json:"total_exclude_vat"` // Alias to TotalVAT1_1
+	TotalIncludeVAT    float64        `json:"total_include_vat"` // Alias to TotalVAT11
 	GrandTotal         float64        `json:"grand_total"`
+	TotalNoVATIDR      float64        `json:"total_no_vat_idr,omitempty"`
+	TotalVAT1_1IDR     float64        `json:"total_vat_1_1_idr,omitempty"`
+	TotalVAT11IDR      float64        `json:"total_vat_11_idr,omitempty"`
 	TotalExcludeVATIDR float64        `json:"total_exclude_vat_idr,omitempty"`
 	TotalIncludeVATIDR float64        `json:"total_include_vat_idr,omitempty"`
 	GrandTotalIDR      float64        `json:"grand_total_idr,omitempty"`
@@ -81,18 +97,21 @@ type ProformaSummary struct {
 
 // ProformaResult encapsulates the complete generated proforma invoice dataset.
 type ProformaResult struct {
-	Client            *Client                `json:"client,omitempty"`
-	ClientName        string                 `json:"client_name"`
-	StartDate         string                 `json:"start_date"`
-	DueDate           string                 `json:"due_date"`
-	ExchangeRate      float64                `json:"exchange_rate"`
-	KursType          KursType               `json:"kurs_type"`
-	Currency          string                 `json:"currency"`
-	ChargeColumns     []ProformaChargeColumn `json:"charge_columns"`
-	ExcludeVATColumns []string               `json:"exclude_vat_columns"`
-	IncludeVATColumns []string               `json:"include_vat_columns"`
-	Rows              []ProformaActivityRow  `json:"rows"`
-	Summary           ProformaSummary        `json:"summary"`
-	Warnings          []string               `json:"warnings,omitempty"`
-	TempTableName     string                 `json:"temp_table_name,omitempty"`
+	Client             *Client                `json:"client,omitempty"`
+	ClientName         string                 `json:"client_name"`
+	StartDate          string                 `json:"start_date"`
+	DueDate            string                 `json:"due_date"`
+	ExchangeRate       float64                `json:"exchange_rate"`
+	KursType           KursType               `json:"kurs_type"`
+	Currency           string                 `json:"currency"`
+	ChargeColumns      []ProformaChargeColumn `json:"charge_columns"`
+	NoVATColumns       []string               `json:"no_vat_columns"`
+	VAT11Columns       []string               `json:"vat_1_1_columns"`
+	VATStandardColumns []string               `json:"vat_11_columns"`
+	ExcludeVATColumns  []string               `json:"exclude_vat_columns"` // Backward compat alias
+	IncludeVATColumns  []string               `json:"include_vat_columns"` // Backward compat alias
+	Rows               []ProformaActivityRow  `json:"rows"`
+	Summary            ProformaSummary        `json:"summary"`
+	Warnings           []string               `json:"warnings,omitempty"`
+	TempTableName      string                 `json:"temp_table_name,omitempty"`
 }

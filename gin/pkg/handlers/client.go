@@ -38,7 +38,7 @@ func NewClientHandler(service services.ClientService) *ClientHandler {
 type CreateClientRequest struct {
 	Nama        string            `json:"nama" validate:"required,min=2,max=255"`
 	NPWP        string            `json:"npwp" validate:"omitempty,max=64"`
-	Kurs        models.KursType   `json:"kurs" validate:"required,oneof=kmk jisdor bca ondemand"`
+	Kurs        models.KursType   `json:"kurs" validate:"required,oneof=kmk jisdor ondemand"`
 	Alamat      string            `json:"alamat" validate:"omitempty,max=1000"`
 	CarrierCode *string           `json:"carrier_code" validate:"omitempty,max=32"`
 	WeightType  models.WeightType `json:"weight_type" validate:"omitempty,oneof=net gross tryounce"`
@@ -48,7 +48,7 @@ type CreateClientRequest struct {
 type UpdateClientRequest struct {
 	Nama        *string            `json:"nama" validate:"omitempty,min=2,max=255"`
 	NPWP        *string            `json:"npwp" validate:"omitempty,max=64"`
-	Kurs        *models.KursType   `json:"kurs" validate:"omitempty,oneof=kmk jisdor bca ondemand"`
+	Kurs        *models.KursType   `json:"kurs" validate:"omitempty,oneof=kmk jisdor ondemand"`
 	Alamat      *string            `json:"alamat" validate:"omitempty,max=1000"`
 	CarrierCode *string            `json:"carrier_code" validate:"omitempty,max=32"`
 	WeightType  *models.WeightType `json:"weight_type" validate:"omitempty,oneof=net gross tryounce"`
@@ -136,9 +136,7 @@ func (h *ClientHandler) Create(c *gin.Context) {
 
 	var req CreateClientRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", map[string][]string{
-			"body": {"Failed to parse JSON body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
 	}
 
@@ -203,9 +201,7 @@ func (h *ClientHandler) Update(c *gin.Context) {
 
 	var req UpdateClientRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", map[string][]string{
-			"body": {"Failed to parse JSON body: " + err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
 	}
 

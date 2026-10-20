@@ -7,7 +7,7 @@ import (
 )
 
 // ExchangeRate represents a daily currency exchange rate for logistics transactions.
-// It maps foreign currencies to IDR under different KursType standards (kmk, jisdor, bca, ondemand).
+// It maps foreign currencies to IDR under different KursType standards (kmk, jisdor, ondemand).
 type ExchangeRate struct {
 	ID           uint           `gorm:"primaryKey;autoIncrement;column:id" json:"id"`
 	KursType     KursType       `gorm:"type:kurs_type;not null;uniqueIndex:idx_exchange_rates_kurs_date_curr_deleted,priority:1;column:kurs_type" json:"kurs_type"`

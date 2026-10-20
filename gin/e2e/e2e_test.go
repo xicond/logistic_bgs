@@ -685,7 +685,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 
 		// D. Update Client (PATCH)
 		patchPayload, _ := json.Marshal(map[string]string{
-			"kurs":        "bca",
+			"kurs":        "ondemand",
 			"weight_type": "tryounce",
 		})
 		patchReq, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/v1/clients/%d", ts.URL, clientID), bytes.NewBuffer(patchPayload))
@@ -706,8 +706,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 		patchBytes, _ := io.ReadAll(patchResp.Body)
 		_ = json.Unmarshal(patchBytes, &patchRes)
-		if patchRes.Data.Kurs != models.KursBCA {
-			t.Errorf("Expected Kurs=bca, got %s", patchRes.Data.Kurs)
+		if patchRes.Data.Kurs != models.KursOnDemand {
+			t.Errorf("Expected Kurs=ondemand, got %s", patchRes.Data.Kurs)
 		}
 		if patchRes.Data.WeightType != models.WeightTryounce {
 			t.Errorf("Expected WeightType=tryounce, got %s", patchRes.Data.WeightType)
@@ -1290,6 +1290,7 @@ func TestRBACE2EFlow(t *testing.T) {
 			"commodity":          "Silver",
 			"quotation_validity": "20th May 2025",
 			"validity_date":      "2025-05-20",
+			"remark":             "E2E Note Reference #001",
 			"status":             "Draft",
 			"routes": []map[string]interface{}{
 				{
@@ -1420,6 +1421,9 @@ func TestRBACE2EFlow(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&quoDetail)
 		_ = r.Body.Close()
 		detailData := quoDetail["data"].(map[string]interface{})
+		if detailData["remark"] != "E2E Note Reference #001" {
+			t.Errorf("Expected remark 'E2E Note Reference #001', got '%v'", detailData["remark"])
+		}
 		routesList := detailData["routes"].([]interface{})
 		if len(routesList) != 2 {
 			t.Errorf("Expected 2 routes in quotation, got %d", len(routesList))
@@ -1489,6 +1493,7 @@ func TestRBACE2EFlow(t *testing.T) {
 		// Wildcard token can update PATCH /quotations/:id
 		updPayload, _ := json.Marshal(map[string]interface{}{
 			"status": "Accepted",
+			"remark": "Updated E2E Note Reference #002",
 		})
 		req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/v1/quotations/%d", ts.URL, quoID), bytes.NewBuffer(updPayload))
 		req.Header.Set("Authorization", "Bearer "+wildcardToken)
@@ -1497,7 +1502,13 @@ func TestRBACE2EFlow(t *testing.T) {
 		if err != nil || r.StatusCode != http.StatusOK {
 			t.Errorf("Expected 200 OK for wildcard quotation:* token on PATCH /quotations/:id, got status %d", r.StatusCode)
 		}
+		var patchRes map[string]interface{}
+		_ = json.NewDecoder(r.Body).Decode(&patchRes)
 		_ = r.Body.Close()
+		patchData, _ := patchRes["data"].(map[string]interface{})
+		if patchData != nil && patchData["remark"] != "Updated E2E Note Reference #002" {
+			t.Errorf("Expected updated remark 'Updated E2E Note Reference #002', got '%v'", patchData["remark"])
+		}
 
 		// Wildcard token CANNOT access GET /users (no user_login:read permission) -> 403 Forbidden
 		req, _ = http.NewRequest(http.MethodGet, ts.URL+"/api/v1/users", nil)

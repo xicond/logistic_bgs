@@ -5,6 +5,7 @@ export interface ProformaFilter {
   client_name?: string
   start_date: string
   due_date: string
+  shipment?: 'domestic' | 'import' | 'export' | string
   exchange_rate?: number
 }
 
@@ -12,7 +13,7 @@ export type ProformaChargeValue = number | { Collect: number; Delivery: number }
 
 export interface ProformaChargeColumn {
   charge_name: string
-  is_include_vat: boolean
+  is_include_vat?: '1_1' | '11' | null
   sort_order: number
   charge_denom?: string
   charge_matrix?: string
@@ -23,11 +24,17 @@ export interface ProformaActivityRow {
   activity_id: number
   instruction_no: string
   or_number: string
+  category?: string
+  commodity?: string
   awb_smu: string
   client: string
   client_id?: number | null
   from: string
   to: string
+  from_address?: string
+  to_address?: string
+  from_post_code?: string | null
+  to_post_code?: string | null
   shipment: string
   method: string
   start: string | null
@@ -41,9 +48,15 @@ export interface ProformaActivityRow {
   matched_route_name: string
   currency: string
   charges: Record<string, any>
-  subtotal_exclude_vat: number
-  subtotal_include_vat: number
+  subtotal_no_vat?: number
+  subtotal_vat_1_1?: number
+  subtotal_vat_11?: number
+  subtotal_exclude_vat?: number
+  subtotal_include_vat?: number
   total: number
+  subtotal_no_vat_idr?: number
+  subtotal_vat_1_1_idr?: number
+  subtotal_vat_11_idr?: number
   subtotal_exclude_vat_idr?: number
   subtotal_include_vat_idr?: number
   total_idr?: number
@@ -62,9 +75,15 @@ export interface ProformaInsuranceDetail {
 export interface ProformaSummary {
   currency: string
   column_totals: Record<string, any>
-  total_exclude_vat: number
-  total_include_vat: number
+  total_no_vat?: number
+  total_vat_1_1?: number
+  total_vat_11?: number
+  total_exclude_vat?: number
+  total_include_vat?: number
   grand_total: number
+  total_no_vat_idr?: number
+  total_vat_1_1_idr?: number
+  total_vat_11_idr?: number
   total_exclude_vat_idr?: number
   total_include_vat_idr?: number
   grand_total_idr?: number
@@ -79,8 +98,11 @@ export interface ProformaResult {
   kurs_type: string
   currency: string
   charge_columns: ProformaChargeColumn[]
-  exclude_vat_columns: string[]
-  include_vat_columns: string[]
+  no_vat_columns?: string[]
+  vat_1_1_columns?: string[]
+  vat_11_columns?: string[]
+  exclude_vat_columns?: string[]
+  include_vat_columns?: string[]
   rows: ProformaActivityRow[]
   summary: ProformaSummary
   warnings?: string[]

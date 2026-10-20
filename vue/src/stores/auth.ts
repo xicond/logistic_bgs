@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authService } from '@/services'
+import { onSessionUpdated } from '@/services/api'
 import axios from 'axios'
-import type { User } from '@/types/auth'
+import type { User, LoginResponseData } from '@/types/auth'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(
@@ -15,6 +16,46 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => !!accessToken.value)
   const permissions = computed<string[]>(() => user.value?.permissions || [])
+  const roles = computed<string[]>(() => {
+    const list = user.value?.roles || []
+    if (list.length === 0 && user.value?.role) {
+      return [user.value.role]
+    }
+    return list
+  })
+  const menus = computed<string[]>(() => user.value?.menus || [])
+
+  function updateSession(data: LoginResponseData) {
+    if (data.access_token) {
+      accessToken.value = data.access_token
+      localStorage.setItem('access_token', data.access_token)
+    }
+    if (data.refresh_token) {
+      refreshToken.value = data.refresh_token
+      localStorage.setItem('refresh_token', data.refresh_token)
+    }
+    if (data.user) {
+      const u: User = { ...data.user }
+      if (data.roles && data.roles.length > 0) {
+        u.roles = data.roles
+      } else if (!u.roles && u.role) {
+        u.roles = [u.role]
+      }
+      if (data.permissions && data.permissions.length > 0) {
+        u.permissions = data.permissions
+      }
+      if (data.menus && data.menus.length > 0) {
+        u.menus = data.menus
+      }
+      user.value = u
+      localStorage.setItem('user', JSON.stringify(u))
+    }
+  }
+
+  // Subscribe to token refresh events emitted by api.ts interceptor
+  onSessionUpdated((data) => {
+    updateSession(data)
+  })
 
   async function login(username: string, password: string): Promise<boolean> {
     loading.value = true
@@ -27,17 +68,7 @@ export const useAuthStore = defineStore('auth', () => {
       })
 
       if (response.success && response.data) {
-        const data = response.data
-        if (data.permissions && !data.user.permissions) {
-          data.user.permissions = data.permissions
-        }
-        accessToken.value = data.access_token
-        refreshToken.value = data.refresh_token
-        user.value = data.user
-
-        localStorage.setItem('access_token', data.access_token)
-        localStorage.setItem('refresh_token', data.refresh_token)
-        localStorage.setItem('user', JSON.stringify(data.user))
+        updateSession(response.data)
         return true
       } else {
         error.value = response.message || 'Login failed'
@@ -54,6 +85,20 @@ export const useAuthStore = defineStore('auth', () => {
       return false
     } finally {
       loading.value = false
+    }
+  }
+
+  async function refreshSession(): Promise<boolean> {
+    if (!refreshToken.value) return false
+    try {
+      const response = await authService.refreshToken(refreshToken.value)
+      if (response.success && response.data) {
+        updateSession(response.data)
+        return true
+      }
+      return false
+    } catch {
+      return false
     }
   }
 
@@ -104,7 +149,11 @@ export const useAuthStore = defineStore('auth', () => {
     error,
     isAuthenticated,
     permissions,
+    roles,
+    menus,
     login,
+    updateSession,
+    refreshSession,
     fetchProfile,
     logout,
   }

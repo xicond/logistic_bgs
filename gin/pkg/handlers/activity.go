@@ -126,9 +126,7 @@ func (h *ActivityHandler) Create(c *gin.Context) {
 
 	var req models.CreateActivityRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
@@ -181,9 +179,7 @@ func (h *ActivityHandler) Update(c *gin.Context) {
 
 	var req models.UpdateActivityRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", map[string][]string{
-			"body": {err.Error()},
-		})
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 

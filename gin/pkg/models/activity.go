@@ -115,6 +115,8 @@ type Activity struct {
 	ToLocation          string         `gorm:"column:to_location;type:varchar(100);index:idx_activities_to" json:"to"`
 	FromAddress         string         `gorm:"column:from_address;type:text" json:"from_address"`
 	ToAddress           string         `gorm:"column:to_address;type:text" json:"to_address"`
+	FromPostCode        *string        `gorm:"column:from_post_code;type:varchar(32)" json:"from_post_code"`
+	ToPostCode          *string        `gorm:"column:to_post_code;type:varchar(32)" json:"to_post_code"`
 	Method              string         `gorm:"type:varchar(100)" json:"method"`
 	Shipment            string         `gorm:"type:varchar(100)" json:"shipment"`
 	ShipmentNo          string         `gorm:"type:varchar(100)" json:"shipment_no"`
@@ -185,6 +187,8 @@ type CreateActivityRequest struct {
 	ToLocation          string   `json:"to" validate:"omitempty,max=100"`
 	FromAddress         string   `json:"from_address" validate:"omitempty"`
 	ToAddress           string   `json:"to_address" validate:"omitempty"`
+	FromPostCode        *string  `json:"from_post_code" validate:"omitempty,max=32"`
+	ToPostCode          *string  `json:"to_post_code" validate:"omitempty,max=32"`
 	Method              string   `json:"method" validate:"omitempty,max=100"`
 	Shipment            string   `json:"shipment" validate:"omitempty,max=100"`
 	ShipmentNo          string   `json:"shipment_no" validate:"omitempty,max=100"`
@@ -231,6 +235,8 @@ type UpdateActivityRequest struct {
 	ToLocation          *string  `json:"to" validate:"omitempty,max=100"`
 	FromAddress         *string  `json:"from_address" validate:"omitempty"`
 	ToAddress           *string  `json:"to_address" validate:"omitempty"`
+	FromPostCode        *string  `json:"from_post_code" validate:"omitempty,max=32"`
+	ToPostCode          *string  `json:"to_post_code" validate:"omitempty,max=32"`
 	Method              *string  `json:"method" validate:"omitempty,max=100"`
 	Shipment            *string  `json:"shipment" validate:"omitempty,max=100"`
 	ShipmentNo          *string  `json:"shipment_no" validate:"omitempty,max=100"`

@@ -1,6 +1,10 @@
 package models
 
 import (
+	"database/sql/driver"
+	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -18,6 +22,7 @@ type Quotation struct {
 	Commodity         string         `gorm:"type:varchar(128);not null" json:"commodity"`                                  // Silver / Gold
 	QuotationValidity string         `gorm:"type:varchar(64)" json:"quotation_validity"`                                   // e.g. "20th May 2025"
 	ValidityDate      *time.Time     `gorm:"type:date;index" json:"validity_date"`
+	Remark            string         `gorm:"type:text" json:"remark"`
 	Status            string         `gorm:"type:varchar(32);default:'Draft';index" json:"status"` // Draft, Issued, Accepted, Rejected, Expired
 	CreatedBy         string         `gorm:"type:varchar(128)" json:"created_by"`
 	ModifiedBy        string         `gorm:"type:varchar(128)" json:"modified_by"`
@@ -149,6 +154,119 @@ func IsValidChargeDenom(d ChargeDenom) bool {
 	}
 }
 
+// VatType represents supported VAT categories for quotation pricing items.
+type VatType string
+
+const (
+	VatType1_1 VatType = "1_1"
+	VatType11  VatType = "11"
+)
+
+// AllVatTypes lists all valid VatType enum values for database schema migrations and validations.
+var AllVatTypes = []VatType{
+	VatType1_1,
+	VatType11,
+}
+
+// IsValidVatType validates whether a given VatType matches supported enum values.
+func IsValidVatType(v VatType) bool {
+	switch v {
+	case VatType1_1, VatType11:
+		return true
+	default:
+		return false
+	}
+}
+
+// Value implements the database/sql/driver.Valuer interface for VatType.
+func (v VatType) Value() (driver.Value, error) {
+	if v == "" {
+		return nil, nil
+	}
+	if !IsValidVatType(v) {
+		return nil, fmt.Errorf("invalid VatType: %s", v)
+	}
+	return string(v), nil
+}
+
+// Scan implements the database/sql.Scanner interface for VatType.
+func (v *VatType) Scan(value any) error {
+	if value == nil {
+		*v = ""
+		return nil
+	}
+	var strVal string
+	switch val := value.(type) {
+	case string:
+		strVal = val
+	case []byte:
+		strVal = string(val)
+	case int64:
+		if val == 11 {
+			strVal = "11"
+		} else if val == 0 {
+			strVal = string(VatType1_1)
+		} else {
+			strVal = strconv.FormatInt(val, 10)
+		}
+	case int:
+		if val == 11 {
+			strVal = "11"
+		} else if val == 0 {
+			strVal = string(VatType1_1)
+		} else {
+			strVal = strconv.Itoa(val)
+		}
+	case bool:
+		if !val {
+			strVal = string(VatType1_1)
+		} else {
+			strVal = ""
+		}
+	default:
+		return fmt.Errorf("cannot scan %T into VatType", value)
+	}
+	parsed := VatType(strVal)
+	if parsed != "" && !IsValidVatType(parsed) {
+		return fmt.Errorf("invalid VatType: %s", strVal)
+	}
+	*v = parsed
+	return nil
+}
+
+// UnmarshalJSON implements custom JSON unmarshaling for VatType supporting "1_1", "11", legacy booleans, and null.
+func (v *VatType) UnmarshalJSON(data []byte) error {
+	str := strings.TrimSpace(string(data))
+	if str == "" || str == "null" || str == `""` {
+		*v = ""
+		return nil
+	}
+	if len(str) >= 2 && str[0] == '"' && str[len(str)-1] == '"' {
+		str = str[1 : len(str)-1]
+		str = strings.TrimSpace(str)
+	}
+	if str == "" {
+		*v = ""
+		return nil
+	}
+	switch str {
+	case "1_1", "1.1", "1,1":
+		*v = VatType1_1
+		return nil
+	case "11":
+		*v = VatType11
+		return nil
+	case "true":
+		*v = VatType1_1
+		return nil
+	case "false", "0":
+		*v = ""
+		return nil
+	default:
+		return fmt.Errorf("must be one of: 1_1, 11, or null")
+	}
+}
+
 // QuotationRoute represents a specific transport/flight routing within a quotation.
 // Examples: "Shipment by Air (Seaplane + Garuda) From Benete-Lombok/Bali-Jakarta/Surabaya" or "Jakarta - Hongkong by SQ".
 type QuotationRoute struct {
@@ -159,6 +277,9 @@ type QuotationRoute struct {
 	RouteType       RouteType      `gorm:"type:varchar(32);not null;default:'domestic';index:idx_routes_type" json:"route_type"`               // domestic, export, import, vaulting
 	OriginName      string         `gorm:"type:varchar(64)" json:"origin_name"`                                                                // e.g. Jakarta, Benete
 	DestinationName string         `gorm:"type:varchar(64)" json:"destination_name"`                                                           // e.g. Hongkong, Zurich, Singapore, Jakarta/Surabaya
+	OriginPostCode  string         `gorm:"type:varchar(32);column:origin_post_code" json:"origin_post_code"`
+	DestPostCode    string         `gorm:"type:varchar(32);column:dest_post_code" json:"dest_post_code"`
+	Viseverse       bool           `gorm:"default:false;column:viseverse" json:"viseverse"`
 	SortOrder       int            `gorm:"default:0" json:"sort_order"`
 	CreatedAt       time.Time      `json:"created_at"`
 	UpdatedAt       time.Time      `json:"updated_at"`
@@ -176,6 +297,67 @@ func (QuotationRoute) TableName() string {
 	return "quotation_routes"
 }
 
+// IsFiveDigitPostCode checks if a string is composed of exactly 5 numeric digits.
+func IsFiveDigitPostCode(s string) bool {
+	s = strings.TrimSpace(s)
+	if len(s) != 5 {
+		return false
+	}
+	for i := 0; i < 5; i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// Normalize auto-detects 5-digit postal codes and enforces mutual exclusivity:
+// - If OriginName is 5 digits, it is converted to OriginPostCode and OriginName is cleared.
+// - If DestinationName is 5 digits, it is converted to DestPostCode and DestinationName is cleared.
+// - If OriginPostCode is set, OriginName is cleared.
+// - If OriginName is set, OriginPostCode is cleared.
+// - If DestPostCode is set, DestinationName is cleared.
+// - If DestinationName is set, DestPostCode is cleared.
+func (r *QuotationRoute) Normalize() {
+	r.RouteName = strings.TrimSpace(r.RouteName)
+	r.CarrierCode = strings.TrimSpace(r.CarrierCode)
+	origName := strings.TrimSpace(r.OriginName)
+	origPost := strings.TrimSpace(r.OriginPostCode)
+	destName := strings.TrimSpace(r.DestinationName)
+	destPost := strings.TrimSpace(r.DestPostCode)
+
+	if IsFiveDigitPostCode(origName) {
+		origPost = origName
+		origName = ""
+	}
+	if IsFiveDigitPostCode(destName) {
+		destPost = destName
+		destName = ""
+	}
+
+	if origPost != "" {
+		r.OriginPostCode = origPost
+		r.OriginName = ""
+	} else if origName != "" {
+		r.OriginName = origName
+		r.OriginPostCode = ""
+	} else {
+		r.OriginName = ""
+		r.OriginPostCode = ""
+	}
+
+	if destPost != "" {
+		r.DestPostCode = destPost
+		r.DestinationName = ""
+	} else if destName != "" {
+		r.DestinationName = destName
+		r.DestPostCode = ""
+	} else {
+		r.DestinationName = ""
+		r.DestPostCode = ""
+	}
+}
+
 // QuotationPricingItem represents individual charge breakdown (handling, airfreight, flat, variable, etc.)
 // Examples:
 // - Handling charge bracket: 500Kgs-2000Kgs -> USD 2805.00
@@ -190,7 +372,7 @@ type QuotationPricingItem struct {
 	RateAmount   *float64       `gorm:"type:decimal(15,4)" json:"rate_amount,omitempty"`
 	ChargeDenom  ChargeDenom    `gorm:"type:charge_denom;not null;default:'USD';index:idx_items_denom" json:"charge_denom"`
 	ChargeMatrix ChargeMatrix   `gorm:"type:charge_matrix;not null;default:'per_shipment';index:idx_items_matrix" json:"charge_matrix"`
-	IsIncludeVAT bool           `gorm:"default:false" json:"is_include_vat"`
+	IsIncludeVAT *VatType       `gorm:"type:vat_type;column:is_include_vat" json:"is_include_vat"`
 	SortOrder    int            `gorm:"default:0" json:"sort_order"`
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
