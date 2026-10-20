@@ -2,6 +2,162 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## \[Done\] - 2026-10-20
+
+### Feature & Enhancement: Route PostCode Auto-Detection, Mutual Exclusivity & Address PostCode Extraction ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Quotation Route Auto-Detection & Mutual Exclusivity (Vue & Backend)**:
+  - Added `IsFiveDigitPostCode(s string) bool` and `QuotationRoute.Normalize()` in [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go):
+    - Automatically detects 5-digit numeric strings in route Origin/Destination inputs or Excel rows.
+    - Converts 5 digits into `OriginPostCode` / `DestPostCode` and clears `OriginName` / `DestinationName`.
+    - Enforces strict mutual exclusivity: if `OriginPostCode` is set, `OriginName` is cleared; if `OriginName` is set, `OriginPostCode` is cleared. Same for `DestinationName` and `DestPostCode`.
+  - Integrated `route.Normalize()` across backend validation (`validateQuotationRoutesAndItems`), `Create`, `Update`, and `SaveQuotationRoutes` in [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go).
+  - Updated Excel quotation parser and export (`ImportQuotationExcel`, `exportRouteGroup`) in [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go) to normalize routes and fallback to postal codes during export.
+  - Implemented real-time `@input` handlers (`handleOriginNameChange`, `handleOriginPostCodeChange`, `handleDestNameChange`, `handleDestPostCodeChange`) and payload route sanitization in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue).
+- **Activity Excel Import & CRUD 5-Digit Postcode Extraction**:
+  - Implemented `ExtractPostCode(s string) *string` using `\b\d{5}\b` in [gin/pkg/services/activity.go](./gin/pkg/services/activity.go).
+  - In `ImportExcel`, scans `fromAddr`, `rawFrom`, `toAddr`, and `rawTo` to automatically extract 5-digit postal codes into `FromPostCode` and `ToPostCode`.
+  - In activity `Create` and `Update`, auto-extracts `FromPostCode` and `ToPostCode` if not explicitly passed whenever address or location strings contain a 5-digit postal code.
+- **Verification**:
+  - Unit tests added in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go) (`TestQuotationRoute_Normalize`, `TestQuotationService_RoutePostCodeAutoDetect`) and [gin/pkg/services/activity_test.go](./gin/pkg/services/activity_test.go) (`TestExtractPostCode`, `TestActivityService_PostCodeExtraction`).
+  - Ran `docker compose run --rm test go test -count=1 ./pkg/services/...` (all tests passed).
+  - Built Vue production bundle successfully with zero errors (`npm run build`).
+
+### Feature & Enhancement: Dynamic Menu & Role Synchronization on Refresh Token ([gin/pkg/auth/auth_handler.go](./gin/pkg/auth/auth_handler.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [vue/src/services/api.ts](./vue/src/services/api.ts), [vue/src/services/auth.service.ts](./vue/src/services/auth.service.ts), [vue/src/stores/auth.ts](./vue/src/stores/auth.ts), [vue/src/stores/user.ts](./vue/src/stores/user.ts), [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts), [vue/src/types/auth.ts](./vue/src/types/auth.ts))
+- **API Endpoint Menu and Role Return (`/api/v1/auth/refresh` & `/api/v1/auth/login`)**:
+  - Added `GetUserRoles` to `DBInstance` ([gin/pkg/database/database.go](./gin/pkg/database/database.go)) to query all active roles mapped via `user_roles`.
+  - Added dynamic menu calculation `computeUserMenus` and user DTO builder `buildUserDTOAndResponse` in [gin/pkg/auth/auth_handler.go](./gin/pkg/auth/auth_handler.go).
+  - Extended `UserDTO` and `LoginResponseData` to return `roles`, `permissions`, and `menus` in both `/api/v1/auth/refresh`, `/api/v1/auth/login`, and `/api/v1/auth/me`.
+- **Vue Reactive In-Memory State Updates**:
+  - Implemented `onSessionUpdated` event dispatching and `applyRefreshedSession` in [vue/src/services/api.ts](./vue/src/services/api.ts) and [vue/src/services/auth.service.ts](./vue/src/services/auth.service.ts).
+  - Whenever token refresh occurs (via Axios response interceptor on 401/403 or explicit `refreshToken()` call), updated `user`, `roles`, `permissions`, and `menus` are persisted to `localStorage` and immediately synchronized to Pinia `authStore.user`.
+  - Updated `useUserStore` ([vue/src/stores/user.ts](./vue/src/stores/user.ts)) and `usePermissions` ([vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts)) to reactively derive `menus` and `roles` from `authStore`.
+  - Sidebar navigation menu items (`canAccessUserManagement`, `canAccessClient`, `canAccessRbac`, `canAccessActivity`, `canAccessQuotation`, `canAccessProforma`, `isAdmin`) now update reactively in memory without requiring a page refresh.
+- **Verification**:
+  - Built Vue production bundle successfully with zero errors (`npm run build`).
+  - Verified Go auth package, apps/auth, and e2e integration tests via Docker Compose:
+    `docker compose run --rm test go test -count=1 ./pkg/auth/... ./apps/auth/... ./e2e/...` (all passed).
+
+### Fix & Enhancement: Structured JSON Unmarshaling Error Decomposition ([gin/pkg/validator/validator.go](./gin/pkg/validator/validator.go), [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/handlers/proforma.go](./gin/pkg/handlers/proforma.go), [gin/pkg/handlers/client.go](./gin/pkg/handlers/client.go), [gin/pkg/handlers/activity.go](./gin/pkg/handlers/activity.go), [gin/pkg/handlers/user.go](./gin/pkg/handlers/user.go), [gin/pkg/handlers/rbac.go](./gin/pkg/handlers/rbac.go))
+- **Decomposed JSON Unmarshal Error Formatting (`validator.FormatBindError`)**:
+  - Implemented `FormatBindError(err error) map[string][]string` to decompose JSON binding and unmarshaling errors into field-level error maps following the standard specification `{status: false, errors: {fieldname: [error1, ...]}}`.
+  - Completely sanitized error messages to eliminate raw technical runtime strings like `"cannot unmarshal"`, converting them into friendly consumer messages (e.g. `routes.0.pricing_items.0.is_include_vat must be a valid boolean (received string)`).
+  - Handles nested struct and array paths (e.g. `routes.0.pricing_items.0.is_include_vat`), stripping Go struct prefixes while preserving full nested json paths.
+  - Handles `*json.UnmarshalTypeError`, `*json.SyntaxError`, `io.EOF`, and `validator.ValidationErrors`.
+- **Custom JSON Unmarshaler for `models.VatType`**:
+  - Added custom `UnmarshalJSON` to `models.VatType` in `gin/pkg/models/quotation.go` accepting `"1_1"`, `"1.1"`, `"1,1"`, `"11"`, `true` (migrated to `"1_1"`), `false`/`"0"` (migrated to `""`), `""`, and `null` to prevent unmarshaling breakages across client representations.
+- **Consistent Handler Integration**:
+  - Replaced raw string error responses across all handlers (`quotation`, `proforma`, `client`, `activity`, `user`, `rbac`) with `response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))`.
+- **Verification**:
+  - Added unit tests in `gin/pkg/validator/validator_test.go` verifying `FormatBindError` for nested unmarshal errors, EOF, and syntax errors with zero `"cannot unmarshal"` leakage.
+  - Verified with `docker compose run --rm test go test -count=1 ./pkg/...` (all tests passed).
+
+### Enhancement: Default VAT Option to None & Commodity Column in Proforma Invoice ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))
+- **Quotation VAT Default to None**:
+  - Updated VAT Option dropdown in [QuotationManagement.vue](./vue/src/components/QuotationManagement.vue) to display placeholder `"None"` and option label `"None"` (`:value="null"`).
+  - Explicitly initialized `is_include_vat: null` on default route pricing items in `openCreateDialog`.
+- **Proforma Invoice Commodity Column (Category as Commodity)**:
+  - Added `Category` to `models.ProformaActivityRow` in Go ([gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go)) and mapped `act.Category` in [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go).
+  - Added `category` / `commodity` to `ProformaActivityRow` interface in [vue/src/types/proforma.ts](./vue/src/types/proforma.ts).
+  - Added Commodity column in [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue):
+    - Increased `CARGO ACTIVITY DETAILS` super-header colspan from 7 to 8.
+    - Added `Commodity` column header between OR Number and Route.
+    - Rendered `row.category || row.commodity` in data rows with badge styling.
+    - Updated all footer leading empty cells `colspan` from 6 to 7.
+  - Added Commodity column in Excel export (`GenerateExcel` in [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go)):
+    - Expanded activity details columns from 7 to 8 (A to H).
+    - Inserted `Commodity` column populated with `row.Category`.
+    - Shifted dynamic charge columns and column widths to start at column 9 (I).
+    - Adjusted summary and VAT footer merged cells (1..7) and label column (8).
+
+### Feature: Route PostCode Support, Precedence Mapping & Validation ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/models/activity.go](./gin/pkg/models/activity.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue))
+- **Model & Database Fields**:
+  - Added `OriginPostCode` and `DestPostCode` (`origin_post_code`, `dest_post_code`) to `models.QuotationRoute`.
+  - Added nullable `FromPostCode` and `ToPostCode` (`from_post_code`, `to_post_code`) to `models.Activity`.
+  - Added PostgreSQL schema migrations for `activities` and `quotation_routes` in `database.go`.
+- **Validation**:
+  - Enforced route origin validation: either `OriginName` or `OriginPostCode` must be provided.
+  - Enforced route destination validation: either `DestinationName` or `DestPostCode` must be provided.
+  - Applied validation in backend `validateQuotationRoutesAndItems` and client-side form submission (`QuotationManagement.vue`).
+- **4-Combination Route Matching Precedence in Proforma (`matchRoute`)**:
+  - Implemented exact matching precedence across candidate routes:
+    1. `OriginName` - `DestinationName`
+    2. `OriginPostCode` - `DestPostCode`
+    3. `OriginPostCode` - `DestinationName`
+    4. `OriginName` - `DestPostCode`
+  - Maintained direct match prioritization followed by `Viseverse` reverse route matching at each precedence level.
+- **Frontend Integration**:
+  - Added Origin Post Code and Dest Post Code input fields to Quotation Route builder in `QuotationManagement.vue`.
+  - Added From Post Code and To Post Code fields in `ActivityManagement.vue` form, table pills, and details modal.
+  - Updated route tags, preview modal, search filtering, and DTO types.
+- **Verification**:
+  - Verified comprehensive unit test suite (`TestMatchRoute_PostCodePrecedence` and `TestQuotationRoute_ValidationRules`).
+  - Frontend production build (`npm run build`) succeeded with 0 errors.
+
+### Feature: Quotation VAT Migration to Nullable Enum & Proforma 3-Way VAT Grouping ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Quotation `is_include_vat` Migration to Nullable Enum (`'1_1'`, `'11'`, `null`)**:
+  - Replaced boolean `is_include_vat` with custom nullable enum type `VatType` (`VatType1_1 = "1_1"`, `VatType11 = "11"`), implementing `driver.Valuer` and resilient `sql.Scanner` (supporting string, bytes, int64, and legacy booleans).
+  - Added PostgreSQL migration altering `quotation_pricing_items.is_include_vat`: migrating existing `false` to `'1_1'`, and `true` to `NULL`.
+  - Updated handlers, validation rules (`omitempty,oneof=1_1 11`), Excel export/import parsing (`"No VAT"`, `"1.1%"`, `"11%"`), and Postman collection.
+  - Replaced the quotation pricing item checkbox in `QuotationManagement.vue` with a dropdown (`No VAT`, `VAT 1,1%`, `VAT 11%`).
+- **Proforma Invoice 3-Way Grouping (Non VAT, VAT 1,1%, VAT 11%)**:
+  - Grouped charges and activity columns into 3 sets: `no_vat` (Non VAT), `vat_1_1` (VAT 1.1%), and `vat_11` (VAT 11%).
+  - Updated `ProformaInvoice.vue` headers: Level 1 super-headers, Level 2 headers, Level 3 trip columns, and row subtotals for each VAT group with distinctive styling.
+  - Updated Proforma Excel export (`GenerateExcel`) with 3 distinct super-headers and column layouts.
+- **Conditional Split VAT Footers**:
+  - Footers in both Vue UI and Excel report now dynamically split VAT calculations:
+    - `SubTotal`: Displays across columns.
+    - `VAT 1.1%` (1.1% of VAT 1.1% subtotal): Only rendered if quotes with VAT 1.1% exist.
+    - `VAT 11%` (11% of VAT 11% subtotal): Only rendered if quotes with VAT 11% exist.
+    - If neither VAT group has quotes, VAT rows are omitted completely and only `Total` is displayed.
+    - If dual currency is active (USD to IDR), IDR footer calculations likewise conditionally split VAT 1.1% and VAT 11%.
+- **Verification**:
+  - All unit and integration tests passed via Docker Compose (`docker compose run --rm test go test ./pkg/...`).
+  - Frontend production build (`npm run build`) succeeded with 0 errors.
+
+### Feature: QuotationRoute Viseverse Flag, 'per_base' Base Charge Validation, Elimination of Kurs BCA & Proforma Shipment Filter ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue))
+- **QuotationRoute `Viseverse` Support**:
+  - Added `Viseverse bool` (`column:viseverse default:false`) to `models.QuotationRoute`.
+  - Added `Viseverse` to request DTOs (`QuotationRouteRequest`) and mapped across Create and Update handlers.
+  - Implemented reverse route lookup (`Pass 1b`) in `proforma.go` (`matchRoute`): when `r.Viseverse` is true, routes can match reverse direction (`Origin == to` and `Destination == from`).
+  - Added Vice Versa checkbox in route builder, summary badges (`⇄`), and preview dialog tags in `QuotationManagement.vue` and `types/quotation.ts`.
+  - Added back the **Duplicate Route** button with `CopyDocument` icon in route header actions (`duplicateRoute`) preserving route name copy, cloned pricing items, and `viseverse` flag.
+- **Pricing Matrix Validation (`per_base`)**:
+  - In `validateQuotationRoutesAndItems` (`services/quotation.go`), enforced that any route containing pricing items with matrix `per_base` (`ChargeMatrixPercentageBase`) or `per_holiday_base` (`ChargeMatrixPerHolidayBase`) must have a line item with Charge Name `Base Charge`.
+  - Added matching client-side validation with alert banner in `QuotationManagement.vue` before form submission.
+- **Complete Elimination of `KursType = BCA`**:
+  - Removed `KursBCA` from `models.KursType`, `AllKursTypes`, and `IsValidKurs` (`gin/pkg/models/client.go`).
+  - Updated validator tags from `oneof=kmk jisdor bca ondemand` to `oneof=kmk jisdor ondemand` in `handlers/client.go`.
+  - Updated PostgreSQL migration scripts in `database.go` and Postman collection sample errors.
+  - Removed `bca` from frontend types (`types/client.ts`) and dropdowns/tags in `ClientManagement.vue`.
+  - Updated all unit and E2E tests to use `ondemand` instead of `bca`.
+- **Proforma Invoice Dynamic Shipment Filter**:
+  - Added `Shipment` filter property to `models.ProformaFilter` (`oneof=domestic import export Domestic Import Export`).
+  - Removed hardcoded `Where("LOWER(COALESCE(shipment, '')) <> 'import'")` and in-memory import filtering in `services/proforma.go`.
+  - Filtered dynamically: `shipmentFilter == 'domestic'` defaults to matching domestic or unspecified (`IN ('domestic', '')`), while `import` and `export` match their respective shipments.
+  - Added Shipment dropdown filter (`Domestic`, `Import`, `Export`) defaulting to `domestic` in `ProformaInvoice.vue`, with URL synchronization and reset support.
+- **Verification**:
+  - Backend models, services, and E2E tests passed with 0 errors via `docker compose run --rm test`.
+  - Frontend type checks and production bundling (`vue-tsc && vite build`) passed with 0 errors.
+
+### Feature: Quotation Remark Column & Note Reference Support ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [gin/docs/postman/collection.json](./gin/docs/postman/collection.json))
+- **Backend Model & Database**:
+  - Added `Remark string` (`gorm:"type:text" json:"remark"`) column to `models.Quotation`.
+  - Added `Remark` parsing and validation across `CreateQuotationRequest` and `UpdateQuotationRequest` in `QuotationHandler`.
+  - Integrated `Remark` in service Create, Update, and fuzzy search filtering (`OR LOWER(remark) LIKE ?`).
+  - Added `Note Reference` row handling across Excel template generation, quotation Excel export, and multi-format Excel import (`quotation_excel.go`).
+- **Frontend Integration (`QuotationManagement.vue`)**:
+  - Added **Note Reference** column in quotations listing table with `show-overflow-tooltip`.
+  - Added **Note Reference** textarea input (`form.remark`) in Create/Edit quotation dialog.
+  - Added **Note Reference** metadata display in quotation document preview dialog (`previewItem.remark`).
+  - Updated TypeScript definitions in `types/quotation.ts` (`Quotation`, `CreateQuotationDTO`, `UpdateQuotationDTO`).
+- **Testing & Postman**:
+  - Updated CRUD unit tests in `pkg/services/quotation_test.go` and integration tests in `e2e/e2e_test.go`.
+  - Updated Postman collection `gin/docs/postman/collection.json` with sample request payload and 200/201 responses.
+  - All automated tests (`go test`, `go vet`, `vue-tsc`) passed cleanly with 0 errors.
+
+### UI: Descending Route Numbering in Quotation Management ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- Updated route badge display in `QuotationManagement.vue` to count down routes in descending order (`Route #{{ form.routes.length - getRouteIndex(r) }}`).
+
 ## \[Done\] - 2026-10-19
 
 ### Security: Path Traversal & Uncontrolled Path Expression Remediation ([gin/apps/spa/server.go](./gin/apps/spa/server.go))
