@@ -35,6 +35,36 @@ type Quotation struct {
 	Routes []QuotationRoute `gorm:"foreignKey:QuotationID;references:QuotationID;constraint:OnDelete:CASCADE" json:"routes,omitempty"`
 }
 
+// Quotation status constants
+const (
+	QuotationStatusDraft    = "Draft"
+	QuotationStatusIssued   = "Issued"
+	QuotationStatusAccepted = "Accepted"
+	QuotationStatusRejected = "Rejected"
+	QuotationStatusExpired  = "Expired"
+)
+
+// IsLockedQuotationStatus checks whether quotation status is in a finalized, locked state (Accepted, Rejected, Expired).
+func IsLockedQuotationStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "accepted", "rejected", "expired":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsIssuedQuotationStatus checks whether quotation status is Issued.
+func IsIssuedQuotationStatus(status string) bool {
+	return strings.EqualFold(strings.TrimSpace(status), QuotationStatusIssued)
+}
+
+// IsDraftQuotationStatus checks whether quotation status is Draft or empty.
+func IsDraftQuotationStatus(status string) bool {
+	st := strings.ToLower(strings.TrimSpace(status))
+	return st == "" || st == "draft"
+}
+
 // TableName explicitly specifies the database table name for Quotation.
 //
 // Returns:
@@ -67,10 +97,12 @@ func IsValidRouteType(r RouteType) bool {
 type ChargeMatrix string
 
 const (
-	ChargeMatrixPerShipment       ChargeMatrix = "per_shipment"
-	ChargeMatrixPerKg             ChargeMatrix = "per_kg"
-	ChargeMatrixPerAdditionalKg   ChargeMatrix = "per_additional_kg"
-	ChargeMatrixPercentageBase    ChargeMatrix = "per_base"
+	ChargeMatrixPerShipment           ChargeMatrix = "per_shipment"
+	ChargeMatrixPerKg                 ChargeMatrix = "per_kg"
+	ChargeMatrixPerAdditionalKg       ChargeMatrix = "per_additional_kg"
+	ChargeMatrixProgressiveValPerBase ChargeMatrix = "progressive_val_per_base"
+	ChargeMatrixPercentageBase        ChargeMatrix = "per_base"
+	ChargeMatrixPerVaulting           ChargeMatrix = "per_vaulting"
 	ChargeMatrixPerValue          ChargeMatrix = "per_value"
 	ChargeMatrixPerDay            ChargeMatrix = "per_day"
 	ChargeMatrixPerHoliday        ChargeMatrix = "per_holiday"
@@ -88,7 +120,9 @@ var AllChargeMatrices = []ChargeMatrix{
 	ChargeMatrixPerShipment,
 	ChargeMatrixPerKg,
 	ChargeMatrixPerAdditionalKg,
+	ChargeMatrixProgressiveValPerBase,
 	ChargeMatrixPercentageBase,
+	ChargeMatrixPerVaulting,
 	ChargeMatrixPerValue,
 	ChargeMatrixPerDay,
 	ChargeMatrixPerHoliday,
@@ -104,7 +138,7 @@ var AllChargeMatrices = []ChargeMatrix{
 // IsValidChargeMatrix validates whether a given ChargeMatrix matches supported enum values.
 func IsValidChargeMatrix(m ChargeMatrix) bool {
 	switch m {
-	case ChargeMatrixPerShipment, ChargeMatrixPerKg, ChargeMatrixPerAdditionalKg, ChargeMatrixPercentageBase, ChargeMatrixPerValue,
+	case ChargeMatrixPerShipment, ChargeMatrixPerKg, ChargeMatrixPerAdditionalKg, ChargeMatrixProgressiveValPerBase, ChargeMatrixPercentageBase, ChargeMatrixPerVaulting, ChargeMatrixPerValue,
 		ChargeMatrixPerDay, ChargeMatrixPerHoliday, ChargeMatrixPerHolidayBase, ChargeMatrixPerNight, ChargeMatrixPerNightD2, ChargeMatrixPerTrip, ChargeMatrixPerMonth, ChargeMatrixPerOThour, ChargeMatrixPerDayPerDelivery:
 		return true
 	default:
@@ -114,12 +148,12 @@ func IsValidChargeMatrix(m ChargeMatrix) bool {
 
 // SupportsTiering indicates whether a ChargeMatrix supports min_value_tier and max_value_tier brackets.
 func (m ChargeMatrix) SupportsTiering() bool {
-	return m == ChargeMatrixPerKg || m == ChargeMatrixPerValue
+	return m == ChargeMatrixPerKg || m == ChargeMatrixPerValue || m == ChargeMatrixProgressiveValPerBase
 }
 
 // SupportsProgressiveTier indicates whether a ChargeMatrix supports progressive min_value_tier threshold.
 func (m ChargeMatrix) SupportsProgressiveTier() bool {
-	return m == ChargeMatrixPerAdditionalKg
+	return m == ChargeMatrixPerAdditionalKg || m == ChargeMatrixProgressiveValPerBase
 }
 
 // AllowsTierValues indicates whether a ChargeMatrix allows any tier field (min_value_tier or max_value_tier).

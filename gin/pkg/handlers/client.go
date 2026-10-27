@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	"logistic_bgs/pkg/middleware"
 	"logistic_bgs/pkg/models"
@@ -32,26 +33,6 @@ func NewClientHandler(service services.ClientService) *ClientHandler {
 	return &ClientHandler{
 		service: service,
 	}
-}
-
-// CreateClientRequest defines validation rules for client creation payload.
-type CreateClientRequest struct {
-	Nama        string            `json:"nama" validate:"required,min=2,max=255"`
-	NPWP        string            `json:"npwp" validate:"omitempty,max=64"`
-	Kurs        models.KursType   `json:"kurs" validate:"required,oneof=kmk jisdor ondemand"`
-	Alamat      string            `json:"alamat" validate:"omitempty,max=1000"`
-	CarrierCode *string           `json:"carrier_code" validate:"omitempty,max=32"`
-	WeightType  models.WeightType `json:"weight_type" validate:"omitempty,oneof=net gross tryounce"`
-}
-
-// UpdateClientRequest defines validation rules for selective client modification.
-type UpdateClientRequest struct {
-	Nama        *string            `json:"nama" validate:"omitempty,min=2,max=255"`
-	NPWP        *string            `json:"npwp" validate:"omitempty,max=64"`
-	Kurs        *models.KursType   `json:"kurs" validate:"omitempty,oneof=kmk jisdor ondemand"`
-	Alamat      *string            `json:"alamat" validate:"omitempty,max=1000"`
-	CarrierCode *string            `json:"carrier_code" validate:"omitempty,max=32"`
-	WeightType  *models.WeightType `json:"weight_type" validate:"omitempty,oneof=net gross tryounce"`
 }
 
 // List handles paginated retrieval of clients with optional search and kurs filtering.
@@ -134,13 +115,23 @@ func (h *ClientHandler) Create(c *gin.Context) {
 		return
 	}
 
-	var req CreateClientRequest
+	var req models.ClientRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
 	}
 
-	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+	valErrors := validator.ValidateStruct(ctx, &req)
+	if valErrors == nil {
+		valErrors = make(map[string][]string)
+	}
+	if _, exists := valErrors["nama"]; !exists && (req.Nama == nil || strings.TrimSpace(*req.Nama) == "") {
+		valErrors["nama"] = append(valErrors["nama"], "nama is required")
+	}
+	if _, exists := valErrors["kurs"]; !exists && (req.Kurs == nil || *req.Kurs == "") {
+		valErrors["kurs"] = append(valErrors["kurs"], "kurs is required")
+	}
+	if len(valErrors) > 0 {
 		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
@@ -150,19 +141,44 @@ func (h *ClientHandler) Create(c *gin.Context) {
 		modifiedBy = "system"
 	}
 
-	weightType := req.WeightType
-	if weightType == "" {
-		weightType = models.WeightNet
+	weightType := models.WeightNet
+	if req.WeightType != nil && *req.WeightType != "" {
+		weightType = *req.WeightType
+	}
+
+	var instCombine *models.InstCombineType
+	if req.InstCombine != nil && *req.InstCombine != "" {
+		instCombine = req.InstCombine
+	}
+
+	npwp := ""
+	if req.NPWP != nil {
+		npwp = *req.NPWP
+	}
+
+	alamat := ""
+	if req.Alamat != nil {
+		alamat = *req.Alamat
+	}
+
+	var troyounceRate *float64
+	if req.TroyounceRate != nil {
+		troyounceRate = req.TroyounceRate
+	} else if weightType == models.WeightTroyounce {
+		defRate := 32.151
+		troyounceRate = &defRate
 	}
 
 	client := models.Client{
-		Nama:        req.Nama,
-		NPWP:        req.NPWP,
-		Kurs:        req.Kurs,
-		Alamat:      req.Alamat,
-		CarrierCode: req.CarrierCode,
-		WeightType:  weightType,
-		ModifiedBy:  modifiedBy,
+		Nama:          *req.Nama,
+		NPWP:          npwp,
+		Kurs:          *req.Kurs,
+		Alamat:        alamat,
+		CarrierCode:   req.CarrierCode,
+		WeightType:    weightType,
+		TroyounceRate: troyounceRate,
+		InstCombine:   instCombine,
+		ModifiedBy:    modifiedBy,
 	}
 
 	if err := h.service.Create(ctx, &client); err != nil {
@@ -199,7 +215,7 @@ func (h *ClientHandler) Update(c *gin.Context) {
 		return
 	}
 
-	var req UpdateClientRequest
+	var req models.ClientRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
@@ -228,6 +244,16 @@ func (h *ClientHandler) Update(c *gin.Context) {
 	}
 	if req.WeightType != nil {
 		updates["weight_type"] = *req.WeightType
+	}
+	if req.TroyounceRate != nil {
+		updates["troyounce_rate"] = req.TroyounceRate
+	}
+	if req.InstCombine != nil {
+		if *req.InstCombine == "" {
+			updates["inst_combine"] = nil
+		} else {
+			updates["inst_combine"] = *req.InstCombine
+		}
 	}
 
 	if len(updates) == 0 {

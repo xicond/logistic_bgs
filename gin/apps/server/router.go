@@ -53,6 +53,12 @@ func SetupRouter(
 	proformaService := services.NewProformaService(dbInstance)
 	proformaHandler := handlers.NewProformaHandler(proformaService)
 
+	invoiceService := services.NewInvoiceService(dbInstance, proformaService)
+	invoiceHandler := handlers.NewInvoiceHandler(invoiceService)
+
+	commodityService := services.NewCommodityService(dbInstance)
+	commodityHandler := handlers.NewCommodityHandler(commodityService)
+
 	basePath := ""
 	if cfg != nil {
 		basePath = cfg.GetBasePath()
@@ -63,7 +69,7 @@ func SetupRouter(
 	baseGroup.GET("/ping", handlers.Ping)
 
 	apiV1 := baseGroup.Group("/v1")
-	registerV1Routes(apiV1, dbInstance, authClient, clientHandler, rbacHandler, userHandler, activityHandler, quotationHandler, proformaHandler)
+	registerV1Routes(apiV1, dbInstance, authClient, clientHandler, rbacHandler, userHandler, activityHandler, quotationHandler, proformaHandler, invoiceHandler, commodityHandler)
 
 	// Development profiling with go tool pprof
 	if cfg != nil && cfg.AppEnv != "production" {
@@ -84,7 +90,16 @@ func registerV1Routes(
 	activityHandler *handlers.ActivityHandler,
 	quotationHandler *handlers.QuotationHandler,
 	proformaHandler *handlers.ProformaHandler,
+	invoiceHandler *handlers.InvoiceHandler,
+	commodityHandler *handlers.CommodityHandler,
 ) {
+	// Protected commodity lookup endpoints for dropdowns
+	commodityGroup := apiV1.Group("/commodities")
+	commodityGroup.Use(middleware.AuthMiddleware(authClient))
+	{
+		commodityGroup.GET("", commodityHandler.List)
+		commodityGroup.GET("/lookup", commodityHandler.List)
+	}
 	// Protected client CRUD endpoints
 	clientGroup := apiV1.Group("/clients")
 	clientGroup.Use(middleware.AuthMiddleware(authClient))
@@ -140,6 +155,16 @@ func registerV1Routes(
 		proformaGroup.GET("/generate", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Generate)
 		proformaGroup.POST("/generate", middleware.RequirePermission(dbInstance, models.PermProformaGenerate), proformaHandler.Generate)
 		proformaGroup.GET("/report", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Report)
+	}
+
+	// Protected invoice management endpoints
+	invoiceGroup := apiV1.Group("/invoices")
+	invoiceGroup.Use(middleware.AuthMiddleware(authClient))
+	{
+		invoiceGroup.GET("", middleware.RequirePermission(dbInstance, models.PermInvoiceRead), invoiceHandler.List)
+		invoiceGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermInvoiceRead), invoiceHandler.Get)
+		invoiceGroup.POST("", middleware.RequirePermission(dbInstance, models.PermInvoiceWrite), invoiceHandler.Create)
+		invoiceGroup.DELETE("/:id", middleware.RequirePermission(dbInstance, models.PermInvoiceDelete), invoiceHandler.Delete)
 	}
 
 	// Protected User CRUD endpoints

@@ -153,9 +153,13 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	// 6. Update
 	newCategory := "Valuable Cargo"
 	newUoM := models.ActivityUoMGram
+	newAWBSMU := "AWB-9988-1234"
+	newMetalVal := "150000000"
 	updAct, err := svc.Update(ctx, act1.ID, &models.UpdateActivityRequest{
-		Category: &newCategory,
-		UoM:      &newUoM,
+		Category:      &newCategory,
+		UoM:           &newUoM,
+		AWBSMU:        &newAWBSMU,
+		MetalValueIDR: &newMetalVal,
 	}, "editor_user")
 	if err != nil {
 		t.Fatalf("Update failed: %v", err)
@@ -165,6 +169,12 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	}
 	if updAct.UoM == nil || *updAct.UoM != models.ActivityUoMGram {
 		t.Errorf("Expected UoM=Gram, got %v", updAct.UoM)
+	}
+	if updAct.AWBSMU != newAWBSMU {
+		t.Errorf("Expected AWBSMU=%s, got %s", newAWBSMU, updAct.AWBSMU)
+	}
+	if updAct.MetalValueIDR != newMetalVal {
+		t.Errorf("Expected MetalValueIDR=%s, got %s", newMetalVal, updAct.MetalValueIDR)
 	}
 	if updAct.ModifiedBy == nil || *updAct.ModifiedBy != "editor_user" {
 		t.Errorf("Expected ModifiedBy=editor_user, got %v", updAct.ModifiedBy)
@@ -635,6 +645,165 @@ func TestActivityService_PostCodeExtraction(t *testing.T) {
 	}
 	if updated.ToPostCode == nil || *updated.ToPostCode != "40111" {
 		t.Errorf("Expected updated ToPostCode = '40111', got %v", updated.ToPostCode)
+	}
+}
+
+func TestActivityService_Update_AllVueParameters(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewActivityService(dbInstance)
+
+	// Seed client
+	client := models.Client{
+		Nama:       "PT. Antam Logistik",
+		NPWP:       "01.111.222.3-444.000",
+		Kurs:       models.KursKMK,
+		Alamat:     "Jakarta Pusat",
+		ModifiedBy: "admin",
+	}
+	if err := dbInstance.DB.WithContext(ctx).Create(&client).Error; err != nil {
+		t.Fatalf("Failed to seed client: %v", err)
+	}
+
+	// 1. Create base activity
+	created, err := svc.Create(ctx, &models.CreateActivityRequest{
+		ClientID:      &client.ClientID,
+		Client:        "PT. Antam Logistik",
+		InstructionNo: "INS-VUE-SYNC-001",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Start:         "2026-10-01",
+		Due:           "2026-10-05",
+	}, "test_creator")
+	if err != nil {
+		t.Fatalf("Failed to create activity: %v", err)
+	}
+
+	// 2. Prepare update payload containing ALL 40+ fields that Vue ActivityManagement.vue form submits
+	newClientID := client.ClientID
+	newClient := "PT. Antam Logistik"
+	newSubClient := "Sub Client Branch 1"
+	newCategory := "General Cargo"
+	newBillTo1 := "Billing Entity Alpha Corp"
+	newBillTo2 := "Billing Entity Beta Ltd"
+	newRefNo := "REF-2026-999"
+	newFrom := "Semarang"
+	newTo := "Denpasar"
+	newFromAddress := "Jl. Pemuda No. 10, Semarang 50132"
+	newToAddress := "Jl. Teuku Umar No. 50, Denpasar 80114"
+	newFromPostCode := "50132"
+	newToPostCode := "80114"
+	newMethod := "Trucking"
+	newShipment := "Domestic"
+	newShipmentNo := "SHP-8877"
+	newCashAdvanceNo := "CA-12345"
+	newReqForm := "REQ-FORM-001"
+	newInstructionNo := "INS-VUE-SYNC-001-UPDATED"
+	newORNumber := "OR-101, OR-102, OR-103, OR-104"
+	newUoM := models.ActivityUoMKg
+	newCrewsOutgoing := "Crew Budi, Crew Joko"
+	newCrewsIncoming := "Crew Wayan, Crew Made"
+	newWeightNetto := 125.5
+	newWeightGross := 130.0
+	newBox := 5.0
+	newCurAmount := "USD 5000"
+	newValueUSD := 5000.0
+	newMetalType := "Gold Bar"
+	newTroyOunce := "100.5"
+	newMetalCur := "USD"
+	newMetalPrice := "2600.50"
+	newMetalValueIDR := "4200000000"
+	newAWBSMU := "AWB-888-12100115"
+	newStart := "2026-10-10"
+	newDue := "2026-10-15"
+	newExpensesTicket := "500000"
+	newExpensesFreight := "1200000"
+	newExpensesOthers := "150000"
+	newExpensesNonRecovery := "50000"
+	newExpensesTotal := "1900000"
+	newBranchOutgoing := "CGK"
+	newBranchIncoming := "DPS"
+	newVehicleList := "B 1234 CD, B 5678 EF"
+
+	vueUpdateReq := models.UpdateActivityRequest{
+		ClientID:            &newClientID,
+		Client:              &newClient,
+		SubClient:           &newSubClient,
+		Category:            &newCategory,
+		BillTo1:             &newBillTo1,
+		BillTo2:             &newBillTo2,
+		RefNo:               &newRefNo,
+		FromLocation:        &newFrom,
+		ToLocation:          &newTo,
+		FromAddress:         &newFromAddress,
+		ToAddress:           &newToAddress,
+		FromPostCode:        &newFromPostCode,
+		ToPostCode:          &newToPostCode,
+		Method:              &newMethod,
+		Shipment:            &newShipment,
+		ShipmentNo:          &newShipmentNo,
+		CashAdvanceNo:       &newCashAdvanceNo,
+		ReqForm:             &newReqForm,
+		InstructionNo:       &newInstructionNo,
+		ORNumber:            &newORNumber,
+		UoM:                 &newUoM,
+		CrewsOutgoing:       &newCrewsOutgoing,
+		CrewsIncoming:       &newCrewsIncoming,
+		WeightNetto:         &newWeightNetto,
+		WeightGross:         &newWeightGross,
+		Box:                 &newBox,
+		CurAmount:           &newCurAmount,
+		ValueUSD:            &newValueUSD,
+		MetalType:           &newMetalType,
+		TroyOunce:           &newTroyOunce,
+		MetalCur:            &newMetalCur,
+		MetalPrice:          &newMetalPrice,
+		MetalValueIDR:       &newMetalValueIDR,
+		AWBSMU:              &newAWBSMU,
+		Start:               &newStart,
+		Due:                 &newDue,
+		ExpensesTicket:      &newExpensesTicket,
+		ExpensesFreight:     &newExpensesFreight,
+		ExpensesOthers:      &newExpensesOthers,
+		ExpensesNonRecovery: &newExpensesNonRecovery,
+		ExpensesTotal:       &newExpensesTotal,
+		BranchOutgoing:      &newBranchOutgoing,
+		BranchIncoming:      &newBranchIncoming,
+		VehicleList:         &newVehicleList,
+	}
+
+	updated, err := svc.Update(ctx, created.ID, &vueUpdateReq, "vue_editor_user")
+	if err != nil {
+		t.Fatalf("svc.Update failed with Vue form parameters: %v", err)
+	}
+
+	// Verify updated properties
+	if updated.BillTo1 != newBillTo1 {
+		t.Errorf("Expected BillTo1=%q, got %q", newBillTo1, updated.BillTo1)
+	}
+	if updated.BillTo2 != newBillTo2 {
+		t.Errorf("Expected BillTo2=%q, got %q", newBillTo2, updated.BillTo2)
+	}
+	if updated.AWBSMU != newAWBSMU {
+		t.Errorf("Expected AWBSMU=%q, got %q", newAWBSMU, updated.AWBSMU)
+	}
+	if updated.MetalValueIDR != newMetalValueIDR {
+		t.Errorf("Expected MetalValueIDR=%q, got %q", newMetalValueIDR, updated.MetalValueIDR)
+	}
+	if updated.ORNumber != newORNumber {
+		t.Errorf("Expected ORNumber=%q, got %q", newORNumber, updated.ORNumber)
+	}
+	if updated.FromLocation != newFrom {
+		t.Errorf("Expected FromLocation=%q, got %q", newFrom, updated.FromLocation)
+	}
+	if updated.ToLocation != newTo {
+		t.Errorf("Expected ToLocation=%q, got %q", newTo, updated.ToLocation)
+	}
+	if updated.InstructionNo != newInstructionNo {
+		t.Errorf("Expected InstructionNo=%q, got %q", newInstructionNo, updated.InstructionNo)
+	}
+	if updated.ModifiedBy == nil || *updated.ModifiedBy != "vue_editor_user" {
+		t.Errorf("Expected ModifiedBy=vue_editor_user, got %v", updated.ModifiedBy)
 	}
 }
 

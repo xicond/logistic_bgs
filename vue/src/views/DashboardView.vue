@@ -93,6 +93,12 @@
             </el-icon>
             <template #title><span>Proforma Invoice</span></template>
           </el-menu-item>
+          <el-menu-item v-if="canAccessInvoice" index="invoices">
+            <el-icon>
+              <Tickets />
+            </el-icon>
+            <template #title><span>Invoices</span></template>
+          </el-menu-item>
         </el-sub-menu>
 
         <el-menu-item v-if="isAdmin" index="diagnostics">
@@ -196,6 +202,12 @@
               </el-icon>
               <template #title><span>Proforma Invoice</span></template>
             </el-menu-item>
+            <el-menu-item v-if="canAccessInvoice" index="invoices">
+              <el-icon>
+                <Tickets />
+              </el-icon>
+              <template #title><span>Invoices</span></template>
+            </el-menu-item>
           </el-sub-menu>
 
         <el-menu-item v-if="isAdmin" index="diagnostics">
@@ -230,7 +242,7 @@
               <el-breadcrumb-item
                 v-else-if="!isSmallMobile && (activeTab === 'clients' || activeTab === 'quotations')">Master</el-breadcrumb-item>
               <el-breadcrumb-item
-                v-else-if="!isSmallMobile && (activeTab === 'activities' || activeTab === 'proforma')">Transactions</el-breadcrumb-item>
+                v-else-if="!isSmallMobile && (activeTab === 'activities' || activeTab === 'proforma' || activeTab === 'invoices')">Transactions</el-breadcrumb-item>
               <el-breadcrumb-item>{{ activeTabLabel }}</el-breadcrumb-item>
             </template>
           </el-breadcrumb>
@@ -398,6 +410,11 @@
             :initial-due="proformaRouteQuery.due" />
         </section>
 
+        <!-- Invoices Tab -->
+        <section v-else-if="activeTab === 'invoices' && canAccessInvoice" class="tab-section">
+          <InvoiceManagement />
+        </section>
+
 
         <!-- Diagnostics Tab -->
         <section v-else-if="activeTab === 'diagnostics'" class="tab-section">
@@ -539,6 +556,7 @@ const UserManagement = defineAsyncComponent(() => import('@/components/UserManag
 const ActivityManagement = defineAsyncComponent(() => import('@/components/ActivityManagement.vue'))
 const QuotationManagement = defineAsyncComponent(() => import('@/components/QuotationManagement.vue'))
 const ProformaInvoice = defineAsyncComponent(() => import('@/components/ProformaInvoice.vue'))
+const InvoiceManagement = defineAsyncComponent(() => import('@/components/InvoiceManagement.vue'))
 import axios from 'axios'
 import { useResponsive } from '@/composables/useResponsive'
 import { usePermissions } from '@/composables/usePermissions'
@@ -587,6 +605,7 @@ const {
   canAccessActivity,
   canAccessQuotation,
   canAccessProforma,
+  canAccessInvoice,
   isAdmin,
 } = usePermissions()
 
@@ -607,7 +626,7 @@ watch(isMobile, (mobile) => {
   }
 })
 
-const validTabs = ['dashboard', 'users', 'clients', 'rbac', 'activities', 'quotations', 'proforma', 'diagnostics', 'profile'] as const
+const validTabs = ['dashboard', 'users', 'clients', 'rbac', 'activities', 'quotations', 'proforma', 'invoices', 'diagnostics', 'profile'] as const
 type DashboardTab = (typeof validTabs)[number]
 
 const isTabAuthorized = (tab: string): boolean => {
@@ -617,6 +636,7 @@ const isTabAuthorized = (tab: string): boolean => {
   if (tab === 'activities') return canAccessActivity.value
   if (tab === 'quotations') return canAccessQuotation.value
   if (tab === 'proforma') return canAccessProforma.value
+  if (tab === 'invoices') return canAccessInvoice.value
   if (tab === 'diagnostics') return isAdmin.value
   return true
 }
@@ -665,6 +685,8 @@ const activeTabLabel = computed(() => {
       return 'Quotations'
     case 'proforma':
       return 'Proforma Invoice'
+    case 'invoices':
+      return 'Invoices'
     case 'diagnostics':
       return 'Diagnostics'
     case 'profile':

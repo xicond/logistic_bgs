@@ -1033,7 +1033,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 7. Update Quotation
 	updBody, _ := json.Marshal(map[string]interface{}{
-		"status": "Accepted",
+		"remark": "Updated Note Reference",
 	})
 	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/quotations/%d", quoID), bytes.NewBuffer(updBody))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -1047,8 +1047,8 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		Data models.Quotation `json:"data"`
 	}
 	json.Unmarshal(w.Body.Bytes(), &updRes)
-	if updRes.Data.Status != "Accepted" {
-		t.Errorf("Expected status 'Accepted', got '%s'", updRes.Data.Status)
+	if updRes.Data.Remark != "Updated Note Reference" {
+		t.Errorf("Expected remark 'Updated Note Reference', got '%s'", updRes.Data.Remark)
 	}
 
 	// 7a. Download Quotation Excel Template
@@ -1164,3 +1164,53 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	_ = dbInstance
 }
+
+func TestCommoditiesLookupEndpoint(t *testing.T) {
+	router, jwtService, _ := setupTestServerWithDB(t)
+	token := getAdminAccessToken(t, jwtService)
+
+	// 1. GET /api/v1/commodities
+	req, _ := http.NewRequest(http.MethodGet, "/api/v1/commodities", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for commodities list, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		Success bool               `json:"success"`
+		Message string             `json:"message"`
+		Data    []models.Commodity `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Failed to parse JSON: %v", err)
+	}
+
+	if len(resp.Data) != len(database.DefaultCommodities) {
+		t.Fatalf("Expected %d commodities, got %d", len(database.DefaultCommodities), len(resp.Data))
+	}
+
+	// 2. GET /api/v1/commodities/lookup?search=silver
+	reqLookup, _ := http.NewRequest(http.MethodGet, "/api/v1/commodities/lookup?search=silver", nil)
+	reqLookup.Header.Set("Authorization", "Bearer "+token)
+	wLookup := httptest.NewRecorder()
+	router.ServeHTTP(wLookup, reqLookup)
+
+	if wLookup.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for commodities lookup, got %d: %s", wLookup.Code, wLookup.Body.String())
+	}
+
+	var lookupResp struct {
+		Success bool               `json:"success"`
+		Data    []models.Commodity `json:"data"`
+	}
+	if err := json.Unmarshal(wLookup.Body.Bytes(), &lookupResp); err != nil {
+		t.Fatalf("Failed to parse lookup JSON: %v", err)
+	}
+	if len(lookupResp.Data) == 0 {
+		t.Fatalf("Expected filtered commodities for 'silver', got 0")
+	}
+}
+

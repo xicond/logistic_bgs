@@ -37,8 +37,18 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 		logLevel = logger.Error
 	}
 
+	dbLogger := logger.New(
+		log.Default(),
+		logger.Config{
+			SlowThreshold:             200 * time.Millisecond,
+			LogLevel:                  logLevel,
+			IgnoreRecordNotFoundError: true,
+			Colorful:                  cfg.AppEnv != "production",
+		},
+	)
+
 	gormConfig := &gorm.Config{
-		Logger: logger.Default.LogMode(logLevel),
+		Logger: dbLogger,
 		// PrepareStmt: true creates a prepared statement cache which speeds up repeated queries
 		PrepareStmt: true,
 		// SkipDefaultTransaction disables implicit transactions for single operations to maximize write throughput
@@ -73,7 +83,7 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 		}
 
 		if attempt < maxAttempts {
-			log.Printf("[Database] Connecting to %s:%s (attempt %d/%d) failed: %v. Retrying in 2s...",
+			log.Printf("[WARN] [Database] Connecting to %s:%s (attempt %d/%d) failed: %v. Retrying in 2s...",
 				cfg.DBHost, cfg.DBPort, attempt, maxAttempts, err)
 			time.Sleep(3 * time.Second)
 		}
@@ -96,7 +106,7 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 
 	// Initialize database custom enum types before AutoMigrate runs
 	if err := initDatabaseEnums(db, cfg.DBDriver); err != nil {
-		log.Printf("Warning: failed to initialize database enums: %v", err)
+		log.Printf("[WARN] [Database] Failed to initialize database enums: %v", err)
 	}
 
 	// Run auto migrations
@@ -109,29 +119,33 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 		&models.RolePermission{},
 		&models.UserRole{},
 		&models.Activity{},
+		&models.Commodity{},
 		&models.Quotation{},
 		&models.QuotationRoute{},
 		&models.QuotationPricingItem{},
 		&models.ExchangeRate{},
 		&models.Holiday{},
+		&models.Invoice{},
+		&models.InvoiceDetail{},
 	); err != nil {
 		return nil, fmt.Errorf("failed to auto migrate models: %w", err)
 	}
 
 	// Safely clean up deprecated columns and migrate existing records
 	if err := runSchemaMigrations(db); err != nil {
-		log.Printf("Warning: schema migration encountered an issue: %v", err)
+		log.Printf("[WARN] [Database] Schema migration encountered an issue: %v", err)
 	}
 
 	// Synchronize high-performance, partial, and compound database indexes
 	if err := syncDatabaseIndexes(db); err != nil {
-		log.Printf("Warning: index synchronization encountered an issue: %v", err)
+		log.Printf("[WARN] [Database] Index synchronization encountered an issue: %v", err)
 	}
 
 	instance := &DBInstance{DB: db}
 	validator.SetDefaultDB(db)
 	instance.SeedDefaultUser(context.Background())
 	instance.SeedRBAC(context.Background())
+	instance.SeedCommodities(context.Background())
 
 	return instance, nil
 }
@@ -145,7 +159,7 @@ func (d *DBInstance) SeedDefaultUser(ctx context.Context) {
 	var count int64
 	// Always use WithContext to support cancellation
 	if err := d.DB.WithContext(ctx).Model(&models.User{}).Count(&count).Error; err != nil {
-		log.Printf("Warning: failed to count users during seed: %v", err)
+		log.Printf("[WARN] [Database] Failed to count users during seed: %v", err)
 		return
 	}
 
@@ -157,14 +171,14 @@ func (d *DBInstance) SeedDefaultUser(ctx context.Context) {
 			IsActive: true,
 		}
 		if err := adminUser.SetPassword("password"); err != nil {
-			log.Printf("Failed to hash default admin password: %v", err)
+			log.Printf("[ERROR] [Database] Failed to hash default admin password: %v", err)
 			return
 		}
 
 		if err := d.DB.WithContext(ctx).Create(&adminUser).Error; err != nil {
-			log.Printf("Failed to seed default admin user: %v", err)
+			log.Printf("[ERROR] [Database] Failed to seed default admin user: %v", err)
 		} else {
-			log.Printf("Seeded default admin user: username=admin password=password")
+			log.Printf("[INFO] [Database] Seeded default admin user: username=admin password=password")
 		}
 	}
 }
@@ -200,6 +214,10 @@ func (d *DBInstance) SeedRBAC(ctx context.Context) {
 		{Resource: "proforma", Action: "read", Slug: models.PermProformaRead},
 		{Resource: "proforma", Action: "generate", Slug: models.PermProformaGenerate},
 		{Resource: "proforma", Action: "all", Slug: models.PermProformaAll},
+		{Resource: "invoice", Action: "read", Slug: models.PermInvoiceRead},
+		{Resource: "invoice", Action: "write", Slug: models.PermInvoiceWrite},
+		{Resource: "invoice", Action: "delete", Slug: models.PermInvoiceDelete},
+		{Resource: "invoice", Action: "all", Slug: models.PermInvoiceAll},
 		{Resource: "all", Action: "all", Slug: models.PermAll},
 	}
 
@@ -258,6 +276,86 @@ func (d *DBInstance) SeedRBAC(ctx context.Context) {
 				}
 				_ = d.DB.WithContext(ctx).Create(&ur).Error
 			}
+		}
+	}
+}
+
+// DefaultCommodities defines the standard initial 37 commodities for logistics operations.
+var DefaultCommodities = []string{
+	"Aloy Bar",
+	"Aloy Gold",
+	"Bag / Pouch",
+	"Bank Notes",
+	"Blue Box",
+	"Credit Card",
+	"Crucible",
+	"Diamond",
+	"Document",
+	"Dore",
+	"Fine Gold Sheets",
+	"Gold",
+	"Gold Bars",
+	"Gold Cast Bars",
+	"Gold Coin",
+	"Gold Granules",
+	"Gold Jewellery",
+	"Gold Pendant",
+	"Gold Scrap",
+	"Hologram",
+	"Jewelery",
+	"Luxury Goods",
+	"Luxury Watch",
+	"Pearls",
+	"Platinum Bars",
+	"Precious Stone",
+	"Sample",
+	"Sample Dore",
+	"Sample Gold & Silver",
+	"Sapphire",
+	"Security Items",
+	"Silver",
+	"Silver Bars",
+	"Silver Granules",
+	"Slag/Sample",
+	"Spare Part",
+	"Tax Stamp",
+}
+
+// SeedCommodities inserts the default 37 commodities into the commodities table if they do not exist.
+// Optimized with bulk lookups and pre-allocated slices to minimize allocations and database latency.
+func (d *DBInstance) SeedCommodities(ctx context.Context) {
+	if d == nil || d.DB == nil {
+		return
+	}
+	if err := ctx.Err(); err != nil {
+		return
+	}
+
+	var existing []string
+	if err := d.DB.WithContext(ctx).Model(&models.Commodity{}).
+		Where("deleted_at IS NULL").
+		Pluck("nama", &existing).Error; err != nil {
+		log.Printf("[WARN] [Database] Failed to fetch existing commodities during seed: %v", err)
+		return
+	}
+
+	existMap := make(map[string]struct{}, len(existing))
+	for _, name := range existing {
+		existMap[name] = struct{}{}
+	}
+
+	toInsert := make([]models.Commodity, 0, len(DefaultCommodities))
+	for _, name := range DefaultCommodities {
+		if _, ok := existMap[name]; !ok {
+			toInsert = append(toInsert, models.Commodity{Nama: name})
+		}
+	}
+
+	if len(toInsert) > 0 {
+		if err := d.DB.WithContext(ctx).Create(&toInsert).Error; err != nil {
+			log.Printf("[WARN] [Database] Failed to seed default commodities: %v", err)
+		} else {
+			log.Printf("[INFO] [Database] Successfully seeded %d default commodities", len(toInsert))
 		}
 	}
 }
@@ -525,6 +623,11 @@ func runSchemaMigrations(db *gorm.DB) error {
 		db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_holidays_date_active ON holidays (date) WHERE deleted_at IS NULL`)
 	}
 
+	// 5b. Commodities: ensure active unique constraint on nama WHERE deleted_at IS NULL
+	if m.HasTable(&models.Commodity{}) {
+		db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_active ON commodities (nama) WHERE deleted_at IS NULL`)
+	}
+
 	// 5. Users: drop deprecated email column if it exists
 	if m.HasColumn(&models.User{}, "email") {
 		_ = m.DropColumn(&models.User{}, "email")
@@ -555,7 +658,318 @@ func runSchemaMigrations(db *gorm.DB) error {
 		}
 	}
 
+	// 8. Clients: ensure troyounce_rate exists and migrate tryounce to troyounce
+	if m.HasTable(&models.Client{}) {
+		if db.Dialector.Name() == "postgres" {
+			db.Exec(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS troyounce_rate numeric(15,4)`)
+			db.Exec(`UPDATE clients SET weight_type = 'troyounce' WHERE weight_type::text = 'tryounce'`)
+			db.Exec(`UPDATE clients SET troyounce_rate = 32.151 WHERE weight_type::text = 'troyounce' AND (troyounce_rate IS NULL OR troyounce_rate <= 0)`)
+		}
+	}
+
+	// 8. Install stored functions for quotation route matching if PostgreSQL
+	if db.Dialector.Name() == "postgres" {
+		if err := initRouteMatchingFunctions(db); err != nil {
+			if isPgProcUniqueConstraintErr(err) {
+				log.Printf("[INFO] [Database] Route matching functions already created concurrently by another replica: %v", err)
+			} else {
+				log.Printf("[WARN] [Database] Failed to initialize route matching functions: %v", err)
+			}
+		}
+	}
+
 	return nil
+}
+
+// isPgProcUniqueConstraintErr checks if error is caused by concurrent insertion into pg_proc system catalog.
+func isPgProcUniqueConstraintErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	errStr := strings.ToLower(err.Error())
+	return strings.Contains(errStr, "pg_proc_proname_args_nsp_index") ||
+		(strings.Contains(errStr, "23505") && strings.Contains(errStr, "pg_proc"))
+}
+
+// initRouteMatchingFunctions installs or updates is_city_match and match_quotation_routes_by_activity_ids in PostgreSQL.
+func initRouteMatchingFunctions(db *gorm.DB) error {
+	if db.Dialector.Name() != "postgres" {
+		return nil
+	}
+
+	isCityMatchSQL := `
+CREATE OR REPLACE FUNCTION is_city_match(city1 TEXT, city2 TEXT) 
+RETURNS BOOLEAN AS $$
+DECLARE
+    c1 TEXT := LOWER(TRIM(COALESCE(city1, '')));
+    c2 TEXT := LOWER(TRIM(COALESCE(city2, '')));
+    rKey TEXT;
+    region_map JSONB := '{
+        "jabodetabek": [
+            "jakarta", "dki jakarta", "bogor", "depok", "tangerang", 
+            "tangerang selatan", "tangsel", "bekasi", "jabodetabek"
+        ],
+        "jabotabek": [
+            "jakarta", "dki jakarta", "bogor", "tangerang", 
+            "tangerang selatan", "tangsel", "bekasi", "jabotabek"
+        ],
+        "bandung raya": [
+            "bandung", "kota bandung", "kabupaten bandung", "bandung barat", 
+            "cimahi", "bandung raya"
+        ],
+        "surabaya raya": [
+            "surabaya", "sidoarjo", "gresik", "surabaya raya"
+        ],
+        "solo raya": [
+            "solo", "surakarta", "sukoharjo", "karanganyar", "klaten", 
+            "boyolali", "sragen", "solo raya"
+        ],
+        "bali": [
+            "bali", "kuta", "denpasar", "badung", "sanur", "ubud", "nusa dua", "nusadua"
+        ],
+        "yogyakarta": [
+            "yogyakarta", "jogja", "yogya", "diy"
+        ],
+        "lampung": [
+            "lampung", "bandar lampung", "tanjung karang", "tanjungkarang"
+        ]
+    }'::JSONB;
+BEGIN
+    IF c1 = '' OR c2 = '' THEN
+        RETURN FALSE;
+    END IF;
+
+    -- Strip common prefixes like 'bri kc ', 'kc ', 'kcp '
+    c1 := REGEXP_REPLACE(c1, '^(bri\s+kc\s+|bri\s+kcp\s+|kc\s+|kcp\s+|kantor\s+cabang\s+)', '');
+    c2 := REGEXP_REPLACE(c2, '^(bri\s+kc\s+|bri\s+kcp\s+|kc\s+|kcp\s+|kantor\s+cabang\s+)', '');
+
+    -- 1. Exact Match
+    IF c1 = c2 THEN
+        RETURN TRUE;
+    END IF;
+
+    -- 2. General Region Check (Bi-directional region key)
+    IF (region_map ? c1 AND region_map->c1 @> to_jsonb(c2)) OR
+       (region_map ? c2 AND region_map->c2 @> to_jsonb(c1)) THEN
+        RETURN TRUE;
+    END IF;
+
+    -- Cross-check elements within any region list (e.g. kuta and bali)
+    FOR rKey IN SELECT jsonb_object_keys(region_map) LOOP
+        IF (region_map->rKey @> to_jsonb(c1)) AND (region_map->rKey @> to_jsonb(c2)) THEN
+            RETURN TRUE;
+        END IF;
+    END LOOP;
+
+    -- 3. Prefix / Word Match (e.g. 'Semarang Pandanaran' starts with 'Semarang')
+    IF length(c1) >= 4 AND length(c2) >= 4 THEN
+        IF c1 LIKE c2 || ' %' OR c2 LIKE c1 || ' %' THEN
+            RETURN TRUE;
+        END IF;
+    END IF;
+
+    RETURN FALSE;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+`
+
+	matchRoutesSQL := `
+CREATE OR REPLACE FUNCTION match_quotation_routes_by_activity_ids(
+    p_quotation_id BIGINT,
+    p_activity_ids BIGINT[]
+)
+RETURNS TABLE (
+    activity_id            BIGINT,
+    instruction_no         VARCHAR,
+    shipment               VARCHAR,
+    from_location          VARCHAR,
+    to_location            VARCHAR,
+    from_post_code         VARCHAR,
+    to_post_code           VARCHAR,
+    matched_route_id       BIGINT,
+    route_name             VARCHAR,
+    route_type             VARCHAR,
+    origin_name            VARCHAR,
+    destination_name       VARCHAR,
+    origin_post_code       VARCHAR,
+    dest_post_code         VARCHAR,
+    is_viseverse           BOOLEAN,
+    matched_precedence     INT,
+    precedence_desc        TEXT
+) 
+LANGUAGE plpgsql
+STABLE
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT 
+        a.id                        AS activity_id,
+        a.instruction_no,
+        a.shipment,
+        a.from_location,
+        a.to_location,
+        a.from_post_code,
+        a.to_post_code,
+        matched.route_id            AS matched_route_id,
+        matched.route_name,
+        matched.route_type,
+        matched.origin_name,
+        matched.destination_name,
+        matched.origin_post_code,
+        matched.dest_post_code,
+        matched.viseverse           AS is_viseverse,
+        matched.precedence_level    AS matched_precedence,
+        matched.precedence_desc
+    FROM activities a
+    LEFT JOIN clients c ON c.client_id = a.client_id AND c.deleted_at IS NULL
+    LEFT JOIN LATERAL (
+        SELECT 
+            qr.route_id,
+            qr.route_name,
+            qr.route_type,
+            qr.origin_name,
+            qr.destination_name,
+            qr.origin_post_code,
+            qr.dest_post_code,
+            qr.viseverse,
+            CASE
+                -- 1. OriginPostCode - DestPostCode (Direct)
+                WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
+                     AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) 
+                     AND LOWER(TRIM(qr.dest_post_code))   = LOWER(TRIM(a.to_post_code))
+                    THEN 1
+                -- 1b. OriginPostCode - DestPostCode (Viseverse)
+                WHEN qr.viseverse 
+                     AND NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
+                     AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) 
+                     AND LOWER(TRIM(qr.dest_post_code))   = LOWER(TRIM(a.from_post_code))
+                    THEN 2
+
+                -- 2. OriginPostCode - DestinationName (Direct)
+                WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) 
+                     AND is_city_match(qr.destination_name, a.to_location)
+                    THEN 3
+                -- 2b. OriginPostCode - DestinationName (Viseverse)
+                WHEN qr.viseverse 
+                     AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) 
+                     AND is_city_match(qr.destination_name, a.from_location)
+                    THEN 4
+
+                -- 3. OriginName - DestPostCode (Direct)
+                WHEN NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code))
+                     AND is_city_match(qr.origin_name, a.from_location)
+                    THEN 5
+                -- 3b. OriginName - DestPostCode (Viseverse)
+                WHEN qr.viseverse 
+                     AND NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code))
+                     AND is_city_match(qr.origin_name, a.to_location)
+                    THEN 6
+
+                -- 4. OriginName - DestinationName (Direct)
+                WHEN is_city_match(qr.origin_name, a.from_location) 
+                     AND is_city_match(qr.destination_name, a.to_location)
+                    THEN 7
+                -- 4b. OriginName - DestinationName (Viseverse)
+                WHEN qr.viseverse 
+                     AND is_city_match(qr.origin_name, a.to_location) 
+                     AND is_city_match(qr.destination_name, a.from_location)
+                    THEN 8
+
+                -- Fallback Default Domestic
+                ELSE 9
+            END AS precedence_level,
+
+            CASE
+                WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code))
+                    THEN '1. OriginPostCode - DestPostCode (Direct)'
+                WHEN qr.viseverse AND NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code))
+                    THEN '1. OriginPostCode - DestPostCode (Viseverse)'
+                WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) AND is_city_match(qr.destination_name, a.to_location)
+                    THEN '2. OriginPostCode - DestinationName (Direct, Regional Aliases Supported)'
+                WHEN qr.viseverse AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) AND is_city_match(qr.destination_name, a.from_location)
+                    THEN '2. OriginPostCode - DestinationName (Viseverse, Regional Aliases Supported)'
+                WHEN NULLIF(TRIM(a.to_post_code), '') IS NOT NULL AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code)) AND is_city_match(qr.origin_name, a.from_location)
+                    THEN '3. OriginName - DestPostCode (Direct, Regional Aliases Supported)'
+                WHEN qr.viseverse AND NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code)) AND is_city_match(qr.origin_name, a.to_location)
+                    THEN '3. OriginName - DestPostCode (Viseverse, Regional Aliases Supported)'
+                WHEN is_city_match(qr.origin_name, a.from_location) AND is_city_match(qr.destination_name, a.to_location)
+                    THEN '4. OriginName - DestinationName (Direct, Regional Aliases Supported)'
+                WHEN qr.viseverse AND is_city_match(qr.origin_name, a.to_location) AND is_city_match(qr.destination_name, a.from_location)
+                    THEN '4. OriginName - DestinationName (Viseverse, Regional Aliases Supported)'
+                ELSE 'Fallback Domestic Default'
+            END AS precedence_desc
+
+        FROM quotation_routes qr
+        WHERE qr.quotation_id = p_quotation_id
+          AND qr.deleted_at IS NULL
+          AND qr.route_type = CASE 
+              WHEN LOWER(COALESCE(a.shipment, '')) LIKE '%export%' THEN 'export'
+              WHEN LOWER(COALESCE(a.shipment, '')) LIKE '%import%' THEN 'import'
+              ELSE 'domestic'
+          END
+          AND (
+              qr.route_type <> 'export' 
+              OR c.carrier_code IS NULL 
+              OR TRIM(c.carrier_code) = '' 
+              OR LOWER(TRIM(COALESCE(qr.carrier_code, ''))) = LOWER(TRIM(c.carrier_code))
+          )
+          AND (
+              -- Match 1
+              (NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL AND
+               NULLIF(TRIM(qr.origin_post_code), '') IS NOT NULL AND NULLIF(TRIM(qr.dest_post_code), '') IS NOT NULL AND
+               ((LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code)))
+                OR (qr.viseverse AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code)))))
+              -- Match 2
+              OR (NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND NULLIF(TRIM(qr.origin_post_code), '') IS NOT NULL AND
+                  ((LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) AND is_city_match(qr.destination_name, a.to_location))
+                   OR (qr.viseverse AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) AND is_city_match(qr.destination_name, a.from_location))))
+              -- Match 3
+              OR (NULLIF(TRIM(a.to_post_code), '') IS NOT NULL AND NULLIF(TRIM(qr.dest_post_code), '') IS NOT NULL AND
+                  ((LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code)) AND is_city_match(qr.origin_name, a.from_location))
+                   OR (qr.viseverse AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code)) AND is_city_match(qr.origin_name, a.to_location))))
+              -- Match 4
+              OR ((is_city_match(qr.origin_name, a.from_location) AND is_city_match(qr.destination_name, a.to_location))
+                  OR (qr.viseverse AND is_city_match(qr.origin_name, a.to_location) AND is_city_match(qr.destination_name, a.from_location)))
+              -- Fallback Domestic
+              OR (qr.route_type = 'domestic' AND
+                  COALESCE(TRIM(qr.origin_name), '') = '' AND COALESCE(TRIM(qr.destination_name), '') = '' AND
+                  COALESCE(TRIM(qr.origin_post_code), '') = '' AND COALESCE(TRIM(qr.dest_post_code), '') = '')
+          )
+        ORDER BY precedence_level ASC
+        LIMIT 1
+    ) matched ON TRUE
+    WHERE a.id = ANY(p_activity_ids)
+      AND a.deleted_at IS NULL
+    ORDER BY a.id ASC;
+END;
+$$;
+`
+
+	// Use an advisory transaction lock so concurrent replicas (e.g. Swarm/K8s) serialize
+	// function creation and avoid catalog race condition on pg_proc_proname_args_nsp_index.
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(718293847192)").Error; err != nil {
+			return fmt.Errorf("failed to acquire route matching advisory lock: %w", err)
+		}
+
+		if err := tx.Exec(isCityMatchSQL).Error; err != nil {
+			return fmt.Errorf("failed to create is_city_match function: %w", err)
+		}
+
+		if err := tx.Exec(matchRoutesSQL).Error; err != nil {
+			return fmt.Errorf("failed to create match_quotation_routes_by_activity_ids function: %w", err)
+		}
+
+		return nil
+	})
 }
 
 // initDatabaseEnums ensures custom ENUM types exist in PostgreSQL before GORM AutoMigrate runs.
@@ -700,7 +1114,38 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 		_ = db.Exec(fmt.Sprintf("ALTER TYPE kurs_type ADD VALUE IF NOT EXISTS '%s'", k)).Error
 	}
 
-	// 5. Create or ensure weight_type enum
+	// 5. Create or ensure weight_type enum (net, gross, troyounce)
+	// Prune legacy 'tryounce' value if present in existing PostgreSQL database
+	pruneLegacyWeightSQL := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_enum e 
+				JOIN pg_type t ON e.enumtypid = t.oid 
+				WHERE t.typname = 'weight_type' AND e.enumlabel = 'tryounce'
+			) THEN
+				IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'clients') THEN
+					ALTER TABLE clients ALTER COLUMN weight_type DROP DEFAULT;
+					ALTER TABLE clients ALTER COLUMN weight_type TYPE varchar(32) USING weight_type::varchar;
+					UPDATE clients SET weight_type = 'troyounce' WHERE weight_type = 'tryounce';
+					UPDATE clients SET weight_type = 'net' WHERE weight_type IS NULL OR weight_type NOT IN ('net', 'gross', 'troyounce');
+				END IF;
+
+				DROP TYPE IF EXISTS weight_type CASCADE;
+
+				CREATE TYPE weight_type AS ENUM ('net', 'gross', 'troyounce');
+
+				IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'clients') THEN
+					ALTER TABLE clients ALTER COLUMN weight_type TYPE weight_type USING weight_type::weight_type;
+					ALTER TABLE clients ALTER COLUMN weight_type SET DEFAULT 'net'::weight_type;
+					ALTER TABLE clients ALTER COLUMN weight_type SET NOT NULL;
+					CREATE INDEX IF NOT EXISTS idx_clients_weight_type ON clients (weight_type);
+				END IF;
+			END IF;
+		END$$;
+	`
+	_ = db.Exec(pruneLegacyWeightSQL).Error
+
 	var weightVals []string
 	for _, w := range models.AllWeightTypes {
 		weightVals = append(weightVals, fmt.Sprintf("'%s'", w))
@@ -744,7 +1189,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 				WHERE table_name = 'clients' AND column_name = 'weight_type' AND udt_name != 'weight_type'
 			) THEN
 				ALTER TABLE clients ALTER COLUMN weight_type DROP DEFAULT;
-				UPDATE clients SET weight_type = 'net' WHERE weight_type IS NULL OR weight_type::text NOT IN ('net', 'gross', 'tryounce');
+				UPDATE clients SET weight_type = 'net' WHERE weight_type IS NULL OR weight_type::text NOT IN ('net', 'gross', 'troyounce');
 				ALTER TABLE clients ALTER COLUMN weight_type TYPE weight_type USING weight_type::weight_type;
 				ALTER TABLE clients ALTER COLUMN weight_type SET DEFAULT 'net'::weight_type;
 				ALTER TABLE clients ALTER COLUMN weight_type SET NOT NULL;
@@ -867,6 +1312,28 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 		return fmt.Errorf("failed to migrate quotation_pricing_items.is_include_vat column: %w", err)
 	}
 
+	// 10. Create or ensure inst_combine_type enum
+	var instCombineVals []string
+	for _, ic := range models.AllInstCombineTypes {
+		instCombineVals = append(instCombineVals, fmt.Sprintf("'%s'", ic))
+	}
+	createInstCombineSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'inst_combine_type') THEN
+				CREATE TYPE inst_combine_type AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(instCombineVals, ", "))
+
+	if err := db.Exec(createInstCombineSQL).Error; err != nil {
+		return fmt.Errorf("failed to create inst_combine_type enum type: %w", err)
+	}
+
+	for _, ic := range models.AllInstCombineTypes {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE inst_combine_type ADD VALUE IF NOT EXISTS '%s'", ic)).Error
+	}
+
 	return nil
 }
 
@@ -904,6 +1371,7 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_clients_kurs ON clients (kurs)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_kurs_active ON clients (kurs) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_clients_weight_type ON clients (weight_type)",
+		"CREATE INDEX IF NOT EXISTS idx_clients_inst_combine ON clients (inst_combine)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_deleted ON clients (deleted_at)",
 
 		// Exchange Rates
@@ -913,6 +1381,10 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		// Holidays
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_holidays_date_active ON holidays (date) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_holidays_deleted ON holidays (deleted_at)",
+
+		// Commodities
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_active ON commodities (nama) WHERE deleted_at IS NULL",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_deleted ON commodities (nama, deleted_at)",
 
 		// Quotations & Routes
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotations_no ON quotations (quotation_no)",
@@ -950,11 +1422,20 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_refresh_user_id ON refresh_tokens (user_id)",
 		"CREATE INDEX IF NOT EXISTS idx_refresh_active_lookup ON refresh_tokens (token_hash, revoked, expires_at)",
 		"CREATE INDEX IF NOT EXISTS idx_refresh_deleted ON refresh_tokens (deleted_at)",
+
+		// Invoices & Invoice Details
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_number_active ON invoices (invoice_number) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_invoices_client_id ON invoices (client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoices_period ON invoices (period)",
+		"CREATE INDEX IF NOT EXISTS idx_invoices_deleted ON invoices (deleted_at)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_invoice_id ON invoice_details (invoice_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_activity_id ON invoice_details (activity_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_deleted ON invoice_details (deleted_at)",
 	}
 
 	for _, stmt := range indexStatements {
 		if err := db.Exec(stmt).Error; err != nil {
-			log.Printf("Warning: failed to execute index statement '%s': %v", stmt, err)
+			log.Printf("[WARN] [Database] Failed to execute index statement '%s': %v", stmt, err)
 		}
 	}
 

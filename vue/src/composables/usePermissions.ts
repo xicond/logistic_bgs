@@ -151,6 +151,7 @@ export function usePermissions() {
     return hasPermission('quotation:import') || hasPermission('quotation:*')
   })
   const canAccessProforma = computed<boolean>(() => menus.value.includes('proforma') || canRead('proforma') || canRead('activity') || canRead('quotation'))
+  const canAccessInvoice = computed<boolean>(() => menus.value.includes('invoices') || canRead('invoice'))
   const canAccessAdmin = computed<boolean>(() => {
     return (
       canAccessUserManagement.value ||
@@ -166,7 +167,8 @@ export function usePermissions() {
   const canAccessTransactions = computed<boolean>(() => {
     return (
       canAccessActivity.value ||
-      canAccessProforma.value
+      canAccessProforma.value ||
+      canAccessInvoice.value
     )
   })
 
@@ -189,6 +191,7 @@ export function usePermissions() {
     canAccessActivity,
     canAccessQuotation,
     canAccessProforma,
+    canAccessInvoice,
     canAccessAdmin,
     canAccessMaster,
     canAccessTransactions,

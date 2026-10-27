@@ -75,18 +75,20 @@ func (f FlexFloat) FloatPtr() *float64 {
 
 // QuotationPricingItemRequest defines payload for a single pricing line breakdown.
 type QuotationPricingItemRequest struct {
+	ItemID        *uint                `json:"item_id"`
 	ChargeName    string               `json:"charge_name" validate:"required,min=1,max=255"`
 	MinValueTier  FlexFloat            `json:"min_value_tier"`
 	MaxValueTier  FlexFloat            `json:"max_value_tier"`
 	RateAmount   *float64            `json:"rate_amount" validate:"omitempty,gte=0"`
 	ChargeDenom  models.ChargeDenom  `json:"charge_denom" validate:"required,oneof=USD IDR Percent"`
-	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg per_base per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
+	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg progressive_val_per_base per_base per_vaulting per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
 	IsIncludeVAT *models.VatType     `json:"is_include_vat" validate:"omitempty,oneof=1_1 11"`
 	SortOrder    int                 `json:"sort_order"`
 }
 
 // QuotationRouteRequest defines payload for a single flight/transit route on quotation.
 type QuotationRouteRequest struct {
+	RouteID         *uint                         `json:"route_id"`
 	RouteName       string                        `json:"route_name" validate:"required,min=1,max=255"`
 	CarrierCode     string                        `json:"carrier_code" validate:"omitempty,max=32"`
 	RouteType       models.RouteType              `json:"route_type" validate:"omitempty,oneof=domestic export import vaulting"`
@@ -311,12 +313,20 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 			}
 			minTier := pi.MinValueTier.FloatPtr()
 			maxTier := pi.MaxValueTier.FloatPtr()
-			if !cMatrix.SupportsTiering() && cMatrix != models.ChargeMatrixPerAdditionalKg {
+			if !cMatrix.SupportsTiering() && !cMatrix.SupportsProgressiveTier() {
 				if minTier != nil && *minTier <= 0 {
 					minTier = nil
 				}
 				if maxTier != nil && *maxTier <= 0 {
 					maxTier = nil
+				}
+			}
+			if cMatrix == models.ChargeMatrixPercentageBase || cMatrix == models.ChargeMatrixPerVaulting || cMatrix == models.ChargeMatrixPerHolidayBase || cMatrix == models.ChargeMatrixProgressiveValPerBase {
+				if cDenom != models.ChargeDenomPercent {
+					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+						"charge_denom": {fmt.Sprintf("Charge matrix '%s' requires charge_denom to be 'Percent'", cMatrix)},
+					})
+					return
 				}
 			}
 			if cMatrix == models.ChargeMatrixPerAdditionalKg {
@@ -336,6 +346,9 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 					})
 					return
 				}
+			} else if cMatrix == models.ChargeMatrixProgressiveValPerBase {
+				// progressive_val_per_base: min_value_tier is base limit threshold and max_value_tier is block interval / tolerance,
+				// so min_value_tier can validly be greater than max_value_tier.
 			} else {
 				if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
 					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
@@ -517,12 +530,20 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 				}
 				minTier := pi.MinValueTier.FloatPtr()
 				maxTier := pi.MaxValueTier.FloatPtr()
-				if !cMatrix.SupportsTiering() && cMatrix != models.ChargeMatrixPerAdditionalKg {
+				if !cMatrix.SupportsTiering() && !cMatrix.SupportsProgressiveTier() {
 					if minTier != nil && *minTier <= 0 {
 						minTier = nil
 					}
 					if maxTier != nil && *maxTier <= 0 {
 						maxTier = nil
+					}
+				}
+				if cMatrix == models.ChargeMatrixPercentageBase || cMatrix == models.ChargeMatrixPerVaulting || cMatrix == models.ChargeMatrixPerHolidayBase || cMatrix == models.ChargeMatrixProgressiveValPerBase {
+					if cDenom != models.ChargeDenomPercent {
+						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+							"charge_denom": {fmt.Sprintf("Charge matrix '%s' requires charge_denom to be 'Percent'", cMatrix)},
+						})
+						return
 					}
 				}
 				if cMatrix == models.ChargeMatrixPerAdditionalKg {
@@ -542,6 +563,9 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 						})
 						return
 					}
+				} else if cMatrix == models.ChargeMatrixProgressiveValPerBase {
+					// progressive_val_per_base: min_value_tier is base limit threshold and max_value_tier is block interval / tolerance,
+					// so min_value_tier can validly be greater than max_value_tier.
 				} else {
 					if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
 						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
@@ -554,7 +578,12 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 				if vatType != nil && *vatType == "" {
 					vatType = nil
 				}
+				var itemID uint
+				if pi.ItemID != nil {
+					itemID = *pi.ItemID
+				}
 				items = append(items, models.QuotationPricingItem{
+					ItemID:       itemID,
 					ChargeName:   pi.ChargeName,
 					MinValueTier: minTier,
 					MaxValueTier: maxTier,
@@ -566,7 +595,12 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 				})
 			}
 
+			var routeID uint
+			if r.RouteID != nil {
+				routeID = *r.RouteID
+			}
 			routes = append(routes, models.QuotationRoute{
+				RouteID:         routeID,
 				RouteName:       r.RouteName,
 				CarrierCode:     r.CarrierCode,
 				RouteType:       rType,
@@ -586,6 +620,12 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, services.ErrQuotationNotFound) {
 			response.Error(c, http.StatusNotFound, "Quotation not found", "No quotation found with ID "+idParam)
+			return
+		}
+		if errors.Is(err, services.ErrQuotationLocked) {
+			response.ValidationError(c, http.StatusBadRequest, "Quotation is locked", map[string][]string{
+				"status": {err.Error()},
+			})
 			return
 		}
 		if errors.Is(err, services.ErrQuotationNoTaken) {
@@ -635,6 +675,12 @@ func (h *QuotationHandler) Delete(c *gin.Context) {
 	if err := h.service.Delete(ctx, uint(id), deletedBy); err != nil {
 		if errors.Is(err, services.ErrQuotationNotFound) {
 			response.Error(c, http.StatusNotFound, "Quotation not found", "No quotation found with ID "+idParam)
+			return
+		}
+		if errors.Is(err, services.ErrQuotationLocked) {
+			response.ValidationError(c, http.StatusBadRequest, "Quotation is locked", map[string][]string{
+				"status": {err.Error()},
+			})
 			return
 		}
 		response.Error(c, http.StatusInternalServerError, "Failed to delete quotation", err.Error())

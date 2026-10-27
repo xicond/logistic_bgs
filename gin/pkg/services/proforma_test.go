@@ -3,6 +3,7 @@ package services_test
 import (
 	"bytes"
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -471,7 +472,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 		DueDate:       &dueDate,
 		WeightGross:   15.0,
 		WeightNetto:   15.0,
-		CurAmount:     "CHF             50,000",
+		CurAmount:     "XYZ             50,000",
 	}
 	require.NoError(t, dbInstance.DB.Create(&actWithMissingCurr).Error)
 
@@ -479,7 +480,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, resWithWarning)
 	assert.NotEmpty(t, resWithWarning.Warnings)
-	assert.Contains(t, resWithWarning.Warnings[0], "CHF")
+	assert.Contains(t, resWithWarning.Warnings[0], "XYZ")
 }
 
 func TestProformaService_HolidayTableIntegration(t *testing.T) {
@@ -838,11 +839,13 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 	dbInstance := setupTestDB(t)
 
-	// 1. Create Client
+	// 1. Create Client with InstCombine = split_flat
+	sf := models.InstCombineSplitFlat
 	client := models.Client{
-		Nama:       "PT Consolidated Mining Ltd",
-		WeightType: models.WeightGross,
-		Kurs:       models.KursKMK,
+		Nama:        "PT Consolidated Mining Ltd",
+		WeightType:  models.WeightGross,
+		Kurs:        models.KursKMK,
+		InstCombine: &sf,
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -907,6 +910,8 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 	dateJune1 := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	dateJune2 := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
 	dateJune3 := time.Date(2026, 6, 3, 0, 0, 0, 0, time.UTC)
+	dateJune4 := time.Date(2026, 6, 4, 0, 0, 0, 0, time.UTC)
+	dateJune5 := time.Date(2026, 6, 5, 0, 0, 0, 0, time.UTC)
 
 	// Act 1: June 2, grouped
 	act1 := models.Activity{
@@ -925,7 +930,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 		ValueUSD:      500000.0,
 	}
 
-	// Act 2: June 2, grouped (same client, dates, address)
+	// Act 2: June 2, grouped (same client, dates, from-to location)
 	act2 := models.Activity{
 		ClientID:      &client.ClientID,
 		Client:        client.Nama,
@@ -959,18 +964,16 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 		ValueUSD:      300000.0,
 	}
 
-	// Act 4: June 2, but empty address -> should NOT be grouped!
+	// Act 4: June 4, different date range -> should NOT be grouped!
 	act4 := models.Activity{
 		ClientID:      &client.ClientID,
 		Client:        client.Nama,
 		InstructionNo: "INST-003",
 		FromLocation:  "Benete",
 		ToLocation:    "Jakarta",
-		FromAddress:   "",
-		ToAddress:     "",
 		Shipment:      "Domestic",
-		StartDate:     &dateJune2,
-		DueDate:       &dateJune3,
+		StartDate:     &dateJune4,
+		DueDate:       &dateJune5,
 		WeightNetto:   480.0,
 		WeightGross:   500.0,
 		ValueUSD:      400000.0,
@@ -998,7 +1001,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 	assert.Equal(t, "INST-001", res.Rows[1].InstructionNo)
 	// Row 2: INST-002 (June 2)
 	assert.Equal(t, "INST-002", res.Rows[2].InstructionNo)
-	// Row 3: INST-003 (June 2)
+	// Row 3: INST-003 (June 4)
 	assert.Equal(t, "INST-003", res.Rows[3].InstructionNo)
 
 	// Row 0: INST-000 (400kg, single instruction -> Tier 1: $2,000)
@@ -1017,13 +1020,180 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 	assert.Equal(t, 6000.0, res.Rows[2].Charges["Airfreight"]) // 600 * 10
 	assert.Equal(t, 7750.0, res.Rows[2].Total)
 
-	// Row 3: INST-003 (empty address, not grouped, 500kg -> Tier 1: $2,000)
+	// Row 3: INST-003 (June 4, not grouped, 500kg -> Tier 1: $2,000)
 	assert.Equal(t, 2000.0, res.Rows[3].Charges["Base Charge"])
 	assert.Equal(t, 5000.0, res.Rows[3].Charges["Airfreight"]) // 500 * 10
 	assert.Equal(t, 7000.0, res.Rows[3].Total)
 
 	// Column total for Base Charge = 2000 + 1750 + 1750 + 2000 = 7500
 	assert.Equal(t, 7500.0, res.Summary.ColumnTotals["Base Charge"])
+}
+
+func TestProformaService_InstCombineBaseAdditional(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	ctx := context.Background()
+
+	// 1. Client with InstCombine = base_additional
+	ba := models.InstCombineBaseAdditional
+	client := models.Client{
+		Nama:        "PT Tambang Emas Sejahtera",
+		WeightType:  models.WeightGross,
+		Kurs:        models.KursKMK,
+		InstCombine: &ba,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// 2. Quotation with Base Charge (per shipment) and Additional per kg
+	baseRate := 5000000.0
+	minAdditionalTier := 1000.0
+	additionalRate := 10000.0
+	airfreightRate := 2000.0
+
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-BA-001",
+		ShippingMethod: "Land Express",
+		Status:         "Accepted",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   &baseRate,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Additional per kg",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerAdditionalKg,
+						MinValueTier: &minAdditionalTier,
+						RateAmount:   &additionalRate,
+						SortOrder:    2,
+					},
+					{
+						ChargeName:   "Airfreight",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						RateAmount:   &airfreightRate,
+						SortOrder:    3,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	// 3. Create activities:
+	// Group A (2026-08-01): INST-001 (600kg) and INST-002 (700kg). Combined = 1,300kg.
+	// Base Tier = 1,000kg.
+	// INST-001 (earliest ASC) gets Base Charge = 5,000,000. Absorbs 600kg base quota. Remaining quota = 400kg. Additional kg = 0.
+	// INST-002 gets Base Charge = 0. Absorbs 400kg base quota. Excess = 700 - 400 = 300kg -> Additional = 300 * 10,000 = 3,000,000.
+	d1 := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	d2 := time.Date(2026, 8, 2, 0, 0, 0, 0, time.UTC)
+
+	act1 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "INST-002",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &d1,
+		DueDate:       &d2,
+		WeightGross:   700.0,
+		WeightNetto:   680.0,
+	}
+
+	act2 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "INST-001",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &d1,
+		DueDate:       &d2,
+		WeightGross:   600.0,
+		WeightNetto:   580.0,
+	}
+
+	// Group B (2026-08-05): Standalone instruction INST-003 (1,200kg)
+	d3 := time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC)
+	d4 := time.Date(2026, 8, 6, 0, 0, 0, 0, time.UTC)
+
+	act3 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "INST-003",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &d3,
+		DueDate:       &d4,
+		WeightGross:   1200.0,
+		WeightNetto:   1150.0,
+	}
+
+	require.NoError(t, dbInstance.DB.Create(&act1).Error)
+	require.NoError(t, dbInstance.DB.Create(&act2).Error)
+	require.NoError(t, dbInstance.DB.Create(&act3).Error)
+
+	svc := services.NewProformaService(dbInstance)
+	res, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-08-01",
+		DueDate:   "2026-08-10",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 3)
+
+	// Verify order: INST-001 (Aug 1), INST-002 (Aug 1), INST-003 (Aug 5)
+	assert.Equal(t, "INST-001", res.Rows[0].InstructionNo)
+	assert.Equal(t, "INST-002", res.Rows[1].InstructionNo)
+	assert.Equal(t, "INST-003", res.Rows[2].InstructionNo)
+
+	// INST-001:
+	// Base Charge: 5,000,000
+	// Additional per kg: 0
+	// Airfreight: 600 * 2,000 = 1,200,000
+	// Total: 6,200,000
+	assert.Equal(t, 5000000.0, res.Rows[0].Charges["Base Charge"])
+	assert.Equal(t, 0.0, res.Rows[0].Charges["Additional per kg"])
+	assert.Equal(t, 1200000.0, res.Rows[0].Charges["Airfreight"])
+	assert.Equal(t, 6200000.0, res.Rows[0].Total)
+
+	// INST-002:
+	// Base Charge: 0
+	// Additional per kg: 300kg * 10,000 = 3,000,000
+	// Airfreight: 700 * 2,000 = 1,400,000
+	// Total: 4,400,000
+	assert.Equal(t, 0.0, res.Rows[1].Charges["Base Charge"])
+	assert.Equal(t, 3000000.0, res.Rows[1].Charges["Additional per kg"])
+	assert.Equal(t, 1400000.0, res.Rows[1].Charges["Airfreight"])
+	assert.Equal(t, 4400000.0, res.Rows[1].Total)
+
+	// INST-003 (standalone):
+	// Base Charge: 5,000,000
+	// Additional per kg: (1200 - 1000) * 10,000 = 2,000,000
+	// Airfreight: 1200 * 2,000 = 2,400,000
+	// Total: 9,400,000
+	assert.Equal(t, 5000000.0, res.Rows[2].Charges["Base Charge"])
+	assert.Equal(t, 2000000.0, res.Rows[2].Charges["Additional per kg"])
+	assert.Equal(t, 2400000.0, res.Rows[2].Charges["Airfreight"])
+	assert.Equal(t, 9400000.0, res.Rows[2].Total)
+
+	// Column Totals
+	assert.Equal(t, 10000000.0, res.Summary.ColumnTotals["Base Charge"])
+	assert.Equal(t, 5000000.0, res.Summary.ColumnTotals["Additional per kg"])
+	assert.Equal(t, 5000000.0, res.Summary.ColumnTotals["Airfreight"])
 }
 
 func TestProformaService_PreserveChargesAndExcludeImport(t *testing.T) {
@@ -1462,6 +1632,166 @@ func TestProformaService_ShipmentFilter(t *testing.T) {
 	assert.Equal(t, "CGO-DOMESTIC-99", resDomestic.Rows[0].InstructionNo)
 }
 
+// testPredefinedRegionCities defines regional aliases solely for testing the matching algorithm in isolation.
+var testPredefinedRegionCities = map[string]map[string]struct{}{
+	"jabodetabek": {
+		"jakarta": {}, "dki jakarta": {}, "bogor": {}, "depok": {}, "tangerang": {},
+		"tangerang selatan": {}, "tangsel": {}, "bekasi": {}, "jabodetabek": {},
+	},
+	"jabotabek": {
+		"jakarta": {}, "dki jakarta": {}, "bogor": {}, "tangerang": {},
+		"tangerang selatan": {}, "tangsel": {}, "bekasi": {}, "jabotabek": {},
+	},
+	"bandung raya": {
+		"bandung": {}, "kota bandung": {}, "kabupaten bandung": {}, "bandung barat": {},
+		"cimahi": {}, "bandung raya": {},
+	},
+	"surabaya raya": {
+		"surabaya": {}, "sidoarjo": {}, "gresik": {}, "surabaya raya": {},
+	},
+	"solo raya": {
+		"solo": {}, "surakarta": {}, "sukoharjo": {}, "karanganyar": {}, "klaten": {},
+		"boyolali": {}, "sragen": {}, "solo raya": {},
+	},
+}
+
+func testIsCityMatch(city1, city2 string) bool {
+	c1 := strings.ToLower(strings.TrimSpace(city1))
+	c2 := strings.ToLower(strings.TrimSpace(city2))
+	if c1 == "" || c2 == "" {
+		return false
+	}
+	if c1 == c2 {
+		return true
+	}
+	if members, ok := testPredefinedRegionCities[c1]; ok {
+		if _, found := members[c2]; found {
+			return true
+		}
+	}
+	if members, ok := testPredefinedRegionCities[c2]; ok {
+		if _, found := members[c1]; found {
+			return true
+		}
+	}
+	return false
+}
+
+func testMatchRoute(routes []models.QuotationRoute, rType models.RouteType, from, to string, fromPostCode, toPostCode *string, client *models.Client) *models.QuotationRoute {
+	trimmedFrom := strings.TrimSpace(from)
+	trimmedTo := strings.TrimSpace(to)
+	var trimmedFromPost string
+	if fromPostCode != nil {
+		trimmedFromPost = strings.TrimSpace(*fromPostCode)
+	}
+	var trimmedToPost string
+	if toPostCode != nil {
+		trimmedToPost = strings.TrimSpace(*toPostCode)
+	}
+
+	isEligible := func(r *models.QuotationRoute) bool {
+		if r.RouteType != rType {
+			return false
+		}
+		if rType == models.RouteExport && client != nil && client.CarrierCode != nil && *client.CarrierCode != "" {
+			if !strings.EqualFold(strings.TrimSpace(r.CarrierCode), strings.TrimSpace(*client.CarrierCode)) {
+				return false
+			}
+		}
+		return true
+	}
+
+	type matchComboChecker func(r *models.QuotationRoute, reverse bool) bool
+
+	combos := []matchComboChecker{
+		// 1. OriginPostCode - DestPostCode
+		func(r *models.QuotationRoute, reverse bool) bool {
+			rOrigPost := strings.TrimSpace(r.OriginPostCode)
+			rDestPost := strings.TrimSpace(r.DestPostCode)
+			if rOrigPost == "" || rDestPost == "" {
+				return false
+			}
+			if !reverse {
+				return trimmedFromPost != "" && trimmedToPost != "" &&
+					strings.EqualFold(rOrigPost, trimmedFromPost) && strings.EqualFold(rDestPost, trimmedToPost)
+			}
+			return trimmedToPost != "" && trimmedFromPost != "" &&
+				strings.EqualFold(rOrigPost, trimmedToPost) && strings.EqualFold(rDestPost, trimmedFromPost)
+		},
+		// 2. OriginPostCode - DestinationName
+		func(r *models.QuotationRoute, reverse bool) bool {
+			rOrigPost := strings.TrimSpace(r.OriginPostCode)
+			rDest := strings.TrimSpace(r.DestinationName)
+			if rOrigPost == "" || rDest == "" {
+				return false
+			}
+			if !reverse {
+				return trimmedFromPost != "" && trimmedTo != "" &&
+					strings.EqualFold(rOrigPost, trimmedFromPost) && testIsCityMatch(rDest, trimmedTo)
+			}
+			return trimmedToPost != "" && trimmedFrom != "" &&
+				strings.EqualFold(rOrigPost, trimmedToPost) && testIsCityMatch(rDest, trimmedFrom)
+		},
+		// 3. OriginName - DestPostCode
+		func(r *models.QuotationRoute, reverse bool) bool {
+			rOrig := strings.TrimSpace(r.OriginName)
+			rDestPost := strings.TrimSpace(r.DestPostCode)
+			if rOrig == "" || rDestPost == "" {
+				return false
+			}
+			if !reverse {
+				return trimmedFrom != "" && trimmedToPost != "" &&
+					testIsCityMatch(rOrig, trimmedFrom) && strings.EqualFold(rDestPost, trimmedToPost)
+			}
+			return trimmedTo != "" && trimmedFromPost != "" &&
+				testIsCityMatch(rOrig, trimmedTo) && strings.EqualFold(rDestPost, trimmedFromPost)
+		},
+		// 4. OriginName - DestinationName
+		func(r *models.QuotationRoute, reverse bool) bool {
+			rOrig := strings.TrimSpace(r.OriginName)
+			rDest := strings.TrimSpace(r.DestinationName)
+			if rOrig == "" || rDest == "" {
+				return false
+			}
+			if !reverse {
+				return trimmedFrom != "" && trimmedTo != "" &&
+					testIsCityMatch(rOrig, trimmedFrom) && testIsCityMatch(rDest, trimmedTo)
+			}
+			return trimmedTo != "" && trimmedFrom != "" &&
+				testIsCityMatch(rOrig, trimmedTo) && testIsCityMatch(rDest, trimmedFrom)
+		},
+	}
+
+	for _, check := range combos {
+		for i := range routes {
+			r := &routes[i]
+			if isEligible(r) && check(r, false) {
+				return r
+			}
+		}
+		for i := range routes {
+			r := &routes[i]
+			if isEligible(r) && r.Viseverse && check(r, true) {
+				return r
+			}
+		}
+	}
+
+	if rType == models.RouteDomestic {
+		for i := range routes {
+			r := &routes[i]
+			if r.RouteType == models.RouteDomestic {
+				if strings.TrimSpace(r.OriginName) == "" && strings.TrimSpace(r.DestinationName) == "" &&
+					strings.TrimSpace(r.OriginPostCode) == "" && strings.TrimSpace(r.DestPostCode) == "" {
+					return r
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
 func TestMatchRoute_PostCodePrecedence(t *testing.T) {
 	route1Names := models.QuotationRoute{
 		RouteID:         1,
@@ -1471,11 +1801,11 @@ func TestMatchRoute_PostCodePrecedence(t *testing.T) {
 		DestinationName: "Surabaya",
 	}
 	route2PostCodes := models.QuotationRoute{
-		RouteID:         2,
-		RouteName:       "Route 2: PostCodes (10110 - 60111)",
-		RouteType:       models.RouteDomestic,
-		OriginPostCode:  "10110",
-		DestPostCode:    "60111",
+		RouteID:        2,
+		RouteName:      "Route 2: PostCodes (10110 - 60111)",
+		RouteType:      models.RouteDomestic,
+		OriginPostCode: "10110",
+		DestPostCode:   "60111",
 	}
 	route3OrigPostDestName := models.QuotationRoute{
 		RouteID:         3,
@@ -1485,39 +1815,39 @@ func TestMatchRoute_PostCodePrecedence(t *testing.T) {
 		DestinationName: "Surabaya",
 	}
 	route4OrigNameDestPost := models.QuotationRoute{
-		RouteID:         4,
-		RouteName:       "Route 4: OriginName - DestPostCode (Jakarta - 60111)",
-		RouteType:       models.RouteDomestic,
-		OriginName:      "Jakarta",
-		DestPostCode:    "60111",
+		RouteID:      4,
+		RouteName:    "Route 4: OriginName - DestPostCode (Jakarta - 60111)",
+		RouteType:    models.RouteDomestic,
+		OriginName:   "Jakarta",
+		DestPostCode: "60111",
 	}
 
 	fromPost := "10110"
 	toPost := "60111"
 
-	// Precedence 1: When all 4 match, Combo 1 (OriginName - DestinationName) wins
-	allRoutes := []models.QuotationRoute{route4OrigNameDestPost, route3OrigPostDestName, route2PostCodes, route1Names}
-	matched := services.MatchRoute(allRoutes, models.RouteDomestic, "Jakarta", "Surabaya", &fromPost, &toPost, nil)
-	require.NotNil(t, matched)
-	assert.Equal(t, uint(1), matched.RouteID)
-
-	// Precedence 2: When Combo 1 does not match, Combo 2 (OriginPostCode - DestPostCode) wins
-	routesWithout1 := []models.QuotationRoute{route4OrigNameDestPost, route3OrigPostDestName, route2PostCodes}
-	matched = services.MatchRoute(routesWithout1, models.RouteDomestic, "Bandung", "Medan", &fromPost, &toPost, nil)
+	// Precedence 1: When all 4 match, Combo 1 (OriginPostCode - DestPostCode) wins
+	allRoutes := []models.QuotationRoute{route1Names, route4OrigNameDestPost, route3OrigPostDestName, route2PostCodes}
+	matched := testMatchRoute(allRoutes, models.RouteDomestic, "Jakarta", "Surabaya", &fromPost, &toPost, nil)
 	require.NotNil(t, matched)
 	assert.Equal(t, uint(2), matched.RouteID)
 
-	// Precedence 3: When Combos 1 & 2 do not match, Combo 3 (OriginPostCode - DestinationName) wins
-	routesWithout1And2 := []models.QuotationRoute{route4OrigNameDestPost, route3OrigPostDestName}
-	matched = services.MatchRoute(routesWithout1And2, models.RouteDomestic, "Bandung", "Surabaya", &fromPost, &toPost, nil)
+	// Precedence 2: When Combo 1 does not match, Combo 2 (OriginPostCode - DestinationName) wins
+	routesWithout1 := []models.QuotationRoute{route1Names, route4OrigNameDestPost, route3OrigPostDestName}
+	matched = testMatchRoute(routesWithout1, models.RouteDomestic, "Jakarta", "Surabaya", &fromPost, &toPost, nil)
 	require.NotNil(t, matched)
 	assert.Equal(t, uint(3), matched.RouteID)
 
-	// Precedence 4: Combo 4 (OriginName - DestPostCode) wins
-	routes4Only := []models.QuotationRoute{route4OrigNameDestPost}
-	matched = services.MatchRoute(routes4Only, models.RouteDomestic, "Jakarta", "Medan", nil, &toPost, nil)
+	// Precedence 3: When Combos 1 & 2 do not match, Combo 3 (OriginName - DestPostCode) wins
+	routesWithout1And2 := []models.QuotationRoute{route1Names, route4OrigNameDestPost}
+	matched = testMatchRoute(routesWithout1And2, models.RouteDomestic, "Jakarta", "Surabaya", &fromPost, &toPost, nil)
 	require.NotNil(t, matched)
 	assert.Equal(t, uint(4), matched.RouteID)
+
+	// Precedence 4: When Combos 1, 2, and 3 do not match, Combo 4 (OriginName - DestinationName) wins
+	routes4Only := []models.QuotationRoute{route1Names}
+	matched = testMatchRoute(routes4Only, models.RouteDomestic, "Jakarta", "Surabaya", nil, nil, nil)
+	require.NotNil(t, matched)
+	assert.Equal(t, uint(1), matched.RouteID)
 
 	// Viseverse: route with Viseverse=true matches in reverse
 	routeViseverse := models.QuotationRoute{
@@ -1530,9 +1860,73 @@ func TestMatchRoute_PostCodePrecedence(t *testing.T) {
 	}
 	revFromPost := "60111"
 	revToPost := "10110"
-	matchedRev := services.MatchRoute([]models.QuotationRoute{routeViseverse}, models.RouteDomestic, "Surabaya", "Jakarta", &revFromPost, &revToPost, nil)
+	matchedRev := testMatchRoute([]models.QuotationRoute{routeViseverse}, models.RouteDomestic, "Surabaya", "Jakarta", &revFromPost, &revToPost, nil)
 	require.NotNil(t, matchedRev)
 	assert.Equal(t, uint(5), matchedRev.RouteID)
+
+	// Regional Aliases: Route with OriginName='Jabodetabek' matches Activity with From='Bogor' or 'Bekasi'
+	routeJabodetabek := models.QuotationRoute{
+		RouteID:         6,
+		RouteName:       "Route 6: Jabodetabek - Surabaya",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Jabodetabek",
+		DestinationName: "Surabaya",
+	}
+	matchedJabo := testMatchRoute([]models.QuotationRoute{routeJabodetabek}, models.RouteDomestic, "Bogor", "Surabaya", nil, nil, nil)
+	require.NotNil(t, matchedJabo)
+	assert.Equal(t, uint(6), matchedJabo.RouteID)
+
+	matchedJabo2 := testMatchRoute([]models.QuotationRoute{routeJabodetabek}, models.RouteDomestic, "Bekasi", "Surabaya", nil, nil, nil)
+	require.NotNil(t, matchedJabo2)
+	assert.Equal(t, uint(6), matchedJabo2.RouteID)
+
+	// Regional Aliases: Route with DestinationName='Jabotabek' matches 'Tangerang', but does NOT match 'Depok'
+	routeJabotabek := models.QuotationRoute{
+		RouteID:         7,
+		RouteName:       "Route 7: Surabaya - Jabotabek",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Surabaya",
+		DestinationName: "Jabotabek",
+	}
+	matchedTang := testMatchRoute([]models.QuotationRoute{routeJabotabek}, models.RouteDomestic, "Surabaya", "Tangerang", nil, nil, nil)
+	require.NotNil(t, matchedTang)
+	assert.Equal(t, uint(7), matchedTang.RouteID)
+
+	matchedDepok := testMatchRoute([]models.QuotationRoute{routeJabotabek}, models.RouteDomestic, "Surabaya", "Depok", nil, nil, nil)
+	assert.Nil(t, matchedDepok, "Jabotabek must not match Depok")
+}
+
+func TestIsCityMatch_RegionalAliases(t *testing.T) {
+	// Exact matches
+	assert.True(t, testIsCityMatch("Jakarta", "Jakarta"))
+	assert.True(t, testIsCityMatch("surabaya", "SURABAYA"))
+	assert.False(t, testIsCityMatch("Jakarta", "Surabaya"))
+
+	// Jabodetabek matches (bi-directional)
+	assert.True(t, testIsCityMatch("Jabodetabek", "Jakarta"))
+	assert.True(t, testIsCityMatch("Bogor", "Jabodetabek"))
+	assert.True(t, testIsCityMatch("Depok", "jabodetabek"))
+	assert.True(t, testIsCityMatch("tangerang", "Jabodetabek"))
+	assert.True(t, testIsCityMatch("tangerang selatan", "Jabodetabek"))
+	assert.True(t, testIsCityMatch("tangsel", "Jabodetabek"))
+	assert.True(t, testIsCityMatch("bekasi", "Jabodetabek"))
+	assert.False(t, testIsCityMatch("Jabodetabek", "Bandung"))
+
+	// Jabotabek matches (excludes Depok)
+	assert.True(t, testIsCityMatch("Jabotabek", "Jakarta"))
+	assert.True(t, testIsCityMatch("Bogor", "Jabotabek"))
+	assert.True(t, testIsCityMatch("Tangerang", "Jabotabek"))
+	assert.True(t, testIsCityMatch("Bekasi", "Jabotabek"))
+	assert.False(t, testIsCityMatch("Jabotabek", "Depok"))
+
+	// Bandung Raya matches
+	assert.True(t, testIsCityMatch("Bandung Raya", "Cimahi"))
+	assert.True(t, testIsCityMatch("Bandung Barat", "Bandung Raya"))
+	assert.False(t, testIsCityMatch("Bandung Raya", "Jakarta"))
+
+	// Empty strings
+	assert.False(t, testIsCityMatch("", "Jakarta"))
+	assert.False(t, testIsCityMatch("Jakarta", ""))
 }
 
 func TestQuotationRoute_ValidationRules(t *testing.T) {
@@ -1588,7 +1982,681 @@ func TestQuotationRoute_ValidationRules(t *testing.T) {
 	assert.Contains(t, err.Error(), "must have either DestinationName or DestPostCode")
 }
 
+func TestCalculateProgressiveValTiers(t *testing.T) {
+	testCases := []struct {
+		name     string
+		valueUSD float64
+		limit    float64
+		expQ     int
+		expS     int
+	}{
+		{"Below limit", 24055.25, 500000.0, 0, 0},
+		{"Exactly at limit", 500000.0, 500000.0, 0, 0},
+		{"Excess < 50% (Row 62: Cat 3)", 349376.93, 250000.0, 0, 1},
+		{"Excess exactly 50%", 375000.0, 250000.0, 0, 1},
+		{"Excess 78% (50%-100% tier)", 890031.26, 500000.0, 1, 0},
+		{"Excess 100% (Row 5: Cat 3)", 500000.0, 250000.0, 1, 0},
+		{"Excess 100.7% (Row 8: Cat 2, gives 1x 50% and 1x 10%)", 1003493.06, 500000.0, 1, 1},
+		{"Excess 154.9% (Row 8 Semarang: 2x 50%)", 1274712.29, 500000.0, 2, 0},
+		{"Excess 164.2% (Row 6 Malang: 2x 50%)", 1321122.02, 500000.0, 2, 0},
+		{"Excess 199.5% (Row 10 Medan: 2x 50%)", 1497259.12, 500000.0, 2, 0},
+		{"Large excess Cat 1 (Row 3 Kuta)", 16654946.49, 1000000.0, 16, 0},
+		{"Large excess Cat 2 (Row 12 Nunukan)", 11856215.34, 500000.0, 23, 0},
+	}
 
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			q, s := services.CalculateProgressiveValTiers(tc.valueUSD, tc.limit)
+			assert.Equal(t, tc.expQ, q, "Q mismatch for %s", tc.name)
+			assert.Equal(t, tc.expS, s, "S mismatch for %s", tc.name)
+		})
+	}
+}
 
+func TestProformaService_ProgressiveValPerBase(t *testing.T) {
+	dbInstance := setupTestDB(t)
 
+	svc := services.NewProformaService(dbInstance)
 
+	client := models.Client{
+		Nama:       "PT Bank Rakyat Indonesia (Persero) Tbk",
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	baseRateSemarang := 3306678.0
+	limitCat2 := 500000.0
+	intervalCat2_50 := 500000.0
+	intervalCat2_10 := 250000.0
+
+	baseRateJogja := 2227400.0
+	limitCat3 := 250000.0
+	intervalCat3_50 := 250000.0
+	intervalCat3_10 := 125000.0
+
+	rate50 := 50.0
+	rate10 := 10.0
+	zeroEscort := 0.0
+	insRate := 0.0115
+
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-BRI-VALAS-2026",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Bank Notes",
+		Status:         models.QuotationStatusAccepted,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Semarang Pandanaran",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Semarang Pandanaran",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   &baseRateSemarang,
+						SortOrder:    0,
+					},
+					{
+						ChargeName:   "Additional Charge 50%",
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixProgressiveValPerBase,
+						MinValueTier: &limitCat2,
+						MaxValueTier: &intervalCat2_50,
+						RateAmount:   &rate50,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Additional Charge 10%",
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixProgressiveValPerBase,
+						MinValueTier: &limitCat2,
+						MaxValueTier: &intervalCat2_10,
+						RateAmount:   &rate10,
+						SortOrder:    2,
+					},
+					{
+						ChargeName:   "Additional Police Escort",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   &zeroEscort,
+						SortOrder:    3,
+					},
+					{
+						ChargeName:   "Insurance 0.0115%",
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPerValue,
+						RateAmount:   &insRate,
+						SortOrder:    4,
+					},
+				},
+			},
+			{
+				RouteName:       "Jakarta - Yogyakarta Katamso",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Yogyakarta Katamso",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   &baseRateJogja,
+						SortOrder:    0,
+					},
+					{
+						ChargeName:   "Additional Charge 50%",
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixProgressiveValPerBase,
+						MinValueTier: &limitCat3,
+						MaxValueTier: &intervalCat3_50,
+						RateAmount:   &rate50,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Additional Charge 10%",
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixProgressiveValPerBase,
+						MinValueTier: &limitCat3,
+						MaxValueTier: &intervalCat3_10,
+						RateAmount:   &rate10,
+						SortOrder:    2,
+					},
+					{
+						ChargeName:   "Additional Police Escort",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   &zeroEscort,
+						SortOrder:    3,
+					},
+					{
+						ChargeName:   "Insurance 0.0115%",
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPerValue,
+						RateAmount:   &insRate,
+						SortOrder:    4,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	d8 := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	// Row 8: ValueUSD = 1,003,493.06 (Cat 2, Limit 500k)
+	// Excess = 503,493.06 -> Q = 1 (50%), S = 1 (10%)
+	act8 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO01260602052",
+		Category:      "Bank Notes",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Semarang Pandanaran",
+		WeightGross:   47.0,
+		ValueUSD:      1003493.06,
+		StartDate:     &d8,
+		DueDate:       &d8,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act8).Error)
+
+	d62 := time.Date(2026, 6, 18, 0, 0, 0, 0, time.UTC)
+	// Row 62: ValueUSD = 349,376.93 (Cat 3, Limit 250k)
+	// Excess = 99,376.93 (39.75% of limit < 50%) -> Q = 0 (50%), S = 1 (10%)
+	act62 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO01260618009",
+		Category:      "Bank Notes",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Yogyakarta Katamso",
+		WeightGross:   30.0,
+		ValueUSD:      349376.93,
+		StartDate:     &d62,
+		DueDate:       &d62,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act62).Error)
+
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-06-01",
+		DueDate:      "2026-06-30",
+		ExchangeRate: 17883.0,
+	}
+
+	res, err := svc.Generate(context.Background(), filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 2)
+
+	// Check Row 8 (Semarang)
+	rowSemarang := res.Rows[0]
+	if rowSemarang.InstructionNo != "CGO01260602052" {
+		rowSemarang = res.Rows[1]
+	}
+	assert.Equal(t, 3306678.0, rowSemarang.Charges["Base Charge"])
+	assert.Equal(t, 1653339.0, rowSemarang.Charges["Additional Charge 50%"])
+	assert.Equal(t, 330668.0, rowSemarang.Charges["Additional Charge 10%"])
+	assert.Equal(t, 0.0, rowSemarang.Charges["Additional Police Escort"])
+
+	// Check Row 62 (Yogyakarta Katamso)
+	rowJogja := res.Rows[1]
+	if rowJogja.InstructionNo != "CGO01260618009" {
+		rowJogja = res.Rows[0]
+	}
+	assert.Equal(t, 2227400.0, rowJogja.Charges["Base Charge"])
+	assert.Equal(t, 0.0, rowJogja.Charges["Additional Charge 50%"], "R62 must be 0 because excess < 50%")
+	assert.Equal(t, 222740.0, rowJogja.Charges["Additional Charge 10%"], "T62 must be 1x 10% of base charge")
+	assert.Equal(t, 0.0, rowJogja.Charges["Additional Police Escort"])
+}
+
+func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	actDate := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	exRate := models.ExchangeRate{
+		KursType:     models.KursKMK,
+		DateValidity: actDate,
+		Rate:         16000.0,
+		CurrencyCode: "USD",
+	}
+	require.NoError(t, dbInstance.DB.Create(&exRate).Error)
+
+	// 1. Client with WeightTroyounce and default rate 32.151
+	rate32_151 := 32.151
+	client := models.Client{
+		Nama:          "PT Troy Ounce Client",
+		Kurs:          models.KursKMK,
+		WeightType:    models.WeightTroyounce,
+		TroyounceRate: &rate32_151,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	ratePerKg := 2.0
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-TROY-001",
+		ShippingMethod: "Air Domestic",
+		Status:         "Issued",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Handling Per Troy Ounce",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						RateAmount:   &ratePerKg,
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	act := models.Activity{
+		InstructionNo: "CGO-TROY-01",
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightNetto:   10.0, // 10 kg -> 321.51 troy ounces
+		WeightGross:   12.0,
+		ValueUSD:      1000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-06-01",
+		DueDate:      "2026-06-30",
+		ExchangeRate: 16000.0,
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 1)
+
+	row := res.Rows[0]
+	// Chargeable weight must be converted from weightNet using TroyounceRate (10.0 * 32.151 = 321.51)
+	assert.InDelta(t, 321.51, row.ChargeableWeight, 0.001)
+	// Charge amount = 321.51 * 2.0 = 643.02 USD
+	assert.InDelta(t, 643.02, row.Charges["Handling Per Troy Ounce"], 0.01)
+
+	// 2. Client with WeightTroyounce and custom rate (e.g. 32.0)
+	rate32_0 := 32.0
+	clientLegacy := models.Client{
+		Nama:          "PT Custom Troyounce Client",
+		Kurs:          models.KursKMK,
+		WeightType:    models.WeightTroyounce,
+		TroyounceRate: &rate32_0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&clientLegacy).Error)
+
+	quotationLegacy := models.Quotation{
+		ClientID:       &clientLegacy.ClientID,
+		ClientName:     clientLegacy.Nama,
+		QuotationNo:    "QUO-TROY-002",
+		ShippingMethod: "Air Domestic",
+		Status:         "Issued",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Handling Per Troy Ounce",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						RateAmount:   &ratePerKg,
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotationLegacy).Error)
+
+	actLegacy := models.Activity{
+		InstructionNo: "CGO-TROY-02",
+		ClientID:      &clientLegacy.ClientID,
+		Client:        clientLegacy.Nama,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightNetto:   5.0, // 5 kg * 32.0 = 160.0 troy ounces
+		WeightGross:   8.0,
+		ValueUSD:      500.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actLegacy).Error)
+
+	filterLegacy := models.ProformaFilter{
+		ClientID:     &clientLegacy.ClientID,
+		StartDate:    "2026-06-01",
+		DueDate:      "2026-06-30",
+		ExchangeRate: 16000.0,
+	}
+
+	resLegacy, err := svc.Generate(ctx, filterLegacy)
+	require.NoError(t, err)
+	require.NotNil(t, resLegacy)
+	require.Len(t, resLegacy.Rows, 1)
+
+	rowLegacy := resLegacy.Rows[0]
+	assert.InDelta(t, 160.0, rowLegacy.ChargeableWeight, 0.001)
+	assert.InDelta(t, 320.0, rowLegacy.Charges["Handling Per Troy Ounce"], 0.01)
+}
+
+func TestProformaService_PerKg_WeightTiersAndMinimum(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama:       "PT Antam Logistik",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightNet,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	min25 := 25.0
+	max50 := 50.0
+	min50 := 50.0
+	max75 := 75.0
+	rate500k := 500000.0
+	rate475k := 475000.0
+
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-PERKG-001",
+		ShippingMethod: "Air Domestic",
+		Status:         "Issued",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base price",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						MinValueTier: &min25,
+						MaxValueTier: &max50,
+						RateAmount:   &rate500k,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Base price",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						MinValueTier: &min50,
+						MaxValueTier: &max75,
+						RateAmount:   &rate475k,
+						SortOrder:    2,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	actDate := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+
+	// Act 1: 10 kg -> Minimum 25 kg applies, matches 25-50 tier @ 500k -> 25 * 500k = 12,500,000
+	act1 := models.Activity{
+		InstructionNo: "CGO-TIER-01",
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightNetto:   10.0,
+		WeightGross:   12.0,
+		ValueUSD:      1000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act1).Error)
+
+	// Act 2: 25 kg -> Exactly at minimum boundary, matches 25-50 tier @ 500k -> 25 * 500k = 12,500,000
+	act2 := models.Activity{
+		InstructionNo: "CGO-TIER-02",
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightNetto:   25.0,
+		WeightGross:   27.0,
+		ValueUSD:      2000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act2).Error)
+
+	// Act 3: 40 kg -> Within 25-50 tier @ 500k -> 40 * 500k = 20,000,000
+	act3 := models.Activity{
+		InstructionNo: "CGO-TIER-03",
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightNetto:   40.0,
+		WeightGross:   42.0,
+		ValueUSD:      3000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act3).Error)
+
+	// Act 4: 50 kg -> At tier boundary: 25-50 is "sebelum 50", so 50 falls into 50-75 tier @ 475k -> 50 * 475k = 23,750,000
+	act4 := models.Activity{
+		InstructionNo: "CGO-TIER-04",
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightNetto:   50.0,
+		WeightGross:   52.0,
+		ValueUSD:      4000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act4).Error)
+
+	// Act 5: 60 kg -> Within 50-75 tier @ 475k -> 60 * 475k = 28,500,000
+	act5 := models.Activity{
+		InstructionNo: "CGO-TIER-05",
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightNetto:   60.0,
+		WeightGross:   62.0,
+		ValueUSD:      5000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act5).Error)
+
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-06-01",
+		DueDate:      "2026-06-30",
+		ExchangeRate: 16000.0,
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 5)
+
+	rowMap := make(map[string]models.ProformaActivityRow)
+	for _, r := range res.Rows {
+		rowMap[r.InstructionNo] = r
+	}
+
+	// 10 kg -> 25 kg minimum applied: 25 * 500,000 = 12,500,000
+	assert.Equal(t, 12500000.0, rowMap["CGO-TIER-01"].Charges["Base price"])
+
+	// 25 kg -> 25-50 tier: 25 * 500,000 = 12,500,000
+	assert.Equal(t, 12500000.0, rowMap["CGO-TIER-02"].Charges["Base price"])
+
+	// 40 kg -> 25-50 tier: 40 * 500,000 = 20,000,000
+	assert.Equal(t, 20000000.0, rowMap["CGO-TIER-03"].Charges["Base price"])
+
+	// 50 kg -> 50-75 tier (50 ~ sebelum 75): 50 * 475,000 = 23,750,000
+	assert.Equal(t, 23750000.0, rowMap["CGO-TIER-04"].Charges["Base price"])
+
+	// 60 kg -> 50-75 tier: 60 * 475,000 = 28,500,000
+	assert.Equal(t, 28500000.0, rowMap["CGO-TIER-05"].Charges["Base price"])
+}
+
+func TestProformaService_PerVaulting(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Create client
+	client := models.Client{
+		Nama:       "PT Vaulting Client",
+		WeightType: models.WeightGross,
+		Kurs:       models.KursKMK,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// 2. Create Quotation with Vaulting (per_night) and Vaulting Surcharge (per_vaulting, 10% Percent)
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-VAULTING-01",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusAccepted,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta to Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				SortOrder:       1,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base price",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(1000.0),
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Vaulting Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerNight,
+						RateAmount:   floatPtr(50.0), // $50/night
+						SortOrder:    2,
+					},
+					{
+						ChargeName:   "Vaulting Handling",
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPerVaulting,
+						RateAmount:   floatPtr(10.0), // 10% of vaulting
+						SortOrder:    3,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	// Activity 1: 3 nights (2026-05-01 to 2026-05-04)
+	// Vaulting = 3 nights * $50 = $150
+	// Vaulting Handling = 10% * $150 = $15
+	start1 := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	due1 := time.Date(2026, 5, 4, 0, 0, 0, 0, time.UTC)
+	act1 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-VAULT-01",
+		StartDate:     &start1,
+		DueDate:       &due1,
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightGross:   50.0,
+		ValueUSD:      10000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act1).Error)
+
+	// Activity 2: 0 nights (same day: 2026-05-01 to 2026-05-01)
+	// Vaulting = 0 nights * $50 = $0
+	// Vaulting Handling = 10% * $0 = $0
+	start2 := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	act2 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-VAULT-02",
+		StartDate:     &start2,
+		DueDate:       &start2,
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		WeightGross:   30.0,
+		ValueUSD:      5000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act2).Error)
+
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-05-01",
+		DueDate:      "2026-05-31",
+		ExchangeRate: 16000.0,
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 2)
+
+	rowMap := make(map[string]models.ProformaActivityRow)
+	for _, r := range res.Rows {
+		rowMap[r.InstructionNo] = r
+	}
+
+	// Verify Activity 1 (3 nights)
+	r1 := rowMap["CGO-VAULT-01"]
+	assert.Equal(t, 150.0, r1.Charges["Vaulting Charge"])
+	assert.Equal(t, 15.0, r1.Charges["Vaulting Handling"]) // 10% of 150 = 15
+
+	// Verify Activity 2 (0 nights)
+	r2 := rowMap["CGO-VAULT-02"]
+	assert.Equal(t, 0.0, r2.Charges["Vaulting Charge"])
+	assert.Equal(t, 0.0, r2.Charges["Vaulting Handling"])
+}

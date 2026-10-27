@@ -69,7 +69,7 @@ func TestWeightType_ValidationAndScanner(t *testing.T) {
 	validWeights := []models.WeightType{
 		models.WeightNet,
 		models.WeightGross,
-		models.WeightTryounce,
+		models.WeightTroyounce,
 	}
 	for _, w := range validWeights {
 		if !models.IsValidWeightType(w) {
@@ -77,7 +77,7 @@ func TestWeightType_ValidationAndScanner(t *testing.T) {
 		}
 	}
 
-	invalidWeights := []models.WeightType{"", "invalid", "kg", "lbs"}
+	invalidWeights := []models.WeightType{"", "invalid", "kg", "lbs", "tryounce"}
 	for _, w := range invalidWeights {
 		if models.IsValidWeightType(w) {
 			t.Errorf("Expected IsValidWeightType(%q) to be false", w)
@@ -102,8 +102,11 @@ func TestWeightType_ValidationAndScanner(t *testing.T) {
 
 	// 3. Scan()
 	var scanned models.WeightType
-	if err := scanned.Scan("tryounce"); err != nil || scanned != models.WeightTryounce {
-		t.Errorf("Expected scanned to be tryounce, got %v, err=%v", scanned, err)
+	if err := scanned.Scan("troyounce"); err != nil || scanned != models.WeightTroyounce {
+		t.Errorf("Expected scanned to be troyounce, got %v, err=%v", scanned, err)
+	}
+	if err := scanned.Scan("tryounce"); err == nil {
+		t.Errorf("Expected scanning legacy tryounce to return error, but got nil")
 	}
 
 	if err := scanned.Scan([]byte("gross")); err != nil || scanned != models.WeightGross {

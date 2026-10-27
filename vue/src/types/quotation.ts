@@ -7,7 +7,9 @@ export type ChargeMatrix =
   | 'per_shipment'
   | 'per_kg'
   | 'per_additional_kg'
+  | 'progressive_val_per_base'
   | 'per_base'
+  | 'per_vaulting'
   | 'per_value'
   | 'per_day'
   | 'per_holiday'
@@ -40,6 +42,8 @@ export interface QuotationRoute {
   route_name: string
   carrier_code?: string
   route_type?: RouteType
+  origin?: string
+  destination?: string
   origin_name?: string
   destination_name?: string
   origin_post_code?: string

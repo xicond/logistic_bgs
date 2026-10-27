@@ -176,7 +176,7 @@ func GetAuthGRPCClient(cfg *config.Config) v1.AuthServiceClient {
 			addr = "localhost:50051"
 		}
 
-		log.Printf("[Auth gRPC Client] Dialing singleton connection to %s...", addr)
+		log.Printf("[INFO] [Auth gRPC Client] Dialing singleton connection to %s...", addr)
 
 		// Low-latency HTTP/2 keepalive & window size tuning
 		kacp := keepalive.ClientParameters{
@@ -197,13 +197,13 @@ func GetAuthGRPCClient(cfg *config.Config) v1.AuthServiceClient {
 			),
 		)
 		if err != nil {
-			log.Fatalf("[Auth gRPC Client] Failed to dial %s: %v", addr, err)
+			log.Fatalf("[FATAL] [Auth gRPC Client] Failed to dial %s: %v", addr, err)
 		}
 
 		singletonClientConn = conn
 		rawClient := v1.NewAuthServiceClient(conn)
 		singletonAuthClient = NewCachedAuthServiceClient(rawClient, conn)
-		log.Printf("[Auth gRPC Client] Connected successfully to %s with L1 cache", addr)
+		log.Printf("[INFO] [Auth gRPC Client] Connected successfully to %s with L1 cache", addr)
 	})
 
 	return singletonAuthClient
@@ -219,6 +219,6 @@ func CloseAuthGRPCClient() {
 		singletonClientConn = nil
 		singletonAuthClient = nil
 		authClientOnce = sync.Once{}
-		log.Println("[Auth gRPC Client] Singleton connection closed gracefully")
+		log.Println("[INFO] [Auth gRPC Client] Singleton connection closed gracefully")
 	}
 }

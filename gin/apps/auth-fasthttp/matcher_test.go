@@ -43,6 +43,11 @@ func TestResolveRequiredPermission(t *testing.T) {
 		{"GET proforma generate", "GET", "/api/v1/proforma/generate", models.PermProformaRead},
 		{"POST proforma generate", "POST", "/api/v1/proforma/generate", models.PermProformaGenerate},
 
+		// Invoices
+		{"GET invoices", "GET", "/api/v1/invoices", models.PermInvoiceRead},
+		{"POST invoice", "POST", "/api/v1/invoices", models.PermInvoiceWrite},
+		{"DELETE invoice", "DELETE", "/api/v1/invoices/1", models.PermInvoiceDelete},
+
 		// Users & RBAC
 		{"GET users", "GET", "/api/v1/users", models.PermUserLoginRead},
 		{"POST users", "POST", "/api/v1/users", models.PermUserLoginWrite},

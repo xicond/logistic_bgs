@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"regexp"
 	"sort"
@@ -633,10 +634,10 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.U
 		updates["category"] = *req.Category
 	}
 	if req.BillTo1 != nil {
-		updates["bill_to_1"] = *req.BillTo1
+		updates["bill_to1"] = *req.BillTo1
 	}
 	if req.BillTo2 != nil {
-		updates["bill_to_2"] = *req.BillTo2
+		updates["bill_to2"] = *req.BillTo2
 	}
 	if req.RefNo != nil {
 		updates["ref_no"] = *req.RefNo
@@ -766,10 +767,10 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.U
 		updates["metal_price"] = *req.MetalPrice
 	}
 	if req.MetalValueIDR != nil {
-		updates["metal_value_idr"] = *req.MetalValueIDR
+		updates["metal_value_id_r"] = *req.MetalValueIDR
 	}
 	if req.AWBSMU != nil {
-		updates["awb_smu"] = *req.AWBSMU
+		updates["awbsmu"] = *req.AWBSMU
 	}
 	if req.Start != nil {
 		if t, err := parseExcelDate(*req.Start); err == nil {
@@ -857,6 +858,7 @@ func ReadExcelData(buf []byte) ([][]string, error) {
 		return rows, nil
 	}
 
+	log.Printf("[ERROR] [Activity] Failed to parse Excel file (excelize error: %v, xls error: %v)", err, xlsErr)
 	return nil, fmt.Errorf("failed to parse Excel file (excelize error: %v, xls error: %v)", err, xlsErr)
 }
 
@@ -887,6 +889,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 
 	buf, err := io.ReadAll(r)
 	if err != nil {
+		log.Printf("[ERROR] [Activity] Failed to read uploaded Excel file: %v", err)
 		return nil, fmt.Errorf("failed to read uploaded file: %w", err)
 	}
 
@@ -902,6 +905,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 	// Pre-fetch all clients to build in-memory lookup cache (O(1) lookup per row, zero N+1 queries)
 	var allClients []models.Client
 	if err := s.dbInstance.DB.WithContext(ctx).Find(&allClients).Error; err != nil {
+		log.Printf("[ERROR] [Activity] Failed to fetch clients for lookup: %v", err)
 		return nil, fmt.Errorf("failed to fetch clients for lookup: %w", err)
 	}
 

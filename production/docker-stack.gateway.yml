@@ -10,8 +10,16 @@ services:
         mode: host
     networks:
       - bgs-net
+    sysctls:
+      - net.core.somaxconn=65535
+      - net.ipv4.ip_local_port_range=1024 65535
+      # - net.core.netdev_max_backlog=65535
+      - net.ipv4.tcp_wmem=4096 16384 4194304
+      - net.ipv4.tcp_rmem=4096 87380 4194304
+      - net.ipv4.tcp_tw_reuse=1
+      - net.ipv4.tcp_fin_timeout=5
     configs:
-      - source: gateway_haproxy_cfg
+      - source: gateway_haproxy_cfg_v5
         target: /usr/local/etc/haproxy/haproxy.cfg
       - source: gateway_active_pool_map
         target: /usr/local/etc/haproxy/maps/active_pool.map
@@ -22,34 +30,34 @@ services:
       replicas: ${REPLICAS_GATEWAY:-2}
       update_config:
         parallelism: 1
-        delay: 5s
+        delay: 3s
         failure_action: rollback
-        order: start-first
+        order: stop-first
       rollback_config:
         parallelism: 1
         delay: 5s
         order: stop-first
       restart_policy:
         condition: on-failure
-        delay: 5s
-        max_attempts: 3
+        delay: 6s
+        max_attempts: 10
         window: 60s
       resources:
         limits:
           cpus: "1.0"
           memory: 512M
         reservations:
-          cpus: "0.05"
+          cpus: "0.1"
           memory: 64M
     healthcheck:
       test: [ "CMD-SHELL", "curl -sf http://127.0.0.1/gateway-healthz || exit 1" ]
-      interval: 5s
+      interval: 10s
       timeout: 3s
       retries: 3
       start_period: 5s
 
 configs:
-  gateway_haproxy_cfg:
+  gateway_haproxy_cfg_v5:
     file: ./gateway/haproxy.cfg
   gateway_active_pool_map:
     file: ./gateway/maps/active_pool.map

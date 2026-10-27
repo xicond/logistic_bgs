@@ -106,3 +106,85 @@ func TestClientServiceSeedAndRemapActivities(t *testing.T) {
 		t.Errorf("Expected total activities to remain 825, got %d", totalActs)
 	}
 }
+
+func TestClientService_InstCombineCRUD(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewClientService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Create client with nil InstCombine
+	c1 := models.Client{
+		Nama: "PT Client Without InstCombine",
+		Kurs: models.KursKMK,
+	}
+	if err := svc.Create(ctx, &c1); err != nil {
+		t.Fatalf("Failed to create client c1: %v", err)
+	}
+	fetched1, err := svc.GetByID(ctx, c1.ClientID)
+	if err != nil {
+		t.Fatalf("Failed to fetch c1: %v", err)
+	}
+	if fetched1.InstCombine != nil {
+		t.Errorf("Expected InstCombine to be nil, got %v", *fetched1.InstCombine)
+	}
+
+	// 2. Create client with split_flat
+	sf := models.InstCombineSplitFlat
+	c2 := models.Client{
+		Nama:        "PT Client Split Flat",
+		Kurs:        models.KursJisdor,
+		InstCombine: &sf,
+	}
+	if err := svc.Create(ctx, &c2); err != nil {
+		t.Fatalf("Failed to create client c2: %v", err)
+	}
+	fetched2, err := svc.GetByID(ctx, c2.ClientID)
+	if err != nil {
+		t.Fatalf("Failed to fetch c2: %v", err)
+	}
+	if fetched2.InstCombine == nil || *fetched2.InstCombine != models.InstCombineSplitFlat {
+		t.Errorf("Expected InstCombine = split_flat, got %v", fetched2.InstCombine)
+	}
+
+	// 3. Create client with invalid InstCombine
+	inv := models.InstCombineType("unknown_mode")
+	cInvalid := models.Client{
+		Nama:        "PT Client Invalid",
+		Kurs:        models.KursKMK,
+		InstCombine: &inv,
+	}
+	if err := svc.Create(ctx, &cInvalid); err == nil {
+		t.Errorf("Expected error creating client with invalid inst_combine, got nil")
+	}
+
+	// 4. Update c1 from nil to base_additional
+	updated, err := svc.Update(ctx, c1.ClientID, map[string]any{
+		"inst_combine": models.InstCombineBaseAdditional,
+	}, "test_admin")
+	if err != nil {
+		t.Fatalf("Failed to update c1 inst_combine: %v", err)
+	}
+	if updated.InstCombine == nil || *updated.InstCombine != models.InstCombineBaseAdditional {
+		t.Errorf("Expected updated InstCombine = base_additional, got %v", updated.InstCombine)
+	}
+
+	// 5. Update c1 back to nil (empty string or nil)
+	updatedNil, err := svc.Update(ctx, c1.ClientID, map[string]any{
+		"inst_combine": nil,
+	}, "test_admin")
+	if err != nil {
+		t.Fatalf("Failed to reset c1 inst_combine to nil: %v", err)
+	}
+	if updatedNil.InstCombine != nil {
+		t.Errorf("Expected reset InstCombine = nil, got %v", *updatedNil.InstCombine)
+	}
+
+	// 6. Update with invalid string value
+	_, err = svc.Update(ctx, c1.ClientID, map[string]any{
+		"inst_combine": "random_value",
+	}, "test_admin")
+	if err == nil {
+		t.Errorf("Expected error updating client with invalid inst_combine, got nil")
+	}
+}
+

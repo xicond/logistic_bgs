@@ -1,5 +1,6 @@
 export type KursType = 'kmk' | 'jisdor' | 'ondemand'
-export type WeightType = 'net' | 'gross' | 'tryounce'
+export type WeightType = 'net' | 'gross' | 'troyounce'
+export type InstCombineType = 'split_flat' | 'base_additional'
 
 export interface Client {
   client_id: number
@@ -9,6 +10,8 @@ export interface Client {
   alamat?: string
   carrier_code?: string | null
   weight_type: WeightType
+  troyounce_rate?: number | null
+  inst_combine?: InstCombineType | null
   modified_by?: string
   created_at: string
   updated_at: string
@@ -36,6 +39,8 @@ export interface CreateClientDTO {
   alamat?: string
   carrier_code?: string | null
   weight_type?: WeightType
+  troyounce_rate?: number | null
+  inst_combine?: InstCombineType | null
 }
 
 export interface UpdateClientDTO {
@@ -45,5 +50,7 @@ export interface UpdateClientDTO {
   alamat?: string
   carrier_code?: string | null
   weight_type?: WeightType
+  troyounce_rate?: number | null
+  inst_combine?: InstCombineType | null
 }
 

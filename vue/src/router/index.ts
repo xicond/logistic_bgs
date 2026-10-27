@@ -60,6 +60,12 @@ const routes = [
     meta: { requiresAuth: true },
   },
   {
+    path: '/invoices',
+    name: 'Invoices',
+    component: DashboardView,
+    meta: { requiresAuth: true },
+  },
+  {
     path: '/diagnostics',
     name: 'Diagnostics',
     component: DashboardView,

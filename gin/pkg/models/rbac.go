@@ -31,6 +31,10 @@ const (
 	PermProformaRead     = "proforma:read"
 	PermProformaGenerate = "proforma:generate"
 	PermProformaAll      = "proforma:*"
+	PermInvoiceRead      = "invoice:read"
+	PermInvoiceWrite     = "invoice:write"
+	PermInvoiceDelete    = "invoice:delete"
+	PermInvoiceAll       = "invoice:*"
 	PermAll              = "*"
 )
 

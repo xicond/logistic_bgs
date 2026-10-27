@@ -34,7 +34,7 @@ const AppVersion = "1.0.0"
 // server with graceful shutdown.
 func main() {
 	cfg := config.LoadConfig()
-	log.Printf("[Auth] Initializing Logistic BGS Auth Microservice v%s (env: %s)", AppVersion, cfg.AppEnv)
+	log.Printf("[INFO] [Auth] Initializing Logistic BGS Auth Microservice v%s (env: %s)", AppVersion, cfg.AppEnv)
 
 	// Tune Runtime GC & Memory Limit
 	if gogcVal, err := strconv.Atoi(cfg.GOGC); err == nil && gogcVal > 0 {
@@ -48,13 +48,13 @@ func main() {
 	// Initialize Database
 	dbInstance, err := database.Connect(cfg)
 	if err != nil {
-		log.Fatalf("Failed to initialize database: %v", err)
+		log.Fatalf("[FATAL] [Database] Failed to initialize database: %v", err)
 	}
 
 	// Initialize JWT Service
 	jwtService, err := jwt.NewJWTService(cfg)
 	if err != nil {
-		log.Fatalf("Failed to initialize JWT service: %v", err)
+		log.Fatalf("[FATAL] [JWT] Failed to initialize JWT service: %v", err)
 	}
 
 	// Initialize Redis Singleton
@@ -71,7 +71,7 @@ func main() {
 
 	lis, err := net.Listen("tcp", grpcAddr)
 	if err != nil {
-		log.Fatalf("Failed to listen on gRPC port %s: %v", grpcPort, err)
+		log.Fatalf("[FATAL] [Auth gRPC Server] Failed to listen on gRPC port %s: %v", grpcPort, err)
 	}
 
 	grpcServer := grpc.NewServer()
@@ -80,15 +80,15 @@ func main() {
 	// Conditionally enable gRPC Server Reflection (disabled in production for security)
 	if cfg.EnableGRPCReflection {
 		reflection.Register(grpcServer)
-		log.Printf("[Auth gRPC Server] Reflection registered (enabled for env: %s)", cfg.AppEnv)
+		log.Printf("[INFO] [Auth gRPC Server] Reflection registered (enabled for env: %s)", cfg.AppEnv)
 	} else {
-		log.Printf("[Auth gRPC Server] Reflection disabled (production security enforced, env: %s)", cfg.AppEnv)
+		log.Printf("[INFO] [Auth gRPC Server] Reflection disabled (production security enforced, env: %s)", cfg.AppEnv)
 	}
 
 	go func() {
-		log.Printf("[Auth gRPC Server] listening on %s (env: %s)", grpcAddr, cfg.AppEnv)
+		log.Printf("[INFO] [Auth gRPC Server] listening on %s (env: %s)", grpcAddr, cfg.AppEnv)
 		if err := grpcServer.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-			log.Fatalf("gRPC server error: %v", err)
+			log.Fatalf("[FATAL] [Auth gRPC Server] gRPC server error: %v", err)
 		}
 	}()
 
@@ -113,9 +113,9 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("[Auth REST/HTTP Server] listening on %s (env: %s)", httpAddr, cfg.AppEnv)
+		log.Printf("[INFO] [Auth REST/HTTP Server] listening on %s (env: %s)", httpAddr, cfg.AppEnv)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("HTTP listen error: %v", err)
+			log.Fatalf("[FATAL] [Auth REST/HTTP Server] HTTP listen error: %v", err)
 		}
 	}()
 
@@ -123,19 +123,19 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("Shutting down auth microservice...")
+	log.Println("[INFO] [Auth] Shutting down auth microservice...")
 
 	// Gracefully stop gRPC server
 	grpcServer.GracefulStop()
-	log.Println("gRPC server stopped")
+	log.Println("[INFO] [Auth gRPC Server] gRPC server stopped")
 
 	// Gracefully stop HTTP server
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatalf("HTTP server forced to shutdown: %v", err)
+		log.Fatalf("[FATAL] [Auth REST/HTTP Server] HTTP server forced to shutdown: %v", err)
 	}
 
-	log.Println("Auth microservice exited cleanly")
+	log.Println("[INFO] [Auth] Auth microservice exited cleanly")
 }

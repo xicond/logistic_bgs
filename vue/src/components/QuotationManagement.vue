@@ -61,7 +61,7 @@
           <label class="filter-label">Commodity</label>
           <el-select v-model="filter.commodity" placeholder="All Commodities" clearable filterable tabindex="4"
             style="width: 100%" @change="handleSearch">
-            <el-option v-for="item in COMMODITY_OPTIONS" :key="item" :label="item" :value="item" />
+            <el-option v-for="item in commodityOptions" :key="item" :label="item" :value="item" />
           </el-select>
         </div>
 
@@ -188,7 +188,10 @@
 
         <el-table-column prop="status" label="Status" width="110" align="center">
           <template #default="{ row }">
-            <el-tag :type="getStatusTagType(row.status)" effect="dark" size="small" round>
+            <el-tag :type="getStatusTagType(row.status)" effect="dark" size="small" round class="status-tag">
+              <el-icon v-if="isStatusLocked(row.status)" style="margin-right: 3px; vertical-align: middle;">
+                <Lock />
+              </el-icon>
               {{ row.status || 'Draft' }}
             </el-tag>
           </template>
@@ -222,8 +225,11 @@
                 </el-button>
               </el-tooltip>
 
-              <el-tooltip v-if="canDelete('quotation')" content="Delete Quotation" placement="top">
-                <el-button size="small" type="danger" plain circle @click="confirmDelete(row)">
+              <el-tooltip v-if="canDelete('quotation')"
+                :content="isStatusLocked(row.status) ? 'Quotation terkunci tidak dapat dihapus' : 'Delete Quotation'"
+                placement="top">
+                <el-button size="small" type="danger" plain circle :disabled="isStatusLocked(row.status)"
+                  @click="confirmDelete(row)">
                   <el-icon>
                     <Delete />
                   </el-icon>
@@ -339,14 +345,17 @@
                     <el-tag v-if="route.route_type" size="small" effect="plain" type="info" class="ml-2 font-mono">
                       {{ route.route_type.toUpperCase() }}
                     </el-tag>
-                    <span v-if="route.origin_name || route.destination_name || route.origin_post_code || route.dest_post_code" class="route-carrier-pill font-mono">
-                      {{ route.origin_name || route.origin_post_code || '-' }} {{ route.viseverse ? '⇄' : '&rarr;' }} {{ route.destination_name || route.dest_post_code || '-' }}
+                    <span
+                      v-if="route.origin_name || route.destination_name || route.origin_post_code || route.dest_post_code"
+                      class="route-carrier-pill font-mono">
+                      {{ route.origin_name || route.origin_post_code || '-' }} {{ route.viseverse ? '⇄' : '&rarr;' }} {{
+                        route.destination_name || route.dest_post_code || '-' }}
                     </span>
                     <el-tag v-if="route.viseverse" size="small" type="success" effect="plain" class="font-mono">
                       VICE VERSA
                     </el-tag>
                     <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                      }}</span>
+                    }}</span>
                   </div>
 
                   <table class="doc-price-table">
@@ -364,14 +373,22 @@
                           {{ p.charge_name }}
                           <el-tag v-if="p.charge_denom === 'Percent'" size="small" type="success" effect="light"
                             class="ml-2">Percent</el-tag>
-                          <el-tag v-if="p.is_include_vat === '1_1' || (p.is_include_vat as any) === true" size="small" type="warning" effect="light"
-                            class="ml-2">1.1% VAT</el-tag>
+                          <el-tag v-if="p.is_include_vat === '1_1' || (p.is_include_vat as any) === true" size="small"
+                            type="warning" effect="light" class="ml-2">1.1% VAT</el-tag>
                           <el-tag v-else-if="p.is_include_vat === '11'" size="small" type="primary" effect="light"
                             class="ml-2">11% VAT</el-tag>
                         </td>
                         <td class="text-xs font-mono">
                           <span v-if="p.charge_matrix === 'per_additional_kg' && hasTierValue(p.min_value_tier)">
                             &gt; {{ p.min_value_tier }} Kg (excess)
+                          </span>
+                          <span
+                            v-else-if="p.charge_matrix === 'progressive_val_per_base' && hasTierValue(p.min_value_tier) && hasMaxTierValue(p.max_value_tier)">
+                            &gt; {{ p.min_value_tier }} USD (Interval: {{ p.max_value_tier }})
+                          </span>
+                          <span
+                            v-else-if="p.charge_matrix === 'progressive_val_per_base' && hasTierValue(p.min_value_tier)">
+                            &gt; {{ p.min_value_tier }} USD (excess)
                           </span>
                           <span
                             v-else-if="isTieringMatrix(p.charge_matrix) && hasTierValue(p.min_value_tier) && hasMaxTierValue(p.max_value_tier)">
@@ -426,7 +443,7 @@
 
     <!-- Create / Edit Quotation Drawer/Modal -->
     <el-dialog v-if="editDialogMounted" v-model="editDialogVisible"
-      :title="isEditing ? 'Edit Quotation Pricing' : 'Create New Quotation'" :width="'min(980px, 95vw)'"
+      :title="isEditing ? 'Edit Quotation' : 'Create New Quotation'" :width="'min(980px, 95vw)'"
       class="quotation-form-dialog" @closed="handleEditDialogClosed">
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top" class="quotation-form"
         v-loading="editDialogLoading">
@@ -489,7 +506,7 @@
 
           <el-form-item label="Commodity" prop="commodity" required>
             <el-select v-model="form.commodity" placeholder="Select commodity" filterable style="width: 100%">
-              <el-option v-for="item in COMMODITY_OPTIONS" :key="item" :label="item" :value="item" />
+              <el-option v-for="item in formCommodityOptions" :key="item" :label="item" :value="item" />
             </el-select>
           </el-form-item>
 
@@ -562,11 +579,21 @@
                 <el-button @click="collapseAllRoutes">Collapse All</el-button>
               </template>
             </el-button-group>
-            <el-button type="success" size="small" plain @click="addRoute">
+            <el-button v-if="canAddDeleteRouteAndPricing" type="success" size="small" plain @click="addRoute">
               <el-icon>
                 <Plus />
               </el-icon> Add Route
             </el-button>
+            <el-tag v-else-if="isIssued" type="warning" effect="plain" class="route-lock-badge">
+              <el-icon>
+                <Lock />
+              </el-icon>&nbsp;Structure Locked
+            </el-tag>
+            <el-tag v-else-if="isLocked" type="danger" effect="plain" class="route-lock-badge">
+              <el-icon>
+                <Lock />
+              </el-icon>&nbsp;Locked
+            </el-tag>
           </div>
         </div>
 
@@ -589,13 +616,16 @@
               <div class="route-summary-text">
                 <!-- <span class="route-title-preview">&nbsp;{{ r.route_name || 'Untitled Route' }}</span> -->
                 <span v-if="r.carrier_code" class="route-meta-tag carrier-tag">&nbsp;{{ r.carrier_code }}</span>
-                <span v-if="r.origin_name || r.destination_name || r.origin_post_code || r.dest_post_code" class="route-meta-tag dir-tag">
-                  &nbsp;{{ r.origin_name || r.origin_post_code || '?' }} {{ r.viseverse ? '⇄' : '→' }} {{ r.destination_name || r.dest_post_code || '?' }}
+                <span
+                  v-if="r.origin || r.destination || r.origin_name || r.destination_name || r.origin_post_code || r.dest_post_code"
+                  class="route-meta-tag dir-tag">
+                  &nbsp;{{ r.origin || r.origin_name || r.origin_post_code || '?' }} {{ r.viseverse ? '⇄' : '→' }} {{
+                    r.destination || r.destination_name || r.dest_post_code || '?' }}
                 </span>
                 <span v-if="r.viseverse" class="route-meta-tag dir-tag font-bold">
                   &nbsp;⇄ Vice Versa
                 </span>
-                <span class="route-meta-tag items-count">
+                <span class="route-meta-tag items-count" v-if="!isMobile">
                   &nbsp;({{ (r.pricing_items || []).length }} charge{{ (r.pricing_items || []).length === 1 ? '' : 's'
                   }})
                 </span>
@@ -604,26 +634,27 @@
 
             <div class="route-header-actions">
               <el-button-group size="small">
-                <el-button size="small" :disabled="getRouteIndex(r) === 0" title="Move Up" aria-label="Move Up"
-                  @click.stop="moveRoute(getRouteIndex(r), 'up')">
+                <el-button size="small" :disabled="isLocked || !canAddDeleteRouteAndPricing || getRouteIndex(r) === 0"
+                  title="Move Up" aria-label="Move Up" @click.stop="moveRoute(getRouteIndex(r), 'up')">
                   <el-icon>
                     <Top />
                   </el-icon>
                 </el-button>
-                <el-button size="small" :disabled="getRouteIndex(r) === form.routes.length - 1" title="Move Down"
-                  aria-label="Move Down" @click.stop="moveRoute(getRouteIndex(r), 'down')">
+                <el-button size="small"
+                  :disabled="isLocked || !canAddDeleteRouteAndPricing || getRouteIndex(r) === form.routes.length - 1"
+                  title="Move Down" aria-label="Move Down" @click.stop="moveRoute(getRouteIndex(r), 'down')">
                   <el-icon>
                     <Bottom />
                   </el-icon>
                 </el-button>
-                <el-button size="small" title="Duplicate Route" aria-label="Duplicate Route"
-                  @click.stop="duplicateRoute(getRouteIndex(r))">
+                <el-button v-if="canAddDeleteRouteAndPricing" size="small" title="Duplicate Route"
+                  aria-label="Duplicate Route" @click.stop="duplicateRoute(getRouteIndex(r))">
                   <el-icon>
                     <CopyDocument />
                   </el-icon>
                 </el-button>
-                <el-button size="small" type="danger" plain title="Delete Route" aria-label="Delete Route"
-                  @click.stop="removeRoute(getRouteIndex(r))">
+                <el-button v-if="canAddDeleteRouteAndPricing" size="small" type="danger" plain title="Delete Route"
+                  aria-label="Delete Route" @click.stop="removeRoute(getRouteIndex(r))">
                   <el-icon>
                     <Delete />
                   </el-icon>
@@ -635,24 +666,22 @@
           <div v-if="!r.collapsed" class="route-builder-body">
             <div class="route-inputs-line">
               <el-input v-model="r.route_name" placeholder="Route Name (e.g. Jakarta - Hongkong by SQ)"
-                class="route-input-name" />
-              <el-select v-model="r.route_type" placeholder="Route Type" class="route-input-type">
+                class="route-input-name" :disabled="isLocked" />
+              <el-select v-model="r.route_type" placeholder="Route Type" class="route-input-type" :disabled="isLocked">
                 <el-option label="Domestic" value="domestic" />
                 <el-option label="Export" value="export" />
                 <el-option label="Import" value="import" />
                 <el-option label="Vaulting" value="vaulting" />
               </el-select>
-              <el-input v-model="r.carrier_code" placeholder="Carrier (SQ, GA, CX)" class="route-input-carrier" />
-              <el-input v-model="r.origin_name" placeholder="Origin Name" class="route-input-origin"
-                @input="(val: string) => handleOriginNameChange(r, val)" />
-              <el-input v-model="r.origin_post_code" placeholder="Origin Post Code" class="route-input-postcode"
-                @input="(val: string) => handleOriginPostCodeChange(r, val)" />
-              <el-input v-model="r.destination_name" placeholder="Dest Name" class="route-input-dest"
-                @input="(val: string) => handleDestNameChange(r, val)" />
-              <el-input v-model="r.dest_post_code" placeholder="Dest Post Code" class="route-input-postcode"
-                @input="(val: string) => handleDestPostCodeChange(r, val)" />
+              <el-input v-model="r.carrier_code" placeholder="Carrier (SQ, GA, CX)" class="route-input-carrier"
+                :disabled="isLocked" />
+              <el-input v-model="r.origin" placeholder="Origin" class="route-input-origin"
+                @input="(val: string) => handleOriginInput(r, val)" :disabled="isLocked" />
+              <el-input v-model="r.destination" placeholder="Destination" class="route-input-dest"
+                @input="(val: string) => handleDestInput(r, val)" :disabled="isLocked" />
               <el-tooltip content="Vice Versa: Cocokkan rute bolak-balik (Origin ⇄ Destination)" placement="top">
-                <el-checkbox v-model="r.viseverse" label="Vice Versa (⇄)" border class="route-input-viseverse" />
+                <el-checkbox v-model="r.viseverse" label="Vice Versa (⇄)" border class="route-input-viseverse"
+                  :disabled="isLocked" />
               </el-tooltip>
             </div>
 
@@ -665,11 +694,22 @@
                     {{ (r.pricing_items || []).length }} item{{ (r.pricing_items || []).length === 1 ? '' : 's' }}
                   </el-tag>
                 </div>
-                <el-button type="primary" size="small" plain @click="addPricingItem(getRouteIndex(r))">
+                <el-button v-if="canAddDeleteRouteAndPricing" type="primary" size="small" plain
+                  @click="addPricingItem(getRouteIndex(r))">
                   <el-icon>
                     <Plus />
                   </el-icon> Add Pricing Item
                 </el-button>
+                <el-tag v-else-if="isIssued" size="small" type="warning" effect="plain" class="pricing-lock-badge">
+                  <el-icon>
+                    <Lock />
+                  </el-icon>&nbsp;Edit Only
+                </el-tag>
+                <el-tag v-else-if="isLocked" size="small" type="danger" effect="plain" class="pricing-lock-badge">
+                  <el-icon>
+                    <Lock />
+                  </el-icon>&nbsp;Locked
+                </el-tag>
               </div>
 
               <div v-if="!r.pricing_items || r.pricing_items.length === 0" class="no-pricing-items-alert">
@@ -684,18 +724,11 @@
                   <div class="pi-name-field">
                     <el-input v-model="pi.charge_name"
                       placeholder="Charge Name (e.g. Handling Charge 500Kgs-2000Kgs, Base price, Vaulting)" size="small"
-                      clearable />
+                      clearable :disabled="isLocked" />
                   </div>
                   <div class="pi-action-buttons">
-                    <!-- <el-tooltip content="Duplicate Item" placement="top" :show-after="300">
-                      <el-button type="primary" size="small" link class="pi-btn-copy" aria-label="Duplicate Item"
-                        @click="duplicatePricingItem(getRouteIndex(r), pIdx)">
-                        <el-icon>
-                          <CopyDocument />
-                        </el-icon>
-                      </el-button>
-                    </el-tooltip> -->
-                    <el-tooltip content="Remove Item" placement="top" :show-after="300">
+                    <el-tooltip v-if="canAddDeleteRouteAndPricing" content="Remove Item" placement="top"
+                      :show-after="300">
                       <el-button type="danger" size="small" link class="pi-btn-del" aria-label="Remove Item"
                         @click="removePricingItem(getRouteIndex(r), pIdx)">
                         <el-icon>
@@ -703,6 +736,9 @@
                         </el-icon>
                       </el-button>
                     </el-tooltip>
+                    <el-icon v-else-if="isLocked" style="font-size: 14px; opacity: 0.7; color: var(--el-color-danger);">
+                      <Lock />
+                    </el-icon>
                   </div>
                 </div>
 
@@ -712,9 +748,9 @@
                   <div class="pi-col pi-unit-col">
                     <div class="pi-col-label">Denomination</div>
                     <el-select v-model="pi.charge_denom" placeholder="Select Denomination" size="small"
-                      class="pi-unit-select">
-                      <el-option label="USD" value="USD" />
-                      <el-option label="IDR" value="IDR" />
+                      class="pi-unit-select" :disabled="isLocked || isPercentOnlyMatrix(pi.charge_matrix)">
+                      <el-option label="USD" value="USD" v-if="!isPercentOnlyMatrix(pi.charge_matrix)" />
+                      <el-option label="IDR" value="IDR" v-if="!isPercentOnlyMatrix(pi.charge_matrix)" />
                       <el-option label="Percent (%)" value="Percent" />
                     </el-select>
                   </div>
@@ -730,7 +766,7 @@
                         :precision="pi.charge_denom === 'Percent' ? 4 : 2"
                         :step="pi.charge_denom === 'Percent' ? 0.001 : 1" :min="0"
                         :max="pi.charge_denom === 'Percent' ? 100 : undefined" size="small" controls-position="right"
-                        class="pi-rate-amount-input" />
+                        class="pi-rate-amount-input" :disabled="isLocked" />
                     </div>
                   </div>
 
@@ -738,42 +774,47 @@
                   <div class="pi-col pi-formula-col">
                     <div class="pi-col-label">Matrix</div>
                     <el-select v-model="pi.charge_matrix" @change="onChargeMatrixChange(pi)" placeholder="Select Matrix"
-                      size="small" class="pi-formula-select">
+                      size="small" class="pi-formula-select" :disabled="isLocked">
                       <el-option label="per shipment" value="per_shipment" />
                       <el-option label="per kg" value="per_kg" />
                       <el-option label="per additional kg" value="per_additional_kg" />
                       <el-option label="per base" value="per_base" />
-                      <el-option label="per value" value="per_value" />
-                      <el-option label="per holiday" value="per_holiday" />
-                      <!-- <el-option label="per holiday base" value="per_holiday_base" /> hid -->
+                      <el-option label="per vaulting" value="per_vaulting" />
                       <el-option label="per night" value="per_night" />
                       <el-option label="per night (H+1)" value="per_night_d2" />
-                      <el-option label="per trip" value="per_trip" />
+                      <el-option label="progressive val per base" value="progressive_val_per_base" />
+                      <!-- <el-option label="per value" value="per_value" /> -->
                       <el-option label="per month" value="per_month" />
+                      <el-option label="per holiday" value="per_holiday" />
+                      <!-- <el-option label="per holiday base" value="per_holiday_base" /> hid -->
+                      <el-option label="per trip" value="per_trip" />
                     </el-select>
                   </div>
 
                   <!-- Col 4: Tier Range -->
                   <div class="pi-col pi-tier-col">
                     <div class="pi-col-label">
-                      {{ pi.charge_matrix === 'per_additional_kg' ? 'Min Threshold' : 'Tier Range (Min – Max)' }}
+                      {{ pi.charge_matrix === 'per_additional_kg' ? 'Min Threshold' : (pi.charge_matrix ===
+                        'progressive_val_per_base' ? 'Tier USD (Min – Interval)' : 'Tier Range (Min – Max)') }}
                     </div>
                     <div class="pi-tier-inputs">
                       <el-input-number v-model="pi.min_value_tier"
-                        :placeholder="pi.charge_matrix === 'per_additional_kg' ? 'Min Kg' : 'Min'" :min="0" size="small"
-                        controls-position="right" class="pi-input-num" :value-on-clear="null"
-                        :disabled="!isTieringMatrix(pi.charge_matrix) && pi.charge_matrix !== 'per_additional_kg'" />
+                        :placeholder="pi.charge_matrix === 'per_additional_kg' ? 'Min Kg' : (pi.charge_matrix === 'progressive_val_per_base' ? 'Min USD' : 'Min')"
+                        :min="0" size="small" controls-position="right" class="pi-input-num" :value-on-clear="null"
+                        :disabled="isLocked || (!isTieringMatrix(pi.charge_matrix) && pi.charge_matrix !== 'per_additional_kg')" />
                       <span class="pi-range-sep">–</span>
-                      <el-input-number v-model="pi.max_value_tier" placeholder="Max" :min="0" size="small"
-                        controls-position="right" class="pi-input-num" :value-on-clear="null"
-                        :disabled="!isTieringMatrix(pi.charge_matrix)" />
+                      <el-input-number v-model="pi.max_value_tier"
+                        :placeholder="pi.charge_matrix === 'progressive_val_per_base' ? 'Interval USD' : 'Max'" :min="0"
+                        size="small" controls-position="right" class="pi-input-num" :value-on-clear="null"
+                        :disabled="isLocked || !isTieringMatrix(pi.charge_matrix)" />
                     </div>
                   </div>
 
                   <!-- Col 5: VAT Option -->
                   <div class="pi-col pi-vat-col">
                     <div class="pi-col-label">VAT Option</div>
-                    <el-select v-model="pi.is_include_vat" size="small" class="pi-vat-select" placeholder="None">
+                    <el-select v-model="pi.is_include_vat" size="small" class="pi-vat-select" placeholder="None"
+                      :disabled="isLocked">
                       <el-option label="None" :value="null" />
                       <el-option label="VAT 1,1%" value="1_1" />
                       <el-option label="VAT 11%" value="11" />
@@ -1063,9 +1104,11 @@ import {
   CopyDocument,
   ZoomIn,
   ZoomOut,
+  Lock,
 } from '@element-plus/icons-vue'
 import { quotationService } from '@/services/quotation.service'
 import { clientService } from '@/services/client.service'
+import { commodityService } from '@/services/commodity.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
@@ -1076,28 +1119,33 @@ const { canCreate, canUpdate, canDelete, canImportQuotation } = usePermissions()
 const { isMobile, isTabletOrMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
-const COMMODITY_OPTIONS = [
-  'Silver',
-  'Gold',
-  'Valas',
-  'General Cargo',
-  'Dore',
-  'Jewelery',
-  'Diamond',
-  'Sapphire',
-  'Pearls',
-  'Luxury Watch',
-  'Luxury Goods',
-  'Credit Card',
-  'Tax Stamp',
-  'Hologram',
-  'Document',
-  'Security Items',
-  'Crucible',
-  'Slag/Sample',
-  'Bag / Pouch',
-  'Blue Box',
-] as const
+
+const commodityOptions = ref<string[]>([])
+
+const formCommodityOptions = computed(() => {
+  if (form.commodity && !commodityOptions.value.includes(form.commodity)) {
+    return [form.commodity, ...commodityOptions.value]
+  }
+  return commodityOptions.value
+})
+
+let commodityLookupAbortController: AbortController | null = null
+
+async function loadCommoditiesList() {
+  if (commodityLookupAbortController) {
+    commodityLookupAbortController.abort()
+  }
+  commodityLookupAbortController = new AbortController()
+  try {
+    const res = await commodityService.list(undefined, commodityLookupAbortController.signal)
+    if (res?.data && res.data.length > 0) {
+      commodityOptions.value = res.data.map((c) => c.nama)
+    }
+  } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && err.name === 'CanceledError')) return
+    console.warn('Failed to load commodities from backend:', err)
+  }
+}
 
 // Table State
 const loading = ref(false)
@@ -1338,6 +1386,16 @@ const form = reactive({
   routes: [] as QuotationRoute[],
 })
 
+const isDraft = computed(() => !form.status || form.status === 'Draft')
+const isIssued = computed(() => form.status === 'Issued')
+const isLocked = computed(() => ['Accepted', 'Rejected', 'Expired'].includes(form.status))
+const canAddDeleteRouteAndPricing = computed(() => isDraft.value)
+
+function isStatusLocked(status?: string): boolean {
+  if (!status) return false
+  return ['Accepted', 'Rejected', 'Expired'].includes(status)
+}
+
 const filteredRoutes = computed(() => {
   if (!routeSearchQuery.value.trim()) {
     return form.routes
@@ -1347,8 +1405,8 @@ const filteredRoutes = computed(() => {
     (r) =>
       (r.route_name || '').toLowerCase().includes(q) ||
       (r.carrier_code || '').toLowerCase().includes(q) ||
-      (r.origin_name || '').toLowerCase().includes(q) ||
-      (r.destination_name || '').toLowerCase().includes(q) ||
+      (r.origin || r.origin_name || '').toLowerCase().includes(q) ||
+      (r.destination || r.destination_name || '').toLowerCase().includes(q) ||
       (r.origin_post_code || '').toLowerCase().includes(q) ||
       (r.dest_post_code || '').toLowerCase().includes(q)
   )
@@ -1403,9 +1461,10 @@ onMounted(() => {
   window.addEventListener('beforeunload', closeAllSSE)
   loadQuotations()
 
-  // Defer non-critical client list, SSE streaming, and dialog pre-warming to idle time
+  // Defer non-critical client list, commodity list, SSE streaming, and dialog pre-warming to idle time
   scheduleIdle(() => {
     loadClientsList()
+    loadCommoditiesList()
     if (canImportQuotation.value) {
       listenJobsSSE()
     }
@@ -1427,6 +1486,7 @@ onBeforeUnmount(() => {
   if (currentAbortController) currentAbortController.abort()
   if (clientLookupAbortController) clientLookupAbortController.abort()
   if (jobsAbortController) jobsAbortController.abort()
+  if (commodityLookupAbortController) commodityLookupAbortController.abort()
 })
 
 async function loadClientsList(page = 1, search = '') {
@@ -1880,7 +1940,21 @@ async function executeImportExcel() {
       loadQuotations()
     }
   } catch (err: unknown) {
-    const errorMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Import Excel gagal'
+    let errorMsg = 'Import Excel gagal'
+    if (axios.isAxiosError(err)) {
+      if (err.response?.status === 413 || (typeof err.response?.data === 'string' && err.response.data.includes('Request Entity Too Large'))) {
+        errorMsg = 'Gateway Error: Request Entity Too Large'
+      } else if (err.response?.data?.message) {
+        errorMsg = err.response.data.message
+      }
+    } else {
+      const resp = (err as { response?: { status?: number; data?: { message?: string } | string } })?.response
+      if (resp?.status === 413 || (typeof resp?.data === 'string' && resp.data.includes('Request Entity Too Large'))) {
+        errorMsg = 'Gateway Error: Request Entity Too Large'
+      } else if (typeof resp?.data === 'object' && resp?.data && 'message' in resp.data && resp.data.message) {
+        errorMsg = resp.data.message
+      }
+    }
     ElMessage.error(errorMsg)
   } finally {
     importExcelLoading.value = false
@@ -2256,6 +2330,8 @@ async function openEditDialog(row: Quotation) {
           const autoCollapse = detail.routes.length > 3
           const loadedRoutes = detail.routes.map((r, idx) => ({
             ...JSON.parse(JSON.stringify(r)),
+            origin: (r.origin_post_code || r.origin_name || '').trim(),
+            destination: (r.dest_post_code || r.destination_name || '').trim(),
             _uid: generateUid(),
             collapsed: autoCollapse ? idx > 0 : false,
             pricing_items: (r.pricing_items || []).map((pi) => ({
@@ -2437,6 +2513,10 @@ function toggleRouteCollapse(r: QuotationRoute) {
 }
 
 function moveRoute(idx: number, direction: 'up' | 'down') {
+  if (!canAddDeleteRouteAndPricing.value) {
+    ElMessage.warning('Mengubah urutan rute hanya diizinkan untuk status Draft')
+    return
+  }
   if (direction === 'up' && idx > 0) {
     const temp = form.routes[idx]
     form.routes[idx] = form.routes[idx - 1]
@@ -2452,6 +2532,10 @@ function moveRoute(idx: number, direction: 'up' | 'down') {
 }
 
 function duplicateRoute(idx: number) {
+  if (!canAddDeleteRouteAndPricing.value) {
+    ElMessage.warning('Menduplikasi rute hanya diizinkan untuk status Draft')
+    return
+  }
   const source = form.routes[idx]
   if (!source) return
   const cloned: QuotationRoute = {
@@ -2473,32 +2557,20 @@ function duplicateRoute(idx: number) {
   })
   ElMessage.success(`Route duplicated as "${cloned.route_name}"`)
 }
-/* 
-function duplicatePricingItem(routeIdx: number, pIdx: number) {
-  const route = form.routes[routeIdx]
-  if (!route || !route.pricing_items) return
-  const source = route.pricing_items[pIdx]
-  if (!source) return
-  const cloned: QuotationPricingItem = {
-    ...JSON.parse(JSON.stringify(source)),
-    item_id: undefined,
-    _uid: generateUid(),
-    charge_name: source.charge_name ? `${source.charge_name} (Copy)` : 'Copy of Charge',
-    sort_order: route.pricing_items.length + 1,
-  }
-  route.pricing_items.splice(pIdx + 1, 0, cloned)
-  route.pricing_items.forEach((item, i) => {
-    item.sort_order = i + 1
-  })
-} */
 
 function addRoute() {
+  if (!canAddDeleteRouteAndPricing.value) {
+    ElMessage.warning('Menambah rute baru hanya diizinkan untuk status Draft')
+    return
+  }
   form.routes.unshift({
     _uid: generateUid(),
     collapsed: false,
     route_name: '',
     carrier_code: '',
     route_type: 'domestic',
+    origin: '',
+    destination: '',
     origin_name: '',
     destination_name: '',
     origin_post_code: '',
@@ -2513,6 +2585,10 @@ function addRoute() {
 }
 
 function removeRoute(idx: number) {
+  if (!canAddDeleteRouteAndPricing.value) {
+    ElMessage.warning('Menghapus rute hanya diizinkan untuk status Draft')
+    return
+  }
   form.routes.splice(idx, 1)
   form.routes.forEach((r, i) => {
     r.sort_order = i + 1
@@ -2520,6 +2596,10 @@ function removeRoute(idx: number) {
 }
 
 function addPricingItem(routeIdx: number) {
+  if (!canAddDeleteRouteAndPricing.value) {
+    ElMessage.warning('Menambah item pricing hanya diizinkan untuk status Draft')
+    return
+  }
   if (!form.routes[routeIdx].pricing_items) {
     form.routes[routeIdx].pricing_items = []
   }
@@ -2537,45 +2617,43 @@ function addPricingItem(routeIdx: number) {
 }
 
 function removePricingItem(routeIdx: number, pIdx: number) {
+  if (!canAddDeleteRouteAndPricing.value) {
+    ElMessage.warning('Menghapus item pricing hanya diizinkan untuk status Draft')
+    return
+  }
   form.routes[routeIdx].pricing_items?.splice(pIdx, 1)
 }
 
-function handleOriginNameChange(r: any, val: string) {
+function handleOriginInput(r: any, val: string) {
+  r.origin = val
   const trimmed = (val || '').trim()
   if (/^\d{5}$/.test(trimmed)) {
     r.origin_post_code = trimmed
     r.origin_name = ''
-  } else if (trimmed) {
+  } else {
+    r.origin_name = trimmed
     r.origin_post_code = ''
   }
 }
 
-function handleOriginPostCodeChange(r: any, val: string) {
-  const trimmed = (val || '').trim()
-  if (trimmed) {
-    r.origin_name = ''
-  }
-}
-
-function handleDestNameChange(r: any, val: string) {
+function handleDestInput(r: any, val: string) {
+  r.destination = val
   const trimmed = (val || '').trim()
   if (/^\d{5}$/.test(trimmed)) {
     r.dest_post_code = trimmed
     r.destination_name = ''
-  } else if (trimmed) {
+  } else {
+    r.destination_name = trimmed
     r.dest_post_code = ''
   }
 }
 
-function handleDestPostCodeChange(r: any, val: string) {
-  const trimmed = (val || '').trim()
-  if (trimmed) {
-    r.destination_name = ''
-  }
+function isTieringMatrix(matrix?: string): boolean {
+  return matrix === 'per_kg' || matrix === 'per_value' || matrix === 'progressive_val_per_base'
 }
 
-function isTieringMatrix(matrix?: string): boolean {
-  return matrix === 'per_kg' || matrix === 'per_value'
+function isPercentOnlyMatrix(matrix?: string): boolean {
+  return matrix === 'per_base' || matrix === 'per_vaulting' || matrix === 'progressive_val_per_base' || matrix === 'per_holiday_base'
 }
 
 function hasTierValue(val: any): boolean {
@@ -2591,6 +2669,9 @@ function hasMaxTierValue(val: any): boolean {
 }
 
 function onChargeMatrixChange(pi: any) {
+  if (isPercentOnlyMatrix(pi.charge_matrix)) {
+    pi.charge_denom = 'Percent'
+  }
   if (pi.charge_matrix === 'per_additional_kg') {
     pi.max_value_tier = null
   } else if (!isTieringMatrix(pi.charge_matrix)) {
@@ -2634,18 +2715,18 @@ async function submitForm() {
           return
         }
 
-        const hasOrigin = Boolean((r.origin_name || '').trim() || (r.origin_post_code || '').trim())
+        const hasOrigin = Boolean((r.origin || r.origin_name || r.origin_post_code || '').trim())
         if (!hasOrigin) {
           visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
           r.collapsed = false
-          ElMessage.warning(`Rute '${r.route_name}' wajib memiliki Origin Name atau Origin Post Code`)
+          ElMessage.warning(`Rute '${r.route_name}' wajib memiliki Origin (Nama atau Kode Pos 5 Digit)`)
           return
         }
-        const hasDest = Boolean((r.destination_name || '').trim() || (r.dest_post_code || '').trim())
+        const hasDest = Boolean((r.destination || r.destination_name || r.dest_post_code || '').trim())
         if (!hasDest) {
           visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
           r.collapsed = false
-          ElMessage.warning(`Rute '${r.route_name}' wajib memiliki Destination Name atau Destination Post Code`)
+          ElMessage.warning(`Rute '${r.route_name}' wajib memiliki Destination (Nama atau Kode Pos 5 Digit)`)
           return
         }
         const key = `${r.route_name.trim().toLowerCase()}|${(r.carrier_code || '').trim().toLowerCase()}`
@@ -2689,7 +2770,15 @@ async function submitForm() {
                 return
               }
             }
-            if (isTieringMatrix(pi.charge_matrix)) {
+            if (isPercentOnlyMatrix(pi.charge_matrix)) {
+              if (pi.charge_denom !== 'Percent') {
+                visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
+                r.collapsed = false
+                ElMessage.error(`Item '${pi.charge_name}': Matrix '${pi.charge_matrix}' hanya boleh menggunakan Denomination 'Percent' (%)`)
+                return
+              }
+            }
+            if (isTieringMatrix(pi.charge_matrix) && pi.charge_matrix !== 'progressive_val_per_base') {
               const minT = (pi.min_value_tier === '' || pi.min_value_tier === null || pi.min_value_tier === undefined) ? null : Number(pi.min_value_tier)
               const maxT = (pi.max_value_tier === '' || pi.max_value_tier === null || pi.max_value_tier === undefined) ? null : Number(pi.max_value_tier)
               if (minT !== null && maxT !== null && maxT > 0 && minT > maxT) {
@@ -2701,13 +2790,16 @@ async function submitForm() {
             }
           }
 
-          const hasBaseMatrix = r.pricing_items.some(pi => pi.charge_matrix === 'per_base' || pi.charge_matrix === 'per_holiday_base')
+          const hasBaseMatrix = r.pricing_items.some(pi => pi.charge_matrix === 'per_base' || pi.charge_matrix === 'per_holiday_base' || pi.charge_matrix === 'progressive_val_per_base')
           if (hasBaseMatrix) {
-            const hasBaseCharge = r.pricing_items.some(pi => (pi.charge_name || '').trim().toLowerCase().includes('base charge'))
+            const hasBaseCharge = r.pricing_items.some(pi => {
+              const cn = (pi.charge_name || '').trim().toLowerCase()
+              return cn.includes('base charge') || cn.includes('base price') || cn === 'charge' || cn.includes('base')
+            })
             if (!hasBaseCharge) {
               visibleRouteCount.value = Math.max(visibleRouteCount.value, rIdx + 1)
               r.collapsed = false
-              ElMessage.error(`Rute '${r.route_name}' memiliki matrix 'per_base', wajib memiliki Pricing Item dengan Charge Name 'Base Charge'`)
+              ElMessage.error(`Rute '${r.route_name}' memiliki matrix 'per_base'/'progressive_val_per_base', wajib memiliki Pricing Item dengan Charge Name 'Base Charge'`)
               return
             }
           }
@@ -2718,24 +2810,22 @@ async function submitForm() {
     submitLoading.value = true
     try {
       const sanitizedRoutes = form.routes.map((r, rIdx) => {
-        let origName = (r.origin_name || '').trim()
-        let origPost = (r.origin_post_code || '').trim()
-        if (/^\d{5}$/.test(origName)) {
-          origPost = origName
-          origName = ''
-        }
-        if (origPost) {
-          origName = ''
+        const origRaw = ((r.origin !== undefined && r.origin !== null ? r.origin : (r.origin_post_code || r.origin_name)) || '').trim()
+        let origName = ''
+        let origPost = ''
+        if (/^\d{5}$/.test(origRaw)) {
+          origPost = origRaw
+        } else {
+          origName = origRaw
         }
 
-        let destName = (r.destination_name || '').trim()
-        let destPost = (r.dest_post_code || '').trim()
-        if (/^\d{5}$/.test(destName)) {
-          destPost = destName
-          destName = ''
-        }
-        if (destPost) {
-          destName = ''
+        const destRaw = ((r.destination !== undefined && r.destination !== null ? r.destination : (r.dest_post_code || r.destination_name)) || '').trim()
+        let destName = ''
+        let destPost = ''
+        if (/^\d{5}$/.test(destRaw)) {
+          destPost = destRaw
+        } else {
+          destName = destRaw
         }
 
         return {
@@ -2750,31 +2840,31 @@ async function submitForm() {
           viseverse: !!r.viseverse,
           sort_order: rIdx + 1,
           pricing_items: (r.pricing_items || []).map((pi, pIdx) => {
-          let minVal: number | null = (pi.min_value_tier === '' || pi.min_value_tier === undefined || pi.min_value_tier === null) ? null : Number(pi.min_value_tier)
-          let maxVal: number | null = (pi.max_value_tier === '' || pi.max_value_tier === undefined || pi.max_value_tier === null) ? null : Number(pi.max_value_tier)
-          if (maxVal !== null && maxVal <= 0) {
-            maxVal = null
-          }
-          if (pi.charge_matrix === 'per_additional_kg') {
-            maxVal = null
-          } else if (!isTieringMatrix(pi.charge_matrix)) {
-            minVal = null
-            maxVal = null
-          }
-          return {
-            item_id: pi.item_id,
-            charge_name: pi.charge_name,
-            min_value_tier: minVal,
-            max_value_tier: maxVal,
-            rate_amount: pi.rate_amount,
-            is_include_vat: pi.is_include_vat || null,
-            charge_denom: pi.charge_denom,
-            charge_matrix: pi.charge_matrix,
-            sort_order: pIdx + 1,
-          }
-        }),
-      }
-    })
+            let minVal: number | null = (pi.min_value_tier === '' || pi.min_value_tier === undefined || pi.min_value_tier === null) ? null : Number(pi.min_value_tier)
+            let maxVal: number | null = (pi.max_value_tier === '' || pi.max_value_tier === undefined || pi.max_value_tier === null) ? null : Number(pi.max_value_tier)
+            if (maxVal !== null && maxVal <= 0) {
+              maxVal = null
+            }
+            if (pi.charge_matrix === 'per_additional_kg') {
+              maxVal = null
+            } else if (!isTieringMatrix(pi.charge_matrix)) {
+              minVal = null
+              maxVal = null
+            }
+            return {
+              item_id: pi.item_id,
+              charge_name: pi.charge_name,
+              min_value_tier: minVal,
+              max_value_tier: maxVal,
+              rate_amount: pi.rate_amount,
+              is_include_vat: pi.is_include_vat || null,
+              charge_denom: isPercentOnlyMatrix(pi.charge_matrix) ? 'Percent' : pi.charge_denom,
+              charge_matrix: pi.charge_matrix,
+              sort_order: pIdx + 1,
+            }
+          }),
+        }
+      })
 
       const payload = {
         client_id: form.client_id,
@@ -2821,6 +2911,10 @@ async function submitForm() {
 }
 
 function confirmDelete(row: Quotation) {
+  if (isStatusLocked(row.status)) {
+    ElMessage.warning(`Quotation dengan status '${row.status}' terkunci dan tidak dapat dihapus.`)
+    return
+  }
   ElMessageBox.confirm(
     `Are you sure you want to delete quotation "${row.quotation_no}" for ${row.client_name}?`,
     'Confirm Deletion',
@@ -3194,6 +3288,35 @@ function getStatusTagType(status: string): string {
   margin-left: 6px;
 }
 
+/* Document preview paper styling: ensure tags remain on a crisp light palette even in dark mode */
+:deep(.document-container .el-tag) {
+  font-weight: 600;
+}
+
+:deep(.document-container .el-tag--info) {
+  background-color: #f3f4f6 !important;
+  border-color: #e5e7eb !important;
+  color: #4b5563 !important;
+}
+
+:deep(.document-container .el-tag--warning) {
+  background-color: #fef3c7 !important;
+  border-color: #fde68a !important;
+  color: #92400e !important;
+}
+
+:deep(.document-container .el-tag--success) {
+  background-color: #dcfce7 !important;
+  border-color: #bbf7d0 !important;
+  color: #166534 !important;
+}
+
+:deep(.document-container .el-tag--primary) {
+  background-color: #dbeafe !important;
+  border-color: #bfdbfe !important;
+  color: #1e40af !important;
+}
+
 
 /* Quotation Form Modal Dialog Responsive Sizing */
 :deep(.quotation-form-dialog) {
@@ -3391,7 +3514,7 @@ function getStatusTagType(status: string): string {
 
 .route-inputs-line {
   display: grid;
-  grid-template-columns: minmax(160px, 1.8fr) 115px 95px 1fr 100px 1fr 100px auto;
+  grid-template-columns: minmax(160px, 1.8fr) 115px 95px 1fr 1fr auto;
   gap: 8px;
   align-items: center;
   margin-bottom: 10px;
@@ -3518,7 +3641,7 @@ function getStatusTagType(status: string): string {
 
 .pi-details-grid {
   display: grid;
-  grid-template-columns: minmax(90px, 0.5fr) minmax(95px, 0.8fr) minmax(85px, 0.7fr) minmax(160px, 1.5fr) minmax(110px, 0.9fr);
+  grid-template-columns: minmax(90px, 0.5fr) minmax(95px, 0.8fr) minmax(85px, 0.7fr) minmax(160px, 1.5fr) minmax(90px, 0.6fr);
   gap: 8px 12px;
   align-items: end;
   background: var(--el-fill-color-lighter, #fafafa);
@@ -3877,5 +4000,25 @@ function getStatusTagType(status: string): string {
     border: none !important;
     padding: 0 !important;
   }
+}
+
+.quotation-status-alert {
+  margin-bottom: 18px;
+  border-radius: 8px;
+}
+
+.route-lock-badge,
+.pricing-lock-badge {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 600;
+  border-radius: 4px;
+}
+
+.footer-lock-tag {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 600;
+  letter-spacing: 0.3px;
 }
 </style>

@@ -159,6 +159,7 @@ if [[ "${SERVICE}" != "all" ]]; then
       echo "==> Updating service ${SWARM_SVC} directly with image ${TARGET_IMAGE}..."
       docker service update \
         --with-registry-auth \
+        --force \
         --image "${TARGET_IMAGE}" \
         --replicas "${TARGET_REP}" \
         "${SWARM_SVC}"
@@ -174,6 +175,7 @@ if [[ "${SERVICE}" != "all" ]]; then
       if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
         echo "==> Updating ${SWARM_SVC} with image ${TARGET_IMAGE}..."
         docker service update \
+          --force \
           --with-registry-auth \
           --image "${TARGET_IMAGE}" \
           --replicas "${TARGET_REP}" \

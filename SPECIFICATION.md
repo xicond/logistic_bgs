@@ -5,17 +5,20 @@
 - create Dockerfile for compilation target windows
 - look for popular common library for any feature as possible (so that it's maintainable by community)
 - add proper .gitignore
+- never use fallback before confirmation
 - validations(input and permission) must both in client and server side, client side may simple validations, but server side must has all client side validations and all more complex validations.
 
 # Golang (server side)
 - go version >=1.26.8+
-- my local use 1.25.0, docker 1.27.2, target >=1.26.8+, so use docker compose
+- my local use 1.25.0, docker 1.27.3, target >=1.26.8+, so use docker compose
 - do code in ./gin folder
 - use gin gonic as restful framework
 - use go.work, go workspace as microservice to seperate binary each endpoint as different app to reduce size
 - separate router.go per go.work separation
 - plan to design as microservice, other route may create in rust, zig, etc, while authentication password in gin
 - use best practice in gin gonic
+- avoid same struct with different name
+- Single Source of Truth / Centralize logic, do not repeat same logic in different place
 - minimize GC pressure di Golang
 - Use GOGC and GOMEMLIMIT (Tuning Runtime)
 - minimize memory footprint

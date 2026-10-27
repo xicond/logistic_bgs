@@ -1,14 +1,11 @@
 # Stage 1: Build & Compile
-FROM golang:1.27.2-alpine3.24 AS builder
+FROM golang:1.27.3-alpine3.24 AS builder
 
 WORKDIR /workspace
 
-# Install Python & OCR tools needed for PDF quotation parsing
-RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
-    apk add --no-cache python3 py3-pip py3-pillow py3-cryptography py3-cffi tesseract-ocr tesseract-ocr-data-eng && \
-    pip install --no-cache-dir --break-system-packages pdfplumber pytesseract pypdfium2
+ENV GOPROXY=https://goproxy.io,https://proxy.golang.org,direct
 
-# RUN apk update && apk upgrade --no-cache pcre2 expat
+# Go builder stage only compiles Go binaries
 
 # Copy Go workspace files
 COPY gin/go.work ./

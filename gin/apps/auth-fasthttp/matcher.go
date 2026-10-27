@@ -127,6 +127,20 @@ func ResolveRequiredPermission(method, uri string) string {
 		}
 	}
 
+	// Invoices CRUD
+	if strings.HasPrefix(path, "/invoices") {
+		switch method {
+		case "GET", "HEAD":
+			return models.PermInvoiceRead
+		case "POST", "PUT", "PATCH":
+			return models.PermInvoiceWrite
+		case "DELETE":
+			return models.PermInvoiceDelete
+		default:
+			return models.PermInvoiceRead
+		}
+	}
+
 	// Reports endpoints
 	if strings.HasPrefix(path, "/reports") {
 		switch method {

@@ -1,0 +1,209 @@
+package services_test
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/services"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestInvoiceService_GenerateFromProforma_Success(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+
+	// Seed client
+	client := models.Client{
+		Nama:       "PT. Antam Tbk",
+		NPWP:       "01.000.111.2-333.000",
+		Kurs:       models.KursKMK,
+		Alamat:     "Jakarta",
+		WeightType: models.WeightNet,
+		ModifiedBy: "admin",
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&client).Error)
+
+	// Seed quotation with route and pricing item
+	validityDate := time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC)
+	quotation := models.Quotation{
+		QuotationNo:  "QUO-2026-ANTAM-001",
+		ClientID:     &client.ClientID,
+		ClientName:   client.Nama,
+		ValidityDate: &validityDate,
+		Status:       "Accepted",
+		ModifiedBy:   "admin",
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&quotation).Error)
+
+	route := models.QuotationRoute{
+		QuotationID:     quotation.QuotationID,
+		RouteName:       "Jakarta - Surabaya",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Jakarta",
+		DestinationName: "Surabaya",
+		Viseverse:       true,
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&route).Error)
+
+	rateAmt := 500000.0
+	pricingItem := models.QuotationPricingItem{
+		RouteID:      route.RouteID,
+		ChargeName:   "Handling Fee",
+		ChargeMatrix: models.ChargeMatrixPerShipment,
+		ChargeDenom:  models.ChargeDenomIDR,
+		RateAmount:   &rateAmt,
+		IsIncludeVAT: nil,
+		SortOrder:    1,
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&pricingItem).Error)
+
+	// Seed 2 cargo activities
+	startDate := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	dueDate1 := time.Date(2026, 6, 5, 10, 0, 0, 0, time.UTC)
+	dueDate2 := time.Date(2026, 6, 8, 10, 0, 0, 0, time.UTC)
+	uomKg := models.ActivityUoMKg
+
+	act1 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-INV-001",
+		ORNumber:      "OR-001",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "domestic",
+		WeightNetto:   50.0,
+		WeightGross:   55.0,
+		UoM:           &uomKg,
+		StartDate:     &startDate,
+		DueDate:       &dueDate1,
+		BillTo1:       "Antam Pusat",
+		BillTo2:       "Antam Finance",
+		AWBSMU:        "AWB-111",
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&act1).Error)
+
+	act2 := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-INV-002",
+		ORNumber:      "OR-002",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "domestic",
+		WeightNetto:   80.0,
+		WeightGross:   85.0,
+		UoM:           &uomKg,
+		StartDate:     &startDate,
+		DueDate:       &dueDate2,
+		BillTo1:       "Antam Cabang",
+		AWBSMU:        "AWB-222",
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&act2).Error)
+
+	proformaService := services.NewProformaService(dbInstance)
+	invoiceService := services.NewInvoiceService(dbInstance, proformaService)
+
+	// User selects act1 only to freeze into invoice
+	req := models.GenerateInvoiceRequest{
+		InvoiceNumber: "INV-2026-06-001",
+		Period:        "Juni 2026",
+		ClientID:      &client.ClientID,
+		ClientName:    client.Nama,
+		StartDate:     "2026-06-01",
+		DueDate:       "2026-06-30",
+		Shipment:      "domestic",
+		ActivityIDs:   []uint{act1.ID},
+	}
+
+	invoice, err := invoiceService.GenerateFromProforma(ctx, req, "test-user")
+	require.NoError(t, err)
+	assert.NotZero(t, invoice.ID)
+	assert.Equal(t, "INV-2026-06-001", invoice.InvoiceNumber)
+	assert.Equal(t, "Juni 2026", invoice.Period)
+	assert.Equal(t, 1, invoice.TotalActivities)
+	assert.Equal(t, 500000.0, invoice.SubtotalNoVAT)
+	assert.Equal(t, 500000.0, invoice.GrandTotal)
+	assert.NotNil(t, invoice.ModifiedBy)
+	assert.Equal(t, "test-user", *invoice.ModifiedBy)
+
+	// Verify frozen details
+	require.Len(t, invoice.Details, 1)
+	detail := invoice.Details[0]
+	assert.Equal(t, act1.ID, *detail.ActivityID)
+	assert.Equal(t, "CGO-INV-001", detail.InstructionNo)
+	assert.Equal(t, "Antam Pusat", detail.BillTo1)
+	assert.Equal(t, "Antam Finance", detail.BillTo2)
+	assert.Equal(t, "AWB-111", detail.AWBSMU)
+	assert.Equal(t, 500000.0, detail.Total)
+	assert.NotEmpty(t, detail.Charges)
+
+	// Verify unmarshalling frozen charges
+	var detailCharges map[string]any
+	require.NoError(t, json.Unmarshal(detail.Charges, &detailCharges))
+	assert.Contains(t, detailCharges, "Handling Fee")
+
+	// Verify duplicate invoice number rejection
+	_, errDup := invoiceService.GenerateFromProforma(ctx, req, "test-user")
+	assert.ErrorIs(t, errDup, services.ErrInvoiceNumberExists)
+
+	// Test GetByID
+	fetched, err := invoiceService.GetByID(ctx, invoice.ID)
+	require.NoError(t, err)
+	assert.Equal(t, invoice.InvoiceNumber, fetched.InvoiceNumber)
+	assert.Len(t, fetched.Details, 1)
+
+	// Test List
+	listResult, err := invoiceService.List(ctx, models.InvoiceFilter{
+		InvoiceNumber: "INV-2026",
+		Period:        "Juni 2026",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), listResult.Total)
+	assert.Equal(t, "INV-2026-06-001", listResult.Data[0].InvoiceNumber)
+
+	// Test Delete
+	err = invoiceService.Delete(ctx, invoice.ID, "test-user")
+	require.NoError(t, err)
+
+	_, errNotFound := invoiceService.GetByID(ctx, invoice.ID)
+	assert.ErrorIs(t, errNotFound, services.ErrInvoiceNotFound)
+
+	// Verify details were soft-deleted
+	var detailsCount int64
+	dbInstance.DB.WithContext(ctx).Model(&models.InvoiceDetail{}).Where("invoice_id = ?", invoice.ID).Count(&detailsCount)
+	assert.Zero(t, detailsCount)
+}
+
+func TestInvoiceService_ValidationFailures(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	proformaService := services.NewProformaService(dbInstance)
+	invoiceService := services.NewInvoiceService(dbInstance, proformaService)
+
+	// 1. Missing invoice number
+	_, err := invoiceService.GenerateFromProforma(ctx, models.GenerateInvoiceRequest{
+		Period:      "Juni 2026",
+		ActivityIDs: []uint{1},
+	}, "user")
+	assert.Error(t, err)
+
+	// 2. Missing period
+	_, err = invoiceService.GenerateFromProforma(ctx, models.GenerateInvoiceRequest{
+		InvoiceNumber: "INV-001",
+		ActivityIDs:   []uint{1},
+	}, "user")
+	assert.Error(t, err)
+
+	// 3. No activities
+	_, err = invoiceService.GenerateFromProforma(ctx, models.GenerateInvoiceRequest{
+		InvoiceNumber: "INV-001",
+		Period:        "Juni 2026",
+		ActivityIDs:   []uint{},
+	}, "user")
+	assert.ErrorIs(t, err, services.ErrInvoiceNoActivities)
+}

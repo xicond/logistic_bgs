@@ -38,6 +38,14 @@ services:
       bgs-net:
         aliases:
           - postgres
+    sysctls:
+      - net.core.somaxconn=65535
+      - net.ipv4.ip_local_port_range=1024 65535
+      # - net.core.netdev_max_backlog=65535
+      - net.ipv4.tcp_wmem=4096 16384 4194304
+      - net.ipv4.tcp_rmem=4096 87380 4194304
+      - net.ipv4.tcp_tw_reuse=1
+      - net.ipv4.tcp_fin_timeout=5
     deploy:
       mode: replicated
       replicas: 1
@@ -47,7 +55,7 @@ services:
       restart_policy:
         condition: on-failure
         delay: 5s
-        max_attempts: 5
+        max_attempts: 7
         window: 120s
       resources:
         limits:
@@ -82,7 +90,7 @@ services:
         condition: on-failure
         delay: 5s
         max_attempts: 5
-        window: 120s
+        window: 70s
       resources:
         limits:
           cpus: "1.0"
@@ -97,13 +105,92 @@ services:
       retries: 5
       start_period: 10s
 
+  loki:
+    image: grafana/loki:latest
+    ports:
+      - target: 3100
+        published: ${LOKI_PORT:-3100}
+        protocol: tcp
+        mode: ingress
+    command: -config.file=/etc/loki/loki-config.yaml
+    stop_grace_period: 30s # Allows Loki to complete flush_on_shutdown to disk before SIGKILL
+    volumes:
+      - log-data:/loki
+    configs:
+      - source: loki_config_v2
+        target: /etc/loki/loki-config.yaml
+    networks:
+      bgs-net:
+        aliases:
+          - loki
+    deploy:
+      mode: replicated
+      replicas: ${REPLICAS_LOKI:-1}
+      placement:
+        constraints:
+          - node.role == manager # Ensures Loki always runs on the same node hosting log-data volume
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 7
+        window: 60s
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_SERVER_DOMAIN: ${GRAFANA_DOMAIN:-dev.api.bgs.brinks.co.id}
+      GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://dev.api.bgs.brinks.co.id/grafana/}
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_SECURITY_CSRF_TRUSTED_ORIGINS: "http://dev.api.bgs.brinks.co.id http://dev.bgs.brinks.co.id"
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-SuperSecretGrafanaAdmin2026!}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      # GF_SERVER_ENFORCE_DOMAIN: "false"
+    ports:
+      - target: 3000
+        published: ${GRAFANA_PORT:-3000}
+        protocol: tcp
+        mode: ingress
+    volumes:
+      - grafana-data:/var/lib/grafana
+    configs:
+      - source: grafana_datasource_loki
+        target: /etc/grafana/provisioning/datasources/loki.yml
+        uid: "472"
+        gid: "472"
+        mode: 0444
+    networks:
+      bgs-net:
+        aliases:
+          - grafana
+    deploy:
+      mode: replicated
+      replicas: ${REPLICAS_GRAFANA:-1}
+      restart_policy:
+        condition: on-failure
+        delay: 10s
+        max_attempts: 5
+        window: 70s
+
+configs:
+  loki_config_v2:
+    file: ./loki/loki-config.yaml
+  grafana_datasource_loki:
+    file: ./grafana/provisioning/datasources/loki.yml
+
 volumes:
   postgres_data:
     driver: local
   redis_data:
+    driver: local
+  log-data:
+    driver: local
+  grafana-data:
     driver: local
 
 networks:
   bgs-net:
     name: ${SWARM_NETWORK:-bgs-net}
     external: true
+

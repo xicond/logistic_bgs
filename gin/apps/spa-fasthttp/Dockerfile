@@ -21,7 +21,7 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
 # Stage 2: Build Go FastHTTP SPA Server binary
-FROM golang:1.27.2-alpine3.24 AS go-builder
+FROM golang:1.27.3-alpine3.24 AS go-builder
 
 WORKDIR /workspace/apps/spa-fasthttp
 

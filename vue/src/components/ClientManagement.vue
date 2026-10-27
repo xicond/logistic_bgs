@@ -104,6 +104,21 @@
             <el-tag :type="getWeightTagType(row.weight_type)" size="small" effect="light">
               {{ (row.weight_type || 'net').toUpperCase() }}
             </el-tag>
+            <div v-if="row.weight_type === 'troyounce' && row.troyounce_rate" class="rate-subtext">
+              @ {{ row.troyounce_rate }}
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="inst_combine" label="Instruction Combine" width="170" align="center">
+          <template #default="{ row }">
+            <el-tag v-if="row.inst_combine === 'split_flat'" size="small" type="success" effect="plain">
+              Split Flat
+            </el-tag>
+            <el-tag v-else-if="row.inst_combine === 'base_additional'" size="small" type="warning" effect="plain">
+              Base + Additional
+            </el-tag>
+            <span v-else class="text-muted">-</span>
           </template>
         </el-table-column>
 
@@ -177,10 +192,24 @@
         </el-form-item>
 
         <el-form-item label="Weight Type Basis" prop="weight_type">
-          <el-select v-model="form.weight_type" placeholder="Select Weight Basis" style="width: 100%">
+          <el-select v-model="form.weight_type" placeholder="Select Weight Basis" style="width: 100%"
+            @change="handleWeightTypeChange">
             <el-option label="Net Weight (net)" value="net" />
             <el-option label="Gross Weight (gross)" value="gross" />
-            <el-option label="Troy Ounce (tryounce)" value="tryounce" />
+            <el-option label="Troy Ounce (troyounce)" value="troyounce" />
+          </el-select>
+        </el-form-item>
+
+        <el-form-item v-if="form.weight_type === 'troyounce'" label="Troy Ounce Rate (per Kg)" prop="troyounce_rate">
+          <el-input-number v-model="form.troyounce_rate" :precision="3" :step="0.001" :min="0" placeholder="32.151"
+            style="width: 100%" />
+        </el-form-item>
+
+        <el-form-item label="Instruction Combine Mode" prop="inst_combine">
+          <el-select v-model="form.inst_combine" placeholder="None (Default)" clearable style="width: 100%">
+            <el-option label="None (Default)" :value="null" />
+            <el-option label="Split Flat (split_flat)" value="split_flat" />
+            <el-option label="Base + Additional (base_additional)" value="base_additional" />
           </el-select>
         </el-form-item>
 
@@ -221,7 +250,7 @@ import { clientService } from '@/services/client.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
-import type { Client, KursType, WeightType } from '@/types/client'
+import type { Client, KursType, WeightType, InstCombineType } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete } = usePermissions()
 const { isMobile, isDesktop } = useResponsive()
@@ -265,6 +294,8 @@ const form = reactive<{
   kurs: KursType
   carrier_code: string
   weight_type: WeightType
+  troyounce_rate: number | null
+  inst_combine: InstCombineType | null
   alamat: string
 }>({
   nama: '',
@@ -272,6 +303,8 @@ const form = reactive<{
   kurs: 'kmk',
   carrier_code: '',
   weight_type: 'net',
+  troyounce_rate: 32.151,
+  inst_combine: null,
   alamat: '',
 })
 
@@ -285,6 +318,20 @@ const rules: FormRules = {
   ],
   weight_type: [
     { required: true, message: 'Weight basis is required', trigger: 'change' },
+  ],
+  troyounce_rate: [
+    {
+      validator: (_rule, value, callback) => {
+        if (form.weight_type === 'troyounce') {
+          if (value === null || value === undefined || value <= 0) {
+            callback(new Error('Troy ounce rate must be greater than 0'))
+            return
+          }
+        }
+        callback()
+      },
+      trigger: 'change',
+    },
   ],
 }
 
@@ -307,10 +354,16 @@ function getWeightTagType(w: WeightType): 'primary' | 'success' | 'warning' | 'i
       return 'primary'
     case 'gross':
       return 'success'
-    case 'tryounce':
+    case 'troyounce':
       return 'warning'
     default:
       return 'info'
+  }
+}
+
+function handleWeightTypeChange(val: WeightType) {
+  if (val === 'troyounce' && (!form.troyounce_rate || form.troyounce_rate <= 0)) {
+    form.troyounce_rate = 32.151
   }
 }
 
@@ -445,6 +498,8 @@ function openCreateDialog() {
   form.kurs = 'kmk'
   form.carrier_code = ''
   form.weight_type = 'net'
+  form.troyounce_rate = 32.151
+  form.inst_combine = null
   form.alamat = ''
   dialogVisible.value = true
 }
@@ -457,6 +512,8 @@ function openEditDialog(row: Client) {
   form.kurs = row.kurs
   form.carrier_code = row.carrier_code || ''
   form.weight_type = row.weight_type || 'net'
+  form.troyounce_rate = row.troyounce_rate !== undefined && row.troyounce_rate !== null ? row.troyounce_rate : 32.151
+  form.inst_combine = row.inst_combine || null
   form.alamat = row.alamat || ''
   dialogVisible.value = true
 }
@@ -475,6 +532,8 @@ async function submitForm() {
           kurs: form.kurs,
           carrier_code: form.carrier_code || null,
           weight_type: form.weight_type,
+          troyounce_rate: form.weight_type === 'troyounce' ? (form.troyounce_rate || 32.151) : null,
+          inst_combine: form.inst_combine || null,
           alamat: form.alamat,
         })
         ElMessage.success('Client profile updated successfully')
@@ -485,6 +544,8 @@ async function submitForm() {
           kurs: form.kurs,
           carrier_code: form.carrier_code || null,
           weight_type: form.weight_type,
+          troyounce_rate: form.weight_type === 'troyounce' ? (form.troyounce_rate || 32.151) : null,
+          inst_combine: form.inst_combine || null,
           alamat: form.alamat,
         })
         ElMessage.success('Client registered successfully')
@@ -725,5 +786,11 @@ onUnmounted(() => {
     align-items: center;
     gap: 12px;
   }
+}
+
+.rate-subtext {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  margin-top: 2px;
 }
 </style>

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"strings"
@@ -26,6 +27,8 @@ var (
 	ErrQuotationNoTaken = errors.New("quotation number already exists")
 	// ErrInvalidQuotationData indicates invalid quotation attributes.
 	ErrInvalidQuotationData = errors.New("invalid quotation data")
+	// ErrQuotationLocked indicates that the quotation is in a locked status (Accepted, Rejected, Expired) and cannot be modified or deleted.
+	ErrQuotationLocked = errors.New("quotation is locked")
 )
 
 // QuotationService defines contract operations for managing quotation headers, routes, and pricing items.
@@ -272,16 +275,21 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 		hasBaseChargeName := false
 		for _, item := range r.PricingItems {
 			cNameLower := strings.ToLower(strings.TrimSpace(item.ChargeName))
-			if item.ChargeMatrix == models.ChargeMatrixPercentageBase || item.ChargeMatrix == models.ChargeMatrixPerHolidayBase {
+			if item.ChargeMatrix == models.ChargeMatrixPercentageBase || item.ChargeMatrix == models.ChargeMatrixPerHolidayBase || item.ChargeMatrix == models.ChargeMatrixProgressiveValPerBase {
 				hasPerBaseMatrix = true
 			}
-			if strings.Contains(cNameLower, "base charge") {
+			if strings.Contains(cNameLower, "base charge") || strings.Contains(cNameLower, "base price") || cNameLower == "charge" || strings.Contains(cNameLower, "base") {
 				hasBaseChargeName = true
 			}
 
 			if item.ChargeDenom == models.ChargeDenomPercent {
 				if item.RateAmount == nil || *item.RateAmount <= 0 || *item.RateAmount > 100 {
 					return fmt.Errorf("%w: rate_amount must be greater than 0 and less than or equal to 100 when charge_denom is Percent", ErrInvalidQuotationData)
+				}
+			}
+			if item.ChargeMatrix == models.ChargeMatrixPercentageBase || item.ChargeMatrix == models.ChargeMatrixPerVaulting || item.ChargeMatrix == models.ChargeMatrixPerHolidayBase || item.ChargeMatrix == models.ChargeMatrixProgressiveValPerBase {
+				if item.ChargeDenom != models.ChargeDenomPercent {
+					return fmt.Errorf("%w: charge matrix '%s' requires charge_denom to be 'Percent'", ErrInvalidQuotationData, item.ChargeMatrix)
 				}
 			}
 			if item.ChargeDenom != "" && !models.IsValidChargeDenom(item.ChargeDenom) {
@@ -300,6 +308,9 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 				if hasMin || hasMax {
 					return fmt.Errorf("%w: tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", ErrInvalidQuotationData, item.ChargeMatrix)
 				}
+			} else if item.ChargeMatrix == models.ChargeMatrixProgressiveValPerBase {
+				// progressive_val_per_base: min_value_tier is base threshold (limit) and max_value_tier is block interval / tolerance,
+				// so min_value_tier can validly be greater than max_value_tier.
 			} else {
 				if item.MinValueTier != nil && item.MaxValueTier != nil && *item.MaxValueTier > 0 && *item.MinValueTier > *item.MaxValueTier {
 					return fmt.Errorf("%w: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
@@ -312,6 +323,95 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 		}
 	}
 	return nil
+}
+
+// areRoutesModified checks whether incoming routes/pricing items differ from existing routes/pricing items.
+func areRoutesModified(existing []models.QuotationRoute, incoming []models.QuotationRoute) bool {
+	if len(existing) != len(incoming) {
+		return true
+	}
+	existingMap := make(map[uint]models.QuotationRoute, len(existing))
+	for _, er := range existing {
+		existingMap[er.RouteID] = er
+	}
+
+	for i := range incoming {
+		inc := incoming[i]
+		inc.Normalize()
+		targetRouteID := inc.RouteID
+		if targetRouteID == 0 && i < len(existing) {
+			targetRouteID = existing[i].RouteID
+		}
+		ex, exists := existingMap[targetRouteID]
+		if !exists {
+			return true
+		}
+		exNorm := ex
+		exNorm.Normalize()
+
+		if strings.TrimSpace(inc.RouteName) != strings.TrimSpace(exNorm.RouteName) ||
+			strings.TrimSpace(inc.CarrierCode) != strings.TrimSpace(exNorm.CarrierCode) ||
+			inc.RouteType != exNorm.RouteType ||
+			strings.TrimSpace(inc.OriginName) != strings.TrimSpace(exNorm.OriginName) ||
+			strings.TrimSpace(inc.DestinationName) != strings.TrimSpace(exNorm.DestinationName) ||
+			strings.TrimSpace(inc.OriginPostCode) != strings.TrimSpace(exNorm.OriginPostCode) ||
+			strings.TrimSpace(inc.DestPostCode) != strings.TrimSpace(exNorm.DestPostCode) ||
+			inc.Viseverse != exNorm.Viseverse {
+			return true
+		}
+
+		if len(inc.PricingItems) != len(ex.PricingItems) {
+			return true
+		}
+
+		exItemMap := make(map[uint]models.QuotationPricingItem, len(ex.PricingItems))
+		for _, pi := range ex.PricingItems {
+			exItemMap[pi.ItemID] = pi
+		}
+
+		for j := range inc.PricingItems {
+			incPI := inc.PricingItems[j]
+			targetItemID := incPI.ItemID
+			if targetItemID == 0 && j < len(ex.PricingItems) {
+				targetItemID = ex.PricingItems[j].ItemID
+			}
+			exPI, itemExists := exItemMap[targetItemID]
+			if !itemExists {
+				return true
+			}
+			if strings.TrimSpace(incPI.ChargeName) != strings.TrimSpace(exPI.ChargeName) ||
+				incPI.ChargeDenom != exPI.ChargeDenom ||
+				incPI.ChargeMatrix != exPI.ChargeMatrix {
+				return true
+			}
+			// Value-based comparison for *VatType (pointer)
+			if (incPI.IsIncludeVAT == nil) != (exPI.IsIncludeVAT == nil) {
+				return true
+			}
+			if incPI.IsIncludeVAT != nil && exPI.IsIncludeVAT != nil && *incPI.IsIncludeVAT != *exPI.IsIncludeVAT {
+				return true
+			}
+			if (incPI.RateAmount == nil) != (exPI.RateAmount == nil) {
+				return true
+			}
+			if incPI.RateAmount != nil && exPI.RateAmount != nil && math.Abs(*incPI.RateAmount-*exPI.RateAmount) > 0.0001 {
+				return true
+			}
+			if (incPI.MinValueTier == nil) != (exPI.MinValueTier == nil) {
+				return true
+			}
+			if incPI.MinValueTier != nil && exPI.MinValueTier != nil && math.Abs(*incPI.MinValueTier-*exPI.MinValueTier) > 0.01 {
+				return true
+			}
+			if (incPI.MaxValueTier == nil) != (exPI.MaxValueTier == nil) {
+				return true
+			}
+			if incPI.MaxValueTier != nil && exPI.MaxValueTier != nil && math.Abs(*incPI.MaxValueTier-*exPI.MaxValueTier) > 0.01 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Create inserts a new quotation along with nested routes and pricing items in a single transaction.
@@ -407,11 +507,21 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 	var updated models.Quotation
 	err := s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing models.Quotation
-		if err := tx.First(&existing, "quotation_id = ?", id).Error; err != nil {
+		if err := tx.Preload("Routes.PricingItems").First(&existing, "quotation_id = ?", id).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrQuotationNotFound
 			}
 			return err
+		}
+
+		existingStatus := strings.TrimSpace(existing.Status)
+		if existingStatus == "" {
+			existingStatus = models.QuotationStatusDraft
+		}
+
+		targetStatus := existingStatus
+		if q.Status != "" {
+			targetStatus = strings.TrimSpace(q.Status)
 		}
 
 		// Check uniqueness if quotation_no or client_id changed
@@ -501,30 +611,149 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 			return fmt.Errorf("failed to update quotation header: %w", err)
 		}
 
-		// If Routes are supplied in update, replace routes and their pricing items
+		// If Routes are supplied in update
 		if q.Routes != nil {
 			if err := validateQuotationRoutesAndItems(q.Routes); err != nil {
 				return err
 			}
 
-			// Clean up previous pricing items and routes completely (hard delete to prevent orphaned/shifted records)
-			_ = tx.Unscoped().Exec("DELETE FROM quotation_pricing_items WHERE route_id IN (SELECT route_id FROM quotation_routes WHERE quotation_id = ?)", id).Error
-			_ = tx.Unscoped().Exec("DELETE FROM quotation_routes WHERE quotation_id = ?", id).Error
-
-			// Insert new routes and pricing items with reset IDs
-			for i := range q.Routes {
-				q.Routes[i].RouteID = 0
-				q.Routes[i].QuotationID = id
-				for j := range q.Routes[i].PricingItems {
-					q.Routes[i].PricingItems[j].ItemID = 0
-					q.Routes[i].PricingItems[j].RouteID = 0
+			// When existing status is Locked (Accepted, Rejected, Expired):
+			// Route and pricing are totally locked. They cannot be added, deleted, or edited.
+			if models.IsLockedQuotationStatus(existingStatus) {
+				if len(existing.Routes) > 0 && areRoutesModified(existing.Routes, q.Routes) {
+					// Only allow modifying routes if status is being explicitly reverted to Draft
+					if !models.IsDraftQuotationStatus(targetStatus) {
+						return fmt.Errorf("%w: route and pricing are totally locked when quotation status is '%s'", ErrQuotationLocked, existingStatus)
+					}
+				} else {
+					// If routes were unchanged or quotation has no previous routes, keep existing routes/pricing intact in DB
+					goto headerOnlyUpdate
 				}
-				if err := tx.Create(&q.Routes[i]).Error; err != nil {
-					return fmt.Errorf("failed to recreate quotation route: %w", err)
+			} else if models.IsIssuedQuotationStatus(existingStatus) && !models.IsDraftQuotationStatus(targetStatus) {
+				// When status is Issued: only editing existing routes and pricing items is allowed.
+				// Adding new routes/pricing or deleting existing routes/pricing is forbidden.
+				if len(q.Routes) > len(existing.Routes) {
+					return fmt.Errorf("%w: cannot add new routes to an issued quotation (only editing existing routes is allowed)", ErrInvalidQuotationData)
+				}
+				if len(q.Routes) < len(existing.Routes) {
+					return fmt.Errorf("%w: cannot delete routes from an issued quotation (only editing existing routes is allowed)", ErrInvalidQuotationData)
+				}
+
+				existingRouteMap := make(map[uint]models.QuotationRoute, len(existing.Routes))
+				for _, er := range existing.Routes {
+					existingRouteMap[er.RouteID] = er
+				}
+
+				seenRoutes := make(map[uint]bool, len(q.Routes))
+				for i := range q.Routes {
+					r := &q.Routes[i]
+					r.Normalize()
+					targetRouteID := r.RouteID
+					// Fallback to positional match if RouteID was not explicitly provided
+					if targetRouteID == 0 {
+						targetRouteID = existing.Routes[i].RouteID
+						r.RouteID = targetRouteID
+					}
+
+					existingRoute, exists := existingRouteMap[targetRouteID]
+					if !exists {
+						return fmt.Errorf("%w: route with ID %d does not belong to this quotation", ErrInvalidQuotationData, targetRouteID)
+					}
+					if seenRoutes[targetRouteID] {
+						return fmt.Errorf("%w: duplicate route ID %d in update payload", ErrInvalidQuotationData, targetRouteID)
+					}
+					seenRoutes[targetRouteID] = true
+
+					// Check pricing items of this route
+					if len(r.PricingItems) > len(existingRoute.PricingItems) {
+						return fmt.Errorf("%w: cannot add new pricing items to route '%s' in an issued quotation (only editing existing items is allowed)", ErrInvalidQuotationData, r.RouteName)
+					}
+					if len(r.PricingItems) < len(existingRoute.PricingItems) {
+						return fmt.Errorf("%w: cannot delete pricing items from route '%s' in an issued quotation (only editing existing items is allowed)", ErrInvalidQuotationData, r.RouteName)
+					}
+
+					existingItemMap := make(map[uint]models.QuotationPricingItem, len(existingRoute.PricingItems))
+					for _, pi := range existingRoute.PricingItems {
+						existingItemMap[pi.ItemID] = pi
+					}
+
+					seenItems := make(map[uint]bool, len(r.PricingItems))
+					for j := range r.PricingItems {
+						pi := &r.PricingItems[j]
+						targetItemID := pi.ItemID
+						if targetItemID == 0 {
+							targetItemID = existingRoute.PricingItems[j].ItemID
+							pi.ItemID = targetItemID
+						}
+
+						if _, itemExists := existingItemMap[targetItemID]; !itemExists {
+							return fmt.Errorf("%w: pricing item with ID %d does not belong to route '%s'", ErrInvalidQuotationData, targetItemID, r.RouteName)
+						}
+						if seenItems[targetItemID] {
+							return fmt.Errorf("%w: duplicate pricing item ID %d in route '%s'", ErrInvalidQuotationData, targetItemID, r.RouteName)
+						}
+						seenItems[targetItemID] = true
+
+						// Update pricing item in-place
+						updateItemMap := map[string]any{
+							"charge_name":    pi.ChargeName,
+							"min_value_tier": pi.MinValueTier,
+							"max_value_tier": pi.MaxValueTier,
+							"rate_amount":    pi.RateAmount,
+							"charge_denom":   pi.ChargeDenom,
+							"charge_matrix":  pi.ChargeMatrix,
+							"is_include_vat": pi.IsIncludeVAT,
+							"sort_order":     pi.SortOrder,
+							"updated_at":     time.Now(),
+						}
+						if err := tx.Model(&models.QuotationPricingItem{}).
+							Where("item_id = ? AND route_id = ?", targetItemID, targetRouteID).
+							Updates(updateItemMap).Error; err != nil {
+							return fmt.Errorf("failed to update pricing item: %w", err)
+						}
+					}
+
+					// Update route in-place
+					updateRouteMap := map[string]any{
+						"route_name":       r.RouteName,
+						"carrier_code":     r.CarrierCode,
+						"route_type":       r.RouteType,
+						"origin_name":      r.OriginName,
+						"destination_name": r.DestinationName,
+						"origin_post_code": r.OriginPostCode,
+						"dest_post_code":   r.DestPostCode,
+						"viseverse":        r.Viseverse,
+						"sort_order":       r.SortOrder,
+						"updated_at":       time.Now(),
+					}
+					if err := tx.Model(&models.QuotationRoute{}).
+						Where("route_id = ? AND quotation_id = ?", targetRouteID, id).
+						Updates(updateRouteMap).Error; err != nil {
+						return fmt.Errorf("failed to update route: %w", err)
+					}
+				}
+			} else {
+				// In Draft status: full CRUD (add, delete, and edit routes and pricing items)
+				// Clean up previous pricing items and routes completely (hard delete to prevent orphaned/shifted records)
+				_ = tx.Unscoped().Exec("DELETE FROM quotation_pricing_items WHERE route_id IN (SELECT route_id FROM quotation_routes WHERE quotation_id = ?)", id).Error
+				_ = tx.Unscoped().Exec("DELETE FROM quotation_routes WHERE quotation_id = ?", id).Error
+
+				// Insert new routes and pricing items with reset IDs
+				for i := range q.Routes {
+					q.Routes[i].RouteID = 0
+					q.Routes[i].QuotationID = id
+					for j := range q.Routes[i].PricingItems {
+						q.Routes[i].PricingItems[j].ItemID = 0
+						q.Routes[i].PricingItems[j].RouteID = 0
+					}
+					if err := tx.Create(&q.Routes[i]).Error; err != nil {
+						return fmt.Errorf("failed to recreate quotation route: %w", err)
+					}
 				}
 			}
 		}
 
+	headerOnlyUpdate:
 		// Reload full updated object
 		return preloadQuotationQuery(tx).First(&updated, "quotation_id = ?", id).Error
 	})
@@ -557,6 +786,11 @@ func (s *quotationServiceImpl) Delete(ctx context.Context, id uint, deletedBy st
 				return ErrQuotationNotFound
 			}
 			return err
+		}
+
+		// Status Accepted, Rejected, Expired are totally locked and cannot be deleted
+		if models.IsLockedQuotationStatus(q.Status) {
+			return fmt.Errorf("%w: quotation with status '%s' is totally locked and cannot be deleted", ErrQuotationLocked, q.Status)
 		}
 
 		// Audit tracker

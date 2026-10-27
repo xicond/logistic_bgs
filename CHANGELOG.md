@@ -2,7 +2,434 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## [Done] - 2026-10-27
+
+### Excel Upload: 413 Gateway Error Message ([vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- Enhanced error handling on Excel file uploads in both Activity Management and Quotation Management.
+- When the gateway / reverse proxy returns HTTP 413 (`Request Entity Too Large` with HTML error body), the warning/error message now explicitly displays `Gateway Error: Request Entity Too Large` instead of a generic fallback message.
+
+### Quotation & Proforma: `per_vaulting` Charge Matrix & Percent Denomination Enforcement ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **`per_vaulting` Charge Matrix**:
+  - Added `ChargeMatrixPerVaulting = "per_vaulting"` to `models.Quotation` and `models.AllChargeMatrices`.
+  - Added PostgreSQL migration `ALTER TYPE charge_matrix ADD VALUE IF NOT EXISTS 'per_vaulting'`.
+  - Added `per_vaulting` support to Excel template dropdowns and normalization in `quotation_excel.go`.
+  - Added `per_vaulting` option to `QuotationManagement.vue` Matrix select and TypeScript union types.
+- **Proforma `per_vaulting` Calculation**:
+  - Implemented vaulting charge resolution for each activity: identifies vaulting line items (`strings.Contains(vcNameLower, "vaulting")`, `per_night`, `per_night_d2`, or `RouteVaulting`) on the matched route and calculates their final value in active currency (`activeCurrency`).
+  - Evaluates `per_vaulting` pricing items as `(RateAmount / 100.0) * vaultingCharge` per activity with standard rounding.
+  - Added unit test `TestProformaService_PerVaulting` in `proforma_test.go` verifying accurate percentage calculation against positive vaulting stays and zero nights.
+- **Percent Denomination Locking & Validation**:
+  - Enforced that `per_base`, `per_vaulting`, `progressive_val_per_base`, and `per_holiday_base` require `charge_denom` to be `Percent` (`%`).
+  - In Vue `QuotationManagement.vue`:
+    - Automatically forces `charge_denom = 'Percent'` upon selecting these matrices via `onChargeMatrixChange`.
+    - Hides `USD` and `IDR` options in the denomination dropdown, locking it to `Percent (%)`.
+    - Sanitizes `charge_denom` to `Percent` before submitting form payload.
+    - Added form submit validation checking that `charge_denom === 'Percent'` for all percent-only matrices.
+  - In Go backend:
+    - Added validation in `QuotationService.validateQuotationData` and handler `Create`/`Update` endpoints returning a 400 validation error if denomination is not `Percent` for these matrices.
+
+### Commodities: Table Schema, 37 Default Items Migration & Quotation Dropdown Lookup ([gin/pkg/models/commodity.go](./gin/pkg/models/commodity.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/commodity.go](./gin/pkg/services/commodity.go), [gin/pkg/handlers/commodity.go](./gin/pkg/handlers/commodity.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Commodity Database Model**:
+  - Implemented `Commodity` struct in `models/commodity.go` with primary key `id`, `nama` (varchar(255)), `created_at` (`gorm:"autoCreateTime"`), `modified_at` (`gorm:"autoUpdateTime;column:modified_at"`), and `deleted_at` (`gorm.DeletedAt`).
+  - Added unique index on `(nama, deleted_at)` and partial unique index on `nama WHERE deleted_at IS NULL` in `database.go`.
+- **Default 37 Commodities Migration**:
+  - Registered `DefaultCommodities` slice containing all 37 standard commodities: Aloy Bar, Aloy Gold, Bag / Pouch, Bank Notes, Blue Box, Credit Card, Crucible, Diamond, Document, Dore, Fine Gold Sheets, Gold, Gold Bars, Gold Cast Bars, Gold Coin, Gold Granules, Gold Jewellery, Gold Pendant, Gold Scrap, Hologram, Jewelery, Luxury Goods, Luxury Watch, Pearls, Platinum Bars, Precious Stone, Sample, Sample Dore, Sample Gold & Silver, Sapphire, Security Items, Silver, Silver Bars, Silver Granules, Slag/Sample, Spare Part, Tax Stamp.
+  - Implemented `SeedCommodities` in `DBInstance` running during database bootstrap to automatically insert missing default commodities with zero query redundancy.
+- **RESTful Lookup Endpoint**:
+  - Created `CommodityService` and `CommodityHandler` exposing `GET /api/v1/commodities` and `GET /api/v1/commodities/lookup`.
+  - Supports optional case-insensitive substring search (`?search=...`) and returns sorted commodities with status 200.
+  - Added unit and server integration tests (`commodity_test.go`, `server_test.go`).
+- **Vue Frontend Integration**:
+  - Created `vue/src/services/commodity.service.ts` and `vue/src/types/commodity.ts`.
+  - Updated `QuotationManagement.vue` to fetch active commodities from the lookup endpoint on idle mount with cancellation support.
+  - Preserved string storage in quotations (`form.commodity` and `filter.commodity` remain string values) while populating dropdown selections dynamically.
+- **Postman Collection**:
+  - Added `[GET] List Commodities (Dropdown Lookup)` with sample 200 response to `gin/docs/postman/collection.json`.
+
+### WeightType: Cleanup Prune & PostgreSQL Enum Migration (No Fallback) ([gin/pkg/models/client.go](./gin/pkg/models/client.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue))
+- **Strict Enum Values & No Fallback**:
+  - Pruned `WeightTryounce` and `"tryounce"` fallback references completely from Go backend and Vue frontend.
+  - Defined `AllWeightTypes` strictly in order: `WeightNet ("net")`, `WeightGross ("gross")`, `WeightTroyounce ("troyounce")`.
+  - Updated `IsValidWeightType`, `WeightType.Scan`, and `ClientRequest` validation tags (`validate:"omitempty,oneof=net gross troyounce"`).
+  - Updated proforma service and client service to only handle `WeightNet`, `WeightGross`, and `WeightTroyounce`.
+  - Updated Vue TypeScript definitions (`export type WeightType = 'net' | 'gross' | 'troyounce'`) and pruned template/validation conditions in `ClientManagement.vue`.
+  - Updated Postman collection sample responses to reflect `net gross troyounce`.
+- **PostgreSQL Enum Pruning & Migration**:
+  - Implemented automatic migration in `initDatabaseEnums` (`database.go`) checking if `tryounce` exists in `pg_enum`.
+  - If legacy `tryounce` is detected:
+    1. Updates existing table data: `UPDATE clients SET weight_type = 'troyounce' WHERE weight_type::text = 'tryounce'`.
+    2. Temporarily casts `clients.weight_type` to `varchar`.
+    3. Drops old `weight_type` enum via `DROP TYPE IF EXISTS weight_type CASCADE`.
+    4. Recreates clean PostgreSQL enum: `CREATE TYPE weight_type AS ENUM ('net', 'gross', 'troyounce')`.
+    5. Restores column type and default: `ALTER TABLE clients ALTER COLUMN weight_type TYPE weight_type USING weight_type::weight_type`, `DEFAULT 'net'::weight_type`.
+  - Verified active PostgreSQL enum range returns exactly `{'net', 'gross', 'troyounce'}`.
+
+### Proforma: Tiered `per_kg` Matrix Boundary & Minimum Weight Handling ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Exclusive Upper Bound on Weight Tiers `[Min, Max)`**:
+  - Adjusted `ChargeMatrixPerKg` tier boundary check: when `MaxValueTier` is defined, shipments with weight equal to or exceeding `MaxValueTier` do not match (`weight >= *item.MaxValueTier`), correctly advancing them to the next tier (e.g. 25-50 applies to 25 kg to before 50 kg; 50 kg falls into 50-75).
+- **Minimum Weight Rounding / Floor to Lowest Tier Bracket**:
+  - Implemented `getEffectiveWeightForPerKg` and `getChargeFamily` helper functions: dynamically resolves the minimum `MinValueTier` among all tiered items of the same charge family on the matched route.
+  - Any shipment whose chargeable weight is below the minimum tier bracket (e.g. 10 kg with a 25-50 lowest tier) has its weight floored to that minimum (25 kg), matching the lowest tier and billed at `minWeight * rate` (e.g. 25 kg * 500,000 = 12,500,000 IDR).
+  - Synchronized in all proforma calculation loops (Base Charge resolution, virtual grouping combine modes `split_flat` and `base_additional`, currency detection, and individual charges calculation).
+- **Unit Testing**:
+  - Added comprehensive unit test `TestProformaService_PerKg_WeightTiersAndMinimum` in `proforma_test.go` covering 10 kg (< min 25 kg), 25 kg (at boundary), 40 kg (in tier 1), 50 kg (at tier boundary advancing to tier 2), and 60 kg (in tier 2).
+
+### Client & Proforma: Troy Ounce Weight Basis Conversion & Rate Configuration ([gin/pkg/models/client.go](./gin/pkg/models/client.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue))
+- **Standardized Troy Ounce Naming & Rate Column**:
+  - Renamed `tryounce` to `troyounce` across backend and frontend models while maintaining backward-compatible scanning and validation for existing `tryounce` records.
+  - Added `troyounce_rate numeric(15,4)` column to `clients` table, default `32.151` (standard conversion rate per kilogram in precious metals logistics).
+  - Added migration in `database.go` updating legacy `tryounce` database records and populating `troyounce_rate`.
+  - Added `TroyounceRate *float64` in `models.Client` and `models.ClientRequest`.
+- **Proforma Chargeable Weight Conversion**:
+  - Updated proforma generation calculation in `proforma.go` (`Loop 1`, `Loop 2`, `groupMap`, and `grpChargeableW`) for `case models.WeightTroyounce, models.WeightTryounce`: converts chargeable weight from `weightNet` using `chargeableWeight = weightNet * troyounce_rate` (fallback `32.151`).
+  - Added unit test `TestProformaService_Generate_TroyounceConversion` in `services/proforma_test.go` verifying accurate chargeable weight conversion for `WeightTroyounce` and `WeightTryounce`.
+- **Frontend Client Management UI**:
+  - Added `troyounce` option in Weight Basis dropdown in `ClientManagement.vue`.
+  - Added dynamic `troyounce_rate` input field (precision 3, step 0.001, default `32.151`) visible whenever Weight Basis is set to `troyounce` or `tryounce`.
+  - Displayed `@rate` subtext on the Weight Basis table column for troy ounce clients.
+  - Updated TypeScript interfaces in `types/client.ts` with `troyounce_rate?: number | null`.
+
+### Invoice: Frozen Invoice Generation & Activity Management ([gin/pkg/models/invoice.go](./gin/pkg/models/invoice.go), [gin/pkg/services/invoice.go](./gin/pkg/services/invoice.go), [gin/pkg/handlers/invoice.go](./gin/pkg/handlers/invoice.go), [vue/src/components/InvoiceManagement.vue](./vue/src/components/InvoiceManagement.vue), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **GORM Models & Database Schema**:
+  - Created `models.Invoice` (`invoices` table): PK `id`, `invoice_number` (unique index), `period` (e.g. "Juni 2026"), client metadata, date ranges, currency & exchange rate, calculated financial totals (`subtotal_no_vat`, `subtotal_vat_1_1`, `subtotal_vat_11`, `subtotal_exclude_vat`, `vat_amount_1_1`, `vat_amount_11`, `subtotal_include_vat`, `grand_total`), `charges` (`datatypes.JSON` footer charges & breakdown), audit fields (`modified_by`, `created_at`, `modified_at`, `deleted_at`).
+  - Created `models.InvoiceDetail` (`invoice_details` table): cascade FK `invoice_id`, `activity_id`, instruction & OR numbers, commodity, route (from/to), dates, weights, rate amount & type, currency, exchange rate, vat type & rate, `charges` (`datatypes.JSON` storing all frozen charge items with VAT type and kurs), item subtotal & total, audit fields (`modified_by`, `created_at`, `modified_at`, `deleted_at`).
+  - Configured migration in `database.go` with partial unique index `idx_invoices_invoice_number_active` (`WHERE deleted_at IS NULL`) and seeded RBAC permissions (`invoice:read`, `invoice:write`, `invoice:delete`, `invoice:*`).
+- **Backend Service & RESTful Endpoints**:
+  - Implemented `InvoiceService.GenerateFromProforma` with ACID database transaction freezing exact proforma calculations and activity details.
+  - Added filter support for specific `activity_ids` in `proformaService.Generate()`.
+  - Implemented `List`, `GetByID`, and `Delete` (soft-delete with cascade details) in `InvoiceService`.
+  - Added comprehensive unit tests in `services/invoice_test.go` covering generation, duplication checks, filtering, retrieval, and cascade deletion.
+  - Mounted `/api/v1/invoices` endpoints with Gin validator and RBAC middleware in `apps/server/router.go` and `e2e/router.go`, and registered permission matcher in `auth-fasthttp`.
+- **Frontend Proforma Selection & Invoice Management UI**:
+  - Updated `ProformaInvoice.vue` with multi-select checkboxes for cargo activities, "Generate Invoice" action button, and popup modal to input Invoice Number & Period with estimated frozen totals.
+  - Created `InvoiceManagement.vue` featuring paginated invoice list, keyword search, period filtering, detail view drawer with frozen activities and charge breakdowns, and soft-delete capabilities.
+  - Added `invoiceService` and TypeScript definitions (`types/invoice.ts`), integrated permissions in `usePermissions.ts`, added route `/invoices` in `router/index.ts`, and updated navigation tabs in `DashboardView.vue`.
+  - Added Postman collection items with 200/201 and 400 sample responses under `Invoice CRUD` in `gin/docs/postman/collection.json`.
+
+### Proforma Invoice: OR Number Truncation & Interactive More Popover/Toggle ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Limited Display to 3 Items**:
+  - Parsed `row.or_number` into individual items (`parseOrNumbers`) handling delimiters (`,`, `;`, `\n`).
+  - Rows with 3 or fewer OR numbers display all numbers inline.
+  - Rows with more than 3 OR numbers display the first 3 items followed by an interactive `+X more` link.
+- **Interactive Popover & Inline Expand**:
+  - Hovering over `+X more` displays an `el-popover` containing all OR numbers formatted as monospace tags and a quick "Copy All" button with clipboard integration.
+  - Clicking `+X more` toggles inline cell expansion to show all numbers with a `less` link to collapse back.
+  - Resets expanded states on new proforma generation or filter reset.
+
+### Cargo Activity: Synchronize Vue Parameters & Database Columns in Activity Service ([gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/models/activity.go](./gin/pkg/models/activity.go), [gin/pkg/services/activity_test.go](./gin/pkg/services/activity_test.go))
+- **Fixed SQLSTATE 42703 for `bill_to_1`, `bill_to_2`, `awb_smu`, `metal_value_idr`**:
+  - Mapped PostgreSQL columns `bill_to1` and `bill_to2` explicitly in `models.Activity` (`gorm:"column:bill_to1;type:varchar(255)"`, `gorm:"column:bill_to2;type:varchar(255)"`).
+  - Fixed updates map keys in `Update` service to use database column names (`bill_to1`, `bill_to2`, `awbsmu`, `metal_value_id_r`) instead of JSON field names.
+- **Synchronized Unit Test with Vue Form Parameters**:
+  - Added comprehensive unit test `TestActivityService_Update_AllVueParameters` that exercises all 40+ fields submitted by `ActivityManagement.vue` form.
+  - Verified 100% test pass across all `pkg/services` suites.
+
+
+
+## [Done] - 2026-10-26
+
+### Deployment: Host Resolution for Bank Indonesia (JISDOR) & Kemenkeu (KMK) ([production/docker-stack.blue.yml](./production/docker-stack.blue.yml), [production/docker-stack.green.yml](./production/docker-stack.green.yml), [docker-compose.yml](./docker-compose.yml))
+- **Static Host Mapping (`extra_hosts`) for Exchange Rate Scraping**:
+  - Configured `extra_hosts` under `server` microservice in both Blue and Green deployment stacks, as well as local `docker-compose.yml`:
+    - `www.bi.go.id: 103.243.178.111`
+    - `bi.go.id: 103.243.178.111`
+    - `fiskal.kemenkeu.go.id: 103.196.166.55`
+  - Bypasses external Docker DNS resolution latency and guarantees high-availability connectivity directly to Bank Indonesia and Kemenkeu web servers.
+
+### Exchange Rate: Bank Indonesia Kurs Transaksi Multi-Currency Scraping & Concurrency Hardening ([gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go), [gin/pkg/services/exchange_rate_test.go](./gin/pkg/services/exchange_rate_test.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))
+- **Bank Indonesia Kurs Transaksi Multi-Currency Scraping**:
+  - Replaced legacy single-currency JISDOR scraper with Bank Indonesia's Kurs Transaksi page (`https://www.bi.go.id/id/statistik/informasi-kurs/transaksi-bi/Default.aspx`).
+  - Scrapes and persists all 26 official foreign currencies: `AED`, `AUD`, `BND`, `CAD`, `CHF`, `CNH`, `CNY`, `DKK`, `EUR`, `GBP`, `HKD`, `JPY`, `KRW`, `KWD`, `LAK`, `MYR`, `NOK`, `NZD`, `PGK`, `PHP`, `RUB`, `SAR`, `SEK`, `SGD`, `THB`, `USD`, `VND`.
+  - Calculates middle rate per Bank Indonesia formula: $\text{Rate} = \frac{\text{Kurs Jual} + \text{Kurs Beli}}{2 \times \text{Unit}}$, with automatic normalization for JPY (100 units).
+- **Core Root Cause Fixes in `ScrapeJISDOR` & `PrefetchRates`**:
+  - **Re-scrape Detection**: `PrefetchRates` now checks `count < 5` for JISDOR. Previously it only checked `currency_code = 'USD'`, skipping scrape because legacy single-USD records already existed in DB.
+  - **ASP.NET Session Isolation**: `ScrapeJISDOR` now provisions an isolated `http.Client` with its own `cookiejar` per request, preventing concurrent ViewState / session cookie collisions and TLS `EOF` drops.
+  - **Date Validity Assignment**: Unconditionally assigns `DateValidity = queryDate` to all scraped currencies, preventing the static "Update Terakhir [Today]" header from misdating historical rates.
+  - **Prefetch Timeout**: Extended bounded timeout in `proforma.go` to 35s to allow multi-date scraping batches across multiple instructions to finish completely.
+  - **Concurrent UPSERT**: Hardened `SaveRates` with atomic find-or-create and update fallback on constraint race conditions.
+  - Verified with comprehensive test suite (`TestExchangeRateService_PrefetchRates_JISDOR_MultiCurrency` and `TestProformaService_*`) and verified in container runtime.
+
+### Quotation Management: Status Transition to Accepted & Route Comparison Bugfix ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go))
+- **Status Transition Permission Fix**:
+  - Fixed regression where changing quotation status from `Issued` or `Draft` to `Accepted` was erroneously blocked by `ErrQuotationLocked` because the lock rule was evaluating `targetStatus` instead of `existingStatus`.
+  - Quotations in `Draft` (full CRUD) and `Issued` (in-place route editing) can now be freely approved/transitioned to `Accepted`.
+  - When updating a quotation that is already in a locked status (`Accepted`, `Rejected`, `Expired`), existing routes and pricing items are preserved in DB while updating header/status ("status masih bisa edit kemana aja").
+- **Pointer Comparison Bugfix in `areRoutesModified`**:
+  - Fixed a critical pointer comparison bug where `incPI.IsIncludeVAT != exPI.IsIncludeVAT` compared memory addresses of `*models.VatType` instead of dereferenced values, causing identical routes/pricing to always be flagged as modified.
+  - Added string trimming and normalization on existing route records (`exNorm.Normalize()`) and float precision tolerances for `RateAmount`, `MinValueTier`, and `MaxValueTier`.
+  - Verified with comprehensive test cases in `TestQuotationService_StatusPermissions`.
+
+### Exchange Rate & Proforma: Synchronous Bounded Prefetch for KMK/JISDOR ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))
+- **Race Condition Resolution in Exchange Rate Prefetching**:
+  - Replaced fire-and-forget background goroutine (`go func()`) in `resolveQuotationsAndCurrency` with a synchronous prefetch bounded by an 8-second context timeout (`context.WithTimeout(ctx, 8*time.Second)`).
+  - Eliminates race conditions where missing exchange rates (e.g. KMK tax rates) are queried during calculation before the asynchronous scraper finishes inserting them into the database.
+  - Preserved ultra-low latency: if rates are already cached in PostgreSQL, `PrefetchRates` completes in `< 1ms` with 0 external network overhead.
+  - On first-time cache misses, the engine eagerly scrapes missing dates concurrently, saves all rates (such as USD, AUD, SAR, SGD), and immediately leverages them in proforma generation without emitting false fallback warnings.
+  - Verified with 14 unit test suites (`TestProformaService_*`) and `docker compose run --rm compiler`.
+
+### Quotation & Proforma: Progressive Value Per Base Matrix & 5-Line Item Surcharge Structure ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts))
+- **Pricing Matrix Architecture**:
+  - Added new charge matrix `progressive_val_per_base` across models, database enum migration (`database.go`), service validators, and Excel import/export template generator.
+  - Enabled dynamic progressive tiering using both `MinValueTier` (base threshold USD) and `MaxValueTier` (block interval USD / tier upper bound).
+  - Adjusted tier validation in handlers, services, and Vue frontend (`QuotationManagement.vue`) to allow `min_value_tier > max_value_tier` exclusively for `progressive_val_per_base` (where `min_value_tier` represents base limit threshold e.g. USD 500k and `max_value_tier` represents tolerance window e.g. USD 250k).
+- **Separate Progressive Tiering for 50% and 10% Surcharges (SPK Valas Compliance)**:
+  - Implemented `CalculateProgressiveValTiers` to compute exact tier multipliers:
+    - Multiplier $Q$ for `Additional Charge 50%`: triggers when excess falls into $> 50\% - 100\%$ multiples of the category limit.
+    - Multiplier $S$ for `Additional Charge 10%`: triggers when excess remainder is $\le 50\%$ of the category limit.
+    - Fully handles edge cases like Row 62 (excess $39.75\% < 50\% \implies Q=0, S=1 \implies \text{Charge 50\%} = 0, \text{Charge 10\%} = 10\%$) and Row 8 (excess $100.7\% \implies Q=1, S=1 \implies \text{Charge 50\%} = 50\%, \text{Charge 10\%} = 10\%$).
+- **5-Line Item Structure Populated in PostgreSQL**:
+  - Populated quotation `B.4300006822.P-PLO/IGP/PTS/02/2026` across all 85 category routes and 8 dedicated vehicle routes (total 93 routes, 441 pricing items) with the 5 standardized line items:
+    1. `Base Charge`: matrix `per_shipment`, denom `IDR`, route base rate.
+    2. `Additional Charge 50%`: matrix `progressive_val_per_base`, denom `Percent`, rate 50%, `min_value_tier` = plafon dasar.
+    3. `Additional Charge 10%`: matrix `progressive_val_per_base`, denom `Percent`, rate 10%, `min_value_tier` = plafon dasar.
+    4. `Additional Police Escort`: matrix `per_shipment`, denom `IDR`, rate 0.
+    5. `Insurance 0.0115%`: matrix `per_value`, denom `Percent`, rate 0.0115%.
+- **Proforma Engine Optimization & Route Matching**:
+  - Pruned unused `allRoutes` return parameter from `resolveQuotationsAndCurrency` in [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go).
+  - Protected base charge matching to strictly avoid selecting escort or police line items as base charge.
+  - Enhanced PostgreSQL stored function `is_city_match` and Go fallback `isCityMatchFallback` to support:
+    - Regional alias dictionary: `bali` <-> `kuta`, `denpasar`, `badung`, etc.; and `yogyakarta` <-> `jogja`, `yogya`, `diy`.
+    - Prefix word matching: matches general activity city names (e.g. `Semarang`, `Medan`, `Surabaya`, `Yogyakarta`) to official SPK branch route names (`Semarang Pandanaran`, `Medan Putri Hijau`, `Surabaya Rajawali`, `Yogyakarta Katamso`).
+    - Successfully verified automated matching for `Kupang - Bali`, `Jakarta - Semarang`, `Jakarta - Medan`, `Yogyakarta - Jakarta`, and `Jakarta - Surabaya`.
+- **Testing & Verification**:
+  - Added test suite `TestCalculateProgressiveValTiers` covering all tier brackets (under limit, exact limit, row 62, row 5, row 8, row 6, row 10, row 3, row 12).
+  - Added `TestProformaService_ProgressiveValPerBase` testing proforma generation against rows 8 and 62 with 100% assertions passing.
+
+## \[Done\] - 2026-10-26
+
+### Quotation Management: Status-Based Permissions & Route/Pricing Lock Architecture ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go))
+- **Status Lifecycle & Rule Enforcement**:
+  - **`Draft`**: Full CRUD access. Routes and pricing items can be added, duplicated, modified, and deleted.
+  - **`Issued`**: Structure locked. Routes and pricing items can only have their existing values updated in-place. Adding new routes/pricing items, duplicating, or deleting existing ones is strictly forbidden.
+  - **`Accepted`, `Rejected`, `Expired`**: Route & pricing are totally locked (cannot add, delete, or edit route/pricing details).
+  - **Status & General Information**: Status can freely be changed to any status (Draft, Issued, Accepted, Rejected, Expired) at any time. When transitioning to Draft, route & pricing editing unlocks.
+- **Server-Side Validation (Gin Gonic & GORM)**:
+  - In `QuotationService.Update`: allowed status and general header updates across all statuses.
+  - Route & pricing locking: When target status is locked (`Accepted`, `Rejected`, `Expired`), verified routes and pricing are not modified via `areRoutesModified`; rejects tampered route/pricing data with `ErrQuotationLocked`.
+  - In `Issued` status: enforces exact route count and pricing item count, ensures all `route_id` and `item_id` belong to the quotation, and applies in-place updates via GORM without mutating primary keys or structure.
+  - Protected Excel import in `quotation_excel.go` from overwriting locked or issued quotations.
+  - Added comprehensive test suite `TestQuotationService_StatusPermissions` in `gin/pkg/services/quotation_test.go` verifying status transitions and route locking.
+- **Client-Side UI/UX (Vue 3 & Element Plus)**:
+  - Removed full-form read-only error warning banner (`el-alert`).
+  - Status dropdown and header fields remain fully editable at all times.
+  - "Save Changes" is always available in the dialog footer to permit status and header updates.
+  - When status is `Accepted`/`Rejected`/`Expired`: route inputs and pricing inputs are disabled, and add/delete/duplicate controls are hidden/disabled.
+  - When status is changed to `Draft`: route and pricing controls immediately unlock for editing and route creation.
+  - When status is changed to `Issued`: route and pricing inputs are editable, while add/delete buttons remain hidden.
+- **API Documentation & Artifacts**:
+  - Added 400 Bad Request error samples for locked quotations to `[PATCH] Update Quotation` and `[DELETE] Delete Quotation` in [gin/docs/postman/collection.json](./gin/docs/postman/collection.json).
+  - Built production binaries cleanly via Docker compiler (`dist/server`, `dist/auth`, etc.) and verified frontend build (`npm run build`).
+
+### Frontend & Build: Fix Multi-Platform `EBADPLATFORM` Error in Docker Vite Build ([vue/package.json](./vue/package.json), [vue/package-lock.json](./vue/package-lock.json))
+- **Decoupled Platform-Specific Binary from Direct `devDependencies`**:
+  - Removed hardcoded `"@rolldown/binding-darwin-x64"` from `devDependencies` in `vue/package.json`.
+  - When declared directly in `devDependencies`, `npm ci` treated it as a mandatory package for all environments, triggering `npm error code EBADPLATFORM` on Linux Alpine containers (`node:22-alpine`).
+  - Native platform bindings are already dynamically and gracefully managed by `vite`/`rolldown` via `optionalDependencies` (supporting both Darwin on host and Linux on Docker).
+- **Synchronized Lockfile**:
+  - Regenerated `package-lock.json` cleanly. Verified with `docker compose build vite`: 100% SUCCESS with exit code 0.
+
+## [Done] - 2026-10-22
+
+### Docker Swarm & Logging: Recover `bgs_blue_server` by Enabling Loki Logging Driver Plugin
+- **Root Cause**:
+  - Service `bgs_blue_server` tasks were stuck in `Pending` state with Swarm error `"no suitable node (missing plugin on 1 node)"` because Docker logging driver plugin `loki:latest` on host `10.228.73.54` was disabled (`ENABLED: false`).
+- **Remediation & Convergence**:
+  - Enabled the plugin on host: `docker plugin enable loki:latest`.
+  - Re-triggered Swarm node scheduling via `docker service update --force bgs_blue_server`.
+  - Verified service converged to `2/2 Running` replicas and successfully responds with HTTP 200 `{"message":"pong"}` through HAProxy gateway on port 8085.
+
+### Security & Infra: eMudhra CA Trust Store Remediation & Infra Stack Stabilization ([production/docker-stack.infra.yml](./production/docker-stack.infra.yml), [production/loki/loki-config.yaml](./production/loki/loki-config.yaml))
+- **Remediated eMudhra CA Vulnerability on Staging Host (`10.228.73.54`)**:
+  - Upgraded system trust store on VMware Photon OS 5.0 to `ca-certificates-20261020-1.ph5` and `ca-certificates-pki-20261020-1.ph5`.
+  - Purged compromised `emSign ECC Root CA - G3` intermediate certificate from `/etc/ssl/certs/` to mitigate weak ECC private key generation vulnerabilities.
+- **Fixed Redis Swarm Deployment OCI Sysctl Error**:
+  - Removed container-level `sysctls: - vm.overcommit_memory=1` from [production/docker-stack.infra.yml](./production/docker-stack.infra.yml). In Docker Swarm / runc, `vm.overcommit_memory` is a global kernel parameter and cannot be namespaced per container.
+  - Verified host-level `sysctl vm.overcommit_memory = 1` is active, allowing `bgs_infra_redis` to run cleanly (`1/1 Running`).
+- **Activated Grafana & Loki with Corrected v3 Schema Config**:
+  - Adjusted default replicas for `loki` and `grafana` in [production/docker-stack.infra.yml](./production/docker-stack.infra.yml) to 1.
+  - Fixed Loki 3.x configuration syntax in [production/loki/loki-config.yaml](./production/loki/loki-config.yaml) by removing unsupported `storage_config.tsdb` block and relying on unified `common.storage.filesystem`.
+  - Bumped Swarm configuration to `loki_config_v2` and successfully deployed; verified Loki `/ready` and Grafana `/api/health` return HTTP 200.
+
+### Ops & Logging: Enable Loki Log Persistence via Write-Ahead Log (WAL) & Graceful Flush ([production/loki/loki-config.yaml](./production/loki/loki-config.yaml), [production/docker-stack.infra.yml](./production/docker-stack.infra.yml))
+- **Configured Persistent Write-Ahead Log (WAL) & Shutdown Flush**:
+  - Created standalone [production/loki/loki-config.yaml](./production/loki/loki-config.yaml) overriding default `/etc/loki/local-config.yaml`.
+  - Configured `ingester.wal.enabled: true` with directory `/loki/wal` and `flush_on_shutdown: true` to guarantee in-memory log chunks are committed to persistent disk upon container restart or `SIGTERM`.
+  - Configured unified storage filesystem at `/loki/chunks` and TSDB index at `/loki/tsdb`.
+- **Infrastructure Stack Hardening**:
+  - Mounted persistent volume `log-data` to `/loki` (encompassing chunks, TSDB index, and WAL).
+  - Attached custom Swarm config `loki_config` pointing to `./loki/loki-config.yaml`.
+  - Configured `stop_grace_period: 30s` on `loki` service to allow the ingester to complete data flush to disk before Docker issues `SIGKILL`.
+  - Enforced `placement.constraints: [node.role == manager]` ensuring Loki always restarts on the same Swarm node hosting the `log-data` volume.
+
+### Database & Concurrency: Resolve PostgreSQL `pg_proc_proname_args_nsp_index` Race Condition on Multi-Replica Startup ([gin/pkg/database/database.go](./gin/pkg/database/database.go))
+- **Prevented Catalog Collisions via PostgreSQL Advisory Transaction Lock**:
+  - Multi-replica deployments (e.g. Docker Swarm replicas `bgs_blue_server.1`, `bgs_blue_server.2`, `bgs_blue_server.3`) executing simultaneous startup migrations encountered `SQLSTATE 23505: duplicate key value violates unique constraint "pg_proc_proname_args_nsp_index"` when concurrently executing un-locked `CREATE OR REPLACE FUNCTION is_city_match(...)` and `match_quotation_routes_by_activity_ids(...)`.
+  - Serialized route matching stored function creation across replicas using a transaction-scoped advisory lock:
+    ```sql
+    SELECT pg_advisory_xact_lock(718293847192);
+    ```
+    which automatically releases upon transaction commit or rollback without risk of lingering locks.
+- **Graceful Conflict Recovery**:
+  - Added `isPgProcUniqueConstraintErr(err)` to catch harmless concurrent system catalog insertion collisions (`23505` on `pg_proc_proname_args_nsp_index`) and log at `[INFO]` level rather than raising false warnings/errors.
+
+### Gateway & Infra: Web Client 404 Availability Fallback in HAProxy ([production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml))
+- **Implemented 404 Interception for Inactive Client Services**:
+  - Replaced unhandled fallback to dead client backends (which caused HTTP 503 Service Unavailable) with an active health inspection check:
+    ```haproxy
+    acl client_blue_up nbsrv(be_client_blue) gt 0
+    acl client_green_up nbsrv(be_client_green) gt 0
+    http-request return status 404 content-type application/json lf-string "{\"status\":false,\"message\":\"404 Not Found - Service unavailable\"}\n" if !is_api !is_auth !is_grpc !is_check_auth !is_grafana !is_ping !client_blue_up !client_green_up
+    ```
+  - Incoming requests to unrouted paths (such as `/` or `/assets/*`) when the frontend client service is not deployed or has 0 replicas now cleanly return HTTP 404 Not Found JSON instead of HTTP 503.
+  - Added cross-color routing protection: traffic only directs to `be_client_blue` or `be_client_green` if the respective backend actually has healthy servers (`client_blue_up` / `client_green_up`).
+- **Bumped Swarm Gateway Config Version**:
+  - Updated Swarm config from `gateway_haproxy_cfg_v2` to `gateway_haproxy_cfg_v3` in [docker-stack.gateway.yml](./production/docker-stack.gateway.yml) to trigger clean rolling update on next stack deployment.
+
+### Build & Docker: Optimize Builder Stage & Resolve Build Failure ([gin/Dockerfile](./gin/Dockerfile))
+- **Decoupled Builder Stage from Redundant Python Packages**:
+  - Removed unnecessary `python3`, `py3-pip`, `pillow`, and `tesseract-ocr` installations from the `golang:1.27.2-alpine3.24` Go builder stage (these dependencies belong exclusively to `server-runtime-py`).
+  - Eliminated build fragility and I/O download failures caused by Alpine mirrors (`dl-4.alpinelinux.org`).
+- **GOPROXY Fallback Integration**:
+  - Configured `ENV GOPROXY=https://goproxy.io,https://proxy.golang.org,direct` to prevent TLS handshake timeouts against `storage.googleapis.com` behind corporate proxies.
+- **Verification**:
+  - Successfully built image `10.228.72.4:5000/brinks/server:0.0.0.1` in 15.1 seconds with exit code 0.
+
+### Logging & Observability: Standardize Log Level Prefixes & Intercept System Errors ([gin/pkg/response/response.go](./gin/pkg/response/response.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/apps/server/main.go](./gin/apps/server/main.go), [gin/apps/auth/main.go](./gin/apps/auth/main.go))
+- **Standardized Severity Tags for Loki Parser**:
+  - Replaced ambiguous module prefixes with standard bracketed log severity tags (`[INFO]`, `[WARN]`, `[ERROR]`, `[FATAL]`) across backend services.
+  - Resolved `detected_level="unknown"` in Grafana Loki, enabling automatic colorization (green for INFO, yellow for WARN, red for ERROR) and LogQL level filtering (`{swarm_service="bgs_blue_server"} |= "[INFO]"`).
+- **Centralized System Error Logging via `response.Error`**:
+  - Automatically captures and logs internal server errors (`statusCode >= 500`) with `[ERROR] [HTTP 500] <message>: <error> (path: <method> <path>)`.
+  - Client validation errors (HTTP 400 / 422) are purposefully excluded to eliminate noise from malformed user inputs.
+- **Instrumented Service Error Logging for External & File Failures**:
+  - Added `[ERROR]` logging for Excel parsing and workbook read failures in `activity.ReadExcelData`, `activity.ImportExcel`, and `quotation_excel.ImportExcel`.
+  - Added `[ERROR]` logging for external scrapers (KMK Kemenkeu & JISDOR Bank Indonesia) in `exchange_rate.ScrapeKMK` and `exchange_rate.ScrapeJISDOR`.
+  - Added `[ERROR]` logging for proforma workbook serialization in `proforma.GenerateProformaExcel`.
+- **Verification**:
+  - Compiled and verified binaries across `apps/server` and `apps/auth` using `go build`: 100% PASS with zero compiler warnings/errors.
+
+## [Done] - 2026-10-21
+
+### Ops & Infra: Configure Server Microservice Logging (Loki / Local), Grafana & HAProxy Gateway Route ([production/docker-stack.blue.yml](./production/docker-stack.blue.yml), [production/docker-stack.green.yml](./production/docker-stack.green.yml), [production/docker-stack.infra.yml](./production/docker-stack.infra.yml), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg))
+- **Server Microservice Logging Configuration**:
+  - Configured `logging` block for `server` service in both [docker-stack.blue.yml](./production/docker-stack.blue.yml) and [docker-stack.green.yml](./production/docker-stack.green.yml).
+  - Set `driver: "loki"` with `loki-url: "http://loki:3100/loki/api/v1/push"`, `mode: "non-blocking"` (ensuring application resilience if Loki is offline), and `max-buffer-size: "4m"`.
+  - Added quick toggle comments to switch seamlessly to `driver: "local"`.
+- **Loki & Grafana Services in Infrastructure Stack**:
+  - Added `loki` service to [docker-stack.infra.yml](./production/docker-stack.infra.yml) using `grafana/loki:latest` on port 3100 with persistent `log-data` volume.
+  - Added `grafana` service to [docker-stack.infra.yml](./production/docker-stack.infra.yml) using `grafana/grafana:latest` on port 3000 with subpath reverse proxy settings (`GF_SERVER_ROOT_URL: "%(protocol)s://%(domain)s/grafana/"`, `GF_SERVER_SERVE_FROM_SUB_PATH: "true"`), and persistent `grafana-data` volume.
+  - Added automated Loki DataSource provisioning via Swarm config `grafana_datasource_loki` pointing to [grafana/provisioning/datasources/loki.yml](./production/grafana/provisioning/datasources/loki.yml), setting `http://loki:3100` as the default datasource.
+  - Added `REPLICAS_LOKI=0`, `LOKI_PORT=3100`, `REPLICAS_GRAFANA=0`, `GRAFANA_PORT=3000`, `GRAFANA_ADMIN_USER`, and `GRAFANA_ADMIN_PASSWORD` in `.env` and `.env.example`.
+- **HAProxy Gateway Route (Grafana Exposed, Loki Kept Internal)**:
+  - Loki is kept strictly internal within the Docker Swarm network (`bgs-net`) for microservice log shipping (`http://loki:3100/loki/api/v1/push`) and Grafana DataSource queries.
+  - Configured `/grafana` gateway routing in [gateway/haproxy.cfg](./production/gateway/haproxy.cfg) forwarding to backend `be_grafana` (`grafana:3000`) with automatic 301 trailing slash redirect (`/grafana` -> `/grafana/`).
+  - Implemented Grafana health inspection (`acl grafana_up nbsrv(be_grafana) gt 0`): if Grafana is down or has 0 replicas, HAProxy intercepts the request and immediately returns HTTP 404 JSON fallback.
+- **Verification**:
+  - Validated HAProxy configuration syntax with `haproxy -c`: configuration valid with 0 errors/warnings.
+  - Validated Docker Compose / Swarm configuration syntax with `docker compose config`: passed cleanly across infra, blue, and green stacks.
+  - Verified on staging server (`10.228.73.54` via `http://dev.api.bgs.brinks.co.id`):
+    - Grafana: `http://dev.api.bgs.brinks.co.id/grafana/` returns HTTP 302/200 (`/grafana/login` UI page rendered).
+    - Loki: Gateway does not expose Loki directly; Loki remains private on Docker network `bgs-net:3100`.
+    - When Grafana is down (`replicas: 0`): Gateway instantly returns HTTP 404 JSON fallback.
+- **Loki Docker Plugin & Live Log Streaming Verification**:
+  - Installed and enabled Docker Loki logging plugin on host: `docker plugin install grafana/loki-docker-driver:latest --alias loki --grant-all-permissions`.
+  - Configured host-loopback push target (`http://127.0.0.1:3100/loki/api/v1/push`) with `mode: non-blocking` in [docker-stack.blue.yml](./production/docker-stack.blue.yml).
+  - Updated [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml) with `update_config.order: stop-first` to prevent port 80/8085 collision during rolling update with host-mode ports on single-node Swarm.
+  - Injected upstream domain headers in HAProxy backend `be_grafana` (`http-request set-header Host dev.api.bgs.brinks.co.id`) and configured `GF_SECURITY_CSRF_TRUSTED_ORIGINS` to eliminate Grafana `403 origin not allowed`.
+  - Triggered rolling restart of `bgs_blue_server` with driver `loki`.
+  - Verified live log ingestion into Loki API (`/loki/api/v1/query_range`) and queryable in Grafana Explore UI under `{swarm_service="bgs_blue_server"}` (captured in `grafana_explore_loki.png`).
+
+### Test & Feature: End-to-End PostgreSQL Stored Procedure & Route Matching Verification ([gin/e2e/route_matching_postgres_e2e_test.go](./gin/e2e/route_matching_postgres_e2e_test.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))
+- **Live PostgreSQL Stored Procedure E2E Testing**:
+  - Implemented comprehensive E2E test suite connecting directly to active PostgreSQL database:
+    - `TestPostgreSql_IsCityMatchFunction`: Tests `is_city_match(TEXT, TEXT)` for exact city names, case-insensitivity, and regional JSONB dictionary alias matching (`jabodetabek`, `jabotabek`, `bandung raya`, `surabaya raya`, `solo raya`).
+    - `TestPostgreSql_MatchQuotationRoutesByActivityIDs`: Tests stored procedure `match_quotation_routes_by_activity_ids(BIGINT, BIGINT[])` directly with live Clients, Quotations, QuotationRoutes, and Activities in PostgreSQL across route precedence levels 1 through 4.
+    - `TestPostgreSql_ProformaServiceGenerate_EndToEnd`: Tests full `ProformaService.Generate` integration relying on PostgreSQL stored procedure as Single Source of Truth for route resolution.
+- **Fixed Stored Procedure Primary Key and Array Casting**:
+  - Corrected table column reference from `qr.id` to `qr.route_id` in `match_quotation_routes_by_activity_ids`.
+  - Added PostgreSQL array formatting helper `formatBigintArray` and explicit array cast `?::BIGINT[]` in Go raw query to eliminate GORM slice-to-record conversion error.
+  - Added overloaded `match_quotation_routes_by_activity_ids(BIGINT, TEXT)` function for seamless comma/bracket string array parsing.
+- **Verification**:
+  - Executed `go test -v ./e2e -run "TestPostgreSql_"` against live PostgreSQL container: 100% PASS in 4.229s.
+  - Executed unit test suite `go test -v ./pkg/services -run "TestProforma"`: 100% PASS with 0 regressions.
+
+
+### Fix: Suppress GORM 'record not found' Query Logs in Production ([gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go))
+- **Configured `IgnoreRecordNotFoundError: true` on GORM Logger**:
+  - Replaced `logger.Default.LogMode(logLevel)` with a structured `logger.New` instance specifying `IgnoreRecordNotFoundError: true`.
+  - Prevents GORM from spamming stdout/container logs with harmless missing record queries (`gorm.ErrRecordNotFound` / `record not found`) when running in production.
+- **Refactored `exchangeRateServiceImpl.SaveRates`**:
+  - Replaced `.First(&existing)` with `.Limit(1).Find(&existing)` during daily currency rate lookups, eliminating `ErrRecordNotFound` generation during normal rate caching.
+- **Fixed Redundant `inst_combine` Column Migration**:
+  - Removed manual `ALTER TABLE clients ADD COLUMN IF NOT EXISTS inst_combine` statement from `runSchemaMigrations` in [gin/pkg/database/database.go](./gin/pkg/database/database.go).
+  - Resolved PostgreSQL error `ERROR: column "inst_combine" of relation "clients" already exists (SQLSTATE 42701)` during startup migration, allowing GORM `AutoMigrate` to manage the column natively.
+- **Verification**:
+  - Automated tests (`go test -v ./pkg/models/... -run TestClient` and `go test -v ./pkg/services/... -run TestClient`) passed cleanly.
+
 ## \[Done\] - 2026-10-20
+
+### Refactoring: Complete Cleanup of Client Create & Update Request Schemas ([gin/pkg/models/client.go](./gin/pkg/models/client.go), [gin/pkg/handlers/client.go](./gin/pkg/handlers/client.go))
+- **Unified `ClientRequest` Model & Complete Alias Removal**:
+  - Combined `CreateClientRequest` and `UpdateClientRequest` into a single canonical `ClientRequest` struct in [gin/pkg/models/client.go](./gin/pkg/models/client.go).
+  - Completely removed leftover alias definitions (`type CreateClientRequest` and `type UpdateClientRequest`) across both `models` and `handlers` packages.
+  - Handlers (`Create` and `Update`) now directly bind and validate `models.ClientRequest`.
+- **Enhanced Validation**:
+  - `Create` handler enforces mandatory `Nama` and `Kurs` presence on the unified pointer-based schema while preserving consistent 400 validation error formatting for API clients.
+  - `Update` handler evaluates optional fields dynamically using pointer checks.
+- **Verification**:
+  - Full test suite passed via Docker Compose: `docker compose run --rm test go test -count=1 ./pkg/... ./e2e/...` with 0 failures.
+
+### Enhancement: Single Origin & Destination Route Inputs with Automatic 5-Digit Postal Code Splitting ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts))
+- **Unified Origin & Destination Input UI**:
+  - Replaced separate inputs (`origin_name`, `origin_post_code`, `destination_name`, `dest_post_code`) in the quotation route builder with single **Origin** and **Destination** input fields.
+  - Updated responsive grid layout for `.route-inputs-line` (`minmax(160px, 1.8fr) 115px 95px 1fr 1fr auto`) providing cleaner spacing and unified layout across screen sizes.
+- **Automatic 5-Digit Detection & Splitting**:
+  - Implemented `handleOriginInput` and `handleDestInput`:
+    - If user enters a 5-digit number (e.g. `12345`), Vue automatically maps it to `origin_post_code` / `dest_post_code` and clears `origin_name` / `destination_name`.
+    - If user enters any location name (non-5-digit), Vue maps it to `origin_name` / `destination_name` and clears `origin_post_code` / `dest_post_code`.
+  - Added seamless initialization in `openEditDialog` (loading existing post codes or names into the single inputs) and `addRoute`.
+  - Reinforced validation and payload sanitization in `submitForm` before dispatching to API.
+- **Verification**:
+  - Built Vue production bundle successfully with zero errors (`npm run build`).
+
+### Feature & Refactoring: Proforma Instruction Combining by `InstCombine` (`split_flat` & `base_additional`) ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Cancelled Address-Based Combining**:
+  - Deprecated and removed address checks (`FromAddress` / `ToAddress`) for instruction grouping.
+  - Grouping criteria now strictly depends on: same client, same date range (`StartDate` - `DueDate`), same locations (`FromLocation` - `ToLocation`), same matched quotation route, and client's `InstCombine` setting (`split_flat` or `base_additional`).
+  - If client's `InstCombine` is `nil` or empty, instructions are not grouped and are calculated independently.
+- **`InstCombine = split_flat` Calculation**:
+  - Calculates group total metrics (weight, value, etc.) across instructions sharing the same client, date range, from-to location, and route.
+  - Resolves Base Charge from the combined metrics and splits it flat (`allocatedBaseCharge = bCharge / count`) across all instructions in the group.
+- **`InstCombine = base_additional` Calculation**:
+  - Instructions in the group are deterministically sorted by `InstructionNo ASC` (then `ID ASC`).
+  - Base Charge is allocated 100% to the earliest instruction in the group (`InstructionNo ASC`); subsequent instructions receive 0 Base Charge.
+  - Base tier quota (from `per_additional_kg.MinValueTier` or Base Charge `MaxValueTier`) is sequentially absorbed by instructions in ascending order:
+    - Earliest instruction absorbs base tier quota up to its chargeable weight; excess above quota is billed under `per_additional_kg`.
+    - Any unused base tier quota cascades to subsequent instructions.
+    - Subsequent instructions bill their weight exceeding remaining quota under `per_additional_kg`.
+- **Verification**:
+  - Updated `TestProformaService_VirtualGroupingAndSorting` to verify `split_flat` mode with date-based and location-based group boundaries.
+  - Added new comprehensive unit test `TestProformaService_InstCombineBaseAdditional` in [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go) covering multi-instruction base tier absorption and additional kg allocation.
+  - Verified with Docker Compose (`docker compose run --rm test go test -count=1 ./pkg/services/...` and `./e2e/...` all passed).
+
+### Feature & Enhancement: Client `inst_combine` Nullable Enum Support ([gin/pkg/models/client.go](./gin/pkg/models/client.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/handlers/client.go](./gin/pkg/handlers/client.go), [gin/pkg/services/client.go](./gin/pkg/services/client.go), [gin/docs/postman/collection.json](./gin/docs/postman/collection.json), [vue/src/types/client.ts](./vue/src/types/client.ts), [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue))
+- **Client Model & Database Migration**:
+  - Added `InstCombineType` enum (`split_flat`, `base_additional`) with `driver.Valuer`, `sql.Scanner`, and custom `UnmarshalJSON` (handling null, empty string, and valid values) in [gin/pkg/models/client.go](./gin/pkg/models/client.go).
+  - Added nullable `InstCombine *InstCombineType` column to `models.Client`.
+  - Added PostgreSQL ENUM `inst_combine_type` migration, `ALTER TABLE clients ADD COLUMN IF NOT EXISTS inst_combine inst_combine_type`, and index in [gin/pkg/database/database.go](./gin/pkg/database/database.go).
+- **Handler & Service CRUD Support**:
+  - Updated `CreateClientRequest` and `UpdateClientRequest` with `validate:"omitempty,oneof=split_flat base_additional"` in [gin/pkg/handlers/client.go](./gin/pkg/handlers/client.go).
+  - Supported creating and updating clients with `inst_combine` as `split_flat`, `base_additional`, or `null` (clearing to nil).
+  - Added service validation checks in [gin/pkg/services/client.go](./gin/pkg/services/client.go).
+- **Postman Collection Update**:
+  - Updated [gin/docs/postman/collection.json](./gin/docs/postman/collection.json) Create and Update Client requests with `"inst_combine"` payload and corresponding 200/201 response samples.
+- **Vue Frontend Integration**:
+  - Updated TypeScript interfaces (`Client`, `CreateClientDTO`, `UpdateClientDTO`, `InstCombineType`) in [vue/src/types/client.ts](./vue/src/types/client.ts).
+  - Added `Inst Combine` column in client table with descriptive badges (`Split Flat`, `Base + Additional`, or `-`).
+  - Added `Combine Type` select dropdown in Create / Edit client dialog with options `None (Default)`, `Split Flat (split_flat)`, and `Base + Additional (base_additional)` in [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue).
+- **Verification**:
+  - Added unit test `TestClientService_InstCombineCRUD` in [gin/pkg/services/client_test.go](./gin/pkg/services/client_test.go) and verified with Docker Compose (`TestClientService_InstCombineCRUD` passed).
+  - Built Vue production bundle successfully (`npm run build`).
 
 ### Feature & Enhancement: Route PostCode Auto-Detection, Mutual Exclusivity & Address PostCode Extraction ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
 - **Quotation Route Auto-Detection & Mutual Exclusivity (Vue & Backend)**:
@@ -80,17 +507,24 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Applied validation in backend `validateQuotationRoutesAndItems` and client-side form submission (`QuotationManagement.vue`).
 - **4-Combination Route Matching Precedence in Proforma (`matchRoute`)**:
   - Implemented exact matching precedence across candidate routes:
-    1. `OriginName` - `DestinationName`
-    2. `OriginPostCode` - `DestPostCode`
-    3. `OriginPostCode` - `DestinationName`
-    4. `OriginName` - `DestPostCode`
+    1. `OriginPostCode` - `DestPostCode`
+    2. `OriginPostCode` - `DestinationName` (supports regional aliases like Jabodetabek, Jabotabek)
+    3. `OriginName` (supports regional aliases like Jabodetabek, Jabotabek) - `DestPostCode`
+    4. `OriginName` - `DestinationName` (supports regional aliases like Jabodetabek, Jabotabek)
   - Maintained direct match prioritization followed by `Viseverse` reverse route matching at each precedence level.
+- **General Regional City Aliases in Database (`is_city_match`)**:
+  - Centralized regional city aliases (Jabodetabek, Jabotabek, Bandung Raya, Surabaya Raya, Solo Raya) into PostgreSQL stored function `is_city_match` and `match_quotation_routes_by_activity_ids` in `database.go`.
+  - Removed duplicate in-memory regional dictionaries from production `proforma.go`, keeping production code 100% focused on database stored functions (Single Source of Truth) while isolating test simulation helpers in `proforma_test.go`.
+- **Single Source of Truth / Centralized Logic for Route Matching ([SPECIFICATION.md](./SPECIFICATION.md), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Refactored `GenerateProformaActivities` to resolve matched routes directly via PostgreSQL stored function `match_quotation_routes_by_activity_ids` (`matchActivitiesWithQuotationRoutes`), removing redundant route-looping in Go runtime.
+  - Cached resolved routes into `map[uint]*models.QuotationRoute` for O(1) instant lookup in currency determination and virtual base charge calculation.
+  - Maintained simple fallback for non-Postgres offline/SQLite unit tests.
 - **Frontend Integration**:
   - Added Origin Post Code and Dest Post Code input fields to Quotation Route builder in `QuotationManagement.vue`.
   - Added From Post Code and To Post Code fields in `ActivityManagement.vue` form, table pills, and details modal.
   - Updated route tags, preview modal, search filtering, and DTO types.
 - **Verification**:
-  - Verified comprehensive unit test suite (`TestMatchRoute_PostCodePrecedence` and `TestQuotationRoute_ValidationRules`).
+  - Verified comprehensive unit test suite (`TestMatchRoute_PostCodePrecedence`, `TestIsCityMatch_RegionalAliases`, and `TestQuotationRoute_ValidationRules`).
   - Frontend production build (`npm run build`) succeeded with 0 errors.
 
 ### Feature: Quotation VAT Migration to Nullable Enum & Proforma 3-Way VAT Grouping ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))

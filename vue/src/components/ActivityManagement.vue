@@ -1435,7 +1435,21 @@ const executeImport = async () => {
       fetchActivities()
     }
   } catch (err: unknown) {
-    const errorMsg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Import failed'
+    let errorMsg = 'Import failed'
+    if (axios.isAxiosError(err)) {
+      if (err.response?.status === 413 || (typeof err.response?.data === 'string' && err.response.data.includes('Request Entity Too Large'))) {
+        errorMsg = 'Gateway Error: Request Entity Too Large'
+      } else if (err.response?.data?.message) {
+        errorMsg = err.response.data.message
+      }
+    } else {
+      const resp = (err as { response?: { status?: number; data?: { message?: string } | string } })?.response
+      if (resp?.status === 413 || (typeof resp?.data === 'string' && resp.data.includes('Request Entity Too Large'))) {
+        errorMsg = 'Gateway Error: Request Entity Too Large'
+      } else if (typeof resp?.data === 'object' && resp?.data && 'message' in resp.data && resp.data.message) {
+        errorMsg = resp.data.message
+      }
+    }
     ElMessage.error(errorMsg)
   } finally {
     importLoading.value = false

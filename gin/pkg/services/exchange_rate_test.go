@@ -6,9 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/PuerkitoBio/goquery"
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/services"
+
+	"github.com/PuerkitoBio/goquery"
+	"github.com/stretchr/testify/require"
 )
 
 func TestExchangeRateService_ParseKMKHTML(t *testing.T) {
@@ -197,3 +199,172 @@ func TestExchangeRateService_PrefetchRates(t *testing.T) {
 		t.Errorf("Expected d1 to be found with rate 17700.0, got %v (err: %v)", found1, err)
 	}
 }
+
+func TestExchangeRateService_ParseBIKursTransaksiHTML(t *testing.T) {
+	sampleBIHTML := `
+	<div>
+		<span>Update Terakhir 25 Juni 2026</span>
+		<table id="cek_operasi" class="table table-striped table-no-bordered table-lg">
+			<thead>
+				<tr class="table-header-om">
+					<th>Mata Uang</th><th>Nilai</th><th>Kurs Jual</th><th>Kurs Beli</th>
+				</tr>
+			</thead>
+			<tbody>
+				<tr class='table-body-om'>
+					<td class="text-center">AED</td>
+					<td class="text-center">1,00</td>
+					<td class="text-center">4.944,14</td>
+					<td class="text-center">4.894,55</td>
+				</tr>
+				<tr class='table-body-om'>
+					<td class="text-center">USD</td>
+					<td class="text-center">1,00</td>
+					<td class="text-center">16.450,00</td>
+					<td class="text-center">16.350,00</td>
+				</tr>
+				<tr class='table-body-om'>
+					<td class="text-center">JPY</td>
+					<td class="text-center">100,00</td>
+					<td class="text-center">11.200,00</td>
+					<td class="text-center">11.000,00</td>
+				</tr>
+			</tbody>
+		</table>
+	</div>`
+
+	doc, err := goquery.NewDocumentFromReader(strings.NewReader(sampleBIHTML))
+	if err != nil {
+		t.Fatalf("Failed to parse sample HTML: %v", err)
+	}
+
+	rates := services.ParseJISDORHTML(doc)
+	if len(rates) != 3 {
+		t.Fatalf("Expected 3 rates from BI table, got %d", len(rates))
+	}
+
+	rateMap := make(map[string]float64)
+	for _, r := range rates {
+		rateMap[r.CurrencyCode] = r.Rate
+		if r.KursType != models.KursJisdor {
+			t.Errorf("Expected KursType JISDOR, got %s", r.KursType)
+		}
+		if r.DateValidity.Year() != 2026 || r.DateValidity.Month() != 6 || r.DateValidity.Day() != 25 {
+			t.Errorf("Expected date 2026-06-25, got %v", r.DateValidity)
+		}
+	}
+
+	// AED: (4944.14 + 4894.55) / 2 = 4919.345
+	if rateMap["AED"] != 4919.345 {
+		t.Errorf("Expected AED rate 4919.345, got %f", rateMap["AED"])
+	}
+	// USD: (16450 + 16350) / 2 = 16400.0
+	if rateMap["USD"] != 16400.0 {
+		t.Errorf("Expected USD rate 16400.0, got %f", rateMap["USD"])
+	}
+	// JPY: ((11200 + 11000) / 2) / 100 = 111.0
+	if rateMap["JPY"] != 111.0 {
+		t.Errorf("Expected JPY rate 111.0, got %f", rateMap["JPY"])
+	}
+}
+
+func TestExchangeRateService_GetRate_FallbackKMKToJISDOR(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewExchangeRateService(dbInstance)
+	ctx := context.Background()
+
+	targetDate := time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC)
+
+	// Save AED only under JISDOR (as KMK doesn't quote AED)
+	aedRate := models.ExchangeRate{
+		KursType:     models.KursJisdor,
+		DateValidity: targetDate,
+		Rate:         4919.35,
+		CurrencyCode: "AED",
+	}
+	if err := svc.SaveRates(ctx, []models.ExchangeRate{aedRate}); err != nil {
+		t.Fatalf("SaveRates failed: %v", err)
+	}
+
+	// Requesting AED with KursKMK should fallback to JISDOR
+	r, err := svc.GetRate(ctx, models.KursKMK, "AED", &targetDate)
+	if err != nil {
+		t.Fatalf("GetRate failed for AED: %v", err)
+	}
+	if r.Rate != 4919.35 {
+		t.Errorf("Expected fallback AED rate 4919.35, got %f", r.Rate)
+	}
+}
+
+func TestExchangeRateService_GetRate_UnquotedCrossRate(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewExchangeRateService(dbInstance)
+	ctx := context.Background()
+
+	targetDate := time.Date(2026, 6, 25, 0, 0, 0, 0, time.UTC)
+
+	// Save USD rate: 16100.0
+	usdRate := models.ExchangeRate{
+		KursType:     models.KursKMK,
+		DateValidity: targetDate,
+		Rate:         16100.0,
+		CurrencyCode: "USD",
+	}
+	if err := svc.SaveRates(ctx, []models.ExchangeRate{usdRate}); err != nil {
+		t.Fatalf("SaveRates failed: %v", err)
+	}
+
+	// Requesting TWD (not quoted in KMK or BI) should derive cross rate: 16100 / 32.20 = 500.0
+	r, err := svc.GetRate(ctx, models.KursKMK, "TWD", &targetDate)
+	if err != nil {
+		t.Fatalf("GetRate failed for TWD: %v", err)
+	}
+	if r.Rate != 500.0 {
+		t.Errorf("Expected derived TWD rate 500.0, got %f", r.Rate)
+	}
+}
+
+func TestScrapeJISDOR_Live(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewExchangeRateService(dbInstance)
+	ctx := context.Background()
+	rates, err := svc.ScrapeJISDOR(ctx, time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC))
+	t.Logf("rates count: %d, err: %v", len(rates), err)
+	for i, r := range rates {
+		if i < 5 || r.CurrencyCode == "USD" || r.CurrencyCode == "AUD" {
+			t.Logf("rate: %+v", r)
+		}
+	}
+}
+
+func TestExchangeRateService_PrefetchRates_JISDOR_MultiCurrency(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewExchangeRateService(dbInstance)
+	ctx := context.Background()
+
+	targetDate := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+
+	// Simulate legacy DB having only 1 USD rate for JISDOR
+	legacyUSD := models.ExchangeRate{
+		KursType:     models.KursJisdor,
+		DateValidity: targetDate,
+		Rate:         18000.0,
+		CurrencyCode: "USD",
+	}
+	require.NoError(t, svc.SaveRates(ctx, []models.ExchangeRate{legacyUSD}))
+
+	// PrefetchRates should detect count < 5, re-scrape Bank Indonesia Kurs Transaksi, and save all 26 currencies
+	err := svc.PrefetchRates(ctx, models.KursJisdor, []time.Time{targetDate})
+	require.NoError(t, err)
+
+	// Now AUD, CNY, SGD, JPY must be present directly in JISDOR without fallback
+	currenciesToTest := []string{"AUD", "CNY", "SGD", "JPY", "EUR", "GBP"}
+	for _, curr := range currenciesToTest {
+		rate, err := svc.GetRate(ctx, models.KursJisdor, curr, &targetDate)
+		require.NoError(t, err, "Currency %s should be present in JISDOR", curr)
+		require.NotNil(t, rate)
+		require.Greater(t, rate.Rate, 0.0, "Rate for %s should be > 0", curr)
+		t.Logf("Found %s = %f", curr, rate.Rate)
+	}
+}
+

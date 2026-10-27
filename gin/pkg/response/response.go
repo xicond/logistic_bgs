@@ -1,6 +1,7 @@
 package response
 
 import (
+	"log"
 	"sync"
 
 	"github.com/gin-gonic/gin"
@@ -60,6 +61,8 @@ func Success(c *gin.Context, statusCode int, message string, data any) {
 
 // Error serializes an error HTTP response envelope with the provided status code,
 // message, and error details, using sync.Pool to minimize GC pressure.
+// Server errors (statusCode >= 500) are automatically logged with [ERROR] for Loki observability.
+// Validation and client errors (4xx) are purposefully excluded to prevent log noise.
 //
 // Params:
 //   - c: *gin.Context representing HTTP request context.
@@ -67,6 +70,10 @@ func Success(c *gin.Context, statusCode int, message string, data any) {
 //   - message: error explanation string.
 //   - errors: error detail payload (string, slice, or map).
 func Error(c *gin.Context, statusCode int, message string, errors any) {
+	if statusCode >= 500 && c != nil && c.Request != nil {
+		log.Printf("[ERROR] [HTTP %d] %s: %v (path: %s %s)", statusCode, message, errors, c.Request.Method, c.Request.URL.Path)
+	}
+
 	res := acquireResponse()
 	defer releaseResponse(res)
 

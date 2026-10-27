@@ -28,7 +28,7 @@ const AppVersion = "1.0.0"
 // singleton gRPC auth client, Redis client, and runs the HTTP server with graceful shutdown.
 func main() {
 	cfg := config.LoadConfig()
-	log.Printf("[Server] Initializing Logistic BGS Server Microservice v%s (env: %s)", AppVersion, cfg.AppEnv)
+	log.Printf("[INFO] [Server] Initializing Logistic BGS Server Microservice v%s (env: %s)", AppVersion, cfg.AppEnv)
 
 	// Tune Runtime GC & Memory Limit
 	if gogcVal, err := strconv.Atoi(cfg.GOGC); err == nil && gogcVal > 0 {
@@ -42,7 +42,7 @@ func main() {
 	// Initialize Database Pool
 	dbInstance, err := database.Connect(cfg)
 	if err != nil {
-		log.Fatalf("Failed to initialize database: %v", err)
+		log.Fatalf("[FATAL] [Database] Failed to initialize database: %v", err)
 	}
 
 	// Initialize Singleton Auth gRPC Client (connected to apps/auth v1.AuthService/Validate)
@@ -68,9 +68,9 @@ func main() {
 
 	// Run server in goroutine
 	go func() {
-		log.Printf("Server listening on %s (env: %s)", serverAddr, cfg.AppEnv)
+		log.Printf("[INFO] [Server] Server listening on %s (env: %s)", serverAddr, cfg.AppEnv)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatalf("Listen error: %v", err)
+			log.Fatalf("[FATAL] [Server] Listen error: %v", err)
 		}
 	}()
 
@@ -78,14 +78,14 @@ func main() {
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("Shutting down server gracefully...")
+	log.Println("[INFO] [Server] Shutting down server gracefully...")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatalf("Server forced to shutdown: %v", err)
+		log.Fatalf("[FATAL] [Server] Server forced to shutdown: %v", err)
 	}
 
-	log.Println("Server exited cleanly")
+	log.Println("[INFO] [Server] Server exited cleanly")
 }

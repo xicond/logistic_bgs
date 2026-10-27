@@ -1184,7 +1184,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n    \"nama\": \"PT Berkah Jaya Logistics\",\n    \"npwp\": \"01.234.567.8-901.000\",\n    \"kurs\": \"kmk\",\n    \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n    \"carrier_code\": \"GA\",\n    \"weight_type\": \"gross\"\n}"
+							"raw": "{\n    \"nama\": \"PT Berkah Jaya Logistics\",\n    \"npwp\": \"01.234.567.8-901.000\",\n    \"kurs\": \"kmk\",\n    \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n    \"carrier_code\": \"GA\",\n    \"weight_type\": \"gross\",\n    \"inst_combine\": \"split_flat\"\n}"
 						},
 						"url": {
 							"raw": "{{baseUrl}}/api/v1/clients",
@@ -1215,7 +1215,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n    \"nama\": \"PT Berkah Jaya Logistics\",\n    \"npwp\": \"01.234.567.8-901.000\",\n    \"kurs\": \"kmk\",\n    \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n    \"carrier_code\": \"GA\",\n    \"weight_type\": \"gross\"\n}"
+									"raw": "{\n    \"nama\": \"PT Berkah Jaya Logistics\",\n    \"npwp\": \"01.234.567.8-901.000\",\n    \"kurs\": \"kmk\",\n    \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n    \"carrier_code\": \"GA\",\n    \"weight_type\": \"gross\",\n    \"inst_combine\": \"split_flat\"\n}"
 								},
 								"url": {
 									"raw": "{{baseUrl}}/api/v1/clients",
@@ -1238,7 +1238,7 @@
 									"value": "application/json; charset=utf-8"
 								}
 							],
-							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Client created successfully\",\n    \"data\": {\n        \"client_id\": 1,\n        \"nama\": \"PT Berkah Jaya Logistics\",\n        \"npwp\": \"01.234.567.8-901.000\",\n        \"kurs\": \"kmk\",\n        \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n        \"carrier_code\": \"GA\",\n        \"weight_type\": \"gross\",\n        \"modified_by\": \"admin\",\n        \"created_at\": \"2026-09-29T16:00:00Z\",\n        \"updated_at\": \"2026-09-29T16:00:00Z\"\n    }\n}"
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Client created successfully\",\n    \"data\": {\n        \"client_id\": 1,\n        \"nama\": \"PT Berkah Jaya Logistics\",\n        \"npwp\": \"01.234.567.8-901.000\",\n        \"kurs\": \"kmk\",\n        \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n        \"carrier_code\": \"GA\",\n        \"weight_type\": \"gross\",\n        \"inst_combine\": \"split_flat\",\n        \"modified_by\": \"admin\",\n        \"created_at\": \"2026-09-29T16:00:00Z\",\n        \"updated_at\": \"2026-09-29T16:00:00Z\"\n    }\n}"
 						},
 						{
 							"name": "400 Bad Request - Validation Error",
@@ -1279,7 +1279,7 @@
 									"value": "application/json; charset=utf-8"
 								}
 							],
-							"body": "{\n    \"success\": false,\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"nama\": [\"nama is required\"],\n        \"kurs\": [\"kurs must be one of: kmk jisdor ondemand\"],\n        \"weight_type\": [\"weight_type must be one of: net gross tryounce\"]\n    }\n}"
+							"body": "{\n    \"success\": false,\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"nama\": [\"nama is required\"],\n        \"kurs\": [\"kurs must be one of: kmk jisdor ondemand\"],\n        \"weight_type\": [\"weight_type must be one of: net gross troyounce\"]\n    }\n}"
 						}
 					]
 				},
@@ -1575,7 +1575,7 @@
 						],
 						"body": {
 							"mode": "raw",
-							"raw": "{\n    \"nama\": \"PT Berkah Jaya Abadi\",\n    \"kurs\": \"jisdor\"\n}"
+							"raw": "{\n    \"nama\": \"PT Berkah Jaya Abadi\",\n    \"kurs\": \"jisdor\",\n    \"inst_combine\": \"base_additional\"\n}"
 						},
 						"url": {
 							"raw": "{{baseUrl}}/api/v1/clients/{{clientId}}",
@@ -1607,7 +1607,7 @@
 								],
 								"body": {
 									"mode": "raw",
-									"raw": "{\n    \"nama\": \"PT Berkah Jaya Abadi\",\n    \"kurs\": \"jisdor\"\n}"
+									"raw": "{\n    \"nama\": \"PT Berkah Jaya Abadi\",\n    \"kurs\": \"jisdor\",\n    \"inst_combine\": \"base_additional\"\n}"
 								},
 								"url": {
 									"raw": "{{baseUrl}}/api/v1/clients/1",
@@ -1631,7 +1631,7 @@
 									"value": "application/json; charset=utf-8"
 								}
 							],
-							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Client updated successfully\",\n    \"data\": {\n        \"client_id\": 1,\n        \"nama\": \"PT Berkah Jaya Abadi\",\n        \"npwp\": \"01.234.567.8-901.000\",\n        \"kurs\": \"jisdor\",\n        \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n        \"modified_by\": \"admin\",\n        \"created_at\": \"2026-09-29T16:00:00Z\",\n        \"updated_at\": \"2026-09-29T16:05:00Z\"\n    }\n}"
+							"body": "{\n    \"success\": true,\n    \"status\": true,\n    \"message\": \"Client updated successfully\",\n    \"data\": {\n        \"client_id\": 1,\n        \"nama\": \"PT Berkah Jaya Abadi\",\n        \"npwp\": \"01.234.567.8-901.000\",\n        \"kurs\": \"jisdor\",\n        \"alamat\": \"Jl. Sudirman No. 10 Jakarta\",\n        \"inst_combine\": \"base_additional\",\n        \"modified_by\": \"admin\",\n        \"created_at\": \"2026-09-29T16:00:00Z\",\n        \"updated_at\": \"2026-09-29T16:05:00Z\"\n    }\n}"
 						},
 						{
 							"name": "400 Bad Request - Validation Error",
@@ -3468,6 +3468,19 @@
 								}
 							],
 							"body": "{\n    \"success\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"status\": [\"status must be one of: Draft Issued Accepted Rejected Expired\"]\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Quotation Locked Error",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Quotation is locked (status 'Accepted'). Cannot be modified or edited.\"\n}"
 						}
 					]
 				},
@@ -3525,6 +3538,19 @@
 								}
 							],
 							"body": "{\n    \"success\": true,\n    \"message\": \"Quotation deleted successfully\",\n    \"data\": {\n        \"quotation_id\": 1\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Cannot Delete Locked Quotation",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Quotation is locked (status 'Accepted'). Cannot be deleted.\"\n}"
 						},
 						{
 							"name": "404 Not Found - Quotation Not Found",
@@ -4214,6 +4240,316 @@
 								}
 							],
 							"body": ""
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Invoice CRUD",
+			"item": [
+				{
+					"name": "[POST] Generate & Freeze Invoice",
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"invoice_number\": \"INV/2026/06/001\",\n    \"period\": \"Juni 2026\",\n    \"client_id\": 1,\n    \"client_name\": \"PT Bintang Global Sarana\",\n    \"start_date\": \"2026-06-01\",\n    \"due_date\": \"2026-06-30\",\n    \"shipment\": \"domestic\",\n    \"exchange_rate\": 17717,\n    \"activity_ids\": [1, 2]\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/invoices",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"invoices"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "201 Created - Invoice Generated & Frozen",
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"Invoice generated and frozen successfully\",\n    \"data\": {\n        \"id\": 1,\n        \"invoice_number\": \"INV/2026/06/001\",\n        \"period\": \"Juni 2026\",\n        \"client_id\": 1,\n        \"client_name\": \"PT Bintang Global Sarana\",\n        \"start_date\": \"2026-06-01\",\n        \"due_date\": \"2026-06-30\",\n        \"currency\": \"IDR\",\n        \"exchange_rate\": 17717,\n        \"subtotal_no_vat\": 15000000,\n        \"subtotal_vat_1_1\": 10000000,\n        \"subtotal_vat_11\": 5000000,\n        \"subtotal_exclude_vat\": 30000000,\n        \"vat_amount_1_1\": 110000,\n        \"vat_amount_11\": 550000,\n        \"subtotal_include_vat\": 30660000,\n        \"grand_total\": 30660000,\n        \"charges\": {\n            \"summary\": {\n                \"total_row_count\": 2,\n                \"total_charges\": 30660000\n            }\n        },\n        \"modified_by\": \"admin\",\n        \"created_at\": \"2026-10-27T10:45:00Z\",\n        \"modified_at\": \"2026-10-27T10:45:00Z\",\n        \"details\": [\n            {\n                \"id\": 1,\n                \"invoice_id\": 1,\n                \"activity_id\": 1,\n                \"instruction_no\": \"INS-2026-001\",\n                \"or_number\": \"OR-1001\",\n                \"commodity\": \"GENERAL CARGO\",\n                \"from\": \"CGK\",\n                \"to\": \"SUB\",\n                \"shipment\": \"domestic\",\n                \"method\": \"AIR\",\n                \"start\": \"2026-06-01\",\n                \"due\": \"2026-06-05\",\n                \"weight_netto\": 100,\n                \"weight_gross\": 120,\n                \"chargeable_weight\": 120,\n                \"uom\": \"Kg\",\n                \"value_usd\": 0,\n                \"matched_route_name\": \"CGK-SUB DOMESTIC\",\n                \"currency\": \"IDR\",\n                \"rate_type\": \"per_kg\",\n                \"rate_amount\": 25000,\n                \"vat_type\": \"1_1\",\n                \"vat_rate\": 0.011,\n                \"exchange_rate\": 17717,\n                \"charges\": {\n                    \"Freight\": 3000000,\n                    \"vat_type\": \"1_1\",\n                    \"kurs\": 17717\n                },\n                \"subtotal_no_vat\": 0,\n                \"subtotal_vat_1_1\": 3000000,\n                \"subtotal_vat_11\": 0,\n                \"subtotal_exclude_vat\": 3000000,\n                \"subtotal_include_vat\": 3033000,\n                \"total\": 3033000,\n                \"modified_by\": \"admin\",\n                \"created_at\": \"2026-10-27T10:45:00Z\",\n                \"modified_at\": \"2026-10-27T10:45:00Z\"\n            }\n        ]\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Duplicate Invoice Number or Validation Error",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"invoice number INV/2026/06/001 already exists\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] List Invoices (Paginated, Search & Filter)",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/invoices?page=1&limit=10&invoice_number=INV/2026/06/001&period=Juni 2026",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"invoices"
+							],
+							"query": [
+								{
+									"key": "page",
+									"value": "1"
+								},
+								{
+									"key": "limit",
+									"value": "10"
+								},
+								{
+									"key": "invoice_number",
+									"value": "INV/2026/06/001"
+								},
+								{
+									"key": "period",
+									"value": "Juni 2026"
+								}
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Invoices Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"success\",\n    \"data\": {\n        \"data\": [\n            {\n                \"id\": 1,\n                \"invoice_number\": \"INV/2026/06/001\",\n                \"period\": \"Juni 2026\",\n                \"client_id\": 1,\n                \"client_name\": \"PT Bintang Global Sarana\",\n                \"start_date\": \"2026-06-01\",\n                \"due_date\": \"2026-06-30\",\n                \"currency\": \"IDR\",\n                \"exchange_rate\": 17717,\n                \"grand_total\": 30660000,\n                \"modified_by\": \"admin\",\n                \"created_at\": \"2026-10-27T10:45:00Z\",\n                \"modified_at\": \"2026-10-27T10:45:00Z\"\n            }\n        ],\n        \"page\": 1,\n        \"limit\": 10,\n        \"total\": 1,\n        \"total_pages\": 1\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Invalid Filter Parameters",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"Invalid query parameters\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[GET] Read Invoice by ID",
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/invoices/1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"invoices",
+								"1"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Invoice Retrieved with Details",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"success\",\n    \"data\": {\n        \"id\": 1,\n        \"invoice_number\": \"INV/2026/06/001\",\n        \"period\": \"Juni 2026\",\n        \"client_id\": 1,\n        \"client_name\": \"PT Bintang Global Sarana\",\n        \"start_date\": \"2026-06-01\",\n        \"due_date\": \"2026-06-30\",\n        \"currency\": \"IDR\",\n        \"exchange_rate\": 17717,\n        \"subtotal_no_vat\": 15000000,\n        \"subtotal_vat_1_1\": 10000000,\n        \"subtotal_vat_11\": 5000000,\n        \"grand_total\": 30660000,\n        \"details\": [\n            {\n                \"id\": 1,\n                \"invoice_id\": 1,\n                \"activity_id\": 1,\n                \"instruction_no\": \"INS-2026-001\",\n                \"or_number\": \"OR-1001\",\n                \"commodity\": \"GENERAL CARGO\",\n                \"charges\": {\n                    \"Freight\": 3000000,\n                    \"vat_type\": \"1_1\",\n                    \"kurs\": 17717\n                },\n                \"total\": 3033000\n            }\n        ]\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Invalid Invoice ID",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"Invalid invoice ID\"\n}"
+						}
+					]
+				},
+				{
+					"name": "[DELETE] Soft-Delete Invoice",
+					"request": {
+						"method": "DELETE",
+						"header": [
+							{
+								"key": "Authorization",
+								"value": "Bearer {{accessToken}}"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/invoices/1",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"invoices",
+								"1"
+							]
+						}
+					},
+					"response": [
+						{
+							"name": "200 OK - Invoice Deleted",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n    \"status\": true,\n    \"message\": \"Invoice soft-deleted successfully\"\n}"
+						},
+						{
+							"name": "400 Bad Request - Invalid Invoice ID",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json"
+								}
+							],
+							"body": "{\n    \"status\": false,\n    \"message\": \"Invalid invoice ID\"\n}"
+						}
+					]
+				}
+			]
+		},
+		{
+			"name": "Commodities Lookup",
+			"item": [
+				{
+					"name": "[GET] List Commodities (Dropdown Lookup)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response contains success and commodities array', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data).to.be.an('array');",
+									"    pm.expect(jsonData.data.length).to.be.at.least(1);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/commodities",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"commodities"
+							]
+						},
+						"description": "Retrieves list of active commodities alphabetically sorted for dropdown selection."
+					},
+					"response": [
+						{
+							"name": "200 OK - Commodities Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Commodities retrieved successfully\",\n    \"data\": [\n        {\n            \"id\": 1,\n            \"nama\": \"Aloy Bar\",\n            \"created_at\": \"2026-10-27T17:28:37.000Z\",\n            \"modified_at\": \"2026-10-27T17:28:37.000Z\"\n        },\n        {\n            \"id\": 12,\n            \"nama\": \"Gold\",\n            \"created_at\": \"2026-10-27T17:28:37.000Z\",\n            \"modified_at\": \"2026-10-27T17:28:37.000Z\"\n        },\n        {\n            \"id\": 32,\n            \"nama\": \"Silver\",\n            \"created_at\": \"2026-10-27T17:28:37.000Z\",\n            \"modified_at\": \"2026-10-27T17:28:37.000Z\"\n        }\n    ]\n}"
 						}
 					]
 				}

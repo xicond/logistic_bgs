@@ -108,8 +108,8 @@ type Activity struct {
 	Client              string         `gorm:"type:varchar(255);not null;index:idx_activities_client" json:"client"`
 	SubClient           string         `gorm:"type:varchar(255)" json:"sub_client"`
 	Category            string         `gorm:"type:varchar(100)" json:"category"`
-	BillTo1             string         `gorm:"type:varchar(255)" json:"bill_to_1"`
-	BillTo2             string         `gorm:"type:varchar(255)" json:"bill_to_2"`
+	BillTo1             string         `gorm:"column:bill_to1;type:varchar(255)" json:"bill_to_1"`
+	BillTo2             string         `gorm:"column:bill_to2;type:varchar(255)" json:"bill_to_2"`
 	RefNo               string         `gorm:"type:varchar(100)" json:"ref_no"`
 	FromLocation        string         `gorm:"column:from_location;type:varchar(100);index:idx_activities_from" json:"from"`
 	ToLocation          string         `gorm:"column:to_location;type:varchar(100);index:idx_activities_to" json:"to"`
@@ -136,8 +136,8 @@ type Activity struct {
 	TroyOunce           string         `gorm:"type:varchar(100)" json:"troy_ounce"`
 	MetalCur            string         `gorm:"type:varchar(50)" json:"metal_cur"`
 	MetalPrice          string         `gorm:"type:varchar(100)" json:"metal_price"`
-	MetalValueIDR       string         `gorm:"type:varchar(100)" json:"metal_value_idr"`
-	AWBSMU              string         `gorm:"type:text" json:"awb_smu"`
+	MetalValueIDR       string         `gorm:"column:metal_value_id_r;type:varchar(100)" json:"metal_value_idr"`
+	AWBSMU              string         `gorm:"column:awbsmu;type:text" json:"awb_smu"`
 	StartDate           *time.Time     `gorm:"type:date;index:idx_activities_start" json:"start"`
 	DueDate             *time.Time     `gorm:"type:date;index:idx_activities_due" json:"due"`
 	ExpensesTicket      string         `gorm:"type:varchar(100)" json:"expenses_ticket"`

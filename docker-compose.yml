@@ -77,7 +77,10 @@ services:
       - go-modules-cache:/go-mod-cache
     working_dir: /workspace/apps/server
     command: [ "go", "run", "." ]
-    # ports: # - "8080:8080" # only enable when debugging
+    extra_hosts:
+      - "www.bi.go.id:103.243.178.111"
+      - "bi.go.id:103.243.178.111"
+      - "fiskal.kemenkeu.go.id:103.196.166.55"
     restart: unless-stopped
 
   auth:
@@ -219,7 +222,7 @@ services:
 
   # Binary compiler to production tool (manual invoke only: docker compose run --rm compiler)
   compiler:
-    image: golang:1.27.2-alpine3.24
+    image: golang:1.27.3-alpine3.24
     container_name: logistic_bgs_compiler
     profiles: [ "tools" ]
     working_dir: /workspace
@@ -243,7 +246,7 @@ services:
 
   # Windows cert generator compiler (manual invoke: docker compose run --rm compile_cert_generator)
   compile_cert_generator:
-    image: golang:1.27.2-alpine3.24
+    image: golang:3-alpine3.24
     container_name: logistic_bgs_compile_cert_generator
     profiles: [ "tools" ]
     working_dir: /workspace
@@ -322,7 +325,7 @@ services:
 
   # Manual test tool: go vet, go test, pprof profile (manual invoke: docker compose run --rm test)
   test:
-    image: golang:1.27.2-alpine3.24
+    image: golang:1.27.3-alpine3.24
     container_name: logistic_bgs_tester
     profiles: [ "test" ]
     working_dir: /workspace

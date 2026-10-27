@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -170,9 +171,12 @@ func applyQuotationDataValidation(f *excelize.File, sheet string, maxRow int) {
 		"per_shipment",
 		"per_kg",
 		"per_additional_kg",
-		"per_value",
+		"progressive_val_per_base",
+		"per_base",
+		"per_vaulting",
+		// "per_value", // hid
 		"per_holiday",
-		"per_holiday_base",
+		// "per_holiday_base", // hid
 		"per_night",
 		"per_night_d2",
 		"per_trip",
@@ -740,6 +744,10 @@ func normalizeQuotationMatrix(val string) models.ChargeMatrix {
 		return m
 	}
 	switch clean {
+	case "progressive_val_per_base", "progressive_val", "progressive_base", "progressive":
+		return models.ChargeMatrixProgressiveValPerBase
+	case "vaulting", "per_vaulting":
+		return models.ChargeMatrixPerVaulting
 	case "shipment", "flat":
 		return models.ChargeMatrixPerShipment
 	case "kg", "perkg", "weight":
@@ -998,7 +1006,7 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 		"quotation_no":       0,
 		"client_name":        1,
 		"shipping_method":    2,
-		"commodity":         3,
+		"commodity":          3,
 		"quotation_validity": 4,
 		"validity_date":      5,
 		"status":             6,
@@ -1188,6 +1196,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 
 	buf, err := io.ReadAll(r)
 	if err != nil {
+		log.Printf("[ERROR] [Quotation] Failed to read uploaded Excel file: %v", err)
 		return nil, fmt.Errorf("failed to read uploaded file: %w", err)
 	}
 
@@ -1212,6 +1221,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 		// Fallback to legacy BIFF8 reader
 		rawRows, errLegacy := ReadLegacyXLS(buf)
 		if errLegacy != nil {
+			log.Printf("[ERROR] [Quotation] Failed to parse Excel content: open error: %v, legacy error: %v", errXL, errLegacy)
 			return nil, fmt.Errorf("failed to parse Excel content: %w", errLegacy)
 		}
 		parsedRows = parseQuotationSheetRows(rawRows)
@@ -1224,6 +1234,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 	// 2. Pre-fetch clients for O(1) in-memory lookup cache
 	var allClients []models.Client
 	if err := s.dbInstance.DB.WithContext(ctx).Find(&allClients).Error; err != nil {
+		log.Printf("[ERROR] [Quotation] Failed to fetch clients for lookup: %v", err)
 		return nil, fmt.Errorf("failed to fetch clients for lookup: %w", err)
 	}
 
@@ -1427,6 +1438,15 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 			errFind := findQ.First(&existing).Error
 
 			if errFind == nil {
+				// Locked status (Accepted, Rejected, Expired) cannot be overwritten via import
+				if models.IsLockedQuotationStatus(existing.Status) {
+					return fmt.Errorf("quotation '%s' is locked (%s) and cannot be modified by import", existing.QuotationNo, existing.Status)
+				}
+				// Issued status cannot have its routes/pricing replaced via import
+				if models.IsIssuedQuotationStatus(existing.Status) {
+					return fmt.Errorf("quotation '%s' is in Issued status; route and pricing structure cannot be replaced via import", existing.QuotationNo)
+				}
+
 				// Update existing quotation header, enforcing Status = Draft upon import
 				existing.ClientName = quo.header.ClientName
 				existing.ClientID = quo.header.ClientID

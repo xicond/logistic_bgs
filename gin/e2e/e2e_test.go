@@ -684,9 +684,10 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 
 		// D. Update Client (PATCH)
-		patchPayload, _ := json.Marshal(map[string]string{
-			"kurs":        "ondemand",
-			"weight_type": "tryounce",
+		patchPayload, _ := json.Marshal(map[string]any{
+			"kurs":           "ondemand",
+			"weight_type":    "troyounce",
+			"troyounce_rate": 32.151,
 		})
 		patchReq, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/v1/clients/%d", ts.URL, clientID), bytes.NewBuffer(patchPayload))
 		patchReq.Header.Set("Authorization", "Bearer "+asymAccessToken)
@@ -709,8 +710,11 @@ func TestEndToEndApiFlow(t *testing.T) {
 		if patchRes.Data.Kurs != models.KursOnDemand {
 			t.Errorf("Expected Kurs=ondemand, got %s", patchRes.Data.Kurs)
 		}
-		if patchRes.Data.WeightType != models.WeightTryounce {
-			t.Errorf("Expected WeightType=tryounce, got %s", patchRes.Data.WeightType)
+		if patchRes.Data.WeightType != models.WeightTroyounce {
+			t.Errorf("Expected WeightType=troyounce, got %s", patchRes.Data.WeightType)
+		}
+		if patchRes.Data.TroyounceRate == nil || *patchRes.Data.TroyounceRate != 32.151 {
+			t.Errorf("Expected TroyounceRate=32.151, got %v", patchRes.Data.TroyounceRate)
 		}
 
 		// E. Delete Client (Soft delete)

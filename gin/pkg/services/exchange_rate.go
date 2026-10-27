@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -104,6 +105,17 @@ func (s *exchangeRateServiceImpl) PreloadBatch(ctx context.Context, kurs models.
 			rate: r.Rate,
 		})
 	}
+}
+
+// defaultUSDCrossRates defines approximate fallback market cross rates per 1 USD for currencies not quoted by KMK or BI.
+// Formula: Rate_in_IDR = Rate_USD_in_IDR / CrossRate_per_USD.
+var defaultUSDCrossRates = map[string]float64{
+	"TWD": 32.20,   // New Taiwan Dollar (~32.20 TWD per USD)
+	"AED": 3.6725,  // UAE Dirham (pegged at 3.6725 AED per USD)
+	"VND": 25400.0, // Vietnamese Dong
+	"KRW": 1380.0,  // Korean Won
+	"INR": 83.50,   // Indian Rupee
+	"SAR": 3.75,    // Saudi Riyal (pegged at 3.75 SAR per USD)
 }
 
 // GetRate retrieves an exchange rate from in-memory cache/history or database matching kursType, currencyCode, and targetDate.
@@ -209,6 +221,41 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 		return &exRate, nil
 	}
 
+	// 4. Fallback: If requested kursType is KMK and currency is not quoted in KMK (e.g. AED, VND), check JISDOR (Bank Indonesia Kurs Transaksi)
+	if kursClean == models.KursKMK {
+		if biRate, errBI := s.GetRate(ctx, models.KursJisdor, currClean, targetDate); errBI == nil && biRate != nil && biRate.Rate > 0 {
+			s.cacheMu.Lock()
+			s.rates[key] = biRate.Rate
+			s.cacheMu.Unlock()
+			return &models.ExchangeRate{
+				KursType:     kursType,
+				CurrencyCode: currClean,
+				Rate:         biRate.Rate,
+				DateValidity: biRate.DateValidity,
+			}, nil
+		}
+	}
+
+	// 5. Fallback: Derived cross rate against USD for unquoted currencies (e.g. TWD)
+	if crossRate, hasCross := defaultUSDCrossRates[currClean]; hasCross && crossRate > 0 {
+		usdRate, errUSD := s.GetRate(ctx, kursType, "USD", targetDate)
+		if errUSD != nil || usdRate == nil || usdRate.Rate <= 0 {
+			usdRate, errUSD = s.GetRate(ctx, models.KursJisdor, "USD", targetDate)
+		}
+		if errUSD == nil && usdRate != nil && usdRate.Rate > 0 {
+			derivedRate := math.Round((usdRate.Rate/crossRate)*100) / 100
+			s.cacheMu.Lock()
+			s.rates[key] = derivedRate
+			s.cacheMu.Unlock()
+			return &models.ExchangeRate{
+				KursType:     kursType,
+				CurrencyCode: currClean,
+				Rate:         derivedRate,
+				DateValidity: usdRate.DateValidity,
+			}, nil
+		}
+	}
+
 	return nil, err
 }
 
@@ -293,20 +340,33 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 			// KMK tax rates are weekly, so check if a rate exists on or within 7 days prior
 			minDate = dNorm.AddDate(0, 0, -7)
 		} else if kursClean == models.KursJisdor {
-			// Skip weekends as Bank Indonesia does not publish JISDOR on Sat/Sun
-			if dNorm.Weekday() == time.Saturday || dNorm.Weekday() == time.Sunday {
-				continue
+			// Adjust weekend dates to preceding Friday as Bank Indonesia publishes on business days
+			for dNorm.Weekday() == time.Saturday || dNorm.Weekday() == time.Sunday {
+				dNorm = dNorm.AddDate(0, 0, -1)
 			}
+			minDate = dNorm
+			endOfDay = time.Date(dNorm.Year(), dNorm.Month(), dNorm.Day(), 23, 59, 59, 999999999, time.UTC)
 		}
 
 		var count int64
-		_ = s.dbInstance.DB.WithContext(ctx).Model(&models.ExchangeRate{}).
-			Where("kurs_type = ? AND UPPER(currency_code) = 'USD' AND date_validity >= ? AND date_validity <= ?",
-				kursClean, minDate, endOfDay).
-			Count(&count).Error
-
-		if count == 0 {
-			missingDates = append(missingDates, dNorm)
+		if kursClean == models.KursJisdor {
+			// For JISDOR Kurs Transaksi BI, ensure all 26 currencies are present.
+			// If only USD was previously saved by the legacy scraper (count < 5), re-scrape to populate all currencies.
+			_ = s.dbInstance.DB.WithContext(ctx).Model(&models.ExchangeRate{}).
+				Where("kurs_type = ? AND date_validity >= ? AND date_validity <= ?",
+					kursClean, minDate, endOfDay).
+				Count(&count).Error
+			if count < 5 {
+				missingDates = append(missingDates, dNorm)
+			}
+		} else {
+			_ = s.dbInstance.DB.WithContext(ctx).Model(&models.ExchangeRate{}).
+				Where("kurs_type = ? AND UPPER(currency_code) = 'USD' AND date_validity >= ? AND date_validity <= ?",
+					kursClean, minDate, endOfDay).
+				Count(&count).Error
+			if count == 0 {
+				missingDates = append(missingDates, dNorm)
+			}
 		}
 	}
 
@@ -376,11 +436,13 @@ func (s *exchangeRateServiceImpl) ScrapeKMK(ctx context.Context, targetDate time
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
+		log.Printf("[ERROR] [ExchangeRate] KMK HTTP request failed: %v", err)
 		return nil, fmt.Errorf("KMK HTTP request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
+		log.Printf("[ERROR] [ExchangeRate] KMK returned non-200 status: %d", resp.StatusCode)
 		return nil, fmt.Errorf("KMK returned non-200 status: %d", resp.StatusCode)
 	}
 
@@ -441,10 +503,24 @@ func ParseKMKHTML(r io.Reader, targetDate time.Time) ([]models.ExchangeRate, err
 	return results, nil
 }
 
-// ScrapeJISDOR scrapes the Jakarta Interbank Spot Dollar Rate from Bank Indonesia using a multi-step request.
-// URL: https://www.bi.go.id/id/statistik/informasi-kurs/jisdor/default.aspx
+// ScrapeJISDOR scrapes Bank Indonesia's Kurs Transaksi / JISDOR rates using a multi-step request.
+// URL: https://www.bi.go.id/id/statistik/informasi-kurs/transaksi-bi/Default.aspx
 func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate time.Time) ([]models.ExchangeRate, error) {
-	jisdorURL := "https://www.bi.go.id/id/statistik/informasi-kurs/jisdor/default.aspx"
+	jisdorURL := "https://www.bi.go.id/id/statistik/informasi-kurs/transaksi-bi/Default.aspx"
+
+	// Bank Indonesia publishes on business days; adjust weekends to preceding Friday
+	queryDate := targetDate
+	for queryDate.Weekday() == time.Saturday || queryDate.Weekday() == time.Sunday {
+		queryDate = queryDate.AddDate(0, 0, -1)
+	}
+
+	// Use an isolated cookie jar per scrape session to prevent ASP.NET session token collisions across concurrent goroutines
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{
+		Jar:       jar,
+		Transport: s.httpClient.Transport,
+		Timeout:   30 * time.Second,
+	}
 
 	// Step 1: Initial GET to obtain session cookies and ASP.NET state tokens (__VIEWSTATE, etc.)
 	reqGet, err := http.NewRequestWithContext(ctx, "GET", jisdorURL, nil)
@@ -455,13 +531,15 @@ func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate t
 	reqGet.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 	reqGet.Header.Set("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
 
-	respGet, err := s.httpClient.Do(reqGet)
+	respGet, err := client.Do(reqGet)
 	if err != nil {
+		log.Printf("[ERROR] [ExchangeRate] JISDOR GET request failed: %v", err)
 		return nil, fmt.Errorf("JISDOR GET request failed: %w", err)
 	}
 	defer respGet.Body.Close()
 
 	if respGet.StatusCode != http.StatusOK {
+		log.Printf("[ERROR] [ExchangeRate] JISDOR GET returned non-200 status: %d", respGet.StatusCode)
 		return nil, fmt.Errorf("JISDOR GET returned non-200 status: %d", respGet.StatusCode)
 	}
 
@@ -470,15 +548,25 @@ func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate t
 		return nil, fmt.Errorf("failed to parse JISDOR GET HTML: %w", err)
 	}
 
-	// Check if targetDate is already present in the default table
+	// Check if queryDate is already present in the default table
 	initialRates := ParseJISDORHTML(docGet)
 	for _, r := range initialRates {
-		if isSameDate(r.DateValidity, targetDate) {
-			return initialRates, nil
+		if isSameDate(r.DateValidity, queryDate) {
+			var finalInitial []models.ExchangeRate
+			for _, ir := range initialRates {
+				ir.DateValidity = queryDate
+				finalInitial = append(finalInitial, ir)
+				if !isSameDate(queryDate, targetDate) {
+					irTarget := ir
+					irTarget.DateValidity = targetDate
+					finalInitial = append(finalInitial, irTarget)
+				}
+			}
+			return finalInitial, nil
 		}
 	}
 
-	// Step 2: Prepare POST form payload with ASP.NET hidden fields and date range
+	// Step 2: Prepare POST form payload with ASP.NET hidden fields and target date
 	formData := url.Values{}
 	docGet.Find("input[type=hidden]").Each(func(i int, sel *goquery.Selection) {
 		name, exists := sel.Attr("name")
@@ -488,30 +576,23 @@ func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate t
 		}
 	})
 
-	// Resolve input names dynamically
-	fromInputName := "ctl00$ctl54$g_f51e6b6d_47c5_4ff4_8105_27cbd1a2f52d$ctl00$TextBoxFrom"
-	toInputName := "ctl00$ctl54$g_f51e6b6d_47c5_4ff4_8105_27cbd1a2f52d$ctl00$TextBoxDateTo"
-	btnName := "ctl00$ctl54$g_f51e6b6d_47c5_4ff4_8105_27cbd1a2f52d$ctl00$ButtonCari"
+	// Resolve input names dynamically for txtTanggal and btnSearch2
+	txtTanggalName := "ctl00$ctl51$g_6c89d4ad_107f_437d_bd54_8fda17b556bf$ctl00$txtTanggal"
+	btnSearchName := "ctl00$ctl51$g_6c89d4ad_107f_437d_bd54_8fda17b556bf$ctl00$btnSearch2"
 
 	docGet.Find("input").Each(func(i int, sel *goquery.Selection) {
 		id, _ := sel.Attr("id")
 		name, _ := sel.Attr("name")
-		if id == "TextBoxFrom" {
-			fromInputName = name
-		} else if id == "TextBoxDateTo" {
-			toInputName = name
-		} else if strings.Contains(id, "ButtonCari") {
-			btnName = name
+		if id == "txtTanggal" || strings.HasSuffix(id, "txtTanggal") {
+			txtTanggalName = name
+		} else if strings.Contains(id, "btnSearch2") {
+			btnSearchName = name
 		}
 	})
 
-	// Query a 14-day window around target date to ensure weekend/holiday coverage
-	fromParam := targetDate.AddDate(0, 0, -7).Format("02/01/2006")
-	toParam := targetDate.AddDate(0, 0, 7).Format("02/01/2006")
-
-	formData.Set(fromInputName, fromParam)
-	formData.Set(toInputName, toParam)
-	formData.Set(btnName, "Cari")
+	dateParam := queryDate.Format("02/01/2006")
+	formData.Set(txtTanggalName, dateParam)
+	formData.Set(btnSearchName, "Cari")
 
 	reqPost, err := http.NewRequestWithContext(ctx, "POST", jisdorURL, strings.NewReader(formData.Encode()))
 	if err != nil {
@@ -522,23 +603,110 @@ func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate t
 	reqPost.Header.Set("Referer", jisdorURL)
 	reqPost.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 
-	respPost, err := s.httpClient.Do(reqPost)
+	respPost, err := client.Do(reqPost)
 	if err != nil {
+		log.Printf("[ERROR] [ExchangeRate] JISDOR POST request failed: %v", err)
 		return nil, fmt.Errorf("JISDOR POST request failed: %w", err)
 	}
 	defer respPost.Body.Close()
 
 	docPost, err := goquery.NewDocumentFromReader(respPost.Body)
 	if err != nil {
+		log.Printf("[ERROR] [ExchangeRate] Failed to parse JISDOR POST response: %v", err)
 		return nil, fmt.Errorf("failed to parse JISDOR POST response: %w", err)
 	}
 
-	return ParseJISDORHTML(docPost), nil
+	rates := ParseJISDORHTML(docPost)
+	var finalRates []models.ExchangeRate
+	for _, r := range rates {
+		r.DateValidity = queryDate
+		finalRates = append(finalRates, r)
+		if !isSameDate(queryDate, targetDate) {
+			rTarget := r
+			rTarget.DateValidity = targetDate
+			finalRates = append(finalRates, rTarget)
+		}
+	}
+	return finalRates, nil
 }
 
-// ParseJISDORHTML parses the JISDOR table from Bank Indonesia's document.
+// ParseJISDORHTML parses the exchange rates table from Bank Indonesia's document.
+// Supports both Bank Indonesia Kurs Transaksi table (#cek_operasi) and legacy JISDOR single-table (#tableData).
 func ParseJISDORHTML(doc *goquery.Document) []models.ExchangeRate {
 	var results []models.ExchangeRate
+
+	// 1. Bank Indonesia Kurs Transaksi table (#cek_operasi)
+	cekOperasi := doc.Find("#cek_operasi")
+	if cekOperasi.Length() > 0 {
+		var tableDate time.Time
+		if txtVal, exists := doc.Find("#txtTanggal").Attr("value"); exists && strings.TrimSpace(txtVal) != "" {
+			if t, err := parseIndonesianDate(txtVal); err == nil {
+				tableDate = t
+			}
+		}
+		if tableDate.IsZero() {
+			doc.Find("span, div").Each(func(i int, s *goquery.Selection) {
+				if !tableDate.IsZero() {
+					return
+				}
+				txt := strings.TrimSpace(s.Text())
+				if strings.Contains(txt, "Update Terakhir") {
+					parts := strings.Split(txt, "Update Terakhir")
+					if len(parts) > 1 {
+						cleanDate := strings.TrimSpace(parts[1])
+						if t, err := parseIndonesianDate(cleanDate); err == nil {
+							tableDate = t
+						}
+					}
+				}
+			})
+		}
+		if tableDate.IsZero() {
+			tableDate = time.Now().UTC()
+		}
+		tableDate = time.Date(tableDate.Year(), tableDate.Month(), tableDate.Day(), 0, 0, 0, 0, time.UTC)
+
+		cekOperasi.Find("tbody tr.table-body-om").Each(func(i int, sel *goquery.Selection) {
+			tds := sel.Find("td")
+			if tds.Length() < 4 {
+				return
+			}
+			currCode := strings.ToUpper(strings.TrimSpace(tds.Eq(0).Text()))
+			if currCode == "" || len(currCode) > 5 {
+				return
+			}
+			unit := parseIndonesianNumber(tds.Eq(1).Text())
+			if unit <= 0 {
+				unit = 1.0
+			}
+			jual := parseIndonesianNumber(tds.Eq(2).Text())
+			beli := parseIndonesianNumber(tds.Eq(3).Text())
+
+			var midRate float64
+			if jual > 0 && beli > 0 {
+				midRate = (jual + beli) / (2.0 * unit)
+			} else if jual > 0 {
+				midRate = jual / unit
+			} else if beli > 0 {
+				midRate = beli / unit
+			}
+
+			if midRate > 0 {
+				results = append(results, models.ExchangeRate{
+					KursType:     models.KursJisdor,
+					DateValidity: tableDate,
+					Rate:         midRate,
+					CurrencyCode: currCode,
+				})
+			}
+		})
+
+		if len(results) > 0 {
+			return results
+		}
+	}
+
+	// 2. Legacy JISDOR single-table (#tableData)
 	doc.Find("#tableData table tbody tr").Each(func(i int, sel *goquery.Selection) {
 		tds := sel.Find("td")
 		if tds.Length() < 2 {
@@ -570,19 +738,23 @@ func ParseJISDORHTML(doc *goquery.Document) []models.ExchangeRate {
 func (s *exchangeRateServiceImpl) SaveRates(ctx context.Context, rates []models.ExchangeRate) error {
 	for _, rate := range rates {
 		startOfDay := time.Date(rate.DateValidity.Year(), rate.DateValidity.Month(), rate.DateValidity.Day(), 0, 0, 0, 0, time.UTC)
-		endOfDay := time.Date(rate.DateValidity.Year(), rate.DateValidity.Month(), rate.DateValidity.Day(), 23, 59, 59, 999999999, time.UTC)
 
 		kursClean := models.KursType(strings.ToLower(strings.TrimSpace(string(rate.KursType))))
 		currClean := strings.ToUpper(strings.TrimSpace(rate.CurrencyCode))
 
 		var existing models.ExchangeRate
-		err := s.dbInstance.DB.WithContext(ctx).
-			Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity >= ? AND date_validity <= ?",
-				kursClean, currClean, startOfDay, endOfDay).
+		findErr := s.dbInstance.DB.WithContext(ctx).
+			Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity = ?", kursClean, currClean, startOfDay).
 			First(&existing).Error
 
-		if err != nil {
-			// Record doesn't exist, create it in exchange_rates table
+		if findErr == nil && existing.ID > 0 {
+			existing.Rate = rate.Rate
+			existing.UpdatedAt = time.Now()
+			_ = s.dbInstance.DB.WithContext(ctx).Model(&existing).Updates(map[string]interface{}{
+				"rate":       rate.Rate,
+				"updated_at": time.Now(),
+			}).Error
+		} else {
 			toCreate := rate
 			toCreate.ID = 0
 			toCreate.KursType = kursClean
@@ -591,13 +763,15 @@ func (s *exchangeRateServiceImpl) SaveRates(ctx context.Context, rates []models.
 			toCreate.CreatedAt = time.Now()
 			toCreate.UpdatedAt = time.Now()
 			if createErr := s.dbInstance.DB.WithContext(ctx).Create(&toCreate).Error; createErr != nil {
-				log.Printf("[ExchangeRate] Failed to create rate: %v", createErr)
+				// In case of concurrent insert race condition, update the existing row
+				_ = s.dbInstance.DB.WithContext(ctx).Model(&models.ExchangeRate{}).
+					Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity = ? AND deleted_at IS NULL",
+						kursClean, currClean, startOfDay).
+					Updates(map[string]interface{}{
+						"rate":       rate.Rate,
+						"updated_at": time.Now(),
+					}).Error
 			}
-		} else {
-			// Record already exists, update rate and timestamp
-			existing.Rate = rate.Rate
-			existing.UpdatedAt = time.Now()
-			_ = s.dbInstance.DB.WithContext(ctx).Save(&existing).Error
 		}
 
 		s.cacheMu.Lock()
@@ -663,6 +837,14 @@ func parseIndonesianDate(raw string) (time.Time, error) {
 			"oktober":   time.October,
 			"november":  time.November,
 			"desember":  time.December,
+			"january":   time.January,
+			"february":  time.February,
+			"march":     time.March,
+			"june":      time.June,
+			"july":      time.July,
+			"august":    time.August,
+			"october":   time.October,
+			"december":  time.December,
 		}
 
 		m, exists := monthMap[monthName]

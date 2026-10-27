@@ -44,6 +44,8 @@ func SetupRouter(
 	quotationHandler := handlers.NewQuotationHandler(quotationService)
 	proformaService := services.NewProformaService(dbInstance)
 	proformaHandler := handlers.NewProformaHandler(proformaService)
+	invoiceService := services.NewInvoiceService(dbInstance, proformaService)
+	invoiceHandler := handlers.NewInvoiceHandler(invoiceService)
 
 	basePath := ""
 	if cfg != nil {
@@ -55,7 +57,7 @@ func SetupRouter(
 	baseGroup.GET("/ping", handlers.Ping)
 
 	apiV1 := baseGroup.Group("/v1")
-	registerV1Routes(apiV1, cfg, dbInstance, jwtService, rdb, authHandler, clientHandler, rbacHandler, userHandler, activityHandler, quotationHandler, proformaHandler)
+	registerV1Routes(apiV1, cfg, dbInstance, jwtService, rdb, authHandler, clientHandler, rbacHandler, userHandler, activityHandler, quotationHandler, proformaHandler, invoiceHandler)
 
 	// Development profiling with go tool pprof
 	if cfg != nil && cfg.AppEnv != "production" {
@@ -79,6 +81,7 @@ func registerV1Routes(
 	activityHandler *handlers.ActivityHandler,
 	quotationHandler *handlers.QuotationHandler,
 	proformaHandler *handlers.ProformaHandler,
+	invoiceHandler *handlers.InvoiceHandler,
 ) {
 	// gRPC-Gateway ServeMux for auth token validation
 	gwMux := runtime.NewServeMux(
@@ -172,6 +175,16 @@ func registerV1Routes(
 		proformaGroup.GET("/generate", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Generate)
 		proformaGroup.POST("/generate", middleware.RequirePermission(dbInstance, models.PermProformaGenerate), proformaHandler.Generate)
 		proformaGroup.GET("/report", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Report)
+	}
+
+	// Protected invoice management endpoints with granular RBAC permissions
+	invoiceGroup := apiV1.Group("/invoices")
+	invoiceGroup.Use(middleware.AuthMiddleware(authClient))
+	{
+		invoiceGroup.GET("", middleware.RequirePermission(dbInstance, models.PermInvoiceRead), invoiceHandler.List)
+		invoiceGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermInvoiceRead), invoiceHandler.Get)
+		invoiceGroup.POST("", middleware.RequirePermission(dbInstance, models.PermInvoiceWrite), invoiceHandler.Create)
+		invoiceGroup.DELETE("/:id", middleware.RequirePermission(dbInstance, models.PermInvoiceDelete), invoiceHandler.Delete)
 	}
 
 	// Protected User CRUD endpoints with granular RBAC permissions

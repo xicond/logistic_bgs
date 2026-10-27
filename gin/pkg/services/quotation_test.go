@@ -1441,5 +1441,318 @@ func TestQuotationService_RoutePostCodeAutoDetect(t *testing.T) {
 	}
 }
 
+func TestQuotationService_StatusPermissions(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama: "PT Status Permission Test",
+		NPWP: "09.876.543.2-109.000",
+	}
+	if err := dbInstance.DB.Create(&client).Error; err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	rate := 1500.0
+	q := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "PERM-TEST/2026/001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "tester",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Denpasar by GA",
+				CarrierCode:     "GA",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Denpasar",
+				SortOrder:       1,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Airfreight",
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+
+	if err := svc.Create(ctx, &q); err != nil {
+		t.Fatalf("Failed to create quotation: %v", err)
+	}
+
+	// 1. In Draft status: can add, delete, and edit routes and pricing items freely
+	rate2 := 2000.0
+	rateAdd := 500.0
+	draftUpdate := models.Quotation{
+		Status: models.QuotationStatusDraft,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Denpasar by GA (Updated)",
+				CarrierCode:     "GA",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Denpasar",
+				SortOrder:       1,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Airfreight",
+						RateAmount:   &rate2,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Handling Fee",
+						RateAmount:   &rateAdd,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						SortOrder:    2,
+					},
+				},
+			},
+			{
+				RouteName:       "Jakarta - Surabaya by GA",
+				CarrierCode:     "GA",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				SortOrder:       2,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Airfreight",
+						RateAmount:   &rate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+
+	updDraft, err := svc.Update(ctx, q.QuotationID, &draftUpdate, "tester")
+	if err != nil {
+		t.Fatalf("Expected Draft update to succeed, got: %v", err)
+	}
+	if len(updDraft.Routes) != 2 {
+		t.Fatalf("Expected 2 routes in Draft update, got %d", len(updDraft.Routes))
+	}
+
+	// Now transition quotation to Issued
+	updToIssued, err := svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusIssued,
+	}, "tester")
+	if err != nil {
+		t.Fatalf("Failed to update status to Issued: %v", err)
+	}
+
+	// 2. In Issued status: ONLY editing existing routes & pricing items is allowed
+	// 2a. Adding a new route should fail
+	rateNew := 100.0
+	addRouteFailPayload := models.Quotation{
+		Status: models.QuotationStatusIssued,
+		Routes: append(updToIssued.Routes, models.QuotationRoute{
+			RouteName:       "Surabaya - Bali",
+			CarrierCode:     "GA",
+			RouteType:       models.RouteDomestic,
+			OriginName:      "Surabaya",
+			DestinationName: "Bali",
+			PricingItems: []models.QuotationPricingItem{
+				{
+					ChargeName:   "Base",
+					RateAmount:   &rateNew,
+					ChargeDenom:  models.ChargeDenomUSD,
+					ChargeMatrix: models.ChargeMatrixPerShipment,
+				},
+			},
+		}),
+	}
+	_, err = svc.Update(ctx, q.QuotationID, &addRouteFailPayload, "tester")
+	if err == nil {
+		t.Fatal("Expected error when adding new route to Issued quotation, got nil")
+	}
+
+	// 2b. Deleting a route should fail
+	delRouteFailPayload := models.Quotation{
+		Status: models.QuotationStatusIssued,
+		Routes: []models.QuotationRoute{updToIssued.Routes[0]},
+	}
+	_, err = svc.Update(ctx, q.QuotationID, &delRouteFailPayload, "tester")
+	if err == nil {
+		t.Fatal("Expected error when deleting route from Issued quotation, got nil")
+	}
+
+	// 2c. Adding pricing item to existing route should fail
+	addPricingFailPayload := models.Quotation{
+		Status: models.QuotationStatusIssued,
+		Routes: []models.QuotationRoute{
+			{
+				RouteID:         updToIssued.Routes[0].RouteID,
+				RouteName:       updToIssued.Routes[0].RouteName,
+				CarrierCode:     updToIssued.Routes[0].CarrierCode,
+				RouteType:       updToIssued.Routes[0].RouteType,
+				OriginName:      updToIssued.Routes[0].OriginName,
+				DestinationName: updToIssued.Routes[0].DestinationName,
+				PricingItems: append(updToIssued.Routes[0].PricingItems, models.QuotationPricingItem{
+					ChargeName:   "Extra charge",
+					RateAmount:   &rateNew,
+					ChargeDenom:  models.ChargeDenomUSD,
+					ChargeMatrix: models.ChargeMatrixPerShipment,
+				}),
+			},
+			updToIssued.Routes[1],
+		},
+	}
+	_, err = svc.Update(ctx, q.QuotationID, &addPricingFailPayload, "tester")
+	if err == nil {
+		t.Fatal("Expected error when adding new pricing item to Issued quotation, got nil")
+	}
+
+	// 2d. Editing existing routes & pricing items SHOULD SUCCEED
+	newRateVal := 2750.0
+	validIssuedEditPayload := models.Quotation{
+		Status: models.QuotationStatusIssued,
+		Routes: []models.QuotationRoute{
+			{
+				RouteID:         updToIssued.Routes[0].RouteID,
+				RouteName:       "Jakarta - Denpasar by GA (Renamed in Issued)",
+				CarrierCode:     "GA",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Denpasar",
+				SortOrder:       1,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ItemID:       updToIssued.Routes[0].PricingItems[0].ItemID,
+						ChargeName:   "Airfreight (Edited)",
+						RateAmount:   &newRateVal,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						SortOrder:    1,
+					},
+					{
+						ItemID:       updToIssued.Routes[0].PricingItems[1].ItemID,
+						ChargeName:   "Handling Fee",
+						RateAmount:   updToIssued.Routes[0].PricingItems[1].RateAmount,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						SortOrder:    2,
+					},
+				},
+			},
+			updToIssued.Routes[1],
+		},
+	}
+	updIssuedSuccess, err := svc.Update(ctx, q.QuotationID, &validIssuedEditPayload, "tester")
+	if err != nil {
+		t.Fatalf("Expected valid Issued route/pricing edit to succeed, got: %v", err)
+	}
+	if updIssuedSuccess.Routes[0].RouteName != "Jakarta - Denpasar by GA (Renamed in Issued)" {
+		t.Errorf("Expected edited route name, got: %s", updIssuedSuccess.Routes[0].RouteName)
+	}
+	if *updIssuedSuccess.Routes[0].PricingItems[0].RateAmount != 2750.0 {
+		t.Errorf("Expected edited rate 2750, got: %f", *updIssuedSuccess.Routes[0].PricingItems[0].RateAmount)
+	}
+
+	// 3. Transition to Accepted with full Routes supplied (mimicking Vue frontend payload with VAT options)
+	vat1_1 := models.VatType1_1
+	transitionToAcceptedPayload := models.Quotation{
+		Status: models.QuotationStatusAccepted,
+		Routes: []models.QuotationRoute{
+			{
+				RouteID:         updIssuedSuccess.Routes[0].RouteID,
+				RouteName:       updIssuedSuccess.Routes[0].RouteName,
+				CarrierCode:     updIssuedSuccess.Routes[0].CarrierCode,
+				RouteType:       updIssuedSuccess.Routes[0].RouteType,
+				OriginName:      updIssuedSuccess.Routes[0].OriginName,
+				DestinationName: updIssuedSuccess.Routes[0].DestinationName,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ItemID:       updIssuedSuccess.Routes[0].PricingItems[0].ItemID,
+						ChargeName:   updIssuedSuccess.Routes[0].PricingItems[0].ChargeName,
+						RateAmount:   updIssuedSuccess.Routes[0].PricingItems[0].RateAmount,
+						ChargeDenom:  updIssuedSuccess.Routes[0].PricingItems[0].ChargeDenom,
+						ChargeMatrix: updIssuedSuccess.Routes[0].PricingItems[0].ChargeMatrix,
+						IsIncludeVAT: &vat1_1,
+					},
+					{
+						ItemID:       updIssuedSuccess.Routes[0].PricingItems[1].ItemID,
+						ChargeName:   updIssuedSuccess.Routes[0].PricingItems[1].ChargeName,
+						RateAmount:   updIssuedSuccess.Routes[0].PricingItems[1].RateAmount,
+						ChargeDenom:  updIssuedSuccess.Routes[0].PricingItems[1].ChargeDenom,
+						ChargeMatrix: updIssuedSuccess.Routes[0].PricingItems[1].ChargeMatrix,
+					},
+				},
+			},
+			updIssuedSuccess.Routes[1],
+		},
+	}
+	updAccepted, err := svc.Update(ctx, q.QuotationID, &transitionToAcceptedPayload, "tester")
+	if err != nil {
+		t.Fatalf("Failed to transition to Accepted with routes supplied: %v", err)
+	}
+	if updAccepted.Status != models.QuotationStatusAccepted {
+		t.Fatalf("Expected status 'Accepted', got: %s", updAccepted.Status)
+	}
+
+	// 3a. Modifying route/pricing while status is Accepted must return ErrQuotationLocked
+	modRouteRate := 9999.0
+	tryModRoutesPayload := models.Quotation{
+		Status: models.QuotationStatusAccepted,
+		Routes: []models.QuotationRoute{
+			{
+				RouteID:         updAccepted.Routes[0].RouteID,
+				RouteName:       "Tampered Route",
+				CarrierCode:     updAccepted.Routes[0].CarrierCode,
+				RouteType:       updAccepted.Routes[0].RouteType,
+				OriginName:      updAccepted.Routes[0].OriginName,
+				DestinationName: updAccepted.Routes[0].DestinationName,
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ItemID:       updAccepted.Routes[0].PricingItems[0].ItemID,
+						ChargeName:   "Airfreight",
+						RateAmount:   &modRouteRate,
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+					},
+				},
+			},
+		},
+	}
+	_, err = svc.Update(ctx, q.QuotationID, &tryModRoutesPayload, "tester")
+	if !errors.Is(err, services.ErrQuotationLocked) {
+		t.Fatalf("Expected ErrQuotationLocked when modifying routes on Accepted quotation, got: %v", err)
+	}
+
+	// 3b. Status and header fields can still be edited ("status masih bisa edit kemana aja")
+	statusChanged, err := svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusExpired,
+		Remark: "Updated note on accepted quotation",
+	}, "tester")
+	if err != nil {
+		t.Fatalf("Expected status change to Expired to succeed, got: %v", err)
+	}
+	if statusChanged.Status != models.QuotationStatusExpired {
+		t.Fatalf("Expected status 'Expired', got: %s", statusChanged.Status)
+	}
+
+	// Transition back to Accepted for delete test
+	_, _ = svc.Update(ctx, q.QuotationID, &models.Quotation{Status: models.QuotationStatusAccepted}, "tester")
+
+	// 3c. Delete on Accepted quotation must return ErrQuotationLocked
+	err = svc.Delete(ctx, q.QuotationID, "tester")
+	if !errors.Is(err, services.ErrQuotationLocked) {
+		t.Fatalf("Expected ErrQuotationLocked on Delete, got: %v", err)
+	}
+}
+
 
 

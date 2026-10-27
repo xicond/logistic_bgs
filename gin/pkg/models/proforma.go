@@ -12,6 +12,7 @@ type ProformaFilter struct {
 	DueDate      string  `form:"due_date" json:"due_date" validate:"required,date,date_gte_field=StartDate"`
 	Shipment     string  `form:"shipment" json:"shipment" validate:"omitempty,oneof=domestic import export Domestic Import Export"`
 	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate" validate:"omitempty,gte=0"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
+	ActivityIDs  []uint  `form:"activity_ids" json:"activity_ids" validate:"omitempty"`
 }
 
 // ProformaChargeColumn represents a distinct dynamic charge column in the horizontal pricing matrix.

@@ -117,6 +117,19 @@
           Currency: {{ proformaResult.currency }}
         </el-tag>
 
+        <el-button
+          type="primary"
+          size="small"
+          :disabled="selectedActivityIds.length === 0"
+          style="margin-right: 8px;"
+          @click="openGenerateInvoiceDialog"
+        >
+          <el-icon>
+            <Tickets />
+          </el-icon>
+          &nbsp;Generate Invoice ({{ selectedActivityIds.length }})
+        </el-button>
+
         <el-button type="success" plain size="small" :loading="downloadingExcel" @click="exportToExcel">
           <el-icon>
             <Download />
@@ -167,7 +180,7 @@
           <thead>
             <!-- Level 1 Super Headers (Only shown when mixed VAT categories exist) -->
             <tr v-if="isMixedVAT" class="super-header-row">
-              <th colspan="8" class="th-activity-group">CARGO ACTIVITY DETAILS</th>
+              <th colspan="9" class="th-activity-group">CARGO ACTIVITY DETAILS</th>
               <th v-if="noVATCols.length > 0"
                 :colspan="getVATColsColspan(noVATCols)" class="th-vat-group vat-novat">
                 INVOICE (Non VAT)
@@ -185,6 +198,13 @@
 
             <!-- Level 2 Column Headers -->
             <tr class="sub-header-row">
+              <th class="col-check" :rowspan="hasTripCol ? 2 : 1" style="width: 44px; text-align: center;">
+                <el-checkbox
+                  :model-value="isAllActivitiesSelected"
+                  :indeterminate="isActivitiesIndeterminate"
+                  @change="toggleSelectAllActivities"
+                />
+              </th>
               <th class="col-seq" :rowspan="hasTripCol ? 2 : 1">No.</th>
               <th class="col-inst" :rowspan="hasTripCol ? 2 : 1">Instruction No.</th>
               <th class="col-or" :rowspan="hasTripCol ? 2 : 1">OR Number</th>
@@ -243,9 +263,70 @@
           </thead>
           <tbody>
             <tr v-for="(row, idx) in proformaResult.rows" :key="'row-' + row.activity_id" class="data-row">
+              <td class="text-center" style="width: 44px;">
+                <el-checkbox
+                  :model-value="selectedActivityIds.includes(row.activity_id)"
+                  @change="(val: boolean) => toggleActivitySelect(row.activity_id, val)"
+                />
+              </td>
               <td class="text-center font-mono">{{ idx + 1 }}</td>
               <td class="font-mono font-bold">{{ row.instruction_no }}</td>
-              <td class="font-mono text-secondary">{{ row.or_number || '-' }}</td>
+              <td class="font-mono text-secondary">
+                <template v-for="items in [parseOrNumbers(row.or_number)]" :key="row.activity_id || idx">
+                  <span v-if="items.length === 0">-</span>
+                  <span v-else-if="items.length <= 3">{{ items.join(', ') }}</span>
+                  <span v-else-if="expandedOrRows[row.activity_id || idx]">
+                    {{ items.join(', ') }}
+                    <el-link
+                      type="primary"
+                      :underline="false"
+                      class="or-more-link"
+                      @click="toggleOrExpand(row.activity_id || idx)"
+                    >
+                      less
+                    </el-link>
+                  </span>
+                  <span v-else class="or-cell-collapsed">
+                    {{ items.slice(0, 3).join(', ') }}
+                    <el-popover placement="top" :width="320" trigger="hover">
+                      <template #reference>
+                        <el-link
+                          type="primary"
+                          :underline="false"
+                          class="or-more-link"
+                          @click="toggleOrExpand(row.activity_id || idx)"
+                        >
+                          +{{ items.length - 3 }} more
+                        </el-link>
+                      </template>
+                      <div class="or-popover-content" style="padding: 4px;">
+                        <div class="or-popover-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--el-border-color-lighter, #e2e8f0);">
+                          <span class="or-popover-title" style="font-size: 12px; font-weight: 700;">All OR Numbers ({{ items.length }})</span>
+                          <el-button
+                            size="small"
+                            text
+                            type="primary"
+                            style="padding: 0 4px; height: 20px; font-size: 11px;"
+                            @click.stop="copyToClipboard(items.join(', '))"
+                          >
+                            Copy All
+                          </el-button>
+                        </div>
+                        <div class="or-popover-tags" style="display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow-y: auto;">
+                          <span
+                            v-for="(num, numIdx) in items"
+                            :key="numIdx"
+                            class="or-tag font-mono"
+                            style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 2px 6px; border-radius: 4px; font-size: 11px;"
+                          >
+                            {{ num }}
+                          </span>
+                        </div>
+                      </div>
+                    </el-popover>
+                  </span>
+                </template>
+              </td>
               <td class="text-center">
                 <el-tag v-if="row.category || row.commodity" size="small" type="info" effect="plain" class="commodity-tag">
                   {{ row.category || row.commodity }}
@@ -478,7 +559,7 @@
           <tfoot>
             <!-- Row 1: SubTotal in active currency -->
             <tr class="summary-row" :class="{ 'summary-has-vat': hasAnyVAT }">
-              <td colspan="7" class="text-center font-bold">&nbsp;</td>
+              <td colspan="8" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold">{{ hasAnyVAT ? `SubTotal (${proformaResult.currency})` : `Total (${proformaResult.currency})` }}</td>
 
               <template v-for="col in noVATCols" :key="'tot-novat-' + col">
@@ -530,7 +611,7 @@
 
             <!-- Row 2: VAT 1.1% (when hasVAT1_1) -->
             <tr v-if="hasVAT1_1" class="calc-footer-row vat-row">
-              <td colspan="7" class="text-center font-bold">&nbsp;</td>
+              <td colspan="8" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-amber-600">VAT 1.1% ({{ proformaResult.currency }})</td>
 
               <template v-for="col in noVATCols" :key="'vat11-novat-' + col">
@@ -570,7 +651,7 @@
 
             <!-- Row 3: VAT 11% (when hasVAT11) -->
             <tr v-if="hasVAT11" class="calc-footer-row vat-row">
-              <td colspan="7" class="text-center font-bold">&nbsp;</td>
+              <td colspan="8" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-sky-700">VAT 11% ({{ proformaResult.currency }})</td>
 
               <template v-for="col in noVATCols" :key="'vatstd-novat-' + col">
@@ -610,7 +691,7 @@
 
             <!-- Row 4: Total (when hasAnyVAT) -->
             <tr v-if="hasAnyVAT" class="calc-footer-row total-row">
-              <td colspan="7" class="text-center font-bold">&nbsp;</td>
+              <td colspan="8" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-primary">Total ({{ proformaResult.currency }})</td>
 
               <template v-for="col in noVATCols" :key="'totcol-novat-' + col">
@@ -663,7 +744,7 @@
             <!-- Dual Footer: Converted IDR (when currency is USD) -->
             <template v-if="proformaResult.currency === 'USD'">
               <tr class="summary-row idr-footer-row" :class="{ 'summary-has-vat': hasAnyVAT }">
-                <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                <td colspan="8" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-emerald-600">
                   SubTotal (IDR @ Rp {{ formatNumber(proformaResult.exchange_rate) }})
                 </td>
@@ -717,7 +798,7 @@
 
               <!-- Row IDR-2: VAT 1.1% IDR -->
               <tr v-if="hasVAT1_1" class="calc-footer-row vat-row idr-footer-row">
-                <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                <td colspan="8" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-amber-600">VAT 1.1% (IDR)</td>
 
                 <template v-for="col in noVATCols" :key="'idr-vat11-novat-' + col">
@@ -757,7 +838,7 @@
 
               <!-- Row IDR-3: VAT 11% IDR -->
               <tr v-if="hasVAT11" class="calc-footer-row vat-row idr-footer-row">
-                <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                <td colspan="8" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-sky-700">VAT 11% (IDR)</td>
 
                 <template v-for="col in noVATCols" :key="'idr-vatstd-novat-' + col">
@@ -797,7 +878,7 @@
 
               <!-- Row IDR-4: Total IDR (when hasAnyVAT) -->
               <tr v-if="hasAnyVAT" class="calc-footer-row total-row idr-footer-row">
-                <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                <td colspan="8" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-primary">Total (IDR)</td>
 
                 <template v-for="col in noVATCols" :key="'idr-totcol-novat-' + col">
@@ -864,13 +945,81 @@
         </template>
       </el-empty>
     </div>
+
+    <!-- Generate & Freeze Invoice Popup Modal -->
+    <el-dialog
+      v-model="invoiceDialogVisible"
+      title="Generate & Freeze Invoice"
+      width="540px"
+      destroy-on-close
+      class="custom-invoice-dialog"
+    >
+      <div v-loading="invoiceSubmitting" class="invoice-dialog-content">
+        <div class="invoice-summary-preview glass-panel" style="padding: 12px 16px; margin-bottom: 16px; background: rgba(248, 250, 252, 0.8);">
+          <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+            <span style="font-size: 12px; color: var(--el-text-color-secondary);">Client:</span>
+            <span class="font-bold" style="font-size: 13px;">{{ proformaResult?.client_name }}</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+            <span style="font-size: 12px; color: var(--el-text-color-secondary);">Due Date Range:</span>
+            <span class="font-mono text-secondary" style="font-size: 12px;">{{ proformaResult?.start_date }} &rarr; {{ proformaResult?.due_date }}</span>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <span style="font-size: 12px; color: var(--el-text-color-secondary);">Activities Selected:</span>
+            <el-tag size="small" type="primary" effect="dark" round>
+              {{ selectedActivityIds.length }} of {{ proformaResult?.rows.length || 0 }} Activities
+            </el-tag>
+          </div>
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; border-top: 1px dashed rgba(150, 150, 150, 0.2); padding-top: 8px;">
+            <span style="font-size: 12px; font-weight: 600; color: var(--el-text-color-primary);">Estimated Total to Freeze:</span>
+            <span class="font-mono font-bold text-primary" style="font-size: 15px;">
+              {{ proformaResult?.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(selectedEstimatedTotal, proformaResult?.currency === 'USD' ? 2 : 0) }}
+            </span>
+          </div>
+        </div>
+
+        <el-form label-position="top">
+          <el-form-item label="Invoice Number" required>
+            <el-input
+              v-model="invoiceForm.invoice_number"
+              placeholder="e.g. INV/2026/06/001"
+              tabindex="1"
+            />
+          </el-form-item>
+
+          <el-form-item label="Period" required>
+            <el-input
+              v-model="invoiceForm.period"
+              placeholder="e.g. Juni 2026"
+              tabindex="2"
+            />
+          </el-form-item>
+        </el-form>
+      </div>
+
+      <template #footer>
+        <div class="dialog-footer" style="display: flex; justify-content: flex-end; gap: 10px;">
+          <el-button :disabled="invoiceSubmitting" @click="invoiceDialogVisible = false">Cancel</el-button>
+          <el-button
+            type="primary"
+            :loading="invoiceSubmitting"
+            :disabled="!invoiceForm.invoice_number || !invoiceForm.period || selectedActivityIds.length === 0"
+            @click="submitGenerateInvoice"
+          >
+            <el-icon><Tickets /></el-icon>
+            &nbsp;Generate & Freeze
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import {
   DocumentChecked,
   Cpu,
@@ -880,13 +1029,17 @@ import {
   Download,
   ArrowLeft,
   ArrowRight,
+  Tickets,
 } from '@element-plus/icons-vue'
 import { clientService } from '@/services/client.service'
 import { proformaService } from '@/services/proforma.service'
+import { invoiceService } from '@/services/invoice.service'
 import { useQuerySync } from '@/composables/useQuerySync'
 import { useResponsive } from '@/composables/useResponsive'
 import type { Client } from '@/types/client'
 import type { ProformaFilter, ProformaResult } from '@/types/proforma'
+
+const router = useRouter()
 
 // Props to support quick invocation from Cargo Activities
 const props = withDefaults(
@@ -917,6 +1070,122 @@ const selectedClient = ref<Client | null>(null)
 const totalClientPages = computed(() => Math.max(1, Math.ceil(clientTotal.value / 10)))
 
 const proformaResult = ref<ProformaResult | null>(null)
+
+// Invoice Generation & Selection State
+const selectedActivityIds = ref<number[]>([])
+const invoiceDialogVisible = ref(false)
+const invoiceSubmitting = ref(false)
+const invoiceForm = reactive({
+  invoice_number: '',
+  period: '',
+})
+
+const isAllActivitiesSelected = computed(() => {
+  if (!proformaResult.value?.rows || proformaResult.value.rows.length === 0) return false
+  return selectedActivityIds.value.length === proformaResult.value.rows.length
+})
+
+const isActivitiesIndeterminate = computed(() => {
+  const len = selectedActivityIds.value.length
+  const total = proformaResult.value?.rows?.length || 0
+  return len > 0 && len < total
+})
+
+const selectedEstimatedTotal = computed(() => {
+  if (!proformaResult.value?.rows) return 0
+  const selSet = new Set(selectedActivityIds.value)
+  return proformaResult.value.rows
+    .filter((r) => selSet.has(r.activity_id))
+    .reduce((acc, r) => acc + (r.total || 0), 0)
+})
+
+function toggleSelectAllActivities(val: any) {
+  if (val && proformaResult.value?.rows) {
+    selectedActivityIds.value = proformaResult.value.rows.map((r) => r.activity_id)
+  } else {
+    selectedActivityIds.value = []
+  }
+}
+
+function toggleActivitySelect(activityId: number, val: any) {
+  const isChecked = Boolean(val)
+  if (isChecked) {
+    if (!selectedActivityIds.value.includes(activityId)) {
+      selectedActivityIds.value.push(activityId)
+    }
+  } else {
+    selectedActivityIds.value = selectedActivityIds.value.filter((id) => id !== activityId)
+  }
+}
+
+function openGenerateInvoiceDialog() {
+  if (!proformaResult.value || selectedActivityIds.value.length === 0) {
+    ElMessage.warning('Please select at least one activity')
+    return
+  }
+
+  // Pre-fill period from due_date if not set
+  if (!invoiceForm.period && proformaResult.value.due_date) {
+    const parts = proformaResult.value.due_date.split('-')
+    if (parts.length >= 2) {
+      const monthNames = [
+        'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+      ]
+      const monthIndex = parseInt(parts[1], 10) - 1
+      if (monthIndex >= 0 && monthIndex < 12) {
+        invoiceForm.period = `${monthNames[monthIndex]} ${parts[0]}`
+      }
+    }
+  }
+
+  invoiceDialogVisible.value = true
+}
+
+async function submitGenerateInvoice() {
+  if (!invoiceForm.invoice_number.trim() || !invoiceForm.period.trim()) {
+    ElMessage.warning('Please fill in Invoice Number and Period')
+    return
+  }
+  if (selectedActivityIds.value.length === 0) {
+    ElMessage.warning('No activities selected')
+    return
+  }
+
+  invoiceSubmitting.value = true
+  try {
+    const req = {
+      invoice_number: invoiceForm.invoice_number.trim(),
+      period: invoiceForm.period.trim(),
+      client_id: filter.value.client_id ?? undefined,
+      client_name: filter.value.client_name ?? undefined,
+      start_date: filter.value.start_date,
+      due_date: filter.value.due_date,
+      shipment: filter.value.shipment,
+      exchange_rate: filter.value.exchange_rate,
+      activity_ids: [...selectedActivityIds.value],
+    }
+
+    const res = await invoiceService.generateFromProforma(req)
+    if (res.status && res.data) {
+      ElNotification({
+        title: 'Invoice Created',
+        message: `Invoice ${res.data.invoice_number} successfully frozen with ${res.data.details?.length || selectedActivityIds.value.length} activity details!`,
+        type: 'success',
+      })
+      invoiceDialogVisible.value = false
+      invoiceForm.invoice_number = ''
+      router.push('/invoices')
+    } else {
+      ElMessage.error(res.message || 'Failed to generate invoice')
+    }
+  } catch (err: any) {
+    const msg = err.response?.data?.message || err.message || 'Error generating invoice'
+    ElMessage.error(msg)
+  } finally {
+    invoiceSubmitting.value = false
+  }
+}
 
 const initialClientId =
   props.initialClientId ?? getQueryNumber('client_id') ?? null
@@ -1349,6 +1618,8 @@ async function handleGenerate() {
     const res = await proformaService.generate(filter.value, controller.signal)
     if (res.status && res.data) {
       proformaResult.value = res.data
+      expandedOrRows.value = {}
+      selectedActivityIds.value = res.data.rows.map((r) => r.activity_id)
 
       // Switch viewMode based on active currency
       if (res.data.currency === 'IDR') {
@@ -1383,6 +1654,10 @@ function resetFilter() {
     exchange_rate: 17717,
   }
   proformaResult.value = null
+  selectedActivityIds.value = []
+  invoiceForm.invoice_number = ''
+  invoiceForm.period = ''
+  expandedOrRows.value = {}
   viewMode.value = 'both'
   dateRange.value = null
   syncUrl()
@@ -1412,6 +1687,32 @@ function formatWeight(num: number | null | undefined): string {
 function formatCellCharge(val: number | undefined, currency: string = 'USD'): string {
   if (val === undefined || val === null || val === 0) return '-'
   return formatNumber(val, currency === 'USD' ? 2 : 0)
+}
+
+const expandedOrRows = ref<Record<string | number, boolean>>({})
+
+function toggleOrExpand(key: string | number) {
+  expandedOrRows.value[key] = !expandedOrRows.value[key]
+}
+
+function parseOrNumbers(raw?: string): string[] {
+  if (!raw) return []
+  return raw
+    .split(/[,;\n]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+}
+
+function copyToClipboard(text: string) {
+  if (navigator?.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      ElMessage.success('Copied to clipboard')
+    }).catch(() => {
+      ElMessage.info(text)
+    })
+  } else {
+    ElMessage.info(text)
+  }
 }
 
 const downloadingExcel = ref(false)
@@ -2130,5 +2431,37 @@ html.dark .route-badge {
 .pagination-info {
   font-weight: 500;
   user-select: none;
+}
+
+.or-more-link {
+  font-size: 11px !important;
+  margin-left: 6px;
+  font-family: inherit;
+  vertical-align: baseline;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.or-tag {
+  background-color: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+html.dark .or-tag {
+  background-color: #1e293b !important;
+  color: #cbd5e1 !important;
+  border-color: #334155 !important;
+}
+
+html.dark .or-popover-header {
+  border-bottom-color: #334155 !important;
+}
+
+html.dark .or-popover-title {
+  color: #f1f5f9 !important;
 }
 </style>

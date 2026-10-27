@@ -62,7 +62,7 @@ services:
       replicas: ${REPLICAS_AUTH:-2}
       update_config:
         parallelism: 1
-        delay: 5s
+        delay: 2s
         failure_action: rollback
         order: start-first
       rollback_config:
@@ -72,15 +72,15 @@ services:
       restart_policy:
         condition: on-failure
         delay: 5s
-        max_attempts: 3
+        max_attempts: 5
         window: 60s
       resources:
         limits:
-          cpus: "1.0"
-          memory: 512M
+          cpus: "0.8"
+          memory: 128M
         reservations:
           cpus: "0.05"
-          memory: 64M
+          memory: 56M
     healthcheck:
       test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8080/api/ping" ]
       interval: 10s
@@ -110,6 +110,14 @@ services:
       REDIS_DB: ${REDIS_DB:-0}
       GOGC: ${GOGC:-100}
       GOMEMLIMIT: ${GOMEMLIMIT:-128MiB}
+    sysctls:
+      - net.core.somaxconn=65535
+      - net.ipv4.ip_local_port_range=1024 65535
+      # - net.core.netdev_max_backlog=65535
+      - net.ipv4.tcp_wmem=4096 16384 4194304
+      - net.ipv4.tcp_rmem=4096 87380 4194304
+      - net.ipv4.tcp_tw_reuse=1
+      - net.ipv4.tcp_fin_timeout=5
     configs:
       - source: jwt_access_public_pem
         target: /app/certs/jwt_access_public.pem
@@ -125,17 +133,17 @@ services:
       replicas: ${REPLICAS_AUTH_FAST:-2}
       update_config:
         parallelism: 1
-        delay: 5s
+        delay: 3s
         failure_action: rollback
         order: start-first
       rollback_config:
         parallelism: 1
-        delay: 5s
+        delay: 2s
         order: stop-first
       restart_policy:
         condition: on-failure
         delay: 5s
-        max_attempts: 3
+        max_attempts: 6
         window: 60s
       resources:
         limits:
@@ -154,6 +162,10 @@ services:
   # Blue Server Microservice (Business Logic, Quotations, Proformas, Clients, RBAC)
   server:
     image: ${IMAGE_REGISTRY:-logistic_bgs}/server:${VERSION_SERVER:-1.0.0}
+    extra_hosts:
+      - "www.bi.go.id:103.243.178.111"
+      - "bi.go.id:103.243.178.111"
+      - "fiskal.kemenkeu.go.id:103.196.166.55"
     environment:
       PORT: 8080
       APP_ENV: ${APP_ENV:-production}
@@ -180,6 +192,14 @@ services:
       GOMEMLIMIT: ${GOMEMLIMIT:-512MiB}
       PYTHON_BIN: /usr/bin/python3
       QUOTATION_PARSER_SCRIPT: /app/python/parse_quotation.py
+    sysctls:
+      - net.core.somaxconn=65535
+      - net.ipv4.ip_local_port_range=1024 65535
+      # - net.core.netdev_max_backlog=65535
+      - net.ipv4.tcp_wmem=4096 16384 4194304
+      - net.ipv4.tcp_rmem=4096 87380 4194304
+      - net.ipv4.tcp_tw_reuse=1
+      - net.ipv4.tcp_fin_timeout=5
     configs:
       - source: jwt_access_private_pem
         target: /app/certs/jwt_access_private.pem
@@ -205,29 +225,36 @@ services:
       bgs-net:
         aliases:
           - bgs_server_blue
+    logging:
+      driver: "loki"
+      #driver: "local"
+      options:
+        loki-url: "http://loki:3100/loki/api/v1/push"
+        mode: "non-blocking"        # KUNCI: App tetap jalan normal meskipun Loki mati
+        max-buffer-size: "4m"
     deploy:
       mode: replicated
       replicas: ${REPLICAS_SERVER:-3}
       update_config:
         parallelism: 1
-        delay: 5s
+        delay: 2s
         failure_action: rollback
         order: start-first
       rollback_config:
         parallelism: 1
-        delay: 5s
+        delay: 2s
         order: stop-first
       restart_policy:
         condition: on-failure
         delay: 5s
-        max_attempts: 3
+        max_attempts: 5
         window: 60s
       resources:
         limits:
           cpus: "2.0"
           memory: 1024M
         reservations:
-          cpus: "0.1"
+          cpus: "0.15"
           memory: 128M
     healthcheck:
       test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8080/api/ping" ]

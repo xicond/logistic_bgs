@@ -36,9 +36,9 @@ func GetRedisClient(cfg *config.Config) *redis.Client {
 		defer cancel()
 
 		if err := rdb.Ping(ctx).Err(); err != nil {
-			log.Printf("[Warning] Redis singleton connection failed to %s: %v. Rate limiter will fallback gracefully.", addr, err)
+			log.Printf("[WARN] [Redis] Singleton connection failed to %s: %v. Rate limiter will fallback gracefully.", addr, err)
 		} else {
-			log.Printf("[Redis] Singleton connection established at %s", addr)
+			log.Printf("[INFO] [Redis] Singleton connection established at %s", addr)
 		}
 
 		instance = rdb

@@ -195,6 +195,17 @@ func (s *clientServiceImpl) Create(ctx context.Context, client *models.Client) e
 	if !models.IsValidWeightType(client.WeightType) {
 		return fmt.Errorf("%w: invalid weight_type %q", ErrInvalidClientData, client.WeightType)
 	}
+	if client.WeightType == models.WeightTroyounce && (client.TroyounceRate == nil || *client.TroyounceRate <= 0) {
+		defRate := 32.151
+		client.TroyounceRate = &defRate
+	}
+	if client.InstCombine != nil && *client.InstCombine != "" {
+		if !models.IsValidInstCombineType(*client.InstCombine) {
+			return fmt.Errorf("%w: invalid inst_combine %q", ErrInvalidClientData, *client.InstCombine)
+		}
+	} else {
+		client.InstCombine = nil
+	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Create(client).Error; err != nil {
 		return fmt.Errorf("failed to create client: %w", err)
@@ -257,6 +268,57 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 			return nil, fmt.Errorf("%w: invalid weight_type %q", ErrInvalidClientData, w)
 		}
 		updates["weight_type"] = w
+		if w == models.WeightTroyounce && updates["troyounce_rate"] == nil && (client.TroyounceRate == nil || *client.TroyounceRate <= 0) {
+			defRate := 32.151
+			updates["troyounce_rate"] = defRate
+		}
+	}
+
+	if trVal, ok := updates["troyounce_rate"]; ok && trVal != nil {
+		switch v := trVal.(type) {
+		case float64:
+			if v < 0 {
+				return nil, fmt.Errorf("%w: troyounce_rate must be non-negative", ErrInvalidClientData)
+			}
+			updates["troyounce_rate"] = v
+		case *float64:
+			if v != nil {
+				if *v < 0 {
+					return nil, fmt.Errorf("%w: troyounce_rate must be non-negative", ErrInvalidClientData)
+				}
+				updates["troyounce_rate"] = *v
+			}
+		}
+	}
+
+	if icVal, ok := updates["inst_combine"]; ok {
+		if icVal == nil {
+			updates["inst_combine"] = nil
+		} else {
+			var ic models.InstCombineType
+			switch v := icVal.(type) {
+			case models.InstCombineType:
+				ic = v
+			case *models.InstCombineType:
+				if v == nil || *v == "" {
+					ic = ""
+				} else {
+					ic = *v
+				}
+			case string:
+				ic = models.InstCombineType(v)
+			default:
+				return nil, fmt.Errorf("%w: invalid inst_combine format", ErrInvalidClientData)
+			}
+			if ic == "" {
+				updates["inst_combine"] = nil
+			} else {
+				if !models.IsValidInstCombineType(ic) {
+					return nil, fmt.Errorf("%w: invalid inst_combine %q", ErrInvalidClientData, ic)
+				}
+				updates["inst_combine"] = ic
+			}
+		}
 	}
 
 	if modifiedBy != "" {
