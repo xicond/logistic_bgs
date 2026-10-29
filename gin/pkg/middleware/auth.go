@@ -7,11 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/response"
 
 	"github.com/gin-gonic/gin"
-	golangJwt "github.com/golang-jwt/jwt/v5"
 	"github.com/sony/gobreaker"
 )
 
@@ -41,8 +39,7 @@ func newAuthCircuitBreaker() *gobreaker.CircuitBreaker {
 }
 
 // AuthMiddleware creates a unified Gin middleware that validates authentication strictly
-// based on upstream API Gateway headers: X-User-Id and X-User-Role (with optional X-User-Name),
-// with seamless fallback to parsing Authorization Bearer token in standalone test environments.
+// based on upstream API Gateway headers: X-User-Id and X-User-Role (with optional X-User-Name).
 //
 // Accepts optional arguments for backwards compatibility with previous callers.
 //
@@ -70,24 +67,6 @@ func AuthMiddleware(_ ...any) gin.HandlerFunc {
 				username := strings.TrimSpace(c.GetHeader("X-User-Name"))
 				if username != "" {
 					c.Set(ContextKeyUsername, username)
-				}
-				c.Next()
-				return
-			}
-		}
-
-		// Fallback for standalone/direct test execution without gateway: parse Bearer token claims
-		authHeader := strings.TrimSpace(c.GetHeader("Authorization"))
-		if strings.HasPrefix(strings.ToLower(authHeader), "bearer ") {
-			tokenStr := strings.TrimSpace(authHeader[7:])
-			parser := golangJwt.NewParser()
-			var claims jwt.CustomClaims
-			token, _, err := parser.ParseUnverified(tokenStr, &claims)
-			if err == nil && token != nil && claims.UserID > 0 {
-				c.Set(ContextKeyUserID, claims.UserID)
-				c.Set(ContextKeyRole, claims.Role)
-				if claims.Username != "" {
-					c.Set(ContextKeyUsername, claims.Username)
 				}
 				c.Next()
 				return

@@ -53,6 +53,7 @@
 - the restful contain basic interface: login (rate limiter use redis), ping as public url
 - connection to redis must singleton
 - add go pprof for development
+- all Permission of RBAC is handled in `gin/apps/auth-fasthttp/matcher.go`
 
 # Menu / Frontend vue
 - Use Vue3 typescript and use ElementFE and use pwa workbox, 

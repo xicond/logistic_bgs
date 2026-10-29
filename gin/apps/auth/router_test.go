@@ -33,6 +33,13 @@ func setupTestApp(t *testing.T) (*config.Config, *database.DBInstance, *jwt.JWTS
 	return cfg, dbInstance, jwtService, grpcServer
 }
 
+func setTestAuth(req *http.Request, token string) {
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-User-Id", "1")
+	req.Header.Set("X-User-Role", "Admin")
+	req.Header.Set("X-User-Name", "admin")
+}
+
 func TestRouter_ValidateEndpoint(t *testing.T) {
 	cfg, dbInstance, jwtService, grpcServer := setupTestApp(t)
 	router := SetupRouter(cfg, dbInstance, jwtService, nil, grpcServer)
@@ -154,7 +161,7 @@ func TestAuthFlow(t *testing.T) {
 
 	// 4. Authorized access to /api/v1/auth/me with Bearer token
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
-	req.Header.Set("Authorization", "Bearer "+accessToken)
+	setTestAuth(req, accessToken)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -181,7 +188,7 @@ func TestAuthFlow(t *testing.T) {
 
 	// 6. Logout
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
-	req.Header.Set("Authorization", "Bearer "+refreshRes.Data.AccessToken)
+	setTestAuth(req, refreshRes.Data.AccessToken)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
@@ -224,7 +231,7 @@ func TestChangePassword(t *testing.T) {
 		"confirm_password": "differentpassword",
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(mismatchBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -237,7 +244,7 @@ func TestChangePassword(t *testing.T) {
 		"confirm_password": "newsecret123",
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(wrongOldBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -250,7 +257,7 @@ func TestChangePassword(t *testing.T) {
 		"confirm_password": "newsecretpass123",
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/auth/change-password", bytes.NewBuffer(validChangeBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)

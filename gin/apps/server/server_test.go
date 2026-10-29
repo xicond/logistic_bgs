@@ -65,6 +65,13 @@ func getAdminAccessToken(t *testing.T, jwtService *jwt.JWTService) string {
 	return tokens.AccessToken
 }
 
+func setTestAuth(req *http.Request, token string) {
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-User-Id", "1")
+	req.Header.Set("X-User-Role", "admin")
+	req.Header.Set("X-User-Name", "admin")
+}
+
 func TestPingEndpoint(t *testing.T) {
 	router, _ := setupTestServer(t)
 
@@ -187,7 +194,7 @@ func TestClientCRUD(t *testing.T) {
 		"weight_type": "invalid_weight",
 	})
 	req, _ := http.NewRequest(http.MethodPost, "/api/v1/clients", bytes.NewBuffer(invalidClient))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -224,7 +231,7 @@ func TestClientCRUD(t *testing.T) {
 		"alamat": "Jl. Sudirman No. 10 Jakarta",
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/clients", bytes.NewBuffer(validClient))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -254,7 +261,7 @@ func TestClientCRUD(t *testing.T) {
 
 	// Step 5: Get Client by ID
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/clients/%d", clientID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -272,7 +279,7 @@ func TestClientCRUD(t *testing.T) {
 
 	// Step 6: List Clients with search & filter
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/clients?page=1&limit=10&search=Berkah&kurs=kmk", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -300,7 +307,7 @@ func TestClientCRUD(t *testing.T) {
 		"weight_type": "gross",
 	})
 	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/clients/%d", clientID), bytes.NewBuffer(updatePayload))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -325,7 +332,7 @@ func TestClientCRUD(t *testing.T) {
 
 	// Step 8: Delete Client (Soft Delete)
 	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("/api/v1/clients/%d", clientID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -335,7 +342,7 @@ func TestClientCRUD(t *testing.T) {
 
 	// Step 9: Verify soft deletion (Should return 404)
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/clients/%d", clientID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -363,7 +370,7 @@ func TestRBACEndpoints(t *testing.T) {
 
 	// Step 2: GET /api/v1/roles
 	req, _ := http.NewRequest(http.MethodGet, "/api/v1/roles", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -372,7 +379,7 @@ func TestRBACEndpoints(t *testing.T) {
 
 	// Step 3: GET /api/v1/permissions
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/permissions", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -381,7 +388,7 @@ func TestRBACEndpoints(t *testing.T) {
 
 	// Step 4: GET /api/v1/role-permissions
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/role-permissions", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -393,7 +400,7 @@ func TestRBACEndpoints(t *testing.T) {
 		"permission_id": 1,
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/role-permissions", bytes.NewBuffer(badRolePerm))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -407,7 +414,7 @@ func TestRBACEndpoints(t *testing.T) {
 		"permission_id": 1,
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/role-permissions", bytes.NewBuffer(assignBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -421,7 +428,7 @@ func TestRBACEndpoints(t *testing.T) {
 		"permission_ids": []uint{1, 2},
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/role-permissions/sync", bytes.NewBuffer(syncRoleBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -432,7 +439,7 @@ func TestRBACEndpoints(t *testing.T) {
 	// Step 8: DELETE /api/v1/role-permissions/:role_id/:permission_id
 	delRolePermURL := fmt.Sprintf("/api/v1/role-permissions/%d/1", staffRole.ID)
 	req, _ = http.NewRequest(http.MethodDelete, delRolePermURL, nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -441,7 +448,7 @@ func TestRBACEndpoints(t *testing.T) {
 
 	// Step 9: GET /api/v1/user-roles
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/user-roles", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -453,7 +460,7 @@ func TestRBACEndpoints(t *testing.T) {
 		"user_id": 0,
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/user-roles", bytes.NewBuffer(badUserRole))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -467,7 +474,7 @@ func TestRBACEndpoints(t *testing.T) {
 		"role_id": staffRole.ID,
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/user-roles", bytes.NewBuffer(assignUserRoleBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -481,7 +488,7 @@ func TestRBACEndpoints(t *testing.T) {
 		"role_ids": []uint{staffRole.ID},
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/user-roles/sync", bytes.NewBuffer(syncUserRoleBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -492,7 +499,7 @@ func TestRBACEndpoints(t *testing.T) {
 	// Step 13: DELETE /api/v1/user-roles/:user_id/:role_id
 	delUserRoleURL := fmt.Sprintf("/api/v1/user-roles/%d/%d", staffUser.ID, staffRole.ID)
 	req, _ = http.NewRequest(http.MethodDelete, delUserRoleURL, nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -514,7 +521,7 @@ func TestUserEndpoints(t *testing.T) {
 
 	// 1. GET /api/v1/users - List users
 	req, _ := http.NewRequest(http.MethodGet, "/api/v1/users?page=1&limit=10", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -527,7 +534,7 @@ func TestUserEndpoints(t *testing.T) {
 		"password": "123", // too short (min=6)
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/users", bytes.NewBuffer(invalidBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -545,7 +552,7 @@ func TestUserEndpoints(t *testing.T) {
 		"role_ids":  []uint{adminRole.ID},
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/users", bytes.NewBuffer(createBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -571,7 +578,7 @@ func TestUserEndpoints(t *testing.T) {
 
 	// 4. GET /api/v1/users/:id - Read user by ID
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/users/%d", newUserID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -584,7 +591,7 @@ func TestUserEndpoints(t *testing.T) {
 		"full_name": newName,
 	})
 	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/users/%d", newUserID), bytes.NewBuffer(updateBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -597,7 +604,7 @@ func TestUserEndpoints(t *testing.T) {
 		"role_ids": []uint{adminRole.ID},
 	})
 	req, _ = http.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/users/%d/roles", newUserID), bytes.NewBuffer(assignRolesBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -607,7 +614,7 @@ func TestUserEndpoints(t *testing.T) {
 
 	// 7. DELETE /api/v1/users/1 - Prohibit deleting admin user
 	req, _ = http.NewRequest(http.MethodDelete, "/api/v1/users/1", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
@@ -616,7 +623,7 @@ func TestUserEndpoints(t *testing.T) {
 
 	// 8. DELETE /api/v1/users/:id - Delete created user
 	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("/api/v1/users/%d", newUserID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -657,7 +664,7 @@ func TestActivityEndpoints(t *testing.T) {
 		"due":            "2026-07-07",
 	})
 	req, _ := http.NewRequest(http.MethodPost, "/api/v1/activities", bytes.NewBuffer(createBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -689,7 +696,7 @@ func TestActivityEndpoints(t *testing.T) {
 		"due":            "2026-07-21",
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/activities", bytes.NewBuffer(unmatchedBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -714,7 +721,7 @@ func TestActivityEndpoints(t *testing.T) {
 	}
 	for _, ep := range filterEndpoints {
 		req, _ = http.NewRequest(http.MethodGet, ep, nil)
-		req.Header.Set("Authorization", "Bearer "+token)
+		setTestAuth(req, token)
 		w = httptest.NewRecorder()
 		router.ServeHTTP(w, req)
 		if w.Code != http.StatusOK {
@@ -730,7 +737,7 @@ func TestActivityEndpoints(t *testing.T) {
 
 	// 5. GET /api/v1/activities/:id
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/activities/%d", actID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -742,7 +749,7 @@ func TestActivityEndpoints(t *testing.T) {
 		"category": "Updated Category",
 	})
 	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/activities/%d", actID), bytes.NewBuffer(updateBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -752,7 +759,7 @@ func TestActivityEndpoints(t *testing.T) {
 
 	// 7. DELETE /api/v1/activities/:id
 	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("/api/v1/activities/%d", actID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -788,7 +795,7 @@ func TestActivityEndpoints(t *testing.T) {
 	writer.Close()
 
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/activities/import", body)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -813,7 +820,7 @@ func TestActivityEndpoints(t *testing.T) {
 		"or_number":      "OR_DUP_TEST",
 	})
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/activities", bytes.NewBuffer(dupCreateBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -843,7 +850,7 @@ func TestActivityEndpoints(t *testing.T) {
 	writerUpd.Close()
 
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/activities/import", updBody)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", writerUpd.FormDataContentType())
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -876,7 +883,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		"npwp": "01.234.567.8-901.000",
 	})
 	req, _ := http.NewRequest(http.MethodPost, "/api/v1/clients", bytes.NewBuffer(clientBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -953,7 +960,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 	}
 	quoBytes, _ := json.Marshal(quoPayload)
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/quotations", bytes.NewBuffer(quoBytes))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -972,7 +979,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 3. Duplicate quotation_no rejection
 	req, _ = http.NewRequest(http.MethodPost, "/api/v1/quotations", bytes.NewBuffer(quoBytes))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -982,7 +989,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 4. List Quotations with search
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/quotations?search=Amman&shipping_method=Air+Domestic", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -998,7 +1005,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 5. Get Quotation by ID
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/quotations/%d", quoID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1027,7 +1034,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 6. List by Client (1 to Many per client)
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/quotations/client/%d", clientID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1047,7 +1054,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		"status": "Accepted",
 	})
 	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/quotations/%d", quoID), bytes.NewBuffer(updBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -1070,7 +1077,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 7a. Download Quotation Excel Template
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/quotations/xls-template", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1083,7 +1090,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 7b. Export Quotation to Excel
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/quotations/%d/xlxs", quoID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1102,7 +1109,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 	importWriter.Close()
 
 	req, _ = http.NewRequest(http.MethodPut, "/api/v1/quotations/xls", importBody)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", importWriter.FormDataContentType())
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -1115,7 +1122,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		"status": "Draft",
 	})
 	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/quotations/%d", quoID), bytes.NewBuffer(revertBody))
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	req.Header.Set("Content-Type", "application/json")
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
@@ -1125,7 +1132,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 8. Delete Quotation
 	req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("/api/v1/quotations/%d", quoID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
@@ -1134,7 +1141,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 
 	// 9. Verify 404 after delete
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/quotations/%d", quoID), nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusNotFound {
@@ -1165,7 +1172,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 			writer.Close()
 
 			req, _ = http.NewRequest(http.MethodPost, "/api/v1/quotations/import-pdf", body)
-			req.Header.Set("Authorization", "Bearer "+token)
+			setTestAuth(req, token)
 			req.Header.Set("Content-Type", writer.FormDataContentType())
 			w = httptest.NewRecorder()
 			router.ServeHTTP(w, req)
@@ -1182,7 +1189,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 			writer2.Close()
 
 			req2, _ := http.NewRequest(http.MethodPost, "/api/v1/quotations/import-pdf", body2)
-			req2.Header.Set("Authorization", "Bearer "+token)
+			setTestAuth(req2, token)
 			req2.Header.Set("Content-Type", writer2.FormDataContentType())
 			w2 := httptest.NewRecorder()
 			router.ServeHTTP(w2, req2)
@@ -1201,7 +1208,7 @@ func TestCommoditiesLookupEndpoint(t *testing.T) {
 
 	// 1. GET /api/v1/commodities
 	req, _ := http.NewRequest(http.MethodGet, "/api/v1/commodities", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(req, token)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 
@@ -1224,7 +1231,7 @@ func TestCommoditiesLookupEndpoint(t *testing.T) {
 
 	// 2. GET /api/v1/commodities/lookup?search=silver
 	reqLookup, _ := http.NewRequest(http.MethodGet, "/api/v1/commodities/lookup?search=silver", nil)
-	reqLookup.Header.Set("Authorization", "Bearer "+token)
+	setTestAuth(reqLookup, token)
 	wLookup := httptest.NewRecorder()
 	router.ServeHTTP(wLookup, reqLookup)
 
