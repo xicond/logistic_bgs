@@ -21,9 +21,10 @@ type Quotation struct {
 	ShippingMethod    string         `gorm:"type:varchar(64);not null;index:idx_quotations_method" json:"shipping_method"` // Air International / Air Domestic
 	Commodity         string         `gorm:"type:varchar(128);not null" json:"commodity"`                                  // Silver / Gold
 	QuotationValidity string         `gorm:"type:varchar(64)" json:"quotation_validity"`                                   // e.g. "20th May 2025"
-	ValidityDate      *time.Time     `gorm:"type:date;index" json:"validity_date"`
+	ValidityDate      *DateOnly      `gorm:"type:date;index:idx_quotations_validity_status,priority:1;index" json:"validity_date"`
+	AcceptedDate      *time.Time     `gorm:"index" json:"accepted_date"`
 	Remark            string         `gorm:"type:text" json:"remark"`
-	Status            string         `gorm:"type:varchar(32);default:'Draft';index" json:"status"` // Draft, Issued, Accepted, Rejected, Expired
+	Status            string         `gorm:"type:varchar(32);default:'Draft';index:idx_quotations_validity_status,priority:2;index" json:"status"` // Draft, Issued, Accepted, Rejected, Expired
 	CreatedBy         string         `gorm:"type:varchar(128)" json:"created_by"`
 	ModifiedBy        string         `gorm:"type:varchar(128)" json:"modified_by"`
 	CreatedAt         time.Time      `json:"created_at"`
@@ -447,13 +448,7 @@ type QuotationFilter struct {
 	SortOrder      string `json:"sort_order"`
 }
 
-// QuotationPagination wraps paginated quotation records and metadata.
-type QuotationPagination struct {
-	Total int64       `json:"total"`
-	Page  int         `json:"page"`
-	Limit int         `json:"limit"`
-	Items []Quotation `json:"items"`
-}
+
 
 // QuotationImportWarning describes a warning or parsing failure encountered during Excel import.
 type QuotationImportWarning struct {

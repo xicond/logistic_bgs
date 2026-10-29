@@ -64,6 +64,7 @@ export interface Quotation {
   commodity: string // Silver | Gold | General Cargo
   quotation_validity?: string
   validity_date?: string | null
+  accepted_date?: string | null
   remark?: string
   status: 'Draft' | 'Issued' | 'Accepted' | 'Rejected' | 'Expired' | string
   created_by?: string
@@ -94,20 +95,7 @@ export interface QuotationPagination {
   items: Quotation[]
 }
 
-export interface CreateQuotationDTO {
-  client_id?: number | null
-  client_name: string
-  quotation_no: string
-  shipping_method: string
-  commodity: string
-  quotation_validity?: string
-  validity_date?: string | null
-  remark?: string
-  status?: string
-  routes: QuotationRoute[]
-}
-
-export interface UpdateQuotationDTO {
+export interface QuotationRequest {
   client_id?: number | null
   client_name?: string
   quotation_no?: string
@@ -115,10 +103,14 @@ export interface UpdateQuotationDTO {
   commodity?: string
   quotation_validity?: string
   validity_date?: string | null
+  accepted_date?: string | null
   remark?: string
   status?: string
   routes?: QuotationRoute[]
 }
+
+export type CreateQuotationDTO = QuotationRequest
+export type UpdateQuotationDTO = QuotationRequest
 
 export interface ImportJobResponse {
   job_id: string

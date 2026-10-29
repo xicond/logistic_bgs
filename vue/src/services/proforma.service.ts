@@ -7,7 +7,7 @@ export const proformaService = {
    * Generates a proforma invoice dataset from filtered cargo activities
    * mapped against client quotation routes and pricing items.
    */
-  async generate(filter: ProformaFilter, signal?: AbortSignal): Promise<ApiResponse<ProformaResult>> {
+  async generate(filter: ProformaFilter, signal?: AbortSignal, fetchOptions?: Record<string, any> | Omit<RequestInit, 'body' | 'signal' | 'headers' | 'method'>): Promise<ApiResponse<ProformaResult>> {
     const params = new URLSearchParams()
     if (filter.client_id) params.append('client_id', String(filter.client_id))
     if (filter.client_name) params.append('client_name', filter.client_name)
@@ -18,7 +18,7 @@ export const proformaService = {
 
     const response = await api.get<ApiResponse<ProformaResult>>(
       `/api/v1/proforma/generate?${params.toString()}`,
-      { signal }
+      { adapter: fetchOptions ? 'fetch' : undefined, signal, fetchOptions: (fetchOptions || {}) }
     )
     return response.data
   },

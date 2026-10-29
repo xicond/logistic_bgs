@@ -36,8 +36,8 @@ var (
 type ActivityService interface {
 	List(ctx context.Context, filter models.ActivityFilter) (*models.ActivityPagination, error)
 	GetByID(ctx context.Context, id uint) (*models.Activity, error)
-	Create(ctx context.Context, req *models.CreateActivityRequest, createdBy string) (*models.Activity, error)
-	Update(ctx context.Context, id uint, req *models.UpdateActivityRequest, modifiedBy string) (*models.Activity, error)
+	Create(ctx context.Context, req *models.ActivityRequest, createdBy string) (*models.Activity, error)
+	Update(ctx context.Context, id uint, req *models.ActivityRequest, modifiedBy string) (*models.Activity, error)
 	Delete(ctx context.Context, id uint, deletedBy string) error
 	ImportExcel(ctx context.Context, r io.Reader, filename string, importedBy string) (*models.ActivityImportResult, error)
 }
@@ -65,16 +65,22 @@ var knownRouteCities = []string{
 	"Banjarnegara", "Tabalong", "Cianjur", "Garut", "Indramayu", "Pati",
 	"Lampung", "Siantar", "Makasar", "Dumai", "Duri", "Sei Panas",
 	"Mendrisio", "Chennai", "Bangkok", "Nusa Tenggara Barat", "Riau",
-	"Mojokerto", "Yogyakarta", "Gorontalo", "Banyuwangi", "Sorong", "Bitung",
-	"Tanjung Perak", "Jailolo", "Morotai", "Timika",
+	"Mojokerto", "Yogyakarta", "Banyuwangi", "Sorong", "Bitung",
+	"Tanjung Perak", "Jailolo", "Morotai", "Timika", "Nunukan", "Kuta",
+	"Denpasar", "Pare Pare", "Sukoharjo", "Sukorejo",
 
-	"Hongkong", "Singapore", "London", "Dubai", "Zurich", "Sydney", "New Delhi",
-	"Seoul", "Tokyo",
+	"Hong Kong", "Singapore", "Dubai", "Zurich", "New Delhi", "China",
+	"Seoul", "Thailand", "India", "USA", "Italy", "Mexico", "France", "Japan", "Germany",
+	"Vietnam", "Uni Emirat Arab", "Australia", "Switzerland", "London", "Czech Republic",
 }
 
 var districtCityMap = map[string]string{
+	"Sydney":         "Australia",
 	"Hong Kong":      "Hongkong",
+	"Sibolga":        "Medan",
 	"KLN":            "Kuala Lumpur",
+	"UAE":            "Uni Emirat Arab",
+	"Tokyo":          "Japan",
 	"sunter":         "Jakarta",
 	"podomoro":       "Jakarta",
 	"pulogadung":     "Jakarta",
@@ -451,14 +457,21 @@ func (s *activityServiceImpl) GetByID(ctx context.Context, id uint) (*models.Act
 	return &act, nil
 }
 
+func strVal(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
 // Create inserts a new activity into the database.
 // Performs client matching lookup; if matched, adopts client.Nama as Client and links ClientID.
-func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActivityRequest, createdBy string) (*models.Activity, error) {
+func (s *activityServiceImpl) Create(ctx context.Context, req *models.ActivityRequest, createdBy string) (*models.Activity, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
-	trimmedInstructionNo := strings.TrimSpace(req.InstructionNo)
+	trimmedInstructionNo := strings.TrimSpace(strVal(req.InstructionNo))
 	if trimmedInstructionNo == "" {
 		return nil, ErrInvalidActivityData
 	}
@@ -469,7 +482,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 		return nil, ErrInstructionNoTaken
 	}
 
-	clientName := strings.TrimSpace(req.Client)
+	clientName := strings.TrimSpace(strVal(req.Client))
 	var matchedClientID *uint
 	// Lookup client
 	if req.ClientID != nil && *req.ClientID > 0 {
@@ -487,20 +500,20 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 	}
 
 	var startDate, dueDate *time.Time
-	if req.Start != "" {
-		startDate, _ = parseExcelDate(req.Start)
+	if strVal(req.Start) != "" {
+		startDate, _ = parseExcelDate(*req.Start)
 	}
-	if req.Due != "" {
-		dueDate, _ = parseExcelDate(req.Due)
+	if strVal(req.Due) != "" {
+		dueDate, _ = parseExcelDate(*req.Due)
 	}
 
-	fromCity, fromAddr := ExtractCityAndAddress(req.FromLocation)
-	if req.FromAddress != "" {
-		fromAddr = req.FromAddress
+	fromCity, fromAddr := ExtractCityAndAddress(strVal(req.FromLocation))
+	if strVal(req.FromAddress) != "" {
+		fromAddr = *req.FromAddress
 	}
-	toCity, toAddr := ExtractCityAndAddress(req.ToLocation)
-	if req.ToAddress != "" {
-		toAddr = req.ToAddress
+	toCity, toAddr := ExtractCityAndAddress(strVal(req.ToLocation))
+	if strVal(req.ToAddress) != "" {
+		toAddr = *req.ToAddress
 	}
 
 	var uom *models.ActivityUoM
@@ -512,58 +525,58 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 	if fromPostCode == nil || *fromPostCode == "" {
 		fromPostCode = ExtractPostCode(fromAddr)
 		if fromPostCode == nil {
-			fromPostCode = ExtractPostCode(req.FromLocation)
+			fromPostCode = ExtractPostCode(strVal(req.FromLocation))
 		}
 	}
 	toPostCode := req.ToPostCode
 	if toPostCode == nil || *toPostCode == "" {
 		toPostCode = ExtractPostCode(toAddr)
 		if toPostCode == nil {
-			toPostCode = ExtractPostCode(req.ToLocation)
+			toPostCode = ExtractPostCode(strVal(req.ToLocation))
 		}
 	}
 
 	act := models.Activity{
 		ClientID:            matchedClientID,
 		Client:              clientName,
-		SubClient:           req.SubClient,
-		Category:            req.Category,
-		BillTo1:             req.BillTo1,
-		BillTo2:             req.BillTo2,
-		RefNo:               req.RefNo,
+		SubClient:           strVal(req.SubClient),
+		Category:            strVal(req.Category),
+		BillTo1:             strVal(req.BillTo1),
+		BillTo2:             strVal(req.BillTo2),
+		RefNo:               strVal(req.RefNo),
 		FromLocation:        fromCity,
 		ToLocation:          toCity,
 		FromAddress:         fromAddr,
 		ToAddress:           toAddr,
 		FromPostCode:        fromPostCode,
 		ToPostCode:          toPostCode,
-		Method:              req.Method,
-		Shipment:            req.Shipment,
-		ShipmentNo:          req.ShipmentNo,
-		CashAdvanceNo:       req.CashAdvanceNo,
-		ReqForm:             req.ReqForm,
-		InstructionNo:       req.InstructionNo,
-		ORNumber:            req.ORNumber,
+		Method:              strVal(req.Method),
+		Shipment:            strVal(req.Shipment),
+		ShipmentNo:          strVal(req.ShipmentNo),
+		CashAdvanceNo:       strVal(req.CashAdvanceNo),
+		ReqForm:             strVal(req.ReqForm),
+		InstructionNo:       trimmedInstructionNo,
+		ORNumber:            strVal(req.ORNumber),
 		UoM:                 uom,
-		CrewsOutgoing:       req.CrewsOutgoing,
-		CrewsIncoming:       req.CrewsIncoming,
-		CurAmount:           req.CurAmount,
-		MetalType:           req.MetalType,
-		TroyOunce:           req.TroyOunce,
-		MetalCur:            req.MetalCur,
-		MetalPrice:          req.MetalPrice,
-		MetalValueIDR:       req.MetalValueIDR,
-		AWBSMU:              req.AWBSMU,
+		CrewsOutgoing:       strVal(req.CrewsOutgoing),
+		CrewsIncoming:       strVal(req.CrewsIncoming),
+		CurAmount:           strVal(req.CurAmount),
+		MetalType:           strVal(req.MetalType),
+		TroyOunce:           strVal(req.TroyOunce),
+		MetalCur:            strVal(req.MetalCur),
+		MetalPrice:          strVal(req.MetalPrice),
+		MetalValueIDR:       strVal(req.MetalValueIDR),
+		AWBSMU:              strVal(req.AWBSMU),
 		StartDate:           startDate,
 		DueDate:             dueDate,
-		ExpensesTicket:      req.ExpensesTicket,
-		ExpensesFreight:     req.ExpensesFreight,
-		ExpensesOthers:      req.ExpensesOthers,
-		ExpensesNonRecovery: req.ExpensesNonRecovery,
-		ExpensesTotal:       req.ExpensesTotal,
-		BranchOutgoing:      req.BranchOutgoing,
-		BranchIncoming:      req.BranchIncoming,
-		VehicleList:         req.VehicleList,
+		ExpensesTicket:      strVal(req.ExpensesTicket),
+		ExpensesFreight:     strVal(req.ExpensesFreight),
+		ExpensesOthers:      strVal(req.ExpensesOthers),
+		ExpensesNonRecovery: strVal(req.ExpensesNonRecovery),
+		ExpensesTotal:       strVal(req.ExpensesTotal),
+		BranchOutgoing:      strVal(req.BranchOutgoing),
+		BranchIncoming:      strVal(req.BranchIncoming),
+		VehicleList:         strVal(req.VehicleList),
 		ModifiedBy:          &createdBy,
 	}
 
@@ -588,7 +601,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.CreateActi
 }
 
 // Update updates an existing activity record.
-func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.UpdateActivityRequest, modifiedBy string) (*models.Activity, error) {
+func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.ActivityRequest, modifiedBy string) (*models.Activity, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

@@ -1523,6 +1523,16 @@ func TestRBACE2EFlow(t *testing.T) {
 		}
 		_ = r.Body.Close()
 
+		// Revert to Draft before Delete test (since Accepted quotations are locked from deletion)
+		revertPayload, _ := json.Marshal(map[string]interface{}{
+			"status": "Draft",
+		})
+		req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/v1/quotations/%d", ts.URL, quoID), bytes.NewBuffer(revertPayload))
+		req.Header.Set("Authorization", "Bearer "+wildcardToken)
+		req.Header.Set("Content-Type", "application/json")
+		r, _ = client.Do(req)
+		_ = r.Body.Close()
+
 		// 6. Delete Quotation
 		req, _ = http.NewRequest(http.MethodDelete, fmt.Sprintf("%s/api/v1/quotations/%d", ts.URL, quoID), nil)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -1559,8 +1569,12 @@ func TestRBACE2EFlow(t *testing.T) {
 				req, _ = http.NewRequest(http.MethodPost, ts.URL+"/api/v1/quotations/import-pdf", body)
 				req.Header.Set("Authorization", "Bearer "+token)
 				req.Header.Set("Content-Type", writer.FormDataContentType())
-				r, err = client.Do(req)
-				if err != nil || r.StatusCode != http.StatusCreated {
+				pdfClient := &http.Client{Timeout: 30 * time.Second, Transport: client.Transport}
+				r, err = pdfClient.Do(req)
+				if err != nil {
+					t.Fatalf("Failed to execute request for PDF import: %v", err)
+				}
+				if r.StatusCode != http.StatusCreated {
 					t.Fatalf("Expected 201 Created for PDF import in E2E, got status %d", r.StatusCode)
 				}
 				_ = r.Body.Close()

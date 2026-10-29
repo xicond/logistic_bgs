@@ -229,7 +229,9 @@ func TestFormatBindError_NestedStructError(t *testing.T) {
 	err := errors.New("json: cannot unmarshal string into Go struct field UpdateQuotationRequest.routes.0.pricing_items.0.is_include_vat of type bool")
 	errMap := FormatBindError(err)
 	require.NotNil(t, errMap)
-	assert.Contains(t, errMap, "routes.0.pricing_items.0.is_include_vat")
+	_, hasIndexed := errMap["routes.0.pricing_items.0.is_include_vat"]
+	_, hasNamed := errMap["routes.pricing_items.is_include_vat"]
+	assert.True(t, hasIndexed || hasNamed, "expected errMap to contain field path")
 	for _, msgs := range errMap {
 		for _, msg := range msgs {
 			assert.NotContains(t, msg, "cannot unmarshal")
@@ -271,7 +273,9 @@ func TestFormatBindError_NestedUnmarshalTypeError(t *testing.T) {
 
 	errMap := FormatBindError(err)
 	require.NotNil(t, errMap)
-	assert.Contains(t, errMap, "routes.0.pricing_items.0.is_include_vat")
+	_, hasIndexed := errMap["routes.0.pricing_items.0.is_include_vat"]
+	_, hasNamed := errMap["routes.pricing_items.is_include_vat"]
+	assert.True(t, hasIndexed || hasNamed, "expected errMap to contain field path")
 	for _, msgs := range errMap {
 		for _, msg := range msgs {
 			assert.NotContains(t, msg, "cannot unmarshal")

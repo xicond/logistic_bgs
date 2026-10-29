@@ -5,7 +5,7 @@
 - create Dockerfile for compilation target windows
 - look for popular common library for any feature as possible (so that it's maintainable by community)
 - add proper .gitignore
-- never use fallback before confirmation
+- never use fallback before confirmation, code in ideal condition, for non-ideal please do confirmation by multiple choices questions
 - validations(input and permission) must both in client and server side, client side may simple validations, but server side must has all client side validations and all more complex validations.
 
 # Golang (server side)

@@ -15,6 +15,8 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"gorm.io/gorm"
+
+	"logistic_bgs/pkg/models"
 )
 
 type contextKey string
@@ -102,6 +104,17 @@ func GetValidator() *validator.Validate {
 
 		// Custom rule: "db_exists" (verifies foreign key exists in database table)
 		_ = globalValidate.RegisterValidationCtx("db_exists", dbExistsValidation)
+
+		// Custom type registration for DateOnly
+		globalValidate.RegisterCustomTypeFunc(func(field reflect.Value) interface{} {
+			if d, ok := field.Interface().(models.DateOnly); ok {
+				if d.IsZero() {
+					return nil
+				}
+				return d.Time
+			}
+			return nil
+		}, models.DateOnly{})
 	})
 	return globalValidate
 }
@@ -119,6 +132,18 @@ func extractString(val reflect.Value) (string, bool) {
 	}
 	if val.Kind() == reflect.String {
 		return val.String(), true
+	}
+	if d, ok := val.Interface().(models.DateOnly); ok {
+		if d.IsZero() {
+			return "", false
+		}
+		return d.Format("2006-01-02"), true
+	}
+	if s, ok := val.Interface().(fmt.Stringer); ok {
+		str := s.String()
+		if str != "" {
+			return str, true
+		}
 	}
 	return "", false
 }

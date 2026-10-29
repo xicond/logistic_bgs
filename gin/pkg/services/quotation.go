@@ -33,6 +33,8 @@ var (
 
 // QuotationService defines contract operations for managing quotation headers, routes, and pricing items.
 type QuotationService interface {
+	AutoExpire(ctx context.Context) (int64, error)
+	GenerateQuotationNo(ctx context.Context) (string, error)
 	List(ctx context.Context, filter models.QuotationFilter) (*models.QuotationPagination, error)
 	GetByID(ctx context.Context, id uint) (*models.Quotation, error)
 	GetByQuotationNo(ctx context.Context, quotationNo string) (*models.Quotation, error)
@@ -65,6 +67,92 @@ func NewQuotationService(dbInstance *database.DBInstance) QuotationService {
 	}
 }
 
+// AutoExpireQuotations executes a lightweight on-query / lazy database sweep that marks quotations
+// whose validity_date has elapsed (strictly prior to today) as Expired.
+//
+// Quotations with status 'Rejected' or already 'Expired', or without a validity_date (NULL), are left unchanged.
+// Accepted quotations preserve their AcceptedDate for historical and auditing reference.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation.
+//   - db: *gorm.DB active database handle.
+//
+// Returns:
+//   - int64: number of quotation records transitioned to Expired.
+//   - error: database execution error if any.
+func AutoExpireQuotations(ctx context.Context, db *gorm.DB) (int64, error) {
+	if db == nil {
+		return 0, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	todayStr := time.Now().Format("2006-01-02")
+	res := db.WithContext(ctx).
+		Model(&models.Quotation{}).
+		Where("validity_date IS NOT NULL AND validity_date < ? AND status NOT IN (?, ?)",
+			todayStr, models.QuotationStatusRejected, models.QuotationStatusExpired).
+		Updates(map[string]any{
+			"status": models.QuotationStatusExpired,
+		})
+
+	return res.RowsAffected, res.Error
+}
+
+// AutoExpire performs lazy auto-expiration sweep on quotations whose validity dates have expired.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation.
+//
+// Returns:
+//   - int64: count of updated quotation rows.
+//   - error: database error if any.
+func (s *quotationServiceImpl) AutoExpire(ctx context.Context) (int64, error) {
+	return AutoExpireQuotations(ctx, s.dbInstance.DB)
+}
+
+// GenerateQuotationNo computes the next automatic quotation number following BGS/QUO/YYYY/MM/XXXX
+// where XXXX is calculated as the count of all quotations created within the same year + 1,
+// regardless of existing quotation number format or status.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation.
+//
+// Returns:
+//   - string: generated unique quotation number.
+//   - error: database execution error if any.
+func (s *quotationServiceImpl) GenerateQuotationNo(ctx context.Context) (string, error) {
+	return generateQuotationNo(ctx, s.dbInstance.DB, time.Now())
+}
+
+func generateQuotationNo(ctx context.Context, db *gorm.DB, now time.Time) (string, error) {
+	startOfYear := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, time.UTC)
+	endOfYear := time.Date(now.Year()+1, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	var count int64
+	if err := db.WithContext(ctx).Unscoped().Model(&models.Quotation{}).
+		Where("created_at >= ? AND created_at < ?", startOfYear, endOfYear).
+		Count(&count).Error; err != nil {
+		return "", fmt.Errorf("failed to count quotations for auto-numbering: %w", err)
+	}
+
+	seq := count + 1
+	for {
+		candidate := fmt.Sprintf("BGS/QUO/%04d/%02d/%04d", now.Year(), int(now.Month()), seq)
+		var exists int64
+		if err := db.WithContext(ctx).Unscoped().Model(&models.Quotation{}).
+			Where("quotation_no = ?", candidate).
+			Count(&exists).Error; err != nil {
+			return "", fmt.Errorf("failed to verify quotation_no uniqueness: %w", err)
+		}
+		if exists == 0 {
+			return candidate, nil
+		}
+		seq++
+	}
+}
+
 // preloadQuotationQuery attaches standard preload scopes for quotation routes and pricing items.
 func preloadQuotationQuery(db *gorm.DB) *gorm.DB {
 	return db.
@@ -92,6 +180,9 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
+	// Lazy / On-query expiration: sweep expired quotations before reading
+	_, _ = s.AutoExpire(ctx)
 
 	page := filter.Page
 	if page < 1 {
@@ -183,7 +274,7 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		Total: total,
 		Page:  page,
 		Limit: limit,
-		Items: items,
+		Data:  items,
 	}, nil
 }
 
@@ -200,6 +291,9 @@ func (s *quotationServiceImpl) GetByID(ctx context.Context, id uint) (*models.Qu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
+	// Lazy / On-query expiration
+	_, _ = s.AutoExpire(ctx)
 
 	var q models.Quotation
 	err := preloadQuotationQuery(s.dbInstance.DB.WithContext(ctx)).
@@ -227,6 +321,9 @@ func (s *quotationServiceImpl) GetByQuotationNo(ctx context.Context, quotationNo
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+
+	// Lazy / On-query expiration
+	_, _ = s.AutoExpire(ctx)
 
 	var q models.Quotation
 	err := preloadQuotationQuery(s.dbInstance.DB.WithContext(ctx)).
@@ -430,12 +527,16 @@ func (s *quotationServiceImpl) Create(ctx context.Context, q *models.Quotation) 
 		return ErrInvalidQuotationData
 	}
 
-	q.QuotationNo = strings.TrimSpace(q.QuotationNo)
-	if q.QuotationNo == "" {
-		return fmt.Errorf("%w: quotation_no is required", ErrInvalidQuotationData)
-	}
-
 	return s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		q.QuotationNo = strings.TrimSpace(q.QuotationNo)
+		if q.QuotationNo == "" {
+			autoNo, err := generateQuotationNo(ctx, tx, time.Now())
+			if err != nil {
+				return err
+			}
+			q.QuotationNo = autoNo
+		}
+
 		// 1. Verify (quotation_no, client_id) uniqueness
 		var count int64
 		uq := tx.Model(&models.Quotation{}).Where("quotation_no = ?", q.QuotationNo)
@@ -467,6 +568,10 @@ func (s *quotationServiceImpl) Create(ctx context.Context, q *models.Quotation) 
 
 		if q.Status == "" {
 			q.Status = "Draft"
+		}
+		if strings.EqualFold(strings.TrimSpace(q.Status), models.QuotationStatusAccepted) && q.AcceptedDate == nil {
+			now := time.Now()
+			q.AcceptedDate = &now
 		}
 
 		// Validate unique route_name + carrier_code and route/pricing rules within this quotation
@@ -596,10 +701,24 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 			existing.QuotationValidity = strings.TrimSpace(q.QuotationValidity)
 		}
 		if q.ValidityDate != nil {
-			existing.ValidityDate = q.ValidityDate
+			if q.ValidityDate.IsZero() {
+				existing.ValidityDate = nil
+			} else {
+				existing.ValidityDate = q.ValidityDate
+			}
+		}
+		if q.AcceptedDate != nil {
+			existing.AcceptedDate = q.AcceptedDate
 		}
 		if q.Status != "" {
-			existing.Status = strings.TrimSpace(q.Status)
+			newStatus := strings.TrimSpace(q.Status)
+			if strings.EqualFold(newStatus, models.QuotationStatusAccepted) {
+				if !strings.EqualFold(existing.Status, models.QuotationStatusAccepted) || existing.AcceptedDate == nil {
+					now := time.Now()
+					existing.AcceptedDate = &now
+				}
+			}
+			existing.Status = newStatus
 		}
 		if q.Remark != "" {
 			existing.Remark = strings.TrimSpace(q.Remark)
@@ -828,6 +947,9 @@ func (s *quotationServiceImpl) ListByClient(ctx context.Context, clientID uint) 
 		return nil, err
 	}
 
+	// Lazy / On-query expiration
+	_, _ = s.AutoExpire(ctx)
+
 	items := make([]models.Quotation, 0, 16)
 	err := preloadQuotationQuery(s.dbInstance.DB.WithContext(ctx)).
 		Where("client_id = ?", clientID).
@@ -866,14 +988,14 @@ type parsedQuotationRoutePayload struct {
 }
 
 type parsedQuotationPricingItemPayload struct {
-	ChargeName   string               `json:"charge_name"`
-	MinValueTier *float64             `json:"min_value_tier"`
-	MaxValueTier *float64             `json:"max_value_tier"`
-	RateAmount   *float64             `json:"rate_amount"`
-	ChargeDenom  models.ChargeDenom   `json:"charge_denom"`
-	ChargeMatrix models.ChargeMatrix  `json:"charge_matrix"`
-	IsIncludeVAT *models.VatType      `json:"is_include_vat"`
-	SortOrder    int                  `json:"sort_order"`
+	ChargeName   string              `json:"charge_name"`
+	MinValueTier *float64            `json:"min_value_tier"`
+	MaxValueTier *float64            `json:"max_value_tier"`
+	RateAmount   *float64            `json:"rate_amount"`
+	ChargeDenom  models.ChargeDenom  `json:"charge_denom"`
+	ChargeMatrix models.ChargeMatrix `json:"charge_matrix"`
+	IsIncludeVAT *models.VatType     `json:"is_include_vat"`
+	SortOrder    int                 `json:"sort_order"`
 	// Deprecated / legacy parse fields
 	ChargeCategory string   `json:"charge_category,omitempty"`
 	ChargeVariable string   `json:"charge_variable,omitempty"`
@@ -1012,10 +1134,10 @@ func (s *quotationServiceImpl) SaveQuotationFromRawJSON(ctx context.Context, raw
 		}
 
 		// 3. Assemble new Quotation model
-		var validityDate *time.Time
+		var validityDate *models.DateOnly
 		if payload.ValidityDate != "" {
-			if t, err := time.Parse("2006-01-02", payload.ValidityDate); err == nil {
-				validityDate = &t
+			if d, err := models.ParseDateOnly(payload.ValidityDate); err == nil {
+				validityDate = d
 			}
 		}
 

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"logistic_bgs/pkg/config"
@@ -1014,6 +1015,15 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		t.Fatalf("Expected 1 route with 5 pricing items, got routes=%d items=%d",
 			len(getRes.Data.Routes), len(getRes.Data.Routes[0].PricingItems))
 	}
+	if getRes.Data.ValidityDate == nil || getRes.Data.ValidityDate.String() != "2025-05-20" {
+		t.Errorf("Expected ValidityDate '2025-05-20', got '%v'", getRes.Data.ValidityDate)
+	}
+	if !strings.Contains(w.Body.String(), `"validity_date":"2025-05-20"`) {
+		t.Errorf("Expected raw JSON to contain '\"validity_date\":\"2025-05-20\"', got %s", w.Body.String())
+	}
+	if getRes.Data.AcceptedDate != nil {
+		t.Errorf("Expected AcceptedDate nil for Draft quotation, got %v", getRes.Data.AcceptedDate)
+	}
 
 	// 6. List by Client (1 to Many per client)
 	req, _ = http.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/quotations/client/%d", clientID), nil)
@@ -1031,9 +1041,10 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		t.Errorf("Expected 1 quotation for client %d, got %d", clientID, len(clientQuos.Data))
 	}
 
-	// 7. Update Quotation
+	// 7. Update Quotation and transition to Accepted
 	updBody, _ := json.Marshal(map[string]interface{}{
 		"remark": "Updated Note Reference",
+		"status": "Accepted",
 	})
 	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/quotations/%d", quoID), bytes.NewBuffer(updBody))
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -1049,6 +1060,12 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 	json.Unmarshal(w.Body.Bytes(), &updRes)
 	if updRes.Data.Remark != "Updated Note Reference" {
 		t.Errorf("Expected remark 'Updated Note Reference', got '%s'", updRes.Data.Remark)
+	}
+	if updRes.Data.Status != "Accepted" {
+		t.Errorf("Expected status 'Accepted', got '%s'", updRes.Data.Status)
+	}
+	if updRes.Data.AcceptedDate == nil {
+		t.Error("Expected AcceptedDate to be populated when quotation is changed to Accepted")
 	}
 
 	// 7a. Download Quotation Excel Template
@@ -1091,6 +1108,19 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("Expected 200 OK for import quotation xls, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 7d. Revert to Draft before deletion test (since Accepted quotations are locked from deletion)
+	revertBody, _ := json.Marshal(map[string]interface{}{
+		"status": "Draft",
+	})
+	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/quotations/%d", quoID), bytes.NewBuffer(revertBody))
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for reverting quotation to Draft, got %d: %s", w.Code, w.Body.String())
 	}
 
 	// 8. Delete Quotation

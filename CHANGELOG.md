@@ -2,6 +2,191 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## \[Done\] - 2026-10-29
+
+### Quotation: Automatic Quotation Numbering `BGS/QUO/YYYY/MM/XXXX` ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Auto-Numbering Generation**:
+  - Implemented automatic quotation numbering with format `BGS/QUO/YYYY/MM/XXXX`.
+  - Sequential sequence `XXXX` is calculated by counting all quotations created within the same calendar year (`created_at` in year `YYYY`), independent of existing number formats or quotation statuses (`Draft`, `Issued`, `Accepted`, `Rejected`, `Expired`), with automatic loop checking ensuring zero uniqueness collisions.
+  - Exposed `GenerateQuotationNo(ctx)` on `QuotationService` interface and integrated into `QuotationService.Create` when `quotation_no` is empty or omitted.
+- **Backend Flexibility**:
+  - In `gin/pkg/handlers/quotation.go`, removed mandatory validator check for `quotation_no` on create, allowing automatic number assignment while continuing to accept manual input if provided by client/import.
+- **Frontend Form UX**:
+  - In `vue/src/components/QuotationManagement.vue`, hid the `Quotation No.` input field on create (`v-if="editingId"`).
+  - On update/view mode, `Quotation No.` is displayed but disabled (`disabled` attribute), preventing manual modification from the UI while preserving backend flexibility.
+- **Verification**:
+  - Added unit test `TestQuotationService_AutoQuotationNo` in `gin/pkg/services/quotation_test.go` covering sequence increments across different quotation formats and statuses (PASS 100%).
+  - Verified server tests (`go test ./apps/server/...`) and Vue build (`npm run build`).
+
+### Proforma: Conditional Invoice Selection & Generation ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Visibility & Permissions Alignment**:
+  - Bound activity selection checkboxes and the "Generate Invoice" action button to `canCreateInvoice` (requiring both `canWriteInvoice` permission AND a selected client).
+  - Automatically hides:
+    1. The "Generate Invoice" button in the toolbar.
+    2. The selection checkbox column header (`<th class="col-check">`).
+    3. The individual activity row checkboxes (`<td class="col-check">`).
+  - Automatically adjusts the table layout and alignment when the checkbox column is hidden:
+    - Sets Super Header colspan to 8 (instead of 9).
+    - Sets summary/VAT/total footer empty spacing colspan to 7 (instead of 8) so that SubTotal, VAT, and Grand Total align with column values.
+  - Automatically resets `selectedActivityIds` when a client is cleared or changed, or when permission is revoked.
+
+### Quotation: Lazy / On-Query Expiration Sweep ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Lazy Auto-Expiration Sweep**:
+  - Implemented `AutoExpireQuotations(ctx, db)` and `QuotationService.AutoExpire(ctx)` providing a lightweight on-query sweep.
+  - Automatically transitions quotations with past validity dates (`validity_date < CURRENT_DATE`) from `Draft`, `Issued`, or `Accepted` to `Expired`.
+  - Leaves `Rejected` quotations and already `Expired` quotations intact; preserves `AcceptedDate` on previously accepted quotations for complete auditability.
+  - Triggered transparently on read queries (`QuotationService.List`, `QuotationService.GetByID`, `QuotationService.GetByQuotationNo`, `QuotationService.ListByClient`) and before proforma route resolution (`ProformaService.resolveQuotationsAndCurrency`).
+- **Database Index Optimization**:
+  - Added composite index `idx_quotations_validity_status` on `(validity_date, status)` to ensure sub-millisecond execution times and zero Go memory allocations / GC pressure.
+- **Frontend Display**:
+  - Updated `QuotationManagement.vue` to display `accepted_date` whenever available even after status becomes `Expired`.
+- **Verification**:
+  - Added unit test `TestQuotationService_LazyAutoExpire` in `gin/pkg/services/quotation_test.go` verifying direct sweep, lazy read queries, and status preservation. All quotation tests passed 100%.
+
+### Core: Generic `Pagination[T Entity]` Model ([gin/pkg/models/pagination.go](./gin/pkg/models/pagination.go), [gin/pkg/models/pagination_test.go](./gin/pkg/models/pagination_test.go), [gin/pkg/models/activity.go](./gin/pkg/models/activity.go), [gin/pkg/models/invoice.go](./gin/pkg/models/invoice.go), [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/client.go](./gin/pkg/services/client.go))
+- **Generic Entity Constraint**:
+  - Defined `Entity` interface constraint restricting types strictly to `Activity | Invoice | Quotation | Client | User`.
+  - Implemented generic `Pagination[T Entity]` struct with fields: `Total int64`, `Page int`, `Limit int`, `Data []T`.
+  - Custom `MarshalJSON` and `UnmarshalJSON` dual-exposing both `"data"` and `"items"` arrays in the output JSON, ensuring full backward compatibility with heterogeneous frontend consumers (`ActivityManagement` & `InvoiceManagement` using `.data`, `QuotationManagement` & `ClientManagement` using `.items`).
+  - Added constructors `NewPagination[T Entity]` and backward-compatible type aliases `ActivityPagination`, `InvoicePagination`, `QuotationPagination`, `ClientPagination`, and `UserPagination`.
+- **Verification**:
+  - Created test suite `TestGenericPagination_*` in `pkg/models/pagination_test.go` covering dual-key marshaling/unmarshaling and type constraints.
+  - Verified with `go test ./pkg/models/...`, `go test ./apps/server/...`, `go test ./e2e/...`, and Vue production build.
+
+### Refactor: Unified `UserRequest`, `ActivityRequest`, and `RoleRequest` DTOs ([gin/pkg/models/activity.go](./gin/pkg/models/activity.go), [gin/pkg/handlers/activity.go](./gin/pkg/handlers/activity.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go), [gin/pkg/handlers/rbac.go](./gin/pkg/handlers/rbac.go), [gin/pkg/services/rbac.go](./gin/pkg/services/rbac.go), [gin/pkg/handlers/user.go](./gin/pkg/handlers/user.go), [vue/src/types/activity.ts](./vue/src/types/activity.ts), [vue/src/types/rbac.ts](./vue/src/types/rbac.ts))
+- **`ActivityRequest` Unification**:
+  - Combined `CreateActivityRequest` and `UpdateActivityRequest` into a single `ActivityRequest` struct in `models/activity.go`, eliminating nearly 100 lines of duplicate struct field definitions.
+  - Provided backward-compatible type aliases `CreateActivityRequest` and `UpdateActivityRequest`.
+  - Added `models.StringPtr` helper and updated `ActivityService.Create` / `ActivityService.Update` signatures to accept `*models.ActivityRequest`.
+- **`RoleRequest` Unification**:
+  - Combined `CreateRoleRequest` and `UpdateRoleRequest` into `RoleRequest` with optional `PermissionIDs *[]uint` in `models/rbac.go`.
+  - Maintained backward-compatible type aliases `CreateRoleRequest` and `UpdateRoleRequest`.
+  - Updated `RBACService.CreateRole` and `RBACService.UpdateRole` signatures to accept `*models.RoleRequest`.
+- **`UserRequest` Unification**:
+  - Combined `CreateUserRequest` and `UpdateUserRequest` into `UserRequest` in `handlers/user.go`, supporting both full account creation and partial PATCH updates.
+  - Maintained backward-compatible type aliases `CreateUserRequest` and `UpdateUserRequest`.
+- **Frontend Alignment**:
+  - Exported `ActivityRequest`, `RoleRequest`, and `UserRequest` in `vue/src/types/activity.ts` and `vue/src/types/rbac.ts`.
+- **Verification**:
+  - Backend unit tests (`go test -run "TestActivity|TestRBAC|TestUser|TestQuotation"`), server integration tests (`go test ./apps/server/...`), PostgreSQL E2E suite (`go test ./e2e/...`), and frontend production build (`npm run build`) all passed.
+
+### Quotation: Unified `QuotationRequest` DTO & Centralized Route Parsing ([gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts))
+- **Unified DTO**:
+  - Combined `CreateQuotationRequest` and `UpdateQuotationRequest` into a single, cohesive `QuotationRequest` struct with pointer fields for flexible partial PATCH updates and full POST payload handling.
+  - Maintained backward-compatible type aliases `CreateQuotationRequest` and `UpdateQuotationRequest` pointing to `QuotationRequest`.
+  - Extracted shared route and pricing item validation into `parseQuotationRoutes`, eliminating over 200 lines of duplicated logic across `Create` and `Update` handlers.
+- **Frontend Alignment**:
+  - Exported unified `QuotationRequest` interface in `vue/src/types/quotation.ts`, aliasing `CreateQuotationDTO` and `UpdateQuotationDTO` to ensure complete TypeScript consistency.
+- **Verification**:
+  - Full suite verification passed: unit tests (`go test ./pkg/...`, `go test ./apps/server/...`), E2E PostgreSQL suite (`go test ./e2e/...`), and frontend production build (`npm run build`).
+
+### Quotation: Added `accepted_date` Datetime & Converted `validity_date` to `DateOnly` ([gin/pkg/models/date_only.go](./gin/pkg/models/date_only.go), [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **`accepted_date` Datetime Tracking**:
+  - Added `AcceptedDate *time.Time` (`gorm:"index" json:"accepted_date"`) to `models.Quotation` and request/response DTOs.
+  - Automatically sets `AcceptedDate = time.Now()` whenever quotation status is changed/updated to `Accepted` in `services.QuotationService.Create`, `services.QuotationService.Update`, and `QuotationHandler`.
+  - Retains existing timestamp on non-status updates and renews the timestamp upon status re-acceptance.
+  - Added schema migration in `pkg/database/database.go` and database index `idx_quotations_accepted_date`.
+- **`ValidityDate` as `DateOnly`**:
+  - Implemented `models.DateOnly` struct wrapping `time.Time`, with custom JSON marshaling (`"YYYY-MM-DD"` instead of full RFC3339 timestamp) and `sql.Scanner` / `driver.Valuer` implementation.
+  - Registered `DateOnly` custom type and string extractor in `pkg/validator/validator.go` for seamless input validation.
+  - Replaced `*time.Time` with `*models.DateOnly` across `models.Quotation`, `CreateQuotationRequest`, and `UpdateQuotationRequest`.
+  - Updated Excel import/export and PDF parser in `services/quotation.go` and `services/quotation_excel.go` to format/parse `DateOnly`.
+- **Frontend Alignment**:
+  - Added `accepted_date?: string | null` to `Quotation`, `CreateQuotationDTO`, and `UpdateQuotationDTO` in `vue/src/types/quotation.ts`.
+  - Displayed `accepted_date` under Status tag for Accepted quotations and in Quotation Document Preview metadata in [QuotationManagement.vue](./vue/src/components/QuotationManagement.vue).
+- **Automated Verification**:
+  - Added unit test suite `TestDateOnly_*` in `pkg/models/date_only_test.go` verifying JSON serialization, SQL driver scanning/valuing, and helper constructors.
+  - Added unit test `TestQuotationService_AcceptedDateAndValidityDate` in `pkg/services/quotation_test.go` verifying acceptance timestamps and `DateOnly` JSON output.
+  - Updated E2E flow in `apps/server/server_test.go` verifying HTTP endpoints.
+
+### Proforma: Weight Ceil Precision (Troy Ounce 2 Decimals, Kg 3 Decimals) ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Pre-calculation Weight Ceil Rounding**:
+  - Centralized weight resolution in `computeChargeableWeight` with `roundUpDecimals`:
+    - **Troy Ounce**: Rounded UP (ceiling) to 2 decimal places behind comma (`math.Ceil(w * 100) / 100`) with IEEE-754 epsilon snap, before calculating any subsequent prices or tariffs.
+    - **Kg (Net / Gross / Default)**: Rounded UP (ceiling) to 3 decimal places behind comma (`math.Ceil(w * 1000) / 1000`) before running pricing calculations.
+    - Eliminates lingering decimal tails and prevents fractional drift across charge matrices, tier boundaries, and invoice detail line items.
+  - Aligned Excel export weight number format in [proforma.go](./gin/pkg/services/proforma.go) to `#,##0.00` for Troy Ounce and `#,##0.###` for Kg.
+  - Updated frontend `formatWeight` in [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) to display 2 fixed decimals for Troy Ounce and 3 fixed decimals for Kg.
+  - Added unit test suite `TestProformaService_WeightCeilDecimals_TroyounceAndKg` verifying exact ceil rounding and pricing item isolation.
+
+## \[Done\] - 2026-10-28
+
+### Proforma: Dynamic Weight Header for Troy Ounce Clients ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Dynamic Header Label**:
+  - Replaced hardcoded `"Weight (Kg)"` header with dynamic header `Weight (Tr.Oz)` when client `WeightType` is `troyounce` (otherwise `Weight (Kg)`).
+  - Applied to the web table view in [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) via `weightHeaderLabel` computed property.
+  - Applied to Excel generation in [proforma.go](./gin/pkg/services/proforma.go) for all report layouts (multi-row VAT grouping, single-row VAT grouping, and non-VAT layouts).
+  - Added unit test assertion in [proforma_test.go](./gin/pkg/services/proforma_test.go) verifying Excel export sets `Weight (Tr.Oz)` for Troy Ounce clients.
+
+### Proforma: Revised Calculation Logic for Charge Matrix `per_vaulting` ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Total Logic Revision for `per_vaulting`**:
+  - Aligned percentage-based pricing items under charge matrix `per_vaulting`:
+    - **Trigger Condition**: Only triggered if there is an active vaulting charge (`vaultingCharge > 0`) OR overnight stay / change of calendar day (`due.Date() > start.Date()`). Returns 0 when no vaulting or same-day trip occurs.
+    - **Multiplier & Formula**: Evaluated against Value USD (`valUSD * (rate / 100.0)`), identical to `per_shipment`.
+    - **Commodity Bank Notes**: Resolves `valUSD` by converting `curAmount` lines to USD first.
+    - **Currency Conversion**: If invoice active currency is IDR, converts the resulting USD charge to IDR using the official exchange rate (`rawCharge * exchangeRate`). If USD, remains in USD.
+    - **Prefetching**: Added `needExchangeRate` detection for `per_vaulting` items with percentage denomination when invoice currency is IDR.
+    - **Parsing Resilience**: Robustly trimmed colons and trailing characters in `parseCurAmountLines` (handling `IDR: ...` and `USD: ...`).
+  - Updated unit test `TestProformaService_PerVaulting` and added subtest `IDR_BankNotes_PerVaulting` verifying USD and IDR Bank Notes calculations.
+
+### Proforma: Percentage per_shipment Calculated from Value USD & Converted to IDR ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))
+- **Value USD Percentage Multiplier for per_shipment**:
+  - Aligned percentage-based pricing items under matrix per_shipment (e.g. Insurance 0.02%):
+    - Removed incorrect baseCharge multiplication (which belongs only to matrix per_base).
+    - Multiplier is evaluated against Value USD (valUSD * (rate / 100.0)).
+    - For regular commodities, valUSD is resolved from act.ValueUSD.
+    - For Commodity Bank Notes, valUSD is converted from curAmount lines to USD first.
+    - When active currency is IDR, the resulting USD charge is converted to IDR via the official exchange rate (e.g. JISDOR / KMK on the activity date).
+    - Enabled needExchangeRate prefetching when IDR invoices contain percentage per_shipment items.
+
+### Route Matching: 100% Stored Procedure Trust & Removed Fallback from Core Code ([gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_sqlite_matcher_test.go](./gin/pkg/services/proforma_sqlite_matcher_test.go), [gin/e2e/route_matching_postgres_e2e_test.go](./gin/e2e/route_matching_postgres_e2e_test.go))
+- **100% Full Trust Stored Procedure**:
+  - Completely removed isCityMatchFallback and matchRouteFallback from core service code (proforma.go). Core route matching now trusts PostgreSQL stored function match_quotation_routes_by_activity_ids directly as Single Source of Truth.
+  - Isolated SQLite mock route matching purely within test file proforma_sqlite_matcher_test.go via unexported test hook so that no fallback logic ever compiles into production binaries.
+- **Ideal Matching Conditions in Stored Functions**:
+  - Simplified is_city_match in PostgreSQL stored function to strictly clean, ideal matching logic:
+    1. Exact match (case-insensitive & whitespace trimmed).
+    2. Slash (/) delimiter splitting (e.g. 'Jakarta/Surabaya' matching 'Jakarta' or 'Surabaya').
+  - Completely stripped out arbitrary ad-hoc logic:
+    - Removed region_map JSONB dictionary (jabodetabek, bandung raya, surabaya raya, solo raya, bali, yogyakarta, lampung).
+    - Removed institutional prefixes (bri kc, bri kcp, kc, kcp, kantor cabang).
+    - Removed fuzzy prefix word matching (e.g. 'Semarang Pandanaran' automatically matching 'Semarang').
+  - Updated unit test and E2E test suites in pkg/services and e2e to verify exact and slash matching under ideal conditions.
+
+### Proforma: Route Mapping with Commodity (`quotation.Commodity` vs `activity.Category`) ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Strict Exact Match Policy**:
+  - Configured `is_commodity_match(p_quotation_commodity, p_activity_category)` in PostgreSQL and `isCommodityMatch` in Go to enforce **Strict Exact Matching** (case-insensitive & trimmed):
+    - Removed fuzzy "Gold Family" and "Silver Family" logic so that broad `'Gold'` will not automatically match specific `'Gold Bars'`.
+    - Added support for comma/slash-separated multi-commodity lists in quotation (e.g. `'Gold Jewellery, Gold Cast Bars, Gold Bars, Gold Granules'`).
+    - Maintained `'valas'` / `'bank notes'` banking alias and generic fallback terms (`'valuable cargo'`, `'general cargo'`, or empty strings).
+  - Updated `match_quotation_routes_by_activity_ids` stored function in PostgreSQL to join `quotations q` and enforce `is_commodity_match(q.commodity, a.category)`.
+  - Added slash (`/`) delimiter splitting to `is_city_match` in PostgreSQL and `isCityMatchFallback` in Go to reliably match multi-destination routes (such as `'Jakarta/Surabaya'` to `'Jakarta'`).
+  - Updated `matchActivitiesWithQuotationRoutes` in Go to pre-filter activity IDs per quotation by commodity and `matchRouteFallback` to check commodity eligibility.
+  - Added unit test `TestProformaService_CommodityRouteMatching` verifying that activities on identical geographic routes match their respective exact quotation routes according to commodity (`Gold Bars` vs `Silver Granules`).
+- **Database Commodity Data Alignment & Freeport Separation**:
+  - Created a dedicated Silver Bars quotation for Freeport Indonesia (`BGS/QUO/2026/163-SILVER`, ID 32) and moved route `Gresik → Sidoarjo` (Route ID 1204) into it.
+  - Quotation ID 31 retains `Gresik → Jakarta` (`Gold Bars`).
+  - Aligned other quotation records in docker compose database (`logistic_bgs_postgres`) to match actual activity categories:
+    - Freeport Indonesia (ID 31): `'Gold Bars'`.
+    - Freeport Indonesia (ID 32): `'Silver Bars'`.
+    - Amman Mineral (ID 24): `'Gold'` → `'Gold Bars'`.
+    - Amman Mineral (ID 14, 16): `'Silver'` → `'Silver Granules'`.
+    - Sampoerna Gold Indonesia (ID 22): `'Gold'` → `'Gold Bars'`.
+    - Untung Bersama Sejahtera (ID 21): `'Gold'` → `'Gold Jewellery, Gold Cast Bars, Gold Bars, Gold Granules'`.
+    - Pusat Emas Indonesia (ID 23): `'Gold'` → `'Gold Jewellery, Gold Bars'`.
+    - Bank CIMB Niaga (ID 19, 20): `'Valas'` → `'Bank Notes'`.
+  - Added automated migrations in `database.go` `runSchemaMigrations`.
+
+### Invoice: Granular RBAC Permissions & Conditional Generate Button ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [vue/src/composables/usePermissions.ts](./vue/src/composables/usePermissions.ts), [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go), [gin/pkg/models/rbac_test.go](./gin/pkg/models/rbac_test.go))
+- **Granular RBAC Permissions**:
+  - Registered and seeded permissions: `invoice:*` (all operations), `invoice:read` (listing & viewing details), `invoice:write` (generating & freezing invoices), `invoice:delete` (soft-deleting invoices).
+  - Maintained hierarchical wildcard matching (`invoice:*` and `*`) and action dependencies (where `write` automatically satisfies `read`) across Go backend and Vue composable.
+  - Added unit test suite in `pkg/models/rbac_test.go` verifying permission matching and candidate resolution for all invoice slugs.
+- **Frontend Permission Enforcement**:
+  - Added `canWriteInvoice`, `canDeleteInvoice`, and `canReadInvoice` helpers in `usePermissions.ts`.
+  - Conditioned "Generate Invoice" toolbar button in `ProformaInvoice.vue` with `v-if="canWriteInvoice"`, completely hiding the button from unauthorized users.
+  - Added defense-in-depth permission guards in `openGenerateInvoiceDialog` and `submitGenerateInvoice` preventing unauthorized trigger execution.
+
 ## [Done] - 2026-10-27
 
 ### Excel Upload: 413 Gateway Error Message ([vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))

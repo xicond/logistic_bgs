@@ -464,7 +464,6 @@ func (d *DBInstance) GetUserRoles(ctx context.Context, userID uint) ([]string, e
 	return roles, nil
 }
 
-
 type permCacheItem struct {
 	slugs     map[string]struct{}
 	expiresAt time.Time
@@ -564,9 +563,12 @@ func (d *DBInstance) UserHasPermission(ctx context.Context, userID uint, slug st
 func runSchemaMigrations(db *gorm.DB) error {
 	m := db.Migrator()
 
-	// 1. Quotations: drop deprecated service_term column if it exists
+	// 1. Quotations: drop deprecated service_term column if it exists, ensure accepted_date exists
 	if m.HasColumn(&models.Quotation{}, "service_term") {
 		_ = m.DropColumn(&models.Quotation{}, "service_term")
+	}
+	if !m.HasColumn(&models.Quotation{}, "accepted_date") {
+		_ = m.AddColumn(&models.Quotation{}, "accepted_date")
 	}
 
 	// 2. QuotationRoutes: backfill origin_name / destination_name and drop obsolete codes
@@ -667,7 +669,7 @@ func runSchemaMigrations(db *gorm.DB) error {
 		}
 	}
 
-	// 8. Install stored functions for quotation route matching if PostgreSQL
+	// 10. Install stored functions for quotation route matching if PostgreSQL
 	if db.Dialector.Name() == "postgres" {
 		if err := initRouteMatchingFunctions(db); err != nil {
 			if isPgProcUniqueConstraintErr(err) {
@@ -697,75 +699,84 @@ func initRouteMatchingFunctions(db *gorm.DB) error {
 		return nil
 	}
 
+	isCommodityMatchSQL := `
+CREATE OR REPLACE FUNCTION is_commodity_match(p_quotation_commodity VARCHAR, p_activity_category VARCHAR)
+RETURNS BOOLEAN AS $$
+DECLARE
+    q VARCHAR := LOWER(TRIM(COALESCE(p_quotation_commodity, '')));
+    a VARCHAR := LOWER(TRIM(COALESCE(p_activity_category, '')));
+    part TEXT;
+BEGIN
+    IF q = '' OR a = '' THEN
+        RETURN TRUE;
+    END IF;
+    IF q IN ('valuable cargo', 'general cargo', 'general', 'cargo', 'all') OR 
+       a IN ('valuable cargo', 'general cargo', 'general', 'cargo', 'all') THEN
+        RETURN TRUE;
+    END IF;
+
+    -- Strict Exact Match
+    IF q = a THEN
+        RETURN TRUE;
+    END IF;
+
+    -- Comma / Slash separated multiple commodities in quotation (e.g. 'Gold Bars, Gold Jewellery')
+    IF POSITION(',' IN q) > 0 THEN
+        FOREACH part IN ARRAY string_to_array(q, ',') LOOP
+            IF is_commodity_match(TRIM(part), a) THEN
+                RETURN TRUE;
+            END IF;
+        END LOOP;
+    END IF;
+    IF POSITION('/' IN q) > 0 THEN
+        FOREACH part IN ARRAY string_to_array(q, '/') LOOP
+            IF is_commodity_match(TRIM(part), a) THEN
+                RETURN TRUE;
+            END IF;
+        END LOOP;
+    END IF;
+
+    -- Bank Notes / Valas alias
+    IF q IN ('valas', 'bank notes', 'bank note', 'cash') AND a IN ('valas', 'bank notes', 'bank note', 'cash') THEN
+        RETURN TRUE;
+    END IF;
+
+    RETURN FALSE;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+`
+
 	isCityMatchSQL := `
 CREATE OR REPLACE FUNCTION is_city_match(city1 TEXT, city2 TEXT) 
 RETURNS BOOLEAN AS $$
 DECLARE
     c1 TEXT := LOWER(TRIM(COALESCE(city1, '')));
     c2 TEXT := LOWER(TRIM(COALESCE(city2, '')));
-    rKey TEXT;
-    region_map JSONB := '{
-        "jabodetabek": [
-            "jakarta", "dki jakarta", "bogor", "depok", "tangerang", 
-            "tangerang selatan", "tangsel", "bekasi", "jabodetabek"
-        ],
-        "jabotabek": [
-            "jakarta", "dki jakarta", "bogor", "tangerang", 
-            "tangerang selatan", "tangsel", "bekasi", "jabotabek"
-        ],
-        "bandung raya": [
-            "bandung", "kota bandung", "kabupaten bandung", "bandung barat", 
-            "cimahi", "bandung raya"
-        ],
-        "surabaya raya": [
-            "surabaya", "sidoarjo", "gresik", "surabaya raya"
-        ],
-        "solo raya": [
-            "solo", "surakarta", "sukoharjo", "karanganyar", "klaten", 
-            "boyolali", "sragen", "solo raya"
-        ],
-        "bali": [
-            "bali", "kuta", "denpasar", "badung", "sanur", "ubud", "nusa dua", "nusadua"
-        ],
-        "yogyakarta": [
-            "yogyakarta", "jogja", "yogya", "diy"
-        ],
-        "lampung": [
-            "lampung", "bandar lampung", "tanjung karang", "tanjungkarang"
-        ]
-    }'::JSONB;
+    part TEXT;
 BEGIN
     IF c1 = '' OR c2 = '' THEN
         RETURN FALSE;
     END IF;
-
-    -- Strip common prefixes like 'bri kc ', 'kc ', 'kcp '
-    c1 := REGEXP_REPLACE(c1, '^(bri\s+kc\s+|bri\s+kcp\s+|kc\s+|kcp\s+|kantor\s+cabang\s+)', '');
-    c2 := REGEXP_REPLACE(c2, '^(bri\s+kc\s+|bri\s+kcp\s+|kc\s+|kcp\s+|kantor\s+cabang\s+)', '');
 
     -- 1. Exact Match
     IF c1 = c2 THEN
         RETURN TRUE;
     END IF;
 
-    -- 2. General Region Check (Bi-directional region key)
-    IF (region_map ? c1 AND region_map->c1 @> to_jsonb(c2)) OR
-       (region_map ? c2 AND region_map->c2 @> to_jsonb(c1)) THEN
-        RETURN TRUE;
+    -- 2. Slash delimiter split check (e.g. 'jakarta/surabaya' matching 'jakarta' or 'surabaya')
+    IF POSITION('/' IN c1) > 0 THEN
+        FOREACH part IN ARRAY string_to_array(c1, '/') LOOP
+            IF is_city_match(TRIM(part), c2) THEN
+                RETURN TRUE;
+            END IF;
+        END LOOP;
     END IF;
-
-    -- Cross-check elements within any region list (e.g. kuta and bali)
-    FOR rKey IN SELECT jsonb_object_keys(region_map) LOOP
-        IF (region_map->rKey @> to_jsonb(c1)) AND (region_map->rKey @> to_jsonb(c2)) THEN
-            RETURN TRUE;
-        END IF;
-    END LOOP;
-
-    -- 3. Prefix / Word Match (e.g. 'Semarang Pandanaran' starts with 'Semarang')
-    IF length(c1) >= 4 AND length(c2) >= 4 THEN
-        IF c1 LIKE c2 || ' %' OR c2 LIKE c1 || ' %' THEN
-            RETURN TRUE;
-        END IF;
+    IF POSITION('/' IN c2) > 0 THEN
+        FOREACH part IN ARRAY string_to_array(c2, '/') LOOP
+            IF is_city_match(c1, TRIM(part)) THEN
+                RETURN TRUE;
+            END IF;
+        END LOOP;
     END IF;
 
     RETURN FALSE;
@@ -908,8 +919,10 @@ BEGIN
             END AS precedence_desc
 
         FROM quotation_routes qr
+        JOIN quotations q ON q.quotation_id = qr.quotation_id AND q.deleted_at IS NULL
         WHERE qr.quotation_id = p_quotation_id
           AND qr.deleted_at IS NULL
+          AND is_commodity_match(q.commodity, a.category)
           AND qr.route_type = CASE 
               WHEN LOWER(COALESCE(a.shipment, '')) LIKE '%export%' THEN 'export'
               WHEN LOWER(COALESCE(a.shipment, '')) LIKE '%import%' THEN 'import'
@@ -958,6 +971,10 @@ $$;
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(718293847192)").Error; err != nil {
 			return fmt.Errorf("failed to acquire route matching advisory lock: %w", err)
+		}
+
+		if err := tx.Exec(isCommodityMatchSQL).Error; err != nil {
+			return fmt.Errorf("failed to create is_commodity_match function: %w", err)
 		}
 
 		if err := tx.Exec(isCityMatchSQL).Error; err != nil {
@@ -1394,6 +1411,7 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_quotations_method ON quotations (shipping_method)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_status ON quotations (status)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_validity_date ON quotations (validity_date)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_accepted_date ON quotations (accepted_date)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_deleted ON quotations (deleted_at)",
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotation_route_carrier ON quotation_routes (quotation_id, route_name, COALESCE(carrier_code, '')) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_routes_quotation ON quotation_routes (quotation_id)",

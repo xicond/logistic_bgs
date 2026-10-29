@@ -2297,6 +2297,17 @@ func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
 	// Charge amount = 321.51 * 2.0 = 643.02 USD
 	assert.InDelta(t, 643.02, row.Charges["Handling Per Troy Ounce"], 0.01)
 
+	// Verify Excel generation sets header to "Weight (Tr.Oz)" for Troy Ounce client
+	excelBytes, _, err := svc.GenerateExcel(ctx, filter)
+	require.NoError(t, err)
+	f, err := excelize.OpenReader(bytes.NewReader(excelBytes))
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	// For single header or activity header row, check column 7
+	valG4, _ := f.GetCellValue("Proforma Invoice", "G4")
+	valG5, _ := f.GetCellValue("Proforma Invoice", "G5")
+	assert.True(t, valG4 == "Weight (Tr.Oz)" || valG5 == "Weight (Tr.Oz)", "Expected Weight (Tr.Oz) in header")
+
 	// 2. Client with WeightTroyounce and custom rate (e.g. 32.0)
 	rate32_0 := 32.0
 	clientLegacy := models.Client{
@@ -2364,6 +2375,149 @@ func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
 	rowLegacy := resLegacy.Rows[0]
 	assert.InDelta(t, 160.0, rowLegacy.ChargeableWeight, 0.001)
 	assert.InDelta(t, 320.0, rowLegacy.Charges["Handling Per Troy Ounce"], 0.01)
+}
+
+func TestProformaService_WeightCeilDecimals_TroyounceAndKg(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	actDate := time.Date(2026, 6, 5, 0, 0, 0, 0, time.UTC)
+	exRate := models.ExchangeRate{
+		KursType:     models.KursKMK,
+		DateValidity: actDate,
+		Rate:         16000.0,
+		CurrencyCode: "USD",
+	}
+	require.NoError(t, dbInstance.DB.Create(&exRate).Error)
+
+	rateRate := 10.0
+
+	// 1. Client TroyOunce: should round up to 2 decimals behind comma
+	rate32_151 := 32.151
+	clientTroy := models.Client{
+		Nama:          "PT Troy Ounce Precision",
+		Kurs:          models.KursKMK,
+		WeightType:    models.WeightTroyounce,
+		TroyounceRate: &rate32_151,
+	}
+	require.NoError(t, dbInstance.DB.Create(&clientTroy).Error)
+
+	quoTroy := models.Quotation{
+		ClientID:       &clientTroy.ClientID,
+		ClientName:     clientTroy.Nama,
+		QuotationNo:    "QUO-TROY-PRECISION",
+		ShippingMethod: "Air Domestic",
+		Status:         "Issued",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Bali",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Bali",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Handling",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						RateAmount:   &rateRate,
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quoTroy).Error)
+
+	// 10.0001 kg * 32.151 = 321.5132151 -> Ceil to 2 decimals = 321.52 Troy Ounce
+	actTroy := models.Activity{
+		InstructionNo: "CGO-TROY-CEIL-01",
+		ClientID:      &clientTroy.ClientID,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Bali",
+		WeightNetto:   10.0001,
+		WeightGross:   12.0,
+		ValueUSD:      100.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actTroy).Error)
+
+	resTroy, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:     &clientTroy.ClientID,
+		StartDate:    "2026-06-01",
+		DueDate:      "2026-06-30",
+		ExchangeRate: 16000.0,
+	})
+	require.NoError(t, err)
+	require.Len(t, resTroy.Rows, 1)
+	assert.Equal(t, 321.52, resTroy.Rows[0].ChargeableWeight)
+	// Price = 321.52 * $10.0 = $3215.20 (no lingering decimals from 321.5132151 * 10 = 3215.132...)
+	assert.Equal(t, 3215.2, resTroy.Rows[0].Charges["Handling"])
+
+	// 2. Client Kg (Net): should round up to 3 decimals behind comma
+	clientKg := models.Client{
+		Nama:       "PT Kg Precision",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightNet,
+	}
+	require.NoError(t, dbInstance.DB.Create(&clientKg).Error)
+
+	quoKg := models.Quotation{
+		ClientID:       &clientKg.ClientID,
+		ClientName:     clientKg.Nama,
+		QuotationNo:    "QUO-KG-PRECISION",
+		ShippingMethod: "Air Domestic",
+		Status:         "Issued",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Bali",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Bali",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Handling",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerKg,
+						RateAmount:   &rateRate,
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quoKg).Error)
+
+	// 10.0001 kg -> Ceil to 3 decimals = 10.001 kg
+	actKg := models.Activity{
+		InstructionNo: "CGO-KG-CEIL-01",
+		ClientID:      &clientKg.ClientID,
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		Category:      "General Cargo",
+		Shipment:      "Domestic",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Bali",
+		WeightNetto:   10.0001,
+		WeightGross:   12.0,
+		ValueUSD:      100.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actKg).Error)
+
+	resKg, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:     &clientKg.ClientID,
+		StartDate:    "2026-06-01",
+		DueDate:      "2026-06-30",
+		ExchangeRate: 16000.0,
+	})
+	require.NoError(t, err)
+	require.Len(t, resKg.Rows, 1)
+	assert.Equal(t, 10.001, resKg.Rows[0].ChargeableWeight)
+	// Price = 10.001 * $10.0 = $100.01 (no lingering decimals from 10.0001 * 10 = 100.001)
+	assert.Equal(t, 100.01, resKg.Rows[0].Charges["Handling"])
 }
 
 func TestProformaService_PerKg_WeightTiersAndMinimum(t *testing.T) {
@@ -2653,10 +2807,226 @@ func TestProformaService_PerVaulting(t *testing.T) {
 	// Verify Activity 1 (3 nights)
 	r1 := rowMap["CGO-VAULT-01"]
 	assert.Equal(t, 150.0, r1.Charges["Vaulting Charge"])
-	assert.Equal(t, 15.0, r1.Charges["Vaulting Handling"]) // 10% of 150 = 15
+	assert.Equal(t, 1000.0, r1.Charges["Vaulting Handling"]) // 10% of ValueUSD $10,000 = $1,000
 
 	// Verify Activity 2 (0 nights)
 	r2 := rowMap["CGO-VAULT-02"]
 	assert.Equal(t, 0.0, r2.Charges["Vaulting Charge"])
 	assert.Equal(t, 0.0, r2.Charges["Vaulting Handling"])
+
+	// Test IDR Invoice with Bank Notes: CurAmount -> USD -> percentage -> IDR
+	t.Run("IDR_BankNotes_PerVaulting", func(t *testing.T) {
+		clientBN := models.Client{
+			Nama:       "PT Bank Central IDR",
+			Kurs:       models.KursKMK,
+			WeightType: models.WeightGross,
+		}
+		require.NoError(t, dbInstance.DB.Create(&clientBN).Error)
+
+		quotationIDR := models.Quotation{
+			ClientID:       &clientBN.ClientID,
+			ClientName:     clientBN.Nama,
+			QuotationNo:    "QUO-BN-01",
+			Commodity:      "Bank Notes",
+			ShippingMethod: "Air Domestic",
+			Status:         models.QuotationStatusAccepted,
+			Routes: []models.QuotationRoute{
+				{
+					RouteName:       "Jakarta to Bandung",
+					RouteType:       models.RouteDomestic,
+					OriginName:      "Jakarta",
+					DestinationName: "Bandung",
+					SortOrder:       1,
+					PricingItems: []models.QuotationPricingItem{
+						{
+							ChargeName:   "Base Charge",
+							ChargeDenom:  models.ChargeDenomIDR,
+							ChargeMatrix: models.ChargeMatrixPerShipment,
+							RateAmount:   floatPtr(5000000.0),
+							SortOrder:    1,
+						},
+						{
+							ChargeName:   "Vaulting Charge",
+							ChargeDenom:  models.ChargeDenomIDR,
+							ChargeMatrix: models.ChargeMatrixPerNight,
+							RateAmount:   floatPtr(500000.0),
+							SortOrder:    2,
+						},
+						{
+							ChargeName:   "Vaulting Handling",
+							ChargeDenom:  models.ChargeDenomPercent,
+							ChargeMatrix: models.ChargeMatrixPerVaulting,
+							RateAmount:   floatPtr(2.0), // 2% of ValueUSD converted to IDR
+							SortOrder:    3,
+						},
+					},
+				},
+			},
+		}
+		require.NoError(t, dbInstance.DB.Create(&quotationIDR).Error)
+
+		// Activity with 1 night stay (2026-05-10 to 2026-05-11), Bank Notes CurAmount IDR: 80,000,000
+		startBN := time.Date(2026, 5, 10, 8, 0, 0, 0, time.UTC)
+		dueBN := time.Date(2026, 5, 11, 10, 0, 0, 0, time.UTC)
+		actBN := models.Activity{
+			ClientID:      &clientBN.ClientID,
+			Client:        clientBN.Nama,
+			InstructionNo: "CGO-BN-VAULT-01",
+			Category:      "Bank Notes",
+			CurAmount:     "IDR: 80000000",
+			StartDate:     &startBN,
+			DueDate:       &dueBN,
+			FromLocation:  "Jakarta",
+			ToLocation:    "Bandung",
+			WeightGross:   20.0,
+		}
+		require.NoError(t, dbInstance.DB.Create(&actBN).Error)
+
+		resBN, err := svc.Generate(ctx, models.ProformaFilter{
+			ClientID:     &clientBN.ClientID,
+			StartDate:    "2026-05-01",
+			DueDate:      "2026-05-31",
+			ExchangeRate: 16000.0,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, resBN)
+		require.Len(t, resBN.Rows, 1)
+
+		rowBN := resBN.Rows[0]
+		// Vaulting: 1 night * 500,000 = 500,000 IDR
+		assert.Equal(t, 500000.0, rowBN.Charges["Vaulting Charge"])
+		// CurAmount 80,000,000 IDR / 16,000 = 5,000 USD
+		// 2% of 5,000 USD = 100 USD
+		// 100 USD * 16,000 = 1,600,000 IDR
+		assert.Equal(t, 1600000.0, rowBN.Charges["Vaulting Handling"])
+	})
 }
+
+func TestProformaService_CommodityRouteMatching(t *testing.T) {
+	dbInstance := setupTestDB(t)
+
+	// 1. Seed Client
+	client := models.Client{
+		Nama:       "PT Multi Commodity Mining",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// 2. Seed Gold Quotation: Base Charge = 3000 USD
+	qGold := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-GOLD-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold Bars",
+		Status:         "Accepted",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Benete - Jakarta (Gold)",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(3000.0),
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&qGold).Error)
+
+	// 3. Seed Silver Quotation: Base Charge = 1500 USD
+	qSilver := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-SILVER-001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver Granules",
+		Status:         "Accepted",
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Benete - Jakarta (Silver)",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(1500.0),
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&qSilver).Error)
+
+	// 4. Seed Activities on the same route but with distinct commodities
+	actDate := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	actGold := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "ACT-GOLD-01",
+		Category:      "Gold Bars",
+		FromLocation:  "Benete",
+		ToLocation:    "Jakarta",
+		Shipment:      "Domestic",
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		WeightGross:   50.0,
+		ValueUSD:      100000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actGold).Error)
+
+	actSilver := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "ACT-SILVER-01",
+		Category:      "Silver Granules",
+		FromLocation:  "Benete",
+		ToLocation:    "Jakarta",
+		Shipment:      "Domestic",
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		WeightGross:   100.0,
+		ValueUSD:      20000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actSilver).Error)
+
+	// 5. Generate Proforma
+	ctx := context.Background()
+	svc := services.NewProformaService(dbInstance)
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-08-01",
+		DueDate:      "2026-08-02",
+		ExchangeRate: 16000.0,
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 2)
+
+	rowMap := make(map[string]models.ProformaActivityRow)
+	for _, r := range res.Rows {
+		rowMap[r.InstructionNo] = r
+	}
+
+	// Gold activity should match Gold quotation route ($3000)
+	goldRow := rowMap["ACT-GOLD-01"]
+	assert.Equal(t, "Benete - Jakarta (Gold)", goldRow.MatchedRouteName)
+	assert.Equal(t, 3000.0, goldRow.Charges["Base Charge"])
+
+	// Silver activity should match Silver quotation route ($1500)
+	silverRow := rowMap["ACT-SILVER-01"]
+	assert.Equal(t, "Benete - Jakarta (Silver)", silverRow.MatchedRouteName)
+	assert.Equal(t, 1500.0, silverRow.Charges["Base Charge"])
+}
+

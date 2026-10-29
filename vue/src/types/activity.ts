@@ -123,6 +123,7 @@ export interface CreateActivityDTO {
 }
 
 export interface UpdateActivityDTO extends Partial<CreateActivityDTO> { }
+export type ActivityRequest = CreateActivityDTO
 
 export interface ImportWarning {
   row: number

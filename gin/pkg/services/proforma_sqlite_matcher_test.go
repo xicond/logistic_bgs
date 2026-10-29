@@ -1,0 +1,204 @@
+package services
+
+import (
+	"context"
+	"strings"
+
+	"logistic_bgs/pkg/models"
+)
+
+// init registers the SQLite mock route matcher for unit tests running against SQLite.
+// This is strictly inside a _test.go file so it is NEVER compiled into production builds.
+func init() {
+	testRouteMatcherHook = sqliteTestRouteMatcher
+}
+
+func sqliteTestRouteMatcher(
+	_ context.Context,
+	quotations []models.Quotation,
+	activities []models.Activity,
+	client *models.Client,
+	routesByID map[uint]*models.QuotationRoute,
+) map[uint]*models.QuotationRoute {
+	matchedMap := make(map[uint]*models.QuotationRoute, len(activities))
+	var allRoutes []models.QuotationRoute
+	routeCommodityMap := make(map[uint]string)
+	for i := range quotations {
+		for j := range quotations[i].Routes {
+			r := &quotations[i].Routes[j]
+			routeCommodityMap[r.RouteID] = quotations[i].Commodity
+			allRoutes = append(allRoutes, *r)
+		}
+	}
+
+	for _, act := range activities {
+		shipmentLower := strings.ToLower(strings.TrimSpace(act.Shipment))
+		var targetRouteType models.RouteType = models.RouteDomestic
+		if strings.Contains(shipmentLower, "export") {
+			targetRouteType = models.RouteExport
+		} else if strings.Contains(shipmentLower, "import") {
+			targetRouteType = models.RouteImport
+		}
+		if r := matchRouteTestFallback(allRoutes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, routeCommodityMap, client); r != nil {
+			matchedMap[act.ID] = routesByID[r.RouteID]
+		}
+	}
+
+	return matchedMap
+}
+
+func isCityMatchTestFallback(city1, city2 string) bool {
+	c1 := strings.ToLower(strings.TrimSpace(city1))
+	c2 := strings.ToLower(strings.TrimSpace(city2))
+	if c1 == "" || c2 == "" {
+		return false
+	}
+	if c1 == c2 {
+		return true
+	}
+	if strings.Contains(c1, "/") {
+		for _, part := range strings.Split(c1, "/") {
+			if isCityMatchTestFallback(strings.TrimSpace(part), c2) {
+				return true
+			}
+		}
+	}
+	if strings.Contains(c2, "/") {
+		for _, part := range strings.Split(c2, "/") {
+			if isCityMatchTestFallback(c1, strings.TrimSpace(part)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func matchRouteTestFallback(
+	routes []models.QuotationRoute,
+	rType models.RouteType,
+	from, to string,
+	fromPostCode, toPostCode *string,
+	actCategory string,
+	routeCommodityMap map[uint]string,
+	client *models.Client,
+) *models.QuotationRoute {
+	trimmedFrom := strings.TrimSpace(from)
+	trimmedTo := strings.TrimSpace(to)
+	var trimmedFromPost string
+	if fromPostCode != nil {
+		trimmedFromPost = strings.TrimSpace(*fromPostCode)
+	}
+	var trimmedToPost string
+	if toPostCode != nil {
+		trimmedToPost = strings.TrimSpace(*toPostCode)
+	}
+
+	isEligible := func(r *models.QuotationRoute) bool {
+		if r.RouteType != rType {
+			return false
+		}
+		if routeCommodityMap != nil {
+			if qComm, ok := routeCommodityMap[r.RouteID]; ok {
+				if !isCommodityMatch(qComm, actCategory) {
+					return false
+				}
+			}
+		}
+		if rType == models.RouteExport && client != nil && client.CarrierCode != nil && *client.CarrierCode != "" {
+			if !strings.EqualFold(strings.TrimSpace(r.CarrierCode), strings.TrimSpace(*client.CarrierCode)) {
+				return false
+			}
+		}
+		return true
+	}
+
+	type matchComboChecker func(r *models.QuotationRoute, reverse bool) bool
+
+	combos := []matchComboChecker{
+		// 1. OriginPostCode - DestPostCode
+		func(r *models.QuotationRoute, reverse bool) bool {
+			rOrigPost := strings.TrimSpace(r.OriginPostCode)
+			rDestPost := strings.TrimSpace(r.DestPostCode)
+			if rOrigPost == "" || rDestPost == "" {
+				return false
+			}
+			if !reverse {
+				return trimmedFromPost != "" && trimmedToPost != "" &&
+					strings.EqualFold(rOrigPost, trimmedFromPost) && strings.EqualFold(rDestPost, trimmedToPost)
+			}
+			return trimmedToPost != "" && trimmedFromPost != "" &&
+				strings.EqualFold(rOrigPost, trimmedToPost) && strings.EqualFold(rDestPost, trimmedFromPost)
+		},
+		// 2. OriginPostCode - DestinationName
+		func(r *models.QuotationRoute, reverse bool) bool {
+			rOrigPost := strings.TrimSpace(r.OriginPostCode)
+			rDest := strings.TrimSpace(r.DestinationName)
+			if rOrigPost == "" || rDest == "" {
+				return false
+			}
+			if !reverse {
+				return trimmedFromPost != "" && trimmedTo != "" &&
+					strings.EqualFold(rOrigPost, trimmedFromPost) && isCityMatchTestFallback(rDest, trimmedTo)
+			}
+			return trimmedToPost != "" && trimmedFrom != "" &&
+				strings.EqualFold(rOrigPost, trimmedToPost) && isCityMatchTestFallback(rDest, trimmedFrom)
+		},
+		// 3. OriginName - DestPostCode
+		func(r *models.QuotationRoute, reverse bool) bool {
+			rOrig := strings.TrimSpace(r.OriginName)
+			rDestPost := strings.TrimSpace(r.DestPostCode)
+			if rOrig == "" || rDestPost == "" {
+				return false
+			}
+			if !reverse {
+				return trimmedFrom != "" && trimmedToPost != "" &&
+					isCityMatchTestFallback(rOrig, trimmedFrom) && strings.EqualFold(rDestPost, trimmedToPost)
+			}
+			return trimmedTo != "" && trimmedFromPost != "" &&
+				isCityMatchTestFallback(rOrig, trimmedTo) && strings.EqualFold(rDestPost, trimmedFromPost)
+		},
+		// 4. OriginName - DestinationName
+		func(r *models.QuotationRoute, reverse bool) bool {
+			rOrig := strings.TrimSpace(r.OriginName)
+			rDest := strings.TrimSpace(r.DestinationName)
+			if rOrig == "" || rDest == "" {
+				return false
+			}
+			if !reverse {
+				return trimmedFrom != "" && trimmedTo != "" &&
+					isCityMatchTestFallback(rOrig, trimmedFrom) && isCityMatchTestFallback(rDest, trimmedTo)
+			}
+			return trimmedTo != "" && trimmedFrom != "" &&
+				isCityMatchTestFallback(rOrig, trimmedTo) && isCityMatchTestFallback(rDest, trimmedFrom)
+		},
+	}
+
+	for _, check := range combos {
+		for i := range routes {
+			r := &routes[i]
+			if isEligible(r) && check(r, false) {
+				return r
+			}
+		}
+		for i := range routes {
+			r := &routes[i]
+			if isEligible(r) && r.Viseverse && check(r, true) {
+				return r
+			}
+		}
+	}
+
+	if rType == models.RouteDomestic {
+		for i := range routes {
+			r := &routes[i]
+			if r.RouteType == models.RouteDomestic {
+				if strings.TrimSpace(r.OriginName) == "" && strings.TrimSpace(r.DestinationName) == "" &&
+					strings.TrimSpace(r.OriginPostCode) == "" && strings.TrimSpace(r.DestPostCode) == "" {
+					return r
+				}
+			}
+		}
+	}
+
+	return nil
+}

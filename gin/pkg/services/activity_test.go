@@ -56,19 +56,20 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	box := 1.0
 	valUSD := 109847.22
 	uomKg := models.ActivityUoMKg
-	actReq1 := models.CreateActivityRequest{
-		Client:        "Luvitasindo, PT", // normalized should match PT. Luvitasindo
-		InstructionNo: "CGO01260712002",
-		ORNumber:      "106300360827",
+	sPtr := models.StringPtr
+	actReq1 := models.ActivityRequest{
+		Client:        sPtr("Luvitasindo, PT"), // normalized should match PT. Luvitasindo
+		InstructionNo: sPtr("CGO01260712002"),
+		ORNumber:      sPtr("106300360827"),
 		UoM:           &uomKg,
-		FromLocation:  "Jakarta",
-		ToLocation:    "Medan",
-		FromAddress:   "Jl. Sudirman No. 1, Jakarta",
-		ToAddress:     "Jl. Gatot Subroto No. 2, Medan",
-		Method:        "Air Cargo",
-		Shipment:      "Domestic",
-		Start:         "2026-07-13",
-		Due:           "2026-07-14",
+		FromLocation:  sPtr("Jakarta"),
+		ToLocation:    sPtr("Medan"),
+		FromAddress:   sPtr("Jl. Sudirman No. 1, Jakarta"),
+		ToAddress:     sPtr("Jl. Gatot Subroto No. 2, Medan"),
+		Method:        sPtr("Air Cargo"),
+		Shipment:      sPtr("Domestic"),
+		Start:         sPtr("2026-07-13"),
+		Due:           sPtr("2026-07-14"),
 		WeightGross:   &weight,
 		Box:           &box,
 		ValueUSD:      &valUSD,
@@ -100,14 +101,14 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	}
 
 	// 2. Create activity where client does NOT match any registered client
-	actReq2 := models.CreateActivityRequest{
-		Client:        "Unknown Unregistered Client",
-		InstructionNo: "CGO99999999999",
-		ORNumber:      "999999999999",
-		FromLocation:  "Bandung",
-		ToLocation:    "Surabaya",
-		Start:         "2026-07-15",
-		Due:           "2026-07-16",
+	actReq2 := models.ActivityRequest{
+		Client:        sPtr("Unknown Unregistered Client"),
+		InstructionNo: sPtr("CGO99999999999"),
+		ORNumber:      sPtr("999999999999"),
+		FromLocation:  sPtr("Bandung"),
+		ToLocation:    sPtr("Surabaya"),
+		Start:         sPtr("2026-07-15"),
+		Due:           sPtr("2026-07-16"),
 	}
 
 	act2, err := svc.Create(ctx, &actReq2, "admin")
@@ -122,10 +123,10 @@ func TestActivityServiceCRUDAndClientLookup(t *testing.T) {
 	}
 
 	// 3. Collision check: Attempting to create activity with duplicate Instruction No.
-	dupReq := models.CreateActivityRequest{
-		Client:        "Duplicate Test Client",
-		InstructionNo: "CGO01260712002", // already used by act1
-		ORNumber:      "123456789",
+	dupReq := models.ActivityRequest{
+		Client:        sPtr("Duplicate Test Client"),
+		InstructionNo: sPtr("CGO01260712002"), // already used by act1
+		ORNumber:      sPtr("123456789"),
 	}
 	_, errDup := svc.Create(ctx, &dupReq, "admin")
 	if !errors.Is(errDup, services.ErrInstructionNoTaken) {
@@ -606,13 +607,14 @@ func TestActivityService_PostCodeExtraction(t *testing.T) {
 	}
 
 	// 1. Create with addresses containing 5-digit post codes
-	req := models.CreateActivityRequest{
-		Client:        client.Nama,
-		InstructionNo: "INS-POSTCODE-001",
-		FromLocation:  "Jakarta",
-		FromAddress:   "Gedung Artha Graha Lt. 15, Jl. Jend Sudirman Kav 52-53, Jakarta 12190",
-		ToLocation:    "Surabaya",
-		ToAddress:     "Jl. Pemuda No. 33-37, Surabaya 60271",
+	sPtr := models.StringPtr
+	req := models.ActivityRequest{
+		Client:        sPtr(client.Nama),
+		InstructionNo: sPtr("INS-POSTCODE-001"),
+		FromLocation:  sPtr("Jakarta"),
+		FromAddress:   sPtr("Gedung Artha Graha Lt. 15, Jl. Jend Sudirman Kav 52-53, Jakarta 12190"),
+		ToLocation:    sPtr("Surabaya"),
+		ToAddress:     sPtr("Jl. Pemuda No. 33-37, Surabaya 60271"),
 	}
 
 	created, err := svc.Create(ctx, &req, "test_admin")
@@ -666,14 +668,15 @@ func TestActivityService_Update_AllVueParameters(t *testing.T) {
 	}
 
 	// 1. Create base activity
-	created, err := svc.Create(ctx, &models.CreateActivityRequest{
+	sPtr := models.StringPtr
+	created, err := svc.Create(ctx, &models.ActivityRequest{
 		ClientID:      &client.ClientID,
-		Client:        "PT. Antam Logistik",
-		InstructionNo: "INS-VUE-SYNC-001",
-		FromLocation:  "Jakarta",
-		ToLocation:    "Surabaya",
-		Start:         "2026-10-01",
-		Due:           "2026-10-05",
+		Client:        sPtr("PT. Antam Logistik"),
+		InstructionNo: sPtr("INS-VUE-SYNC-001"),
+		FromLocation:  sPtr("Jakarta"),
+		ToLocation:    sPtr("Surabaya"),
+		Start:         sPtr("2026-10-01"),
+		Due:           sPtr("2026-10-05"),
 	}, "test_creator")
 	if err != nil {
 		t.Fatalf("Failed to create activity: %v", err)

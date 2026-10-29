@@ -3,6 +3,7 @@ package services_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/services"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/xuri/excelize/v2"
 )
 
@@ -33,7 +36,7 @@ func TestQuotationService_CRUD(t *testing.T) {
 	rateAmountBase := 3000.0
 	rateAmountFreight := 10.55
 	rateAmountInsurance := 0.005
-	validityDate := time.Date(2025, 5, 20, 0, 0, 0, 0, time.UTC)
+	validityDate := time.Now().AddDate(0, 1, 0)
 
 	// 2. Create Quotation (Domestic Silver)
 	q1 := models.Quotation{
@@ -43,7 +46,7 @@ func TestQuotationService_CRUD(t *testing.T) {
 		ShippingMethod:    "Air Domestic",
 		Commodity:         "Silver",
 		QuotationValidity: "20th May 2025",
-		ValidityDate:      &validityDate,
+		ValidityDate:      models.DateOnlyPtr(validityDate),
 		Remark:            "Initial Note Reference",
 		Status:            "Draft",
 		CreatedBy:         "admin",
@@ -130,8 +133,8 @@ func TestQuotationService_CRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List failed: %v", err)
 	}
-	if listRes.Total != 1 || len(listRes.Items) != 1 {
-		t.Fatalf("Expected total 1, got total=%d items=%d", listRes.Total, len(listRes.Items))
+	if listRes.Total != 1 || len(listRes.Data) != 1 {
+		t.Fatalf("Expected total 1, got total=%d data=%d", listRes.Total, len(listRes.Data))
 	}
 
 	// 6. Update Quotation
@@ -1753,6 +1756,374 @@ func TestQuotationService_StatusPermissions(t *testing.T) {
 		t.Fatalf("Expected ErrQuotationLocked on Delete, got: %v", err)
 	}
 }
+
+func TestQuotationService_AcceptedDateAndValidityDate(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	// 1. Create client
+	client := models.Client{
+		Nama: "PT Accepted Date Test Client",
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	vDate := time.Date(2026, 6, 30, 0, 0, 0, 0, time.UTC)
+
+	// 2. Create Quotation in Draft status
+	quoDraft := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-TEST-ACCEPTED-01",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   models.DateOnlyPtr(vDate),
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &quoDraft))
+	assert.Nil(t, quoDraft.AcceptedDate, "AcceptedDate should be nil for Draft quotation")
+	assert.NotNil(t, quoDraft.ValidityDate)
+	assert.Equal(t, "2026-06-30", quoDraft.ValidityDate.String())
+
+	// Verify JSON serialization of ValidityDate produces YYYY-MM-DD
+	jsonBytes, err := json.Marshal(quoDraft)
+	require.NoError(t, err)
+	assert.Contains(t, string(jsonBytes), `"validity_date":"2026-06-30"`)
+
+	// 3. Update status to Accepted -> AcceptedDate must be populated
+	timeBefore := time.Now().Add(-1 * time.Second)
+	updated, err := svc.Update(ctx, quoDraft.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusAccepted,
+	}, "admin")
+	require.NoError(t, err)
+	require.NotNil(t, updated.AcceptedDate, "AcceptedDate should be set when status becomes Accepted")
+	assert.True(t, updated.AcceptedDate.After(timeBefore), "AcceptedDate should be recent")
+	firstAcceptedDate := *updated.AcceptedDate
+
+	// 4. Update Remark while status stays Accepted -> AcceptedDate should NOT change
+	time.Sleep(10 * time.Millisecond)
+	updatedRemark, err := svc.Update(ctx, quoDraft.QuotationID, &models.Quotation{
+		Remark: "Updated note",
+	}, "admin")
+	require.NoError(t, err)
+	require.NotNil(t, updatedRemark.AcceptedDate)
+	assert.Equal(t, firstAcceptedDate.UnixNano(), updatedRemark.AcceptedDate.UnixNano(), "AcceptedDate should not change on non-status update")
+
+	// 5. Change to Expired, then back to Accepted -> AcceptedDate MUST be updated to new timestamp
+	_, err = svc.Update(ctx, quoDraft.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusExpired,
+	}, "admin")
+	require.NoError(t, err)
+
+	time.Sleep(50 * time.Millisecond)
+	timeBeforeReaccept := time.Now().Add(-1 * time.Second)
+	reaccepted, err := svc.Update(ctx, quoDraft.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusAccepted,
+	}, "admin")
+	require.NoError(t, err)
+	require.NotNil(t, reaccepted.AcceptedDate)
+	assert.True(t, reaccepted.AcceptedDate.After(timeBeforeReaccept))
+	assert.True(t, reaccepted.AcceptedDate.After(firstAcceptedDate), "AcceptedDate should be renewed on re-acceptance")
+
+	// 6. Create quotation directly with Status = Accepted -> AcceptedDate populated on create
+	quoDirectAccepted := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-TEST-ACCEPTED-02",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   models.DateOnlyPtr(vDate),
+		Status:         models.QuotationStatusAccepted,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &quoDirectAccepted))
+	assert.NotNil(t, quoDirectAccepted.AcceptedDate, "AcceptedDate should be populated when quotation is created as Accepted")
+}
+
+func TestQuotationService_LazyAutoExpire(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama: "PT Auto Expire Test",
+		NPWP: "08.765.432.1-087.000",
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	now := time.Now()
+	pastDate1 := models.DateOnlyPtr(now.AddDate(0, 0, -2))
+	pastDate2 := models.DateOnlyPtr(now.AddDate(0, 0, -5))
+	pastDate3 := models.DateOnlyPtr(now.AddDate(0, 0, -10))
+	pastDate4 := models.DateOnlyPtr(now.AddDate(0, 0, -1))
+	futureDate1 := models.DateOnlyPtr(now.AddDate(0, 1, 0))
+	futureDate2 := models.DateOnlyPtr(now.AddDate(0, 2, 0))
+
+	// 1. Setup quotations with various statuses and validity dates
+	qDraftPast := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-01",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate1,
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &qDraftPast))
+
+	qIssuedPast := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-02",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate2,
+		Status:         models.QuotationStatusIssued,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &qIssuedPast))
+
+	acceptedTime := now.AddDate(0, 0, -15)
+	qAcceptedPast := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-03",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate3,
+		AcceptedDate:   &acceptedTime,
+		Status:         models.QuotationStatusAccepted,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &qAcceptedPast))
+
+	qRejectedPast := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-04",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate4,
+		Status:         models.QuotationStatusRejected,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &qRejectedPast))
+
+	qDraftFuture := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-05",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   futureDate1,
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &qDraftFuture))
+
+	qAcceptedFuture := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-06",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   futureDate2,
+		Status:         models.QuotationStatusAccepted,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &qAcceptedFuture))
+
+	qNoValidity := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-07",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   nil,
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "admin",
+	}
+	require.NoError(t, svc.Create(ctx, &qNoValidity))
+
+	// 2. Direct AutoExpire invocation test
+	affected, err := svc.AutoExpire(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), affected, "Should transition exactly 3 past quotations (Draft, Issued, Accepted)")
+
+	// 3. Verify DB state
+	var chkDraftPast, chkIssuedPast, chkAcceptedPast, chkRejectedPast, chkDraftFuture, chkAcceptedFuture, chkNoValidity models.Quotation
+	require.NoError(t, dbInstance.DB.First(&chkDraftPast, qDraftPast.QuotationID).Error)
+	assert.Equal(t, models.QuotationStatusExpired, chkDraftPast.Status)
+
+	require.NoError(t, dbInstance.DB.First(&chkIssuedPast, qIssuedPast.QuotationID).Error)
+	assert.Equal(t, models.QuotationStatusExpired, chkIssuedPast.Status)
+
+	require.NoError(t, dbInstance.DB.First(&chkAcceptedPast, qAcceptedPast.QuotationID).Error)
+	assert.Equal(t, models.QuotationStatusExpired, chkAcceptedPast.Status)
+	assert.NotNil(t, chkAcceptedPast.AcceptedDate, "AcceptedDate must be preserved when quotation expires")
+
+	require.NoError(t, dbInstance.DB.First(&chkRejectedPast, qRejectedPast.QuotationID).Error)
+	assert.Equal(t, models.QuotationStatusRejected, chkRejectedPast.Status, "Rejected quotation must stay Rejected")
+
+	require.NoError(t, dbInstance.DB.First(&chkDraftFuture, qDraftFuture.QuotationID).Error)
+	assert.Equal(t, models.QuotationStatusDraft, chkDraftFuture.Status, "Future draft quotation must stay Draft")
+
+	require.NoError(t, dbInstance.DB.First(&chkAcceptedFuture, qAcceptedFuture.QuotationID).Error)
+	assert.Equal(t, models.QuotationStatusAccepted, chkAcceptedFuture.Status, "Future accepted quotation must stay Accepted")
+
+	require.NoError(t, dbInstance.DB.First(&chkNoValidity, qNoValidity.QuotationID).Error)
+	assert.Equal(t, models.QuotationStatusDraft, chkNoValidity.Status, "Quotation without validity date must stay Draft")
+
+	// 4. Test Lazy sweep on Read Queries (GetByID, List, GetByQuotationNo, ListByClient)
+	// Create another past quotation via direct DB insert with Draft status
+	qLazy := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-LAZY-01",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate1,
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "tester",
+	}
+	require.NoError(t, dbInstance.DB.Create(&qLazy).Error)
+	assert.Equal(t, models.QuotationStatusDraft, qLazy.Status)
+
+	// Calling GetByID triggers lazy auto-expire
+	fetchedByID, err := svc.GetByID(ctx, qLazy.QuotationID)
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusExpired, fetchedByID.Status, "GetByID must return auto-expired status")
+
+	// Insert another past quotation directly
+	qLazyList := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-LAZY-02",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate1,
+		Status:         models.QuotationStatusIssued,
+		CreatedBy:      "tester",
+	}
+	require.NoError(t, dbInstance.DB.Create(&qLazyList).Error)
+
+	// Calling List triggers lazy auto-expire
+	listRes, err := svc.List(ctx, models.QuotationFilter{Search: "AUTO-EXP-LAZY-02"})
+	require.NoError(t, err)
+	require.Len(t, listRes.Data, 1)
+	assert.Equal(t, models.QuotationStatusExpired, listRes.Data[0].Status, "List query must return auto-expired status")
+
+	// Insert another past quotation for GetByQuotationNo
+	qLazyNo := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-LAZY-03",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate1,
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "tester",
+	}
+	require.NoError(t, dbInstance.DB.Create(&qLazyNo).Error)
+
+	fetchedByNo, err := svc.GetByQuotationNo(ctx, "AUTO-EXP-LAZY-03")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusExpired, fetchedByNo.Status, "GetByQuotationNo must return auto-expired status")
+
+	// Insert another past quotation for ListByClient
+	qLazyClient := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-LAZY-04",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate1,
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "tester",
+	}
+	require.NoError(t, dbInstance.DB.Create(&qLazyClient).Error)
+
+	clientQuotations, err := svc.ListByClient(ctx, client.ClientID)
+	require.NoError(t, err)
+	for _, cq := range clientQuotations {
+		if cq.QuotationNo == "AUTO-EXP-LAZY-04" {
+			assert.Equal(t, models.QuotationStatusExpired, cq.Status, "ListByClient must return auto-expired status")
+		}
+	}
+}
+
+func TestQuotationService_AutoQuotationNo(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama: "PT Auto Number Test",
+		NPWP: "07.654.321.0-987.000",
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	now := time.Now()
+	expectedPrefix := fmt.Sprintf("BGS/QUO/%04d/%02d/", now.Year(), int(now.Month()))
+
+	// 1. Initial next auto number should be 0001
+	nextNo1, err := svc.GenerateQuotationNo(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, expectedPrefix+"0001", nextNo1)
+
+	// 2. Create quotation with empty QuotationNo -> auto-assigns 0001
+	qAuto1 := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "tester",
+	}
+	require.NoError(t, svc.Create(ctx, &qAuto1))
+	assert.Equal(t, expectedPrefix+"0001", qAuto1.QuotationNo)
+
+	// 3. Next auto number should now be 0002
+	nextNo2, err := svc.GenerateQuotationNo(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, expectedPrefix+"0002", nextNo2)
+
+	// 4. Create another quotation with manual/custom number and different status (e.g. Rejected)
+	qCustom := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "CUSTOM-QUO-MANUAL/2026/XYZ",
+		ShippingMethod: "Air International",
+		Commodity:      "Silver",
+		Status:         models.QuotationStatusRejected,
+		CreatedBy:      "tester",
+	}
+	require.NoError(t, svc.Create(ctx, &qCustom))
+	assert.Equal(t, "CUSTOM-QUO-MANUAL/2026/XYZ", qCustom.QuotationNo)
+
+	// 5. Next auto number should count both quotations and increment to 0003
+	// "auto number XXXX dihitung dalam tahun yg sama, tanpa memperdulikan number atau status quotation"
+	nextNo3, err := svc.GenerateQuotationNo(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, expectedPrefix+"0003", nextNo3)
+
+	// 6. Create another quotation with empty QuotationNo -> automatically receives 0003
+	qAuto2 := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "",
+		ShippingMethod: "Sea Domestic",
+		Commodity:      "General Cargo",
+		Status:         models.QuotationStatusAccepted,
+		CreatedBy:      "tester",
+	}
+	require.NoError(t, svc.Create(ctx, &qAuto2))
+	assert.Equal(t, expectedPrefix+"0003", qAuto2.QuotationNo)
+}
+
 
 
 

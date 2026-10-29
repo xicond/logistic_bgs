@@ -150,10 +150,4 @@ type InvoiceFilter struct {
 	SortOrder     string `form:"sort_order,default=desc"`
 }
 
-// InvoicePagination wraps paginated results for invoice queries.
-type InvoicePagination struct {
-	Total int64     `json:"total"`
-	Page  int       `json:"page"`
-	Limit int       `json:"limit"`
-	Data  []Invoice `json:"data"`
-}
+

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"logistic_bgs/pkg/response"
 	"logistic_bgs/pkg/services"
@@ -30,24 +31,21 @@ func NewUserHandler(service services.UserService) *UserHandler {
 	}
 }
 
-// CreateUserRequest defines payload validation for creating a new user account.
-type CreateUserRequest struct {
-	Username string `json:"username" validate:"required,min=3,max=64"`
-	Password string `json:"password" validate:"required,min=6,max=72"`
-	FullName string `json:"full_name" validate:"omitempty,max=128"`
-	Role     string `json:"role" validate:"omitempty,max=32"`
-	IsActive *bool  `json:"is_active" validate:"omitempty"`
-	RoleIDs  []uint `json:"role_ids" validate:"omitempty,dive,db_exists=roles.id"`
-}
-
-// UpdateUserRequest defines payload validation for modifying an existing user account.
-type UpdateUserRequest struct {
-	FullName *string `json:"full_name" validate:"omitempty,max=128"`
+// UserRequest defines payload validation for creating or modifying a user account.
+type UserRequest struct {
+	Username *string `json:"username" validate:"omitempty,min=3,max=64"`
 	Password *string `json:"password" validate:"omitempty,min=6,max=72"`
+	FullName *string `json:"full_name" validate:"omitempty,max=128"`
 	Role     *string `json:"role" validate:"omitempty,max=32"`
 	IsActive *bool   `json:"is_active" validate:"omitempty"`
 	RoleIDs  *[]uint `json:"role_ids" validate:"omitempty,dive,db_exists=roles.id"`
 }
+
+// CreateUserRequest is an alias for UserRequest for backwards compatibility.
+type CreateUserRequest = UserRequest
+
+// UpdateUserRequest is an alias for UserRequest for backwards compatibility.
+type UpdateUserRequest = UserRequest
 
 // AssignUserRolesRequest defines payload validation for synchronizing user roles.
 type AssignUserRolesRequest struct {
@@ -130,13 +128,23 @@ func (h *UserHandler) Get(c *gin.Context) {
 func (h *UserHandler) Create(c *gin.Context) {
 	ctx := c.Request.Context()
 
-	var req CreateUserRequest
+	var req UserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
-	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+	valErrors := validator.ValidateStruct(ctx, &req)
+	if valErrors == nil {
+		valErrors = make(map[string][]string)
+	}
+	if req.Username == nil || strings.TrimSpace(*req.Username) == "" {
+		valErrors["username"] = append(valErrors["username"], "username is required")
+	}
+	if req.Password == nil || *req.Password == "" {
+		valErrors["password"] = append(valErrors["password"], "password is required")
+	}
+	if len(valErrors) > 0 {
 		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
@@ -146,13 +154,25 @@ func (h *UserHandler) Create(c *gin.Context) {
 		isActive = *req.IsActive
 	}
 
+	var fullName, role string
+	if req.FullName != nil {
+		fullName = *req.FullName
+	}
+	if req.Role != nil {
+		role = *req.Role
+	}
+	var roleIDs []uint
+	if req.RoleIDs != nil {
+		roleIDs = *req.RoleIDs
+	}
+
 	dto := services.CreateUserDTO{
-		Username: req.Username,
-		Password: req.Password,
-		FullName: req.FullName,
-		Role:     req.Role,
+		Username: strings.TrimSpace(*req.Username),
+		Password: *req.Password,
+		FullName: fullName,
+		Role:     role,
 		IsActive: isActive,
-		RoleIDs:  req.RoleIDs,
+		RoleIDs:  roleIDs,
 	}
 
 	user, err := h.service.Create(ctx, dto)
@@ -192,7 +212,7 @@ func (h *UserHandler) Update(c *gin.Context) {
 		return
 	}
 
-	var req UpdateUserRequest
+	var req UserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return

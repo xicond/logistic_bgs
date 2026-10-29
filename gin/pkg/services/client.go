@@ -28,13 +28,8 @@ type ClientFilter struct {
 	Limit  int
 }
 
-// ClientPagination wraps paginated client items and metadata.
-type ClientPagination struct {
-	Total int64           `json:"total"`
-	Page  int             `json:"page"`
-	Limit int             `json:"limit"`
-	Items []models.Client `json:"items"`
-}
+// ClientPagination is an alias to models.ClientPagination (models.Pagination[models.Client]).
+type ClientPagination = models.ClientPagination
 
 // ClientService defines contract operations for managing client records.
 type ClientService interface {
@@ -144,7 +139,7 @@ func (s *clientServiceImpl) List(ctx context.Context, filter ClientFilter) (*Cli
 		Total: total,
 		Page:  page,
 		Limit: limit,
-		Items: items,
+		Data:  items,
 	}, nil
 }
 

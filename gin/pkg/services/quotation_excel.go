@@ -1298,7 +1298,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 		if !exists {
 			quotationsOrder = append(quotationsOrder, currentQuoNo)
 
-			var vDate *time.Time
+			var vDate *models.DateOnly
 			if item.validityDate != "" {
 				d, errD := parseExcelDate(item.validityDate)
 				if errD != nil && d == nil {
@@ -1307,8 +1307,8 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 						QuotationNo: currentQuoNo,
 						Warning:     fmt.Sprintf("Invalid validity date '%s'", item.validityDate),
 					})
-				} else {
-					vDate = d
+				} else if d != nil {
+					vDate = models.DateOnlyPtr(*d)
 				}
 			}
 

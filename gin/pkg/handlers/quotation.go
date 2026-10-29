@@ -75,10 +75,10 @@ func (f FlexFloat) FloatPtr() *float64 {
 
 // QuotationPricingItemRequest defines payload for a single pricing line breakdown.
 type QuotationPricingItemRequest struct {
-	ItemID        *uint                `json:"item_id"`
-	ChargeName    string               `json:"charge_name" validate:"required,min=1,max=255"`
-	MinValueTier  FlexFloat            `json:"min_value_tier"`
-	MaxValueTier  FlexFloat            `json:"max_value_tier"`
+	ItemID       *uint               `json:"item_id"`
+	ChargeName   string              `json:"charge_name" validate:"required,min=1,max=255"`
+	MinValueTier FlexFloat           `json:"min_value_tier"`
+	MaxValueTier FlexFloat           `json:"max_value_tier"`
 	RateAmount   *float64            `json:"rate_amount" validate:"omitempty,gte=0"`
 	ChargeDenom  models.ChargeDenom  `json:"charge_denom" validate:"required,oneof=USD IDR Percent"`
 	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg progressive_val_per_base per_base per_vaulting per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
@@ -101,32 +101,138 @@ type QuotationRouteRequest struct {
 	PricingItems    []QuotationPricingItemRequest `json:"pricing_items" validate:"omitempty,dive"`
 }
 
-// CreateQuotationRequest defines validation rules for quotation creation payload.
-type CreateQuotationRequest struct {
-	ClientID          *uint                   `json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
-	ClientName        string                  `json:"client_name"`
-	QuotationNo       string                  `json:"quotation_no" validate:"required,min=2,max=128"`
-	ShippingMethod    string                  `json:"shipping_method" validate:"required,max=64"`
-	Commodity         string                  `json:"commodity" validate:"required,max=128"`
-	QuotationValidity string                  `json:"quotation_validity" validate:"omitempty,max=64"`
-	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,date"`
-	Remark            string                  `json:"remark"`
-	Status            string                  `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
-	Routes            []QuotationRouteRequest `json:"routes" validate:"omitempty,dive"`
-}
-
-// UpdateQuotationRequest defines validation rules for quotation update payload.
-type UpdateQuotationRequest struct {
+// QuotationRequest defines payload and validation rules for quotation creation and update requests.
+type QuotationRequest struct {
 	ClientID          *uint                   `json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
 	ClientName        *string                 `json:"client_name" validate:"omitempty,min=2,max=255"`
 	QuotationNo       *string                 `json:"quotation_no" validate:"omitempty,min=2,max=128"`
 	ShippingMethod    *string                 `json:"shipping_method" validate:"omitempty,max=64"`
 	Commodity         *string                 `json:"commodity" validate:"omitempty,max=128"`
 	QuotationValidity *string                 `json:"quotation_validity" validate:"omitempty,max=64"`
-	ValidityDate      *string                 `json:"validity_date" validate:"omitempty,date"`
+	ValidityDate      *models.DateOnly        `json:"validity_date" validate:"omitempty"`
+	AcceptedDate      *time.Time              `json:"accepted_date" validate:"omitempty"`
 	Remark            *string                 `json:"remark"`
 	Status            *string                 `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
 	Routes            []QuotationRouteRequest `json:"routes" validate:"omitempty,dive"`
+}
+
+// CreateQuotationRequest is an alias for QuotationRequest for backwards compatibility.
+type CreateQuotationRequest = QuotationRequest
+
+// UpdateQuotationRequest is an alias for QuotationRequest for backwards compatibility.
+type UpdateQuotationRequest = QuotationRequest
+
+// parseQuotationRoutes converts QuotationRouteRequest slices to models.QuotationRoute domain models
+// while validating pricing item matrix, tiering, and percentage constraints.
+func parseQuotationRoutes(reqRoutes []QuotationRouteRequest) ([]models.QuotationRoute, map[string][]string) {
+	if reqRoutes == nil {
+		return nil, nil
+	}
+	routes := make([]models.QuotationRoute, 0, len(reqRoutes))
+	for _, r := range reqRoutes {
+		rType := r.RouteType
+		if rType == "" {
+			rType = models.RouteDomestic
+		}
+		items := make([]models.QuotationPricingItem, 0, len(r.PricingItems))
+		for _, pi := range r.PricingItems {
+			if pi.ChargeDenom == models.ChargeDenomPercent {
+				if pi.RateAmount == nil || *pi.RateAmount <= 0 || *pi.RateAmount > 100 {
+					return nil, map[string][]string{
+						"rate_amount": {"RateAmount must be greater than 0 and less than or equal to 100 when charge_denom is Percent"},
+					}
+				}
+			}
+			cDenom := pi.ChargeDenom
+			if cDenom == "" {
+				cDenom = models.ChargeDenomUSD
+			}
+			cMatrix := pi.ChargeMatrix
+			if cMatrix == "" {
+				cMatrix = models.ChargeMatrixPerShipment
+			}
+			minTier := pi.MinValueTier.FloatPtr()
+			maxTier := pi.MaxValueTier.FloatPtr()
+			if !cMatrix.SupportsTiering() && !cMatrix.SupportsProgressiveTier() {
+				if minTier != nil && *minTier <= 0 {
+					minTier = nil
+				}
+				if maxTier != nil && *maxTier <= 0 {
+					maxTier = nil
+				}
+			}
+			if cMatrix == models.ChargeMatrixPercentageBase || cMatrix == models.ChargeMatrixPerVaulting || cMatrix == models.ChargeMatrixPerHolidayBase || cMatrix == models.ChargeMatrixProgressiveValPerBase {
+				if cDenom != models.ChargeDenomPercent {
+					return nil, map[string][]string{
+						"charge_denom": {fmt.Sprintf("Charge matrix '%s' requires charge_denom to be 'Percent'", cMatrix)},
+					}
+				}
+			}
+			if cMatrix == models.ChargeMatrixPerAdditionalKg {
+				if maxTier != nil && *maxTier <= 0 {
+					maxTier = nil
+				}
+				if maxTier != nil {
+					return nil, map[string][]string{
+						"max_value_tier": {"Charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed"},
+					}
+				}
+			} else if !cMatrix.SupportsTiering() {
+				if minTier != nil || maxTier != nil {
+					return nil, map[string][]string{
+						"charge_matrix": {fmt.Sprintf("Tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", cMatrix)},
+					}
+				}
+			} else if cMatrix == models.ChargeMatrixProgressiveValPerBase {
+				// progressive_val_per_base: min_value_tier is base limit threshold and max_value_tier is block interval / tolerance,
+				// so min_value_tier can validly be greater than max_value_tier.
+			} else {
+				if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
+					return nil, map[string][]string{
+						"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
+					}
+				}
+			}
+			var vatType *models.VatType = pi.IsIncludeVAT
+			if vatType != nil && *vatType == "" {
+				vatType = nil
+			}
+			var itemID uint
+			if pi.ItemID != nil {
+				itemID = *pi.ItemID
+			}
+			items = append(items, models.QuotationPricingItem{
+				ItemID:       itemID,
+				ChargeName:   pi.ChargeName,
+				MinValueTier: minTier,
+				MaxValueTier: maxTier,
+				RateAmount:   pi.RateAmount,
+				ChargeDenom:  cDenom,
+				ChargeMatrix: cMatrix,
+				IsIncludeVAT: vatType,
+				SortOrder:    pi.SortOrder,
+			})
+		}
+
+		var routeID uint
+		if r.RouteID != nil {
+			routeID = *r.RouteID
+		}
+		routes = append(routes, models.QuotationRoute{
+			RouteID:         routeID,
+			RouteName:       r.RouteName,
+			CarrierCode:     r.CarrierCode,
+			RouteType:       rType,
+			OriginName:      r.OriginName,
+			DestinationName: r.DestinationName,
+			OriginPostCode:  r.OriginPostCode,
+			DestPostCode:    r.DestPostCode,
+			Viseverse:       r.Viseverse,
+			SortOrder:       r.SortOrder,
+			PricingItems:    items,
+		})
+	}
+	return routes, nil
 }
 
 // QuotationHandler provides HTTP endpoint handlers for managing quotation pricing entities.
@@ -255,13 +361,26 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 		return
 	}
 
-	var req CreateQuotationRequest
+	var req QuotationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
 	}
 
-	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+	valErrors := validator.ValidateStruct(ctx, &req)
+	if valErrors == nil {
+		valErrors = make(map[string][]string)
+	}
+	if req.ShippingMethod == nil || strings.TrimSpace(*req.ShippingMethod) == "" {
+		valErrors["shipping_method"] = append(valErrors["shipping_method"], "shipping_method is required")
+	}
+	if req.Commodity == nil || strings.TrimSpace(*req.Commodity) == "" {
+		valErrors["commodity"] = append(valErrors["commodity"], "commodity is required")
+	}
+	if req.ClientName == nil || strings.TrimSpace(*req.ClientName) == "" {
+		valErrors["client_name"] = append(valErrors["client_name"], "client_name is required")
+	}
+	if len(valErrors) > 0 {
 		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
@@ -271,136 +390,56 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 		createdBy = "system"
 	}
 
-	clientID := req.ClientID
-	clientName := strings.TrimSpace(req.ClientName)
-	if clientName == "" {
-		response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-			"client_name": {"client_name is required"},
-		})
+	routes, routeErrors := parseQuotationRoutes(req.Routes)
+	if routeErrors != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Validation failed", routeErrors)
 		return
 	}
 
-	var validityDate *time.Time
-	if req.ValidityDate != nil && *req.ValidityDate != "" {
-		if t, err := time.Parse("2006-01-02", *req.ValidityDate); err == nil {
-			validityDate = &t
-		}
+	var quotationNo, shippingMethod, commodity, quotationValidity, remark string
+	if req.QuotationNo != nil {
+		quotationNo = strings.TrimSpace(*req.QuotationNo)
+	}
+	if req.ShippingMethod != nil {
+		shippingMethod = strings.TrimSpace(*req.ShippingMethod)
+	}
+	if req.Commodity != nil {
+		commodity = strings.TrimSpace(*req.Commodity)
+	}
+	if req.QuotationValidity != nil {
+		quotationValidity = strings.TrimSpace(*req.QuotationValidity)
+	}
+	if req.Remark != nil {
+		remark = strings.TrimSpace(*req.Remark)
+	}
+	clientName := strings.TrimSpace(*req.ClientName)
+
+	status := "Draft"
+	if req.Status != nil && strings.TrimSpace(*req.Status) != "" {
+		status = strings.TrimSpace(*req.Status)
 	}
 
-	routes := make([]models.QuotationRoute, 0, len(req.Routes))
-	for _, r := range req.Routes {
-		rType := r.RouteType
-		if rType == "" {
-			rType = models.RouteDomestic
-		}
-		items := make([]models.QuotationPricingItem, 0, len(r.PricingItems))
-		for _, pi := range r.PricingItems {
-			if pi.ChargeDenom == models.ChargeDenomPercent {
-				if pi.RateAmount == nil || *pi.RateAmount <= 0 || *pi.RateAmount > 100 {
-					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-						"rate_amount": {"RateAmount must be greater than 0 and less than or equal to 100 when charge_denom is Percent"},
-					})
-					return
-				}
-			}
-			cDenom := pi.ChargeDenom
-			if cDenom == "" {
-				cDenom = models.ChargeDenomUSD
-			}
-			cMatrix := pi.ChargeMatrix
-			if cMatrix == "" {
-				cMatrix = models.ChargeMatrixPerShipment
-			}
-			minTier := pi.MinValueTier.FloatPtr()
-			maxTier := pi.MaxValueTier.FloatPtr()
-			if !cMatrix.SupportsTiering() && !cMatrix.SupportsProgressiveTier() {
-				if minTier != nil && *minTier <= 0 {
-					minTier = nil
-				}
-				if maxTier != nil && *maxTier <= 0 {
-					maxTier = nil
-				}
-			}
-			if cMatrix == models.ChargeMatrixPercentageBase || cMatrix == models.ChargeMatrixPerVaulting || cMatrix == models.ChargeMatrixPerHolidayBase || cMatrix == models.ChargeMatrixProgressiveValPerBase {
-				if cDenom != models.ChargeDenomPercent {
-					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-						"charge_denom": {fmt.Sprintf("Charge matrix '%s' requires charge_denom to be 'Percent'", cMatrix)},
-					})
-					return
-				}
-			}
-			if cMatrix == models.ChargeMatrixPerAdditionalKg {
-				if maxTier != nil && *maxTier <= 0 {
-					maxTier = nil
-				}
-				if maxTier != nil {
-					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-						"max_value_tier": {"Charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed"},
-					})
-					return
-				}
-			} else if !cMatrix.SupportsTiering() {
-				if minTier != nil || maxTier != nil {
-					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-						"charge_matrix": {fmt.Sprintf("Tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", cMatrix)},
-					})
-					return
-				}
-			} else if cMatrix == models.ChargeMatrixProgressiveValPerBase {
-				// progressive_val_per_base: min_value_tier is base limit threshold and max_value_tier is block interval / tolerance,
-				// so min_value_tier can validly be greater than max_value_tier.
-			} else {
-				if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
-					response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-						"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
-					})
-					return
-				}
-			}
-			var vatType *models.VatType = pi.IsIncludeVAT
-			if vatType != nil && *vatType == "" {
-				vatType = nil
-			}
-			items = append(items, models.QuotationPricingItem{
-				ChargeName:   pi.ChargeName,
-				MinValueTier: minTier,
-				MaxValueTier: maxTier,
-				RateAmount:   pi.RateAmount,
-				ChargeDenom:  cDenom,
-				ChargeMatrix: cMatrix,
-				IsIncludeVAT: vatType,
-				SortOrder:    pi.SortOrder,
-			})
-		}
-
-		routes = append(routes, models.QuotationRoute{
-			RouteName:       r.RouteName,
-			CarrierCode:     r.CarrierCode,
-			RouteType:       rType,
-			OriginName:      r.OriginName,
-			DestinationName: r.DestinationName,
-			OriginPostCode:  r.OriginPostCode,
-			DestPostCode:    r.DestPostCode,
-			Viseverse:       r.Viseverse,
-			SortOrder:       r.SortOrder,
-			PricingItems:    items,
-		})
+	var validityDate *models.DateOnly
+	if req.ValidityDate != nil && !req.ValidityDate.IsZero() {
+		validityDate = req.ValidityDate
 	}
 
-	status := req.Status
-	if status == "" {
-		status = "Draft"
+	acceptedDate := req.AcceptedDate
+	if strings.EqualFold(status, models.QuotationStatusAccepted) && acceptedDate == nil {
+		now := time.Now()
+		acceptedDate = &now
 	}
 
 	quotation := models.Quotation{
-		ClientID:          clientID,
+		ClientID:          req.ClientID,
 		ClientName:        clientName,
-		QuotationNo:       strings.TrimSpace(req.QuotationNo),
-		ShippingMethod:    strings.TrimSpace(req.ShippingMethod),
-		Commodity:         strings.TrimSpace(req.Commodity),
-		QuotationValidity: strings.TrimSpace(req.QuotationValidity),
+		QuotationNo:       quotationNo,
+		ShippingMethod:    shippingMethod,
+		Commodity:         commodity,
+		QuotationValidity: quotationValidity,
 		ValidityDate:      validityDate,
-		Remark:            strings.TrimSpace(req.Remark),
+		AcceptedDate:      acceptedDate,
+		Remark:            remark,
 		Status:            status,
 		CreatedBy:         createdBy,
 		ModifiedBy:        createdBy,
@@ -410,7 +449,7 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 	if err := h.service.Create(ctx, &quotation); err != nil {
 		if errors.Is(err, services.ErrQuotationNoTaken) {
 			response.ValidationError(c, http.StatusBadRequest, "Duplicate quotation number", map[string][]string{
-				"quotation_no": {"Quotation number " + req.QuotationNo + " is already in use"},
+				"quotation_no": {"Quotation number " + quotationNo + " is already in use"},
 			})
 			return
 		}
@@ -447,7 +486,7 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 		return
 	}
 
-	var req UpdateQuotationRequest
+	var req QuotationRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
@@ -463,17 +502,8 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 		modifiedBy = "system"
 	}
 
-	clientID := req.ClientID
-
-	var validityDate *time.Time
-	if req.ValidityDate != nil && *req.ValidityDate != "" {
-		if t, err := time.Parse("2006-01-02", *req.ValidityDate); err == nil {
-			validityDate = &t
-		}
-	}
-
 	var quotation models.Quotation
-	quotation.ClientID = clientID
+	quotation.ClientID = req.ClientID
 	if req.ClientName != nil {
 		quotation.ClientName = *req.ClientName
 	}
@@ -489,8 +519,15 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 	if req.QuotationValidity != nil {
 		quotation.QuotationValidity = *req.QuotationValidity
 	}
-	if validityDate != nil {
-		quotation.ValidityDate = validityDate
+	if req.ValidityDate != nil {
+		if req.ValidityDate.IsZero() {
+			quotation.ValidityDate = nil
+		} else {
+			quotation.ValidityDate = req.ValidityDate
+		}
+	}
+	if req.AcceptedDate != nil {
+		quotation.AcceptedDate = req.AcceptedDate
 	}
 	if req.Remark != nil {
 		if strings.TrimSpace(*req.Remark) == "" {
@@ -501,117 +538,17 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 	}
 	if req.Status != nil {
 		quotation.Status = *req.Status
+		if strings.EqualFold(strings.TrimSpace(*req.Status), models.QuotationStatusAccepted) && req.AcceptedDate == nil {
+			now := time.Now()
+			quotation.AcceptedDate = &now
+		}
 	}
 
 	if req.Routes != nil {
-		routes := make([]models.QuotationRoute, 0, len(req.Routes))
-		for _, r := range req.Routes {
-			rType := r.RouteType
-			if rType == "" {
-				rType = models.RouteDomestic
-			}
-			items := make([]models.QuotationPricingItem, 0, len(r.PricingItems))
-			for _, pi := range r.PricingItems {
-				if pi.ChargeDenom == models.ChargeDenomPercent {
-					if pi.RateAmount == nil || *pi.RateAmount <= 0 || *pi.RateAmount > 100 {
-						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-							"rate_amount": {"RateAmount must be greater than 0 and less than or equal to 100 when charge_denom is Percent"},
-						})
-						return
-					}
-				}
-				cDenom := pi.ChargeDenom
-				if cDenom == "" {
-					cDenom = models.ChargeDenomUSD
-				}
-				cMatrix := pi.ChargeMatrix
-				if cMatrix == "" {
-					cMatrix = models.ChargeMatrixPerShipment
-				}
-				minTier := pi.MinValueTier.FloatPtr()
-				maxTier := pi.MaxValueTier.FloatPtr()
-				if !cMatrix.SupportsTiering() && !cMatrix.SupportsProgressiveTier() {
-					if minTier != nil && *minTier <= 0 {
-						minTier = nil
-					}
-					if maxTier != nil && *maxTier <= 0 {
-						maxTier = nil
-					}
-				}
-				if cMatrix == models.ChargeMatrixPercentageBase || cMatrix == models.ChargeMatrixPerVaulting || cMatrix == models.ChargeMatrixPerHolidayBase || cMatrix == models.ChargeMatrixProgressiveValPerBase {
-					if cDenom != models.ChargeDenomPercent {
-						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-							"charge_denom": {fmt.Sprintf("Charge matrix '%s' requires charge_denom to be 'Percent'", cMatrix)},
-						})
-						return
-					}
-				}
-				if cMatrix == models.ChargeMatrixPerAdditionalKg {
-					if maxTier != nil && *maxTier <= 0 {
-						maxTier = nil
-					}
-					if maxTier != nil {
-						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-							"max_value_tier": {"Charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed"},
-						})
-						return
-					}
-				} else if !cMatrix.SupportsTiering() {
-					if minTier != nil || maxTier != nil {
-						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-							"charge_matrix": {fmt.Sprintf("Tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", cMatrix)},
-						})
-						return
-					}
-				} else if cMatrix == models.ChargeMatrixProgressiveValPerBase {
-					// progressive_val_per_base: min_value_tier is base limit threshold and max_value_tier is block interval / tolerance,
-					// so min_value_tier can validly be greater than max_value_tier.
-				} else {
-					if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
-						response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
-							"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
-						})
-						return
-					}
-				}
-				var vatType *models.VatType = pi.IsIncludeVAT
-				if vatType != nil && *vatType == "" {
-					vatType = nil
-				}
-				var itemID uint
-				if pi.ItemID != nil {
-					itemID = *pi.ItemID
-				}
-				items = append(items, models.QuotationPricingItem{
-					ItemID:       itemID,
-					ChargeName:   pi.ChargeName,
-					MinValueTier: minTier,
-					MaxValueTier: maxTier,
-					RateAmount:   pi.RateAmount,
-					ChargeDenom:  cDenom,
-					ChargeMatrix: cMatrix,
-					IsIncludeVAT: vatType,
-					SortOrder:    pi.SortOrder,
-				})
-			}
-
-			var routeID uint
-			if r.RouteID != nil {
-				routeID = *r.RouteID
-			}
-			routes = append(routes, models.QuotationRoute{
-				RouteID:         routeID,
-				RouteName:       r.RouteName,
-				CarrierCode:     r.CarrierCode,
-				RouteType:       rType,
-				OriginName:      r.OriginName,
-				DestinationName: r.DestinationName,
-				OriginPostCode:  r.OriginPostCode,
-				DestPostCode:    r.DestPostCode,
-				Viseverse:       r.Viseverse,
-				SortOrder:       r.SortOrder,
-				PricingItems:    items,
-			})
+		routes, routeErrors := parseQuotationRoutes(req.Routes)
+		if routeErrors != nil {
+			response.ValidationError(c, http.StatusBadRequest, "Validation failed", routeErrors)
+			return
 		}
 		quotation.Routes = routes
 	}

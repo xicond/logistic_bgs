@@ -38,9 +38,9 @@ var (
 // RBACService defines operations for managing roles, permissions, role_permissions, and user_roles.
 type RBACService interface {
 	// Roles CRUD
-	CreateRole(ctx context.Context, req *models.CreateRoleRequest) (*models.Role, error)
+	CreateRole(ctx context.Context, req *models.RoleRequest) (*models.Role, error)
 	GetRole(ctx context.Context, roleID uint) (*models.Role, error)
-	UpdateRole(ctx context.Context, roleID uint, req *models.UpdateRoleRequest) (*models.Role, error)
+	UpdateRole(ctx context.Context, roleID uint, req *models.RoleRequest) (*models.Role, error)
 	DeleteRole(ctx context.Context, roleID uint) error
 
 	// Role Permissions
@@ -502,7 +502,7 @@ func (s *rbacServiceImpl) GetRole(ctx context.Context, roleID uint) (*models.Rol
 // Returns:
 //   - *models.Role: created role with preloaded permissions.
 //   - error: ErrRoleNameExists, validation error, or database error.
-func (s *rbacServiceImpl) CreateRole(ctx context.Context, req *models.CreateRoleRequest) (*models.Role, error) {
+func (s *rbacServiceImpl) CreateRole(ctx context.Context, req *models.RoleRequest) (*models.Role, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
@@ -525,9 +525,9 @@ func (s *rbacServiceImpl) CreateRole(ctx context.Context, req *models.CreateRole
 			return err
 		}
 
-		if len(req.PermissionIDs) > 0 {
-			rps := make([]models.RolePermission, 0, len(req.PermissionIDs))
-			for _, pid := range req.PermissionIDs {
+		if req.PermissionIDs != nil && len(*req.PermissionIDs) > 0 {
+			rps := make([]models.RolePermission, 0, len(*req.PermissionIDs))
+			for _, pid := range *req.PermissionIDs {
 				rps = append(rps, models.RolePermission{
 					RoleID:       role.ID,
 					PermissionID: pid,
@@ -557,7 +557,7 @@ func (s *rbacServiceImpl) CreateRole(ctx context.Context, req *models.CreateRole
 // Returns:
 //   - *models.Role: updated role record.
 //   - error: ErrRoleNotFound, ErrAdminRoleProtected, ErrRoleNameExists, or database error.
-func (s *rbacServiceImpl) UpdateRole(ctx context.Context, roleID uint, req *models.UpdateRoleRequest) (*models.Role, error) {
+func (s *rbacServiceImpl) UpdateRole(ctx context.Context, roleID uint, req *models.RoleRequest) (*models.Role, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}

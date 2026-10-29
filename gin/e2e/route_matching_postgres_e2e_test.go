@@ -3,6 +3,8 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"net"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -42,12 +44,23 @@ func formatBigintArray(ids []int64) string {
 func getPostgresTestDB(t *testing.T) *database.DBInstance {
 	cfg := config.LoadTestConfig()
 	cfg.DBDriver = "postgres"
-	cfg.DBHost = "localhost"
+	if host := os.Getenv("DB_HOST"); host != "" {
+		cfg.DBHost = host
+	} else {
+		cfg.DBHost = "localhost"
+	}
 	cfg.DBPort = "5432"
 	cfg.DBUser = "postgres"
 	cfg.DBPassword = "postgres"
 	cfg.DBName = "logistic_bgs"
-	cfg.DBSSLMode = "disable"
+	cfg.DBSSLMode = "disable connect_timeout=2"
+
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.DBHost, cfg.DBPort), 500*time.Millisecond)
+	if err != nil {
+		t.Skipf("Skipping PostgreSQL E2E test (PostgreSQL not reachable at %s:%s): %v", cfg.DBHost, cfg.DBPort, err)
+		return nil
+	}
+	_ = conn.Close()
 
 	dbInst, err := database.Connect(cfg)
 	if err != nil {
@@ -68,24 +81,19 @@ func TestPostgreSql_IsCityMatchFunction(t *testing.T) {
 	}{
 		{"Jakarta", "Jakarta", true},
 		{"surabaya", "SURABAYA", true},
+		{" Jakarta ", "jakarta", true},
 		{"Jakarta", "Surabaya", false},
 
-		// Jabodetabek bi-directional matches
-		{"Jabodetabek", "Bogor", true},
-		{"Bekasi", "Jabodetabek", true},
-		{"Depok", "jabodetabek", true},
-		{"tangerang selatan", "Jabodetabek", true},
-		{"Jabodetabek", "Medan", false},
+		// Slash delimiter split matches
+		{"Jakarta/Surabaya", "Jakarta", true},
+		{"Jakarta/Surabaya", "Surabaya", true},
+		{"Surabaya", "Jakarta/Surabaya", true},
+		{"Bandung", "Jakarta/Surabaya", false},
 
-		// Jabotabek matches (excluding Depok)
-		{"Jabotabek", "Jakarta", true},
-		{"Jabotabek", "Tangerang", true},
-		{"Jabotabek", "Depok", false},
-
-		// Bandung Raya matches
-		{"Bandung Raya", "Cimahi", true},
-		{"Bandung Barat", "Bandung Raya", true},
-		{"Bandung Raya", "Semarang", false},
+		// Ideal strict condition: no ad-hoc prefix / region matching
+		{"Semarang Pandanaran", "Semarang", false},
+		{"Jabodetabek", "Bogor", false},
+		{"Bandung Raya", "Cimahi", false},
 	}
 
 	for _, tc := range testCases {
@@ -151,7 +159,7 @@ func TestPostgreSql_MatchQuotationRoutesByActivityIDs(t *testing.T) {
 			{
 				RouteName:      "R3: OriginName(Jabodetabek) to DestPostCode (60111)",
 				RouteType:      models.RouteDomestic,
-				OriginName:     "Jabodetabek",
+				OriginName:     "Jakarta/Bogor",
 				DestPostCode:   "60111",
 				PricingItems: []models.QuotationPricingItem{
 					{
@@ -165,7 +173,7 @@ func TestPostgreSql_MatchQuotationRoutesByActivityIDs(t *testing.T) {
 			{
 				RouteName:       "R4: OriginName(Jabodetabek) to DestinationName(Surabaya)",
 				RouteType:       models.RouteDomestic,
-				OriginName:      "Jabodetabek",
+				OriginName:      "Jakarta/Bekasi",
 				DestinationName: "Surabaya",
 				PricingItems: []models.QuotationPricingItem{
 					{
@@ -266,15 +274,15 @@ func TestPostgreSql_MatchQuotationRoutesByActivityIDs(t *testing.T) {
 	assert.Equal(t, int64(testQuotation.Routes[0].RouteID), spRows[0].MatchedRouteID)
 	assert.Equal(t, 1, spRows[0].MatchedPrecedence)
 
-	// Verify Activity 2 matched R3 (Precedence 3 with Jabodetabek alias)
+	// Verify Activity 2 matched R3 (Precedence 5: Name to Postcode with slash delimiter)
 	assert.Equal(t, int64(activities[1].ID), spRows[1].ActivityID)
 	assert.Equal(t, int64(testQuotation.Routes[2].RouteID), spRows[1].MatchedRouteID)
-	assert.Contains(t, spRows[1].PrecedenceDesc, "Regional Aliases Supported")
+	assert.Equal(t, 5, spRows[1].MatchedPrecedence)
 
-	// Verify Activity 3 matched R4 (Precedence 4 with Jabodetabek alias)
+	// Verify Activity 3 matched R4 (Precedence 7: Name to Name with slash delimiter)
 	assert.Equal(t, int64(activities[2].ID), spRows[2].ActivityID)
 	assert.Equal(t, int64(testQuotation.Routes[3].RouteID), spRows[2].MatchedRouteID)
-	assert.Contains(t, spRows[2].PrecedenceDesc, "Regional Aliases Supported")
+	assert.Equal(t, 7, spRows[2].MatchedPrecedence)
 
 	// 5. Run full ProformaService.Generate against the live PostgreSQL database
 	proformaService := services.NewProformaService(dbInst)
@@ -293,3 +301,25 @@ func TestPostgreSql_MatchQuotationRoutesByActivityIDs(t *testing.T) {
 	assert.Equal(t, testQuotation.Routes[2].RouteName, proformaRes.Rows[1].MatchedRouteName)
 	assert.Equal(t, testQuotation.Routes[3].RouteName, proformaRes.Rows[2].MatchedRouteName)
 }
+
+func TestPostgreSql_FreeportInsurance(t *testing.T) {
+	dbInst := getPostgresTestDB(t)
+	if dbInst == nil {
+		t.Skip("PostgreSQL not reachable")
+	}
+	ctx := context.Background()
+	svc := services.NewProformaService(dbInst)
+	clientID := uint(46)
+	res, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &clientID,
+		StartDate: "2026-07-01",
+		DueDate:   "2026-07-31",
+	})
+	require.NoError(t, err)
+	t.Logf("Currency: %s, ExchangeRate: %f", res.Currency, res.ExchangeRate)
+	for _, r := range res.Rows {
+		t.Logf("Act: %s, Category: %s, Route: %s, ValueUSD: %f, CurAmount: %s, Charges: %+v",
+			r.InstructionNo, r.Category, r.MatchedRouteName, r.ValueUSD, r.CurAmount, r.Charges)
+	}
+}
+

@@ -222,16 +222,15 @@ type SyncUserRolesRequest struct {
 	RoleIDs []uint `json:"role_ids" validate:"required,dive,db_exists=roles.id"`
 }
 
-// CreateRoleRequest defines the payload for creating a new role.
-type CreateRoleRequest struct {
-	Name          string `json:"name" validate:"required,min=2,max=50"`
-	Description   string `json:"description" validate:"omitempty,max=255"`
-	PermissionIDs []uint `json:"permission_ids" validate:"omitempty,dive,db_exists=permissions.id"`
-}
-
-// UpdateRoleRequest defines the payload for updating an existing role.
-type UpdateRoleRequest struct {
+// RoleRequest defines the payload for creating or updating a role.
+type RoleRequest struct {
 	Name          string  `json:"name" validate:"omitempty,min=2,max=50"`
 	Description   string  `json:"description" validate:"omitempty,max=255"`
 	PermissionIDs *[]uint `json:"permission_ids" validate:"omitempty,dive,db_exists=permissions.id"`
 }
+
+// CreateRoleRequest is an alias for RoleRequest for backwards compatibility.
+type CreateRoleRequest = RoleRequest
+
+// UpdateRoleRequest is an alias for RoleRequest for backwards compatibility.
+type UpdateRoleRequest = RoleRequest

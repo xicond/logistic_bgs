@@ -124,13 +124,23 @@ func (h *ActivityHandler) Create(c *gin.Context) {
 		return
 	}
 
-	var req models.CreateActivityRequest
+	var req models.ActivityRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
-	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+	valErrors := validator.ValidateStruct(ctx, &req)
+	if valErrors == nil {
+		valErrors = make(map[string][]string)
+	}
+	if req.Client == nil || strings.TrimSpace(*req.Client) == "" {
+		valErrors["client"] = append(valErrors["client"], "client is required")
+	}
+	if req.InstructionNo == nil || strings.TrimSpace(*req.InstructionNo) == "" {
+		valErrors["instruction_no"] = append(valErrors["instruction_no"], "instruction_no is required")
+	}
+	if len(valErrors) > 0 {
 		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
@@ -177,7 +187,7 @@ func (h *ActivityHandler) Update(c *gin.Context) {
 		return
 	}
 
-	var req models.UpdateActivityRequest
+	var req models.ActivityRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return

@@ -50,9 +50,9 @@
         <div class="filter-item filter-item-daterange">
           <label class="filter-label">Period Due Date Range <span class="required">*</span></label>
           <el-date-picker v-model="dateRange" type="daterange" :unlink-panels="true" :single-panel="isMobile"
-            range-separator="to" start-placeholder="Start due date" end-placeholder="End due date" value-format="YYYY-MM-DD"
-            format="YYYY-MM-DD" :shortcuts="isMobile ? [] : dateShortcuts" style="width: 100%" tabindex="2"
-            @change="handleDateRangeChange" />
+            range-separator="to" start-placeholder="Start due date" end-placeholder="End due date"
+            value-format="YYYY-MM-DD" format="YYYY-MM-DD" :shortcuts="isMobile ? [] : dateShortcuts" style="width: 100%"
+            tabindex="2" @change="handleDateRangeChange" />
         </div>
 
         <div class="filter-item">
@@ -113,17 +113,13 @@
       </div>
 
       <div class="toolbar-actions">
-        <el-tag v-if="proformaResult" size="default" :type="proformaResult.currency === 'USD' ? 'success' : 'warning'" effect="dark" style="margin-right: 8px; font-weight: bold;">
+        <el-tag v-if="proformaResult" size="default" :type="proformaResult.currency === 'USD' ? 'success' : 'warning'"
+          effect="dark" style="margin-right: 8px; font-weight: bold;">
           Currency: {{ proformaResult.currency }}
         </el-tag>
 
-        <el-button
-          type="primary"
-          size="small"
-          :disabled="selectedActivityIds.length === 0"
-          style="margin-right: 8px;"
-          @click="openGenerateInvoiceDialog"
-        >
+        <el-button v-if="canCreateInvoice" type="primary" size="small" :disabled="selectedActivityIds.length === 0"
+          style="margin-right: 8px;" @click="openGenerateInvoiceDialog">
           <el-icon>
             <Tickets />
           </el-icon>
@@ -152,7 +148,8 @@
     </el-alert>
 
     <!-- Unified Proforma Invoice Table -->
-    <div v-if="proformaResult" class="glass-panel table-panel" :class="{ 'idr-panel': proformaResult.currency === 'IDR' }">
+    <div v-if="proformaResult" class="glass-panel table-panel"
+      :class="{ 'idr-panel': proformaResult.currency === 'IDR' }">
       <div class="table-banner" :class="proformaResult.currency === 'IDR' ? 'idr-banner' : 'usd-banner'">
         <div class="banner-title">
           <el-icon>
@@ -167,9 +164,11 @@
         <div class="banner-tag">
           Grand Total:
           <span class="font-mono font-bold">
-            {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(finalTotal, proformaResult.currency === 'USD' ? 2 : 0) }}
+            {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(finalTotal, proformaResult.currency ===
+              'USD' ? 2 : 0) }}
           </span>
-          <span v-if="proformaResult.currency === 'USD'" class="text-secondary" style="margin-left: 8px; font-size: 12px;">
+          <span v-if="proformaResult.currency === 'USD'" class="text-secondary"
+            style="margin-left: 8px; font-size: 12px;">
             (Rp {{ formatNumber(finalTotalIDR, 0) }})
           </span>
         </div>
@@ -181,16 +180,15 @@
             <!-- Level 1 Super Headers (Only shown when mixed VAT categories exist) -->
             <tr v-if="isMixedVAT" class="super-header-row">
               <th colspan="9" class="th-activity-group">CARGO ACTIVITY DETAILS</th>
-              <th v-if="noVATCols.length > 0"
-                :colspan="getVATColsColspan(noVATCols)" class="th-vat-group vat-novat">
+              <th :colspan="canCreateInvoice ? 9 : 8" class="th-activity-group">CARGO ACTIVITY DETAILS</th>
+              <th v-if="noVATCols.length > 0" :colspan="getVATColsColspan(noVATCols)" class="th-vat-group vat-novat">
                 INVOICE (Non VAT)
               </th>
-              <th v-if="vat11Cols.length > 0"
-                :colspan="getVATColsColspan(vat11Cols)" class="th-vat-group vat-11">
+              <th v-if="vat11Cols.length > 0" :colspan="getVATColsColspan(vat11Cols)" class="th-vat-group vat-11">
                 INVOICE (VAT 1,1%)
               </th>
-              <th v-if="vatStandardCols.length > 0"
-                :colspan="getVATColsColspan(vatStandardCols)" class="th-vat-group vat-standard">
+              <th v-if="vatStandardCols.length > 0" :colspan="getVATColsColspan(vatStandardCols)"
+                class="th-vat-group vat-standard">
                 INVOICE (VAT 11%)
               </th>
               <th class="th-total-group">TOTAL</th>
@@ -198,12 +196,10 @@
 
             <!-- Level 2 Column Headers -->
             <tr class="sub-header-row">
-              <th class="col-check" :rowspan="hasTripCol ? 2 : 1" style="width: 44px; text-align: center;">
-                <el-checkbox
-                  :model-value="isAllActivitiesSelected"
-                  :indeterminate="isActivitiesIndeterminate"
-                  @change="toggleSelectAllActivities"
-                />
+              <th v-if="canCreateInvoice" class="col-check" :rowspan="hasTripCol ? 2 : 1"
+                style="width: 44px; text-align: center;">
+                <el-checkbox :model-value="isAllActivitiesSelected" :indeterminate="isActivitiesIndeterminate"
+                  @change="toggleSelectAllActivities" />
               </th>
               <th class="col-seq" :rowspan="hasTripCol ? 2 : 1">No.</th>
               <th class="col-inst" :rowspan="hasTripCol ? 2 : 1">Instruction No.</th>
@@ -211,7 +207,7 @@
               <th class="col-commodity" :rowspan="hasTripCol ? 2 : 1">Commodity</th>
               <th class="col-route" :rowspan="hasTripCol ? 2 : 1">Route (From &rarr; To)</th>
               <th class="col-dates" :rowspan="hasTripCol ? 2 : 1">Date Trip</th>
-              <th class="col-weight" :rowspan="hasTripCol ? 2 : 1">Weight (Kg)</th>
+              <th class="col-weight" :rowspan="hasTripCol ? 2 : 1">{{ weightHeaderLabel }}</th>
               <th class="col-val" :rowspan="hasTripCol ? 2 : 1">Value ({{ proformaResult.currency }})</th>
 
               <!-- Dynamic Non VAT Columns -->
@@ -263,11 +259,9 @@
           </thead>
           <tbody>
             <tr v-for="(row, idx) in proformaResult.rows" :key="'row-' + row.activity_id" class="data-row">
-              <td class="text-center" style="width: 44px;">
-                <el-checkbox
-                  :model-value="selectedActivityIds.includes(row.activity_id)"
-                  @change="(val: boolean) => toggleActivitySelect(row.activity_id, val)"
-                />
+              <td v-if="canCreateInvoice" class="text-center" style="width: 44px;">
+                <el-checkbox :model-value="selectedActivityIds.includes(row.activity_id)"
+                  @change="(val: boolean) => toggleActivitySelect(row.activity_id, val)" />
               </td>
               <td class="text-center font-mono">{{ idx + 1 }}</td>
               <td class="font-mono font-bold">{{ row.instruction_no }}</td>
@@ -277,12 +271,8 @@
                   <span v-else-if="items.length <= 3">{{ items.join(', ') }}</span>
                   <span v-else-if="expandedOrRows[row.activity_id || idx]">
                     {{ items.join(', ') }}
-                    <el-link
-                      type="primary"
-                      :underline="false"
-                      class="or-more-link"
-                      @click="toggleOrExpand(row.activity_id || idx)"
-                    >
+                    <el-link type="primary" :underline="false" class="or-more-link"
+                      @click="toggleOrExpand(row.activity_id || idx)">
                       less
                     </el-link>
                   </span>
@@ -290,35 +280,26 @@
                     {{ items.slice(0, 3).join(', ') }}
                     <el-popover placement="top" :width="320" trigger="hover">
                       <template #reference>
-                        <el-link
-                          type="primary"
-                          :underline="false"
-                          class="or-more-link"
-                          @click="toggleOrExpand(row.activity_id || idx)"
-                        >
+                        <el-link type="primary" :underline="false" class="or-more-link"
+                          @click="toggleOrExpand(row.activity_id || idx)">
                           +{{ items.length - 3 }} more
                         </el-link>
                       </template>
                       <div class="or-popover-content" style="padding: 4px;">
-                        <div class="or-popover-header" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--el-border-color-lighter, #e2e8f0);">
-                          <span class="or-popover-title" style="font-size: 12px; font-weight: 700;">All OR Numbers ({{ items.length }})</span>
-                          <el-button
-                            size="small"
-                            text
-                            type="primary"
+                        <div class="or-popover-header"
+                          style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--el-border-color-lighter, #e2e8f0);">
+                          <span class="or-popover-title" style="font-size: 12px; font-weight: 700;">All OR Numbers ({{
+                            items.length }})</span>
+                          <el-button size="small" text type="primary"
                             style="padding: 0 4px; height: 20px; font-size: 11px;"
-                            @click.stop="copyToClipboard(items.join(', '))"
-                          >
+                            @click.stop="copyToClipboard(items.join(', '))">
                             Copy All
                           </el-button>
                         </div>
-                        <div class="or-popover-tags" style="display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow-y: auto;">
-                          <span
-                            v-for="(num, numIdx) in items"
-                            :key="numIdx"
-                            class="or-tag font-mono"
-                            style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 2px 6px; border-radius: 4px; font-size: 11px;"
-                          >
+                        <div class="or-popover-tags"
+                          style="display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow-y: auto;">
+                          <span v-for="(num, numIdx) in items" :key="numIdx" class="or-tag font-mono"
+                            style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 2px 6px; border-radius: 4px; font-size: 11px;">
                             {{ num }}
                           </span>
                         </div>
@@ -328,7 +309,8 @@
                 </template>
               </td>
               <td class="text-center">
-                <el-tag v-if="row.category || row.commodity" size="small" type="info" effect="plain" class="commodity-tag">
+                <el-tag v-if="row.category || row.commodity" size="small" type="info" effect="plain"
+                  class="commodity-tag">
                   {{ row.category || row.commodity }}
                 </el-tag>
                 <span v-else class="text-secondary">-</span>
@@ -341,7 +323,9 @@
               </td>
               <td class="text-right font-mono">{{ formatWeight(row.chargeable_weight) }}</td>
               <td class="text-right font-mono">
-                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.charges?.value ?? (proformaResult.currency === 'USD' ? row.value_usd : row.value_usd * proformaResult.exchange_rate), proformaResult.currency === 'USD' ? 2 : 0) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.charges?.value ??
+                  (proformaResult.currency === 'USD' ? row.value_usd : row.value_usd * proformaResult.exchange_rate),
+                  proformaResult.currency === 'USD' ? 2 : 0) }}
                 <el-tooltip v-if="row.cur_amount" placement="top" raw-content>
                   <template #content>
                     <pre class="font-mono text-xs m-0"
@@ -353,8 +337,7 @@
               </td>
 
               <!-- Dynamic Non VAT Charge Values -->
-              <template v-for="col in noVATCols"
-                :key="'val-novat-' + col + '-' + row.activity_id">
+              <template v-for="col in noVATCols" :key="'val-novat-' + col + '-' + row.activity_id">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono" :class="{ 'vat-novat-bg': isMixedVAT }">
                     {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Collect'), proformaResult.currency) }}
@@ -394,9 +377,12 @@
                               style="border-bottom: 1px dashed rgba(150, 150, 150, 0.2);">
                               <td style="padding: 4px 6px; font-weight: bold;">{{ ins.currency_code }}</td>
                               <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}</td>
-                              <td style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
+                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}
+                              </td>
+                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}
+                              </td>
+                              <td
+                                style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
                                 {{ formatNumber(ins.insurance_amount_idr, 0) }}</td>
                             </tr>
                           </tbody>
@@ -419,8 +405,7 @@
               </template>
 
               <!-- Dynamic VAT 1.1% Charge Values -->
-              <template v-for="col in vat11Cols"
-                :key="'val-vat11-' + col + '-' + row.activity_id">
+              <template v-for="col in vat11Cols" :key="'val-vat11-' + col + '-' + row.activity_id">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
                     {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Collect'), proformaResult.currency) }}
@@ -460,9 +445,12 @@
                               style="border-bottom: 1px dashed rgba(150, 150, 150, 0.2);">
                               <td style="padding: 4px 6px; font-weight: bold;">{{ ins.currency_code }}</td>
                               <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}</td>
-                              <td style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
+                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}
+                              </td>
+                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}
+                              </td>
+                              <td
+                                style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
                                 {{ formatNumber(ins.insurance_amount_idr, 0) }}</td>
                             </tr>
                           </tbody>
@@ -485,8 +473,7 @@
               </template>
 
               <!-- Dynamic VAT 11% Charge Values -->
-              <template v-for="col in vatStandardCols"
-                :key="'val-vatstd-' + col + '-' + row.activity_id">
+              <template v-for="col in vatStandardCols" :key="'val-vatstd-' + col + '-' + row.activity_id">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
                     {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Collect'), proformaResult.currency) }}
@@ -526,9 +513,12 @@
                               style="border-bottom: 1px dashed rgba(150, 150, 150, 0.2);">
                               <td style="padding: 4px 6px; font-weight: bold;">{{ ins.currency_code }}</td>
                               <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}</td>
-                              <td style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
+                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}
+                              </td>
+                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}
+                              </td>
+                              <td
+                                style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
                                 {{ formatNumber(ins.insurance_amount_idr, 0) }}</td>
                             </tr>
                           </tbody>
@@ -552,7 +542,9 @@
 
               <!-- Total per Activity Row -->
               <td class="text-right font-mono font-bold row-total-cell">
-                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.total, proformaResult.currency === 'USD' ? 2 : 0) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.total, proformaResult.currency
+                  ===
+                  'USD' ? 2 : 0) }}
               </td>
             </tr>
           </tbody>
@@ -560,58 +552,75 @@
             <!-- Row 1: SubTotal in active currency -->
             <tr class="summary-row" :class="{ 'summary-has-vat': hasAnyVAT }">
               <td colspan="8" class="text-center font-bold">&nbsp;</td>
-              <td class="text-center font-bold">{{ hasAnyVAT ? `SubTotal (${proformaResult.currency})` : `Total (${proformaResult.currency})` }}</td>
+              <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
+              <td class="text-center font-bold">{{ hasAnyVAT ? `SubTotal (${proformaResult.currency})` : `Total
+                (${proformaResult.currency})` }}</td>
 
               <template v-for="col in noVATCols" :key="'tot-novat-' + col">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono font-bold" :class="{ 'vat-novat-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'),
+                      proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                   <td class="text-right font-mono font-bold" :class="{ 'vat-novat-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'),
+                      proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
                 <td v-else class="text-right font-mono font-bold" :class="{ 'vat-novat-bg': isMixedVAT }">
-                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]), proformaResult.currency === 'USD' ? 2 : 0) }}
+                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]),
+                    proformaResult.currency ===
+                      'USD' ? 2 : 0) }}
                 </td>
               </template>
 
               <template v-for="col in vat11Cols" :key="'tot-vat11-' + col">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'),
+                      proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                   <td class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'),
+                      proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
                 <td v-else class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
-                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]), proformaResult.currency === 'USD' ? 2 : 0) }}
+                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]),
+                    proformaResult.currency ===
+                      'USD' ? 2 : 0) }}
                 </td>
               </template>
 
               <template v-for="col in vatStandardCols" :key="'tot-vatstd-' + col">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'),
+                      proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                   <td class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'),
+                      proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
                 <td v-else class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
-                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]), proformaResult.currency === 'USD' ? 2 : 0) }}
+                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]),
+                    proformaResult.currency ===
+                      'USD' ? 2 : 0) }}
                 </td>
               </template>
 
               <td class="text-right font-mono font-bold grand-total-cell">
-                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(subtotal, proformaResult.currency === 'USD' ? 2 : 0) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(subtotal, proformaResult.currency
+                  ===
+                  'USD' ? 2 : 0) }}
               </td>
             </tr>
 
             <!-- Row 2: VAT 1.1% (when hasVAT1_1) -->
             <tr v-if="hasVAT1_1" class="calc-footer-row vat-row">
               <td colspan="8" class="text-center font-bold">&nbsp;</td>
+              <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-amber-600">VAT 1.1% ({{ proformaResult.currency }})</td>
 
               <template v-for="col in noVATCols" :key="'vat11-novat-' + col">
@@ -641,17 +650,21 @@
                   <td class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
                   <td class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
                 </template>
-                <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
+                <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-
+                </td>
               </template>
 
               <td class="text-right font-mono font-bold text-amber-600">
-                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(vat1_1Amount, proformaResult.currency === 'USD' ? 2 : 0) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(vat1_1Amount,
+                  proformaResult.currency
+                    === 'USD' ? 2 : 0) }}
               </td>
             </tr>
 
             <!-- Row 3: VAT 11% (when hasVAT11) -->
             <tr v-if="hasVAT11" class="calc-footer-row vat-row">
               <td colspan="8" class="text-center font-bold">&nbsp;</td>
+              <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-sky-700">VAT 11% ({{ proformaResult.currency }})</td>
 
               <template v-for="col in noVATCols" :key="'vatstd-novat-' + col">
@@ -679,32 +692,40 @@
                     {{ formatNumber(getColVat11(col, 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
-                <td v-else class="text-right font-mono font-bold text-sky-700" :class="{ 'vat-standard-bg': isMixedVAT }">
+                <td v-else class="text-right font-mono font-bold text-sky-700"
+                  :class="{ 'vat-standard-bg': isMixedVAT }">
                   {{ formatNumber(getColVat11(col), proformaResult.currency === 'USD' ? 2 : 0) }}
                 </td>
               </template>
 
               <td class="text-right font-mono font-bold text-sky-700">
-                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(vat11Amount, proformaResult.currency === 'USD' ? 2 : 0) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(vat11Amount,
+                  proformaResult.currency
+                    === 'USD' ? 2 : 0) }}
               </td>
             </tr>
 
             <!-- Row 4: Total (when hasAnyVAT) -->
             <tr v-if="hasAnyVAT" class="calc-footer-row total-row">
               <td colspan="8" class="text-center font-bold">&nbsp;</td>
+              <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-primary">Total ({{ proformaResult.currency }})</td>
 
               <template v-for="col in noVATCols" :key="'totcol-novat-' + col">
                 <template v-if="isTripCol(col)">
                   <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-novat-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'), proformaResult.currency === 'USD' ? 2 : 0) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Collect'),
+                      proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                   <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-novat-bg': isMixedVAT }">
-                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
+                    {{ formatNumber(getChargeTripVal(proformaResult.summary.column_totals?.[col], 'Delivery'),
+                      proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
                 <td v-else class="text-right font-mono font-bold text-primary" :class="{ 'vat-novat-bg': isMixedVAT }">
-                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]), proformaResult.currency === 'USD' ? 2 : 0) }}
+                  {{ formatNumber(getScalarChargeVal(proformaResult.summary.column_totals?.[col]),
+                    proformaResult.currency ===
+                      'USD' ? 2 : 0) }}
                 </td>
               </template>
 
@@ -731,13 +752,16 @@
                     {{ formatNumber(getColTotal11(col, 'Delivery'), proformaResult.currency === 'USD' ? 2 : 0) }}
                   </td>
                 </template>
-                <td v-else class="text-right font-mono font-bold text-primary" :class="{ 'vat-standard-bg': isMixedVAT }">
+                <td v-else class="text-right font-mono font-bold text-primary"
+                  :class="{ 'vat-standard-bg': isMixedVAT }">
                   {{ formatNumber(getColTotal11(col), proformaResult.currency === 'USD' ? 2 : 0) }}
                 </td>
               </template>
 
               <td class="text-right font-mono font-bold text-primary">
-                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(finalTotal, proformaResult.currency === 'USD' ? 2 : 0) }}
+                {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(finalTotal, proformaResult.currency
+                  ===
+                  'USD' ? 2 : 0) }}
               </td>
             </tr>
 
@@ -745,6 +769,7 @@
             <template v-if="proformaResult.currency === 'USD'">
               <tr class="summary-row idr-footer-row" :class="{ 'summary-has-vat': hasAnyVAT }">
                 <td colspan="8" class="text-center font-bold">&nbsp;</td>
+                <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-emerald-600">
                   SubTotal (IDR @ Rp {{ formatNumber(proformaResult.exchange_rate) }})
                 </td>
@@ -799,6 +824,7 @@
               <!-- Row IDR-2: VAT 1.1% IDR -->
               <tr v-if="hasVAT1_1" class="calc-footer-row vat-row idr-footer-row">
                 <td colspan="8" class="text-center font-bold">&nbsp;</td>
+                <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-amber-600">VAT 1.1% (IDR)</td>
 
                 <template v-for="col in noVATCols" :key="'idr-vat11-novat-' + col">
@@ -839,6 +865,7 @@
               <!-- Row IDR-3: VAT 11% IDR -->
               <tr v-if="hasVAT11" class="calc-footer-row vat-row idr-footer-row">
                 <td colspan="8" class="text-center font-bold">&nbsp;</td>
+                <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-sky-700">VAT 11% (IDR)</td>
 
                 <template v-for="col in noVATCols" :key="'idr-vatstd-novat-' + col">
@@ -879,6 +906,7 @@
               <!-- Row IDR-4: Total IDR (when hasAnyVAT) -->
               <tr v-if="hasAnyVAT" class="calc-footer-row total-row idr-footer-row">
                 <td colspan="8" class="text-center font-bold">&nbsp;</td>
+                <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-primary">Total (IDR)</td>
 
                 <template v-for="col in noVATCols" :key="'idr-totcol-novat-' + col">
@@ -947,22 +975,19 @@
     </div>
 
     <!-- Generate & Freeze Invoice Popup Modal -->
-    <el-dialog
-      v-model="invoiceDialogVisible"
-      title="Generate & Freeze Invoice"
-      width="540px"
-      destroy-on-close
-      class="custom-invoice-dialog"
-    >
+    <el-dialog v-model="invoiceDialogVisible" title="Generate & Freeze Invoice" width="540px" destroy-on-close
+      class="custom-invoice-dialog">
       <div v-loading="invoiceSubmitting" class="invoice-dialog-content">
-        <div class="invoice-summary-preview glass-panel" style="padding: 12px 16px; margin-bottom: 16px; background: rgba(248, 250, 252, 0.8);">
+        <div class="invoice-summary-preview glass-panel"
+          style="padding: 12px 16px; margin-bottom: 16px; background: rgba(248, 250, 252, 0.8);">
           <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
             <span style="font-size: 12px; color: var(--el-text-color-secondary);">Client:</span>
             <span class="font-bold" style="font-size: 13px;">{{ proformaResult?.client_name }}</span>
           </div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
             <span style="font-size: 12px; color: var(--el-text-color-secondary);">Due Date Range:</span>
-            <span class="font-mono text-secondary" style="font-size: 12px;">{{ proformaResult?.start_date }} &rarr; {{ proformaResult?.due_date }}</span>
+            <span class="font-mono text-secondary" style="font-size: 12px;">{{ proformaResult?.start_date }} &rarr; {{
+              proformaResult?.due_date }}</span>
           </div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
             <span style="font-size: 12px; color: var(--el-text-color-secondary);">Activities Selected:</span>
@@ -970,29 +995,24 @@
               {{ selectedActivityIds.length }} of {{ proformaResult?.rows.length || 0 }} Activities
             </el-tag>
           </div>
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; border-top: 1px dashed rgba(150, 150, 150, 0.2); padding-top: 8px;">
-            <span style="font-size: 12px; font-weight: 600; color: var(--el-text-color-primary);">Estimated Total to Freeze:</span>
+          <div
+            style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; border-top: 1px dashed rgba(150, 150, 150, 0.2); padding-top: 8px;">
+            <span style="font-size: 12px; font-weight: 600; color: var(--el-text-color-primary);">Estimated Total to
+              Freeze:</span>
             <span class="font-mono font-bold text-primary" style="font-size: 15px;">
-              {{ proformaResult?.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(selectedEstimatedTotal, proformaResult?.currency === 'USD' ? 2 : 0) }}
+              {{ proformaResult?.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(selectedEstimatedTotal,
+                proformaResult?.currency === 'USD' ? 2 : 0) }}
             </span>
           </div>
         </div>
 
         <el-form label-position="top">
           <el-form-item label="Invoice Number" required>
-            <el-input
-              v-model="invoiceForm.invoice_number"
-              placeholder="e.g. INV/2026/06/001"
-              tabindex="1"
-            />
+            <el-input v-model="invoiceForm.invoice_number" placeholder="e.g. INV/2026/06/001" tabindex="1" />
           </el-form-item>
 
           <el-form-item label="Period" required>
-            <el-input
-              v-model="invoiceForm.period"
-              placeholder="e.g. Juni 2026"
-              tabindex="2"
-            />
+            <el-input v-model="invoiceForm.period" placeholder="e.g. Juni 2026" tabindex="2" />
           </el-form-item>
         </el-form>
       </div>
@@ -1000,13 +1020,12 @@
       <template #footer>
         <div class="dialog-footer" style="display: flex; justify-content: flex-end; gap: 10px;">
           <el-button :disabled="invoiceSubmitting" @click="invoiceDialogVisible = false">Cancel</el-button>
-          <el-button
-            type="primary"
-            :loading="invoiceSubmitting"
+          <el-button type="primary" :loading="invoiceSubmitting"
             :disabled="!invoiceForm.invoice_number || !invoiceForm.period || selectedActivityIds.length === 0"
-            @click="submitGenerateInvoice"
-          >
-            <el-icon><Tickets /></el-icon>
+            @click="submitGenerateInvoice">
+            <el-icon>
+              <Tickets />
+            </el-icon>
             &nbsp;Generate & Freeze
           </el-button>
         </div>
@@ -1036,10 +1055,12 @@ import { proformaService } from '@/services/proforma.service'
 import { invoiceService } from '@/services/invoice.service'
 import { useQuerySync } from '@/composables/useQuerySync'
 import { useResponsive } from '@/composables/useResponsive'
+import { usePermissions } from '@/composables/usePermissions'
 import type { Client } from '@/types/client'
 import type { ProformaFilter, ProformaResult } from '@/types/proforma'
 
 const router = useRouter()
+const { canWriteInvoice } = usePermissions()
 
 // Props to support quick invocation from Cargo Activities
 const props = withDefaults(
@@ -1115,75 +1136,6 @@ function toggleActivitySelect(activityId: number, val: any) {
     }
   } else {
     selectedActivityIds.value = selectedActivityIds.value.filter((id) => id !== activityId)
-  }
-}
-
-function openGenerateInvoiceDialog() {
-  if (!proformaResult.value || selectedActivityIds.value.length === 0) {
-    ElMessage.warning('Please select at least one activity')
-    return
-  }
-
-  // Pre-fill period from due_date if not set
-  if (!invoiceForm.period && proformaResult.value.due_date) {
-    const parts = proformaResult.value.due_date.split('-')
-    if (parts.length >= 2) {
-      const monthNames = [
-        'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
-      ]
-      const monthIndex = parseInt(parts[1], 10) - 1
-      if (monthIndex >= 0 && monthIndex < 12) {
-        invoiceForm.period = `${monthNames[monthIndex]} ${parts[0]}`
-      }
-    }
-  }
-
-  invoiceDialogVisible.value = true
-}
-
-async function submitGenerateInvoice() {
-  if (!invoiceForm.invoice_number.trim() || !invoiceForm.period.trim()) {
-    ElMessage.warning('Please fill in Invoice Number and Period')
-    return
-  }
-  if (selectedActivityIds.value.length === 0) {
-    ElMessage.warning('No activities selected')
-    return
-  }
-
-  invoiceSubmitting.value = true
-  try {
-    const req = {
-      invoice_number: invoiceForm.invoice_number.trim(),
-      period: invoiceForm.period.trim(),
-      client_id: filter.value.client_id ?? undefined,
-      client_name: filter.value.client_name ?? undefined,
-      start_date: filter.value.start_date,
-      due_date: filter.value.due_date,
-      shipment: filter.value.shipment,
-      exchange_rate: filter.value.exchange_rate,
-      activity_ids: [...selectedActivityIds.value],
-    }
-
-    const res = await invoiceService.generateFromProforma(req)
-    if (res.status && res.data) {
-      ElNotification({
-        title: 'Invoice Created',
-        message: `Invoice ${res.data.invoice_number} successfully frozen with ${res.data.details?.length || selectedActivityIds.value.length} activity details!`,
-        type: 'success',
-      })
-      invoiceDialogVisible.value = false
-      invoiceForm.invoice_number = ''
-      router.push('/invoices')
-    } else {
-      ElMessage.error(res.message || 'Failed to generate invoice')
-    }
-  } catch (err: any) {
-    const msg = err.response?.data?.message || err.message || 'Error generating invoice'
-    ElMessage.error(msg)
-  } finally {
-    invoiceSubmitting.value = false
   }
 }
 
@@ -1299,526 +1251,636 @@ watch(viewMode, () => {
   }
 })
 
-// Auto-detect VAT inclusion categorization
-const noVATCols = computed(() => {
-  if (!proformaResult.value) return []
-  return proformaResult.value.no_vat_columns || []
-})
-
-const vat11Cols = computed(() => {
-  if (!proformaResult.value) return []
-  return proformaResult.value.vat_1_1_columns || []
-})
-
-const vatStandardCols = computed(() => {
-  if (!proformaResult.value) return []
-  return proformaResult.value.vat_11_columns || []
-})
-
-const hasVAT1_1 = computed(() => vat11Cols.value.length > 0)
-const hasVAT11 = computed(() => vatStandardCols.value.length > 0)
-const hasAnyVAT = computed(() => hasVAT1_1.value || hasVAT11.value)
-
-const isMixedVAT = computed(() => {
-  let count = 0
-  if (noVATCols.value.length > 0) count++
-  if (vat11Cols.value.length > 0) count++
-  if (vatStandardCols.value.length > 0) count++
-  return count > 1
-})
-
-// Trip column helpers
-function isTripCol(colName: string): boolean {
-  if (!proformaResult.value) return false
-  const found = proformaResult.value.charge_columns?.find((c) => c.charge_name === colName)
-  return Boolean(found?.charge_matrix === 'per_trip' || (found?.sub_columns && found.sub_columns.length > 0))
-}
-
-const hasTripCol = computed(() => {
-  if (!proformaResult.value) return false
-  return (proformaResult.value.charge_columns || []).some(
-    (c) => c.charge_matrix === 'per_trip' || (c.sub_columns && c.sub_columns.length > 0)
+// Client selection & Invoice Generation permissions
+const hasSelectedClient = computed(() => {
+  return Boolean(
+    filter.value.client_id ||
+    selectedClient.value?.client_id ||
+    proformaResult.value?.client?.client_id
   )
 })
 
-function getVATColsColspan(cols: string[] | undefined): number {
-  if (!cols) return 0
-  let count = 0
-  for (const c of cols) {
-    count += isTripCol(c) ? 2 : 1
-  }
-  return count
-}
-
-function getChargeTripVal(chargeObj: any, subCol: 'Collect' | 'Delivery'): number {
-  if (!chargeObj) return 0
-  if (typeof chargeObj === 'object' && chargeObj !== null) {
-    return Number(chargeObj[subCol]) || 0
-  }
-  return 0
-}
-
-function getScalarChargeVal(chargeObj: any): number {
-  if (!chargeObj) return 0
-  if (typeof chargeObj === 'number') return chargeObj
-  if (typeof chargeObj === 'object' && chargeObj !== null) {
-    return (Number(chargeObj.Collect) || 0) + (Number(chargeObj.Delivery) || 0)
-  }
-  return 0
-}
-
-// Per-column VAT 1.1% and Total helpers for active currency
-function getColVat1_1(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const rawVal = proformaResult.value.summary?.column_totals?.[col]
-  const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
-  if (proformaResult.value.currency === 'USD') {
-    return Math.round(colVal * 0.011 * 100) / 100
-  }
-  return Math.ceil(colVal * 0.011)
-}
-
-function getColTotal1_1(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const rawVal = proformaResult.value.summary?.column_totals?.[col]
-  const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
-  const vat = getColVat1_1(col, subCol)
-  if (proformaResult.value.currency === 'USD') {
-    return Math.round((colVal + vat) * 100) / 100
-  }
-  return colVal + vat
-}
-
-// Per-column VAT 11% and Total helpers for active currency
-function getColVat11(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const rawVal = proformaResult.value.summary?.column_totals?.[col]
-  const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
-  if (proformaResult.value.currency === 'USD') {
-    return Math.round(colVal * 0.11 * 100) / 100
-  }
-  return Math.ceil(colVal * 0.11)
-}
-
-function getColTotal11(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const rawVal = proformaResult.value.summary?.column_totals?.[col]
-  const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
-  const vat = getColVat11(col, subCol)
-  if (proformaResult.value.currency === 'USD') {
-    return Math.round((colVal + vat) * 100) / 100
-  }
-  return colVal + vat
-}
-
-// Subtotal, VAT 1.1%, VAT 11%, and Total calculations for active currency
-const subtotal = computed(() => {
-  if (!proformaResult.value) return 0
-  return proformaResult.value.summary.grand_total
+const canCreateInvoice = computed(() => {
+  return Boolean(canWriteInvoice.value && hasSelectedClient.value)
 })
 
-const vat1_1Amount = computed(() => {
-  if (!proformaResult.value || !hasVAT1_1.value) return 0
-  const sum = vat11Cols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat1_1(col, 'Collect') + getColVat1_1(col, 'Delivery')
-    }
-    return s + getColVat1_1(col)
-  }, 0)
-  if (proformaResult.value.currency === 'USD') {
-    return Math.round(sum * 100) / 100
+watch(canCreateInvoice, (allowed) => {
+  if (!allowed) {
+    selectedActivityIds.value = []
   }
-  return Math.ceil(sum)
 })
 
-const vat11Amount = computed(() => {
-  if (!proformaResult.value || !hasVAT11.value) return 0
-  const sum = vatStandardCols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat11(col, 'Collect') + getColVat11(col, 'Delivery')
-    }
-    return s + getColVat11(col)
-  }, 0)
-  if (proformaResult.value.currency === 'USD') {
-    return Math.round(sum * 100) / 100
+function openGenerateInvoiceDialog() {
+  if (!canCreateInvoice.value) {
+    ElMessage.error('You do not have permission or a valid client to generate invoices')
+    return
   }
-  return Math.ceil(sum)
-})
-
-const finalTotal = computed(() => {
-  if (!proformaResult.value) return 0
-  if (hasAnyVAT.value) {
-    if (proformaResult.value.currency === 'USD') {
-      return Math.round((subtotal.value + vat1_1Amount.value + vat11Amount.value) * 100) / 100
-    }
-    return subtotal.value + vat1_1Amount.value + vat11Amount.value
+  if (!proformaResult.value || selectedActivityIds.value.length === 0) {
+    ElMessage.warning('Please select at least one activity')
+    return
   }
-  return subtotal.value
-})
 
-// Converted IDR helpers (for dual footer when currency === 'USD')
-function getColSubtotalIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const rate = proformaResult.value.exchange_rate || 0
-  const rawVal = proformaResult.value.summary?.column_totals?.[col]
-  let colVal = 0
-  if (subCol) {
-    colVal = getChargeTripVal(rawVal, subCol)
-  } else {
-    colVal = getScalarChargeVal(rawVal)
-  }
-  return Math.round(colVal * rate)
-}
-
-function getColVat1_1IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const subIDR = getColSubtotalIDR(col, subCol)
-  return Math.ceil(subIDR * 0.011)
-}
-
-function getColTotal1_1IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  return getColSubtotalIDR(col, subCol) + getColVat1_1IDR(col, subCol)
-}
-
-function getColVat11IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  const subIDR = getColSubtotalIDR(col, subCol)
-  return Math.ceil(subIDR * 0.11)
-}
-
-function getColTotal11IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-  if (!proformaResult.value) return 0
-  return getColSubtotalIDR(col, subCol) + getColVat11IDR(col, subCol)
-}
-
-const subtotalIDR = computed(() => {
-  if (!proformaResult.value) return 0
-  if (proformaResult.value.summary.grand_total_idr !== undefined) {
-    return proformaResult.value.summary.grand_total_idr
-  }
-  return Math.round(subtotal.value * (proformaResult.value.exchange_rate || 0))
-})
-
-const vat1_1InIDR = computed(() => {
-  if (!proformaResult.value || !hasVAT1_1.value) return 0
-  return vat11Cols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat1_1IDR(col, 'Collect') + getColVat1_1IDR(col, 'Delivery')
-    }
-    return s + getColVat1_1IDR(col)
-  }, 0)
-})
-
-const vat11InIDR = computed(() => {
-  if (!proformaResult.value || !hasVAT11.value) return 0
-  return vatStandardCols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat11IDR(col, 'Collect') + getColVat11IDR(col, 'Delivery')
-    }
-    return s + getColVat11IDR(col)
-  }, 0)
-})
-
-const finalTotalIDR = computed(() => {
-  if (!proformaResult.value) return 0
-  if (hasAnyVAT.value) {
-    return subtotalIDR.value + vat1_1InIDR.value + vat11InIDR.value
-  }
-  return subtotalIDR.value
-})
-
-let currentAbortController: AbortController | null = null
-let clientLookupAbortController: AbortController | null = null
-
-async function fetchClients(page = 1, search = '') {
-  if (clientLookupAbortController) {
-    clientLookupAbortController.abort()
-  }
-  clientLookupAbortController = new AbortController()
-  const controller = clientLookupAbortController
-
-  clientLoading.value = true
-  try {
-    const res = await clientService.list({ page, limit: 10, search }, controller.signal)
-    if (res.data && res.data.items) {
-      let items = res.data.items
-      clientPage.value = res.data.page || page
-      clientTotal.value = res.data.total || 0
-      clientSearch.value = search
-      if (selectedClient.value && !items.some((c) => c.client_id === selectedClient.value?.client_id)) {
-        items = [selectedClient.value, ...items]
+  // Pre-fill period from due_date if not set
+  if (!invoiceForm.period && proformaResult.value.due_date) {
+    const parts = proformaResult.value.due_date.split('-')
+    if (parts.length >= 2) {
+      const monthNames = [
+        'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+        'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+      ]
+      const monthIndex = parseInt(parts[1], 10) - 1
+      if (monthIndex >= 0 && monthIndex < 12) {
+        invoiceForm.period = `${monthNames[monthIndex]} ${parts[0]}`
       }
-      clients.value = items
-    }
-  } catch (err) {
-    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
-    console.error('Failed to load client options:', err)
-  } finally {
-    if (clientLookupAbortController === controller) {
-      clientLoading.value = false
     }
   }
+
+  invoiceDialogVisible.value = true
 }
 
-function handleClientSearch(query: string) {
-  fetchClients(1, query)
-}
-
-function handleClientClear() {
-  selectedClient.value = null
-  filter.value.client_id = null
-  filter.value.client_name = ''
-  fetchClients(1, '')
-}
-
-function prevClientPage() {
-  if (clientPage.value > 1) {
-    fetchClients(clientPage.value - 1, clientSearch.value)
-  }
-}
-
-function nextClientPage() {
-  if (clientPage.value < totalClientPages.value) {
-    fetchClients(clientPage.value + 1, clientSearch.value)
-  }
-}
-
-function handleClientChange(clientId: number | null) {
-  if (!clientId) {
-    selectedClient.value = null
-    filter.value.client_name = ''
+async function submitGenerateInvoice() {
+  if (!canCreateInvoice.value) {
+    ElMessage.error('You do not have permission or a valid client to generate invoices')
     return
   }
-  const found = clients.value.find((c: Client) => c.client_id === clientId)
-  if (found) {
-    selectedClient.value = found
-    filter.value.client_name = found.nama
-  }
-}
-
-async function handleGenerate() {
-  if (!filter.value.start_date || !filter.value.due_date) {
-    ElMessage.warning('Please select Due Date Range')
+  if (!invoiceForm.invoice_number.trim() || !invoiceForm.period.trim()) {
+    ElMessage.warning('Please fill in Invoice Number and Period')
     return
   }
-  if (!filter.value.client_id && !filter.value.client_name) {
-    ElMessage.warning('Please select a Client')
+  if (selectedActivityIds.value.length === 0) {
+    ElMessage.warning('No activities selected')
     return
   }
 
-  if (currentAbortController) {
-    currentAbortController.abort()
-  }
-  currentAbortController = new AbortController()
-  const controller = currentAbortController
-
-  loading.value = true
+  invoiceSubmitting.value = true
   try {
-    const res = await proformaService.generate(filter.value, controller.signal)
+    const req = {
+      invoice_number: invoiceForm.invoice_number.trim(),
+      period: invoiceForm.period.trim(),
+      client_id: filter.value.client_id ?? undefined,
+      client_name: filter.value.client_name ?? undefined,
+      start_date: filter.value.start_date,
+      due_date: filter.value.due_date,
+      shipment: filter.value.shipment,
+      exchange_rate: filter.value.exchange_rate,
+      activity_ids: [...selectedActivityIds.value],
+    }
+
+    const res = await invoiceService.generateFromProforma(req)
     if (res.status && res.data) {
-      proformaResult.value = res.data
-      expandedOrRows.value = {}
-      selectedActivityIds.value = res.data.rows.map((r) => r.activity_id)
-
-      // Switch viewMode based on active currency
-      if (res.data.currency === 'IDR') {
-        viewMode.value = 'idr'
-      } else {
-        viewMode.value = 'usd'
-      }
-
-      ElMessage.success(`Proforma generated with ${res.data.rows.length} activity rows`)
-      syncUrl()
+      ElNotification({
+        title: 'Invoice Created',
+        message: `Invoice ${res.data.invoice_number} successfully frozen with ${res.data.details?.length || selectedActivityIds.value.length} activity details!`,
+        type: 'success',
+      })
+      invoiceDialogVisible.value = false
+      invoiceForm.invoice_number = ''
+      router.push('/invoices')
     } else {
-      ElMessage.error(res.message || 'Failed to generate proforma invoice')
+      ElMessage.error(res.message || 'Failed to generate invoice')
     }
   } catch (err: any) {
-    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
-    const msg = err.response?.data?.message || err.message || 'Error generating proforma'
+    const msg = err.response?.data?.message || err.message || 'Error generating invoice'
     ElMessage.error(msg)
   } finally {
-    if (currentAbortController === controller) {
-      loading.value = false
-    }
+    invoiceSubmitting.value = false
   }
 }
 
-function resetFilter() {
-  filter.value = {
-    client_id: null,
-    client_name: '',
-    start_date: '',
-    due_date: '',
-    shipment: 'domestic',
-    exchange_rate: 17717,
-  }
-  proformaResult.value = null
-  selectedActivityIds.value = []
-  invoiceForm.invoice_number = ''
-  invoiceForm.period = ''
-  expandedOrRows.value = {}
-  viewMode.value = 'both'
-  dateRange.value = null
-  syncUrl()
-}
-
-function formatDate(d: string | null | undefined): string {
-  if (!d) return '-'
-  return d.substring(0, 10)
-}
-
-function formatNumber(num: number | null | undefined, decimals = 0): string {
-  if (num === null || num === undefined || isNaN(num)) return '0'
-  return num.toLocaleString('id-ID', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-  })
-}
-
-function formatWeight(num: number | null | undefined): string {
-  if (num === null || num === undefined || isNaN(num)) return '0'
-  return num.toLocaleString('id-ID', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 3,
-  })
-}
-
-function formatCellCharge(val: number | undefined, currency: string = 'USD'): string {
-  if (val === undefined || val === null || val === 0) return '-'
-  return formatNumber(val, currency === 'USD' ? 2 : 0)
-}
-
-const expandedOrRows = ref<Record<string | number, boolean>>({})
-
-function toggleOrExpand(key: string | number) {
-  expandedOrRows.value[key] = !expandedOrRows.value[key]
-}
-
-function parseOrNumbers(raw?: string): string[] {
-  if (!raw) return []
-  return raw
-    .split(/[,;\n]+/)
-    .map(s => s.trim())
-    .filter(Boolean)
-}
-
-function copyToClipboard(text: string) {
-  if (navigator?.clipboard?.writeText) {
-    navigator.clipboard.writeText(text).then(() => {
-      ElMessage.success('Copied to clipboard')
-    }).catch(() => {
-      ElMessage.info(text)
+// Auto-detect VAT inclusion categorization
+    const weightHeaderLabel = computed(() => {
+      const wType = proformaResult.value?.client?.weight_type || selectedClient.value?.weight_type
+      if (wType === 'troyounce') {
+        return 'Weight (Tr.Oz)'
+      }
+      return 'Weight (Kg)'
     })
-  } else {
-    ElMessage.info(text)
-  }
-}
 
-const downloadingExcel = ref(false)
+    const noVATCols = computed(() => {
+      if (!proformaResult.value) return []
+      return proformaResult.value.no_vat_columns || []
+    })
 
-async function exportToExcel() {
-  if (!proformaResult.value) return
+    const vat11Cols = computed(() => {
+      if (!proformaResult.value) return []
+      return proformaResult.value.vat_1_1_columns || []
+    })
 
-  downloadingExcel.value = true
-  try {
-    const blob = await proformaService.downloadReport(filter.value)
-    const res = proformaResult.value
-    const clientName = (res.client_name || 'report').replace(/[^a-zA-Z0-9_-]/g, '_')
-    const fileName = `Proforma_Invoice_${clientName}_${res.start_date}_to_${res.due_date}.xlsx`
+    const vatStandardCols = computed(() => {
+      if (!proformaResult.value) return []
+      return proformaResult.value.vat_11_columns || []
+    })
 
-    const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = fileName
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    window.URL.revokeObjectURL(url)
+    const hasVAT1_1 = computed(() => vat11Cols.value.length > 0)
+    const hasVAT11 = computed(() => vatStandardCols.value.length > 0)
+    const hasAnyVAT = computed(() => hasVAT1_1.value || hasVAT11.value)
 
-    ElMessage.success('Excel report downloaded successfully')
-  } catch (err: any) {
-    ElMessage.error(err?.response?.data?.message || err?.message || 'Failed to download Excel report')
-  } finally {
-    downloadingExcel.value = false
-  }
-}
+    const isMixedVAT = computed(() => {
+      let count = 0
+      if (noVATCols.value.length > 0) count++
+      if (vat11Cols.value.length > 0) count++
+      if (vatStandardCols.value.length > 0) count++
+      return count > 1
+    })
 
+    // Trip column helpers
+    function isTripCol(colName: string): boolean {
+      if (!proformaResult.value) return false
+      const found = proformaResult.value.charge_columns?.find((c) => c.charge_name === colName)
+      return Boolean(found?.charge_matrix === 'per_trip' || (found?.sub_columns && found.sub_columns.length > 0))
+    }
 
-watch(
-  () => [
-    route.query.client_id,
-    route.query.client_name,
-    route.query.client,
-    route.query.start_date,
-    route.query.start,
-    route.query.due_date,
-    route.query.due,
-    route.query.exchange_rate,
-    route.query.view_mode,
-  ],
-  async () => {
-    const cId = getQueryNumber('client_id') ?? null
-    const cName = getQueryString('client_name') || getQueryString('client') || ''
-    const sDate = getQueryString('start_date') || getQueryString('start') || ''
-    const dDate = getQueryString('due_date') || getQueryString('due') || ''
-    const rate = getQueryNumber('exchange_rate') || 17717
-    const vm = (getQueryString('view_mode') || 'both') as 'both' | 'usd' | 'idr'
+    const hasTripCol = computed(() => {
+      if (!proformaResult.value) return false
+      return (proformaResult.value.charge_columns || []).some(
+        (c) => c.charge_matrix === 'per_trip' || (c.sub_columns && c.sub_columns.length > 0)
+      )
+    })
 
-    if (
-      filter.value.client_id !== cId ||
-      filter.value.start_date !== sDate ||
-      filter.value.due_date !== dDate ||
-      filter.value.exchange_rate !== rate ||
-      viewMode.value !== vm
-    ) {
-      filter.value.client_id = cId
-      filter.value.client_name = cName
-      filter.value.start_date = sDate
-      filter.value.due_date = dDate
-      filter.value.exchange_rate = rate
-      viewMode.value = vm
-      dateRange.value = sDate || dDate ? [sDate, dDate] : null
-      if ((cId || cName) && sDate && dDate) {
-        await handleGenerate()
+    function getVATColsColspan(cols: string[] | undefined): number {
+      if (!cols) return 0
+      let count = 0
+      for (const c of cols) {
+        count += isTripCol(c) ? 2 : 1
+      }
+      return count
+    }
+
+    function getChargeTripVal(chargeObj: any, subCol: 'Collect' | 'Delivery'): number {
+      if (!chargeObj) return 0
+      if (typeof chargeObj === 'object' && chargeObj !== null) {
+        return Number(chargeObj[subCol]) || 0
+      }
+      return 0
+    }
+
+    function getScalarChargeVal(chargeObj: any): number {
+      if (!chargeObj) return 0
+      if (typeof chargeObj === 'number') return chargeObj
+      if (typeof chargeObj === 'object' && chargeObj !== null) {
+        return (Number(chargeObj.Collect) || 0) + (Number(chargeObj.Delivery) || 0)
+      }
+      return 0
+    }
+
+    // Per-column VAT 1.1% and Total helpers for active currency
+    function getColVat1_1(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      const rawVal = proformaResult.value.summary?.column_totals?.[col]
+      const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
+      if (proformaResult.value.currency === 'USD') {
+        return Math.round(colVal * 0.011 * 100) / 100
+      }
+      return Math.ceil(colVal * 0.011)
+    }
+
+    function getColTotal1_1(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      const rawVal = proformaResult.value.summary?.column_totals?.[col]
+      const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
+      const vat = getColVat1_1(col, subCol)
+      if (proformaResult.value.currency === 'USD') {
+        return Math.round((colVal + vat) * 100) / 100
+      }
+      return colVal + vat
+    }
+
+    // Per-column VAT 11% and Total helpers for active currency
+    function getColVat11(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      const rawVal = proformaResult.value.summary?.column_totals?.[col]
+      const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
+      if (proformaResult.value.currency === 'USD') {
+        return Math.round(colVal * 0.11 * 100) / 100
+      }
+      return Math.ceil(colVal * 0.11)
+    }
+
+    function getColTotal11(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      const rawVal = proformaResult.value.summary?.column_totals?.[col]
+      const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
+      const vat = getColVat11(col, subCol)
+      if (proformaResult.value.currency === 'USD') {
+        return Math.round((colVal + vat) * 100) / 100
+      }
+      return colVal + vat
+    }
+
+    // Subtotal, VAT 1.1%, VAT 11%, and Total calculations for active currency
+    const subtotal = computed(() => {
+      if (!proformaResult.value) return 0
+      return proformaResult.value.summary.grand_total
+    })
+
+    const vat1_1Amount = computed(() => {
+      if (!proformaResult.value || !hasVAT1_1.value) return 0
+      const sum = vat11Cols.value.reduce((s, col) => {
+        if (isTripCol(col)) {
+          return s + getColVat1_1(col, 'Collect') + getColVat1_1(col, 'Delivery')
+        }
+        return s + getColVat1_1(col)
+      }, 0)
+      if (proformaResult.value.currency === 'USD') {
+        return Math.round(sum * 100) / 100
+      }
+      return Math.ceil(sum)
+    })
+
+    const vat11Amount = computed(() => {
+      if (!proformaResult.value || !hasVAT11.value) return 0
+      const sum = vatStandardCols.value.reduce((s, col) => {
+        if (isTripCol(col)) {
+          return s + getColVat11(col, 'Collect') + getColVat11(col, 'Delivery')
+        }
+        return s + getColVat11(col)
+      }, 0)
+      if (proformaResult.value.currency === 'USD') {
+        return Math.round(sum * 100) / 100
+      }
+      return Math.ceil(sum)
+    })
+
+    const finalTotal = computed(() => {
+      if (!proformaResult.value) return 0
+      if (hasAnyVAT.value) {
+        if (proformaResult.value.currency === 'USD') {
+          return Math.round((subtotal.value + vat1_1Amount.value + vat11Amount.value) * 100) / 100
+        }
+        return subtotal.value + vat1_1Amount.value + vat11Amount.value
+      }
+      return subtotal.value
+    })
+
+    // Converted IDR helpers (for dual footer when currency === 'USD')
+    function getColSubtotalIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      const rate = proformaResult.value.exchange_rate || 0
+      const rawVal = proformaResult.value.summary?.column_totals?.[col]
+      let colVal = 0
+      if (subCol) {
+        colVal = getChargeTripVal(rawVal, subCol)
+      } else {
+        colVal = getScalarChargeVal(rawVal)
+      }
+      return Math.round(colVal * rate)
+    }
+
+    function getColVat1_1IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      const subIDR = getColSubtotalIDR(col, subCol)
+      return Math.ceil(subIDR * 0.011)
+    }
+
+    function getColTotal1_1IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      return getColSubtotalIDR(col, subCol) + getColVat1_1IDR(col, subCol)
+    }
+
+    function getColVat11IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      const subIDR = getColSubtotalIDR(col, subCol)
+      return Math.ceil(subIDR * 0.11)
+    }
+
+    function getColTotal11IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+      if (!proformaResult.value) return 0
+      return getColSubtotalIDR(col, subCol) + getColVat11IDR(col, subCol)
+    }
+
+    const subtotalIDR = computed(() => {
+      if (!proformaResult.value) return 0
+      if (proformaResult.value.summary.grand_total_idr !== undefined) {
+        return proformaResult.value.summary.grand_total_idr
+      }
+      return Math.round(subtotal.value * (proformaResult.value.exchange_rate || 0))
+    })
+
+    const vat1_1InIDR = computed(() => {
+      if (!proformaResult.value || !hasVAT1_1.value) return 0
+      return vat11Cols.value.reduce((s, col) => {
+        if (isTripCol(col)) {
+          return s + getColVat1_1IDR(col, 'Collect') + getColVat1_1IDR(col, 'Delivery')
+        }
+        return s + getColVat1_1IDR(col)
+      }, 0)
+    })
+
+    const vat11InIDR = computed(() => {
+      if (!proformaResult.value || !hasVAT11.value) return 0
+      return vatStandardCols.value.reduce((s, col) => {
+        if (isTripCol(col)) {
+          return s + getColVat11IDR(col, 'Collect') + getColVat11IDR(col, 'Delivery')
+        }
+        return s + getColVat11IDR(col)
+      }, 0)
+    })
+
+    const finalTotalIDR = computed(() => {
+      if (!proformaResult.value) return 0
+      if (hasAnyVAT.value) {
+        return subtotalIDR.value + vat1_1InIDR.value + vat11InIDR.value
+      }
+      return subtotalIDR.value
+    })
+
+    let currentAbortController: AbortController | null = null
+    let clientLookupAbortController: AbortController | null = null
+
+    async function fetchClients(page = 1, search = '') {
+      if (clientLookupAbortController) {
+        clientLookupAbortController.abort()
+      }
+      clientLookupAbortController = new AbortController()
+      const controller = clientLookupAbortController
+
+      clientLoading.value = true
+      try {
+        const res = await clientService.list({ page, limit: 10, search }, controller.signal)
+        if (res.data && res.data.items) {
+          let items = res.data.items
+          clientPage.value = res.data.page || page
+          clientTotal.value = res.data.total || 0
+          clientSearch.value = search
+          if (selectedClient.value && !items.some((c) => c.client_id === selectedClient.value?.client_id)) {
+            items = [selectedClient.value, ...items]
+          }
+          clients.value = items
+        }
+      } catch (err) {
+        if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
+        console.error('Failed to load client options:', err)
+      } finally {
+        if (clientLookupAbortController === controller) {
+          clientLoading.value = false
+        }
       }
     }
-  }
-)
 
-onMounted(async () => {
-  await fetchClients()
-  if (filter.value.client_id && !selectedClient.value) {
-    const found = clients.value.find((c: Client) => c.client_id === filter.value.client_id)
-    if (found) {
-      selectedClient.value = found
-      filter.value.client_name = found.nama
-    } else {
+    function handleClientSearch(query: string) {
+      fetchClients(1, query)
+    }
+
+    function handleClientClear() {
+      selectedClient.value = null
+      filter.value.client_id = null
+      filter.value.client_name = ''
+      selectedActivityIds.value = []
+      fetchClients(1, '')
+    }
+
+    function prevClientPage() {
+      if (clientPage.value > 1) {
+        fetchClients(clientPage.value - 1, clientSearch.value)
+      }
+    }
+
+    function nextClientPage() {
+      if (clientPage.value < totalClientPages.value) {
+        fetchClients(clientPage.value + 1, clientSearch.value)
+      }
+    }
+
+    function handleClientChange(clientId: number | null) {
+      selectedActivityIds.value = []
+      if (!clientId) {
+        selectedClient.value = null
+        filter.value.client_name = ''
+        return
+      }
+      const found = clients.value.find((c: Client) => c.client_id === clientId)
+      if (found) {
+        selectedClient.value = found
+        filter.value.client_name = found.nama
+      }
+    }
+
+    async function handleGenerate() {
+      if (!filter.value.start_date || !filter.value.due_date) {
+        ElMessage.warning('Please select Due Date Range')
+        return
+      }
+      /* if (!filter.value.client_id && !filter.value.client_name) {
+        ElMessage.warning('Please select a Client')
+        return
+      } */
+
+      if (currentAbortController) {
+        currentAbortController.abort()
+      }
+      currentAbortController = new AbortController()
+      const controller = currentAbortController
+
+      loading.value = true
       try {
-        const cRes = await clientService.get(filter.value.client_id)
-        const clientData = cRes.data
-        if (clientData) {
-          selectedClient.value = clientData
-          filter.value.client_name = clientData.nama
-          if (!clients.value.some((c: Client) => c.client_id === clientData.client_id)) {
-            clients.value = [clientData, ...clients.value]
+        const res = await proformaService.generate(filter.value, controller.signal, {
+          priority: 'high'
+        })
+        if (res.status && res.data) {
+          proformaResult.value = res.data
+          expandedOrRows.value = {}
+          selectedActivityIds.value = res.data.rows.map((r) => r.activity_id)
+
+          // Switch viewMode based on active currency
+          if (res.data.currency === 'IDR') {
+            viewMode.value = 'idr'
+          } else {
+            viewMode.value = 'usd'
+          }
+
+          ElMessage.success(`Proforma generated with ${res.data.rows.length} activity rows`)
+          syncUrl()
+        } else {
+          ElMessage.error(res.message || 'Failed to generate proforma invoice')
+        }
+      } catch (err: any) {
+        if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
+        const msg = err.response?.data?.message || err.message || 'Error generating proforma'
+        ElMessage.error(msg)
+      } finally {
+        if (currentAbortController === controller) {
+          loading.value = false
+        }
+      }
+    }
+
+    function resetFilter() {
+      filter.value = {
+        client_id: null,
+        client_name: '',
+        start_date: '',
+        due_date: '',
+        shipment: 'domestic',
+        exchange_rate: 17717,
+      }
+      proformaResult.value = null
+      selectedActivityIds.value = []
+      invoiceForm.invoice_number = ''
+      invoiceForm.period = ''
+      expandedOrRows.value = {}
+      viewMode.value = 'both'
+      dateRange.value = null
+      syncUrl()
+    }
+
+    function formatDate(d: string | null | undefined): string {
+      if (!d) return '-'
+      return d.substring(0, 10)
+    }
+
+    function formatNumber(num: number | null | undefined, decimals = 0): string {
+      if (num === null || num === undefined || isNaN(num)) return '0'
+      return num.toLocaleString('id-ID', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals,
+      })
+    }
+
+    function formatWeight(num: number | null | undefined): string {
+      if (num === null || num === undefined || isNaN(num)) return '0'
+      const isTroy = proformaResult.value?.client?.weight_type === 'troyounce' || selectedClient.value?.weight_type === 'troyounce'
+      const dec = isTroy ? 2 : 3
+      return num.toLocaleString('id-ID', {
+        minimumFractionDigits: dec,
+        maximumFractionDigits: dec,
+      })
+    }
+
+    function formatCellCharge(val: number | undefined, currency: string = 'USD'): string {
+      if (val === undefined || val === null || val === 0) return '-'
+      return formatNumber(val, currency === 'USD' ? 2 : 0)
+    }
+
+    const expandedOrRows = ref<Record<string | number, boolean>>({})
+
+    function toggleOrExpand(key: string | number) {
+      expandedOrRows.value[key] = !expandedOrRows.value[key]
+    }
+
+    function parseOrNumbers(raw?: string): string[] {
+      if (!raw) return []
+      return raw
+        .split(/[,;\n]+/)
+        .map(s => s.trim())
+        .filter(Boolean)
+    }
+
+    function copyToClipboard(text: string) {
+      if (navigator?.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          ElMessage.success('Copied to clipboard')
+        }).catch(() => {
+          ElMessage.info(text)
+        })
+      } else {
+        ElMessage.info(text)
+      }
+    }
+
+    const downloadingExcel = ref(false)
+
+    async function exportToExcel() {
+      if (!proformaResult.value) return
+
+      downloadingExcel.value = true
+      try {
+        const blob = await proformaService.downloadReport(filter.value)
+        const res = proformaResult.value
+        const clientName = (res.client_name || 'report').replace(/[^a-zA-Z0-9_-]/g, '_')
+        const fileName = `Proforma_Invoice_${clientName}_${res.start_date}_to_${res.due_date}.xlsx`
+
+        const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+        const link = document.createElement('a')
+        link.href = url
+        link.download = fileName
+        document.body.appendChild(link)
+        link.click()
+        document.body.removeChild(link)
+        window.URL.revokeObjectURL(url)
+
+        ElMessage.success('Excel report downloaded successfully')
+      } catch (err: any) {
+        ElMessage.error(err?.response?.data?.message || err?.message || 'Failed to download Excel report')
+      } finally {
+        downloadingExcel.value = false
+      }
+    }
+
+
+    watch(
+      () => [
+        route.query.client_id,
+        route.query.client_name,
+        route.query.client,
+        route.query.start_date,
+        route.query.start,
+        route.query.due_date,
+        route.query.due,
+        route.query.exchange_rate,
+        route.query.view_mode,
+      ],
+      async () => {
+        const cId = getQueryNumber('client_id') ?? null
+        const cName = getQueryString('client_name') || getQueryString('client') || ''
+        const sDate = getQueryString('start_date') || getQueryString('start') || ''
+        const dDate = getQueryString('due_date') || getQueryString('due') || ''
+        const rate = getQueryNumber('exchange_rate') || 17717
+        const vm = (getQueryString('view_mode') || 'both') as 'both' | 'usd' | 'idr'
+
+        if (
+          filter.value.client_id !== cId ||
+          filter.value.start_date !== sDate ||
+          filter.value.due_date !== dDate ||
+          filter.value.exchange_rate !== rate ||
+          viewMode.value !== vm
+        ) {
+          filter.value.client_id = cId
+          filter.value.client_name = cName
+          filter.value.start_date = sDate
+          filter.value.due_date = dDate
+          filter.value.exchange_rate = rate
+          viewMode.value = vm
+          dateRange.value = sDate || dDate ? [sDate, dDate] : null
+          if ((cId || cName) && sDate && dDate) {
+            await handleGenerate()
           }
         }
-      } catch {
-        // ignore
       }
-    }
-  }
-  // Auto-generate if props or URL query were passed
-  if ((filter.value.client_id || filter.value.client_name) && filter.value.start_date && filter.value.due_date) {
-    await handleGenerate()
-  }
-})
+    )
 
-onUnmounted(() => {
-  if (currentAbortController) currentAbortController.abort()
-  if (clientLookupAbortController) clientLookupAbortController.abort()
-})
+    onMounted(async () => {
+      await fetchClients()
+      if (filter.value.client_id && !selectedClient.value) {
+        const found = clients.value.find((c: Client) => c.client_id === filter.value.client_id)
+        if (found) {
+          selectedClient.value = found
+          filter.value.client_name = found.nama
+        } else {
+          try {
+            const cRes = await clientService.get(filter.value.client_id)
+            const clientData = cRes.data
+            if (clientData) {
+              selectedClient.value = clientData
+              filter.value.client_name = clientData.nama
+              if (!clients.value.some((c: Client) => c.client_id === clientData.client_id)) {
+                clients.value = [clientData, ...clients.value]
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+      // Auto-generate if props or URL query were passed
+      if ((filter.value.client_id || filter.value.client_name) && filter.value.start_date && filter.value.due_date) {
+        await handleGenerate()
+      }
+    })
+
+    onUnmounted(() => {
+      if (currentAbortController) currentAbortController.abort()
+      if (clientLookupAbortController) clientLookupAbortController.abort()
+    })
 </script>
 
 <style scoped>

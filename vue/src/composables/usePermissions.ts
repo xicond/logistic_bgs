@@ -152,6 +152,18 @@ export function usePermissions() {
   })
   const canAccessProforma = computed<boolean>(() => menus.value.includes('proforma') || canRead('proforma') || canRead('activity') || canRead('quotation'))
   const canAccessInvoice = computed<boolean>(() => menus.value.includes('invoices') || canRead('invoice'))
+  const canWriteInvoice = computed<boolean>(() => {
+    if (isAdmin.value) return true
+    return hasPermission('invoice:write')
+  })
+  const canDeleteInvoice = computed<boolean>(() => {
+    if (isAdmin.value) return true
+    return hasPermission('invoice:delete')
+  })
+  const canReadInvoice = computed<boolean>(() => {
+    if (isAdmin.value) return true
+    return hasPermission('invoice:read')
+  })
   const canAccessAdmin = computed<boolean>(() => {
     return (
       canAccessUserManagement.value ||
@@ -192,6 +204,9 @@ export function usePermissions() {
     canAccessQuotation,
     canAccessProforma,
     canAccessInvoice,
+    canWriteInvoice,
+    canDeleteInvoice,
+    canReadInvoice,
     canAccessAdmin,
     canAccessMaster,
     canAccessTransactions,

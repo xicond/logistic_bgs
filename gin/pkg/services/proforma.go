@@ -249,6 +249,9 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 // resolveQuotationsAndCurrency retrieves client quotation routes, pre-matches routes via database stored procedure,
 // identifies the dominant active currency, and prefetches required exchange rates.
 func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, client *models.Client, activities []models.Activity) (map[uint]*models.QuotationRoute, string, bool, error) {
+	// Lazy / On-query quotation auto-expiration
+	_, _ = AutoExpireQuotations(ctx, s.dbInstance.DB)
+
 	var quotations []models.Quotation
 	qQuery := s.dbInstance.DB.WithContext(ctx).
 		Preload("Routes.PricingItems").
@@ -328,28 +331,9 @@ currencyScanLoop:
 			weightNet = weightNet / 1000.0
 			weightGross = weightGross / 1000.0
 		}
-		chargeableWeight := weightGross
-		if client != nil {
-			switch client.WeightType {
-			case models.WeightNet:
-				chargeableWeight = weightNet
-			case models.WeightGross:
-				chargeableWeight = weightGross
-			case models.WeightTroyounce:
-				rate := 32.151
-				if client.TroyounceRate != nil && *client.TroyounceRate > 0 {
-					rate = *client.TroyounceRate
-				}
-				chargeableWeight = weightNet * rate
-			}
-		}
-		if chargeableWeight <= 0 {
-			if weightGross > 0 {
-				chargeableWeight = weightGross
-			} else {
-				chargeableWeight = weightNet
-			}
-		}
+		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross)
+		weightNet = roundUpDecimals(weightNet, 3)
+		weightGross = roundUpDecimals(weightGross, 3)
 
 		matchedRoute := matchedRouteMap[act.ID]
 		if matchedRoute != nil {
@@ -391,6 +375,21 @@ currencyScanLoop:
 			}
 		}
 	}
+	if !needExchangeRate && hasIDR {
+		for _, r := range matchedRouteMap {
+			if r != nil {
+				for _, item := range r.PricingItems {
+					if item.IsPercentage() && (item.ChargeMatrix == models.ChargeMatrixPerShipment || item.ChargeMatrix == models.ChargeMatrixPerVaulting) {
+						needExchangeRate = true
+						break
+					}
+				}
+			}
+			if needExchangeRate {
+				break
+			}
+		}
+	}
 
 	distinctDates := make([]time.Time, 0)
 	dateSet := make(map[string]bool)
@@ -427,6 +426,14 @@ currencyScanLoop:
 	return matchedRouteMap, activeCurrency, needExchangeRate, nil
 }
 
+var testRouteMatcherHook func(
+	ctx context.Context,
+	quotations []models.Quotation,
+	activities []models.Activity,
+	client *models.Client,
+	routesByID map[uint]*models.QuotationRoute,
+) map[uint]*models.QuotationRoute
+
 type routeMatchRow struct {
 	ActivityID     uint  `gorm:"column:activity_id"`
 	MatchedRouteID *uint `gorm:"column:matched_route_id"`
@@ -434,7 +441,6 @@ type routeMatchRow struct {
 
 // matchActivitiesWithQuotationRoutes resolves the matched quotation route for each activity.
 // Centralizes route matching in PostgreSQL via match_quotation_routes_by_activity_ids (Single Source of Truth).
-// Falls back to in-memory matchRoute if running on non-PostgreSQL (such as SQLite unit tests).
 func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 	ctx context.Context,
 	quotations []models.Quotation,
@@ -447,62 +453,93 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 	}
 
 	routesByID := make(map[uint]*models.QuotationRoute)
-	var allRoutes []models.QuotationRoute
 	for i := range quotations {
 		for j := range quotations[i].Routes {
 			r := &quotations[i].Routes[j]
 			routesByID[r.RouteID] = r
-			allRoutes = append(allRoutes, *r)
 		}
 	}
 	if len(routesByID) == 0 {
 		return matchedMap
 	}
 
-	isPostgres := s.dbInstance != nil && s.dbInstance.DB != nil && s.dbInstance.DB.Dialector.Name() == "postgres"
+	// In SQLite unit tests (proforma_sqlite_matcher_test.go), allow test mock matcher
+	if testRouteMatcherHook != nil && s.dbInstance != nil && s.dbInstance.DB != nil && s.dbInstance.DB.Dialector.Name() == "sqlite" {
+		return testRouteMatcherHook(ctx, quotations, activities, client, routesByID)
+	}
 
-	if isPostgres && len(quotations) > 0 {
-		actIDs := make([]int64, len(activities))
-		for i, act := range activities {
-			actIDs[i] = int64(act.ID)
+	for _, q := range quotations {
+		if q.QuotationID == 0 {
+			continue
 		}
-		actIDsStr := formatBigintArray(actIDs)
-
-		for _, q := range quotations {
-			if q.QuotationID == 0 {
-				continue
+		// Only include activities that match this quotation's commodity and are not yet matched
+		var matchedActIDs []int64
+		for _, act := range activities {
+			if matchedMap[act.ID] == nil && isCommodityMatch(q.Commodity, act.Category) {
+				matchedActIDs = append(matchedActIDs, int64(act.ID))
 			}
-			var rows []routeMatchRow
-			if err := s.dbInstance.DB.WithContext(ctx).Raw(
-				"SELECT activity_id, matched_route_id FROM match_quotation_routes_by_activity_ids(?, ?::BIGINT[])",
-				q.QuotationID, actIDsStr,
-			).Scan(&rows).Error; err == nil {
-				for _, r := range rows {
-					if r.MatchedRouteID != nil && matchedMap[r.ActivityID] == nil {
-						if matchedR, ok := routesByID[*r.MatchedRouteID]; ok {
-							matchedMap[r.ActivityID] = matchedR
-						}
+		}
+		if len(matchedActIDs) == 0 {
+			continue
+		}
+		actIDsStr := formatBigintArray(matchedActIDs)
+
+		var rows []routeMatchRow
+		if err := s.dbInstance.DB.WithContext(ctx).Raw(
+			"SELECT activity_id, matched_route_id FROM match_quotation_routes_by_activity_ids(?, ?::BIGINT[])",
+			q.QuotationID, actIDsStr,
+		).Scan(&rows).Error; err == nil {
+			for _, r := range rows {
+				if r.MatchedRouteID != nil && matchedMap[r.ActivityID] == nil {
+					if matchedR, ok := routesByID[*r.MatchedRouteID]; ok {
+						matchedMap[r.ActivityID] = matchedR
 					}
 				}
 			}
 		}
 	}
 
-	// Fallback for non-Postgres environments (e.g. SQLite unit tests)
-	for _, act := range activities {
-		if matchedMap[act.ID] == nil {
-			shipmentLower := strings.ToLower(strings.TrimSpace(act.Shipment))
-			var targetRouteType models.RouteType = models.RouteDomestic
-			if strings.Contains(shipmentLower, "export") {
-				targetRouteType = models.RouteExport
-			} else if strings.Contains(shipmentLower, "import") {
-				targetRouteType = models.RouteImport
+	return matchedMap
+}
+
+// isCommodityMatch checks if quotation commodity matches the activity category.
+// Enforces strict exact match (case-insensitive & trimmed), comma/slash lists, and Bank Notes/Valas aliases.
+func isCommodityMatch(qCommodity, actCategory string) bool {
+	q := strings.ToLower(strings.TrimSpace(qCommodity))
+	a := strings.ToLower(strings.TrimSpace(actCategory))
+	if q == "" || a == "" {
+		return true
+	}
+	isGeneric := func(s string) bool {
+		return s == "valuable cargo" || s == "general cargo" || s == "general" || s == "cargo" || s == "all"
+	}
+	if isGeneric(q) || isGeneric(a) {
+		return true
+	}
+	if q == a {
+		return true
+	}
+	// Comma / Slash separated multiple commodities in quotation (e.g. 'Gold Bars, Gold Jewellery')
+	if strings.Contains(q, ",") {
+		for _, part := range strings.Split(q, ",") {
+			if isCommodityMatch(strings.TrimSpace(part), a) {
+				return true
 			}
-			matchedMap[act.ID] = matchRouteFallback(allRoutes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, client)
 		}
 	}
-
-	return matchedMap
+	if strings.Contains(q, "/") {
+		for _, part := range strings.Split(q, "/") {
+			if isCommodityMatch(strings.TrimSpace(part), a) {
+				return true
+			}
+		}
+	}
+	isBankNotesQ := q == "valas" || q == "bank notes" || q == "bank note" || q == "cash"
+	isBankNotesA := a == "valas" || a == "bank notes" || a == "bank note" || a == "cash"
+	if isBankNotesQ && isBankNotesA {
+		return true
+	}
+	return false
 }
 
 func formatBigintArray(ids []int64) string {
@@ -519,193 +556,6 @@ func formatBigintArray(ids []int64) string {
 	}
 	sb.WriteByte('}')
 	return sb.String()
-}
-
-func isCityMatchFallback(city1, city2 string) bool {
-	c1 := strings.ToLower(strings.TrimSpace(city1))
-	c2 := strings.ToLower(strings.TrimSpace(city2))
-	if c1 == "" || c2 == "" {
-		return false
-	}
-
-	// Strip common institutional prefixes
-	prefixes := []string{"bri kc ", "bri kcp ", "kc ", "kcp ", "kantor cabang "}
-	for _, p := range prefixes {
-		if strings.HasPrefix(c1, p) {
-			c1 = strings.TrimSpace(strings.TrimPrefix(c1, p))
-		}
-		if strings.HasPrefix(c2, p) {
-			c2 = strings.TrimSpace(strings.TrimPrefix(c2, p))
-		}
-	}
-
-	if c1 == c2 {
-		return true
-	}
-	if len(c1) >= 4 && len(c2) >= 4 {
-		if strings.HasPrefix(c1, c2+" ") || strings.HasPrefix(c2, c1+" ") {
-			return true
-		}
-	}
-	baliGroup := []string{"bali", "kuta", "denpasar", "badung", "sanur", "ubud", "nusa dua", "nusadua"}
-	inBali1, inBali2 := false, false
-	for _, b := range baliGroup {
-		if c1 == b {
-			inBali1 = true
-		}
-		if c2 == b {
-			inBali2 = true
-		}
-	}
-	if inBali1 && inBali2 {
-		return true
-	}
-
-	jogjaGroup := []string{"yogyakarta", "jogja", "yogya", "diy"}
-	inJogja1, inJogja2 := false, false
-	for _, j := range jogjaGroup {
-		if c1 == j {
-			inJogja1 = true
-		}
-		if c2 == j {
-			inJogja2 = true
-		}
-	}
-	if inJogja1 && inJogja2 {
-		return true
-	}
-
-	lampungGroup := []string{"lampung", "bandar lampung", "tanjung karang", "tanjungkarang"}
-	inLampung1, inLampung2 := false, false
-	for _, l := range lampungGroup {
-		if c1 == l {
-			inLampung1 = true
-		}
-		if c2 == l {
-			inLampung2 = true
-		}
-	}
-	if inLampung1 && inLampung2 {
-		return true
-	}
-
-	return false
-}
-
-// matchRouteFallback provides basic matching without hardcoded regional dictionary for non-Postgres environments.
-func matchRouteFallback(routes []models.QuotationRoute, rType models.RouteType, from, to string, fromPostCode, toPostCode *string, client *models.Client) *models.QuotationRoute {
-	trimmedFrom := strings.TrimSpace(from)
-	trimmedTo := strings.TrimSpace(to)
-	var trimmedFromPost string
-	if fromPostCode != nil {
-		trimmedFromPost = strings.TrimSpace(*fromPostCode)
-	}
-	var trimmedToPost string
-	if toPostCode != nil {
-		trimmedToPost = strings.TrimSpace(*toPostCode)
-	}
-
-	isEligible := func(r *models.QuotationRoute) bool {
-		if r.RouteType != rType {
-			return false
-		}
-		if rType == models.RouteExport && client != nil && client.CarrierCode != nil && *client.CarrierCode != "" {
-			if !strings.EqualFold(strings.TrimSpace(r.CarrierCode), strings.TrimSpace(*client.CarrierCode)) {
-				return false
-			}
-		}
-		return true
-	}
-
-	type matchComboChecker func(r *models.QuotationRoute, reverse bool) bool
-
-	combos := []matchComboChecker{
-		// 1. OriginPostCode - DestPostCode
-		func(r *models.QuotationRoute, reverse bool) bool {
-			rOrigPost := strings.TrimSpace(r.OriginPostCode)
-			rDestPost := strings.TrimSpace(r.DestPostCode)
-			if rOrigPost == "" || rDestPost == "" {
-				return false
-			}
-			if !reverse {
-				return trimmedFromPost != "" && trimmedToPost != "" &&
-					strings.EqualFold(rOrigPost, trimmedFromPost) && strings.EqualFold(rDestPost, trimmedToPost)
-			}
-			return trimmedToPost != "" && trimmedFromPost != "" &&
-				strings.EqualFold(rOrigPost, trimmedToPost) && strings.EqualFold(rDestPost, trimmedFromPost)
-		},
-		// 2. OriginPostCode - DestinationName
-		func(r *models.QuotationRoute, reverse bool) bool {
-			rOrigPost := strings.TrimSpace(r.OriginPostCode)
-			rDest := strings.TrimSpace(r.DestinationName)
-			if rOrigPost == "" || rDest == "" {
-				return false
-			}
-			if !reverse {
-				return trimmedFromPost != "" && trimmedTo != "" &&
-					strings.EqualFold(rOrigPost, trimmedFromPost) && isCityMatchFallback(rDest, trimmedTo)
-			}
-			return trimmedToPost != "" && trimmedFrom != "" &&
-				strings.EqualFold(rOrigPost, trimmedToPost) && isCityMatchFallback(rDest, trimmedFrom)
-		},
-		// 3. OriginName - DestPostCode
-		func(r *models.QuotationRoute, reverse bool) bool {
-			rOrig := strings.TrimSpace(r.OriginName)
-			rDestPost := strings.TrimSpace(r.DestPostCode)
-			if rOrig == "" || rDestPost == "" {
-				return false
-			}
-			if !reverse {
-				return trimmedFrom != "" && trimmedToPost != "" &&
-					isCityMatchFallback(rOrig, trimmedFrom) && strings.EqualFold(rDestPost, trimmedToPost)
-			}
-			return trimmedTo != "" && trimmedFromPost != "" &&
-				isCityMatchFallback(rOrig, trimmedTo) && strings.EqualFold(rDestPost, trimmedFromPost)
-		},
-		// 4. OriginName - DestinationName
-		func(r *models.QuotationRoute, reverse bool) bool {
-			rOrig := strings.TrimSpace(r.OriginName)
-			rDest := strings.TrimSpace(r.DestinationName)
-			if rOrig == "" || rDest == "" {
-				return false
-			}
-			if !reverse {
-				return trimmedFrom != "" && trimmedTo != "" &&
-					isCityMatchFallback(rOrig, trimmedFrom) && isCityMatchFallback(rDest, trimmedTo)
-			}
-			return trimmedTo != "" && trimmedFrom != "" &&
-				isCityMatchFallback(rOrig, trimmedTo) && isCityMatchFallback(rDest, trimmedFrom)
-		},
-	}
-
-	for _, check := range combos {
-		for i := range routes {
-			r := &routes[i]
-			if isEligible(r) && check(r, false) {
-				return r
-			}
-		}
-		for i := range routes {
-			r := &routes[i]
-			if isEligible(r) && r.Viseverse && check(r, true) {
-				return r
-			}
-		}
-	}
-
-	if rType == models.RouteDomestic {
-		for i := range routes {
-			r := &routes[i]
-			if r.RouteType == models.RouteDomestic {
-				if strings.TrimSpace(r.OriginName) == "" && strings.TrimSpace(r.DestinationName) == "" &&
-					strings.TrimSpace(r.OriginPostCode) == "" && strings.TrimSpace(r.DestPostCode) == "" {
-					return r
-				}
-			}
-		}
-	}
-
-	return nil
 }
 
 func findActivityDateBounds(activities []models.Activity) (*time.Time, *time.Time) {
@@ -773,28 +623,9 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			weightNet = weightNet / 1000.0
 			weightGross = weightGross / 1000.0
 		}
-		chargeableWeight := weightGross
-		if client != nil {
-			switch client.WeightType {
-			case models.WeightNet:
-				chargeableWeight = weightNet
-			case models.WeightGross:
-				chargeableWeight = weightGross
-			case models.WeightTroyounce:
-				rate := 32.151
-				if client.TroyounceRate != nil && *client.TroyounceRate > 0 {
-					rate = *client.TroyounceRate
-				}
-				chargeableWeight = weightNet * rate
-			}
-		}
-		if chargeableWeight <= 0 {
-			if weightGross > 0 {
-				chargeableWeight = weightGross
-			} else {
-				chargeableWeight = weightNet
-			}
-		}
+		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross)
+		weightNet = roundUpDecimals(weightNet, 3)
+		weightGross = roundUpDecimals(weightGross, 3)
 
 		categoryNormalized := strings.ToLower(strings.TrimSpace(act.Category))
 		isBankNotes := categoryNormalized == "bank notes" || strings.Contains(categoryNormalized, "bank note")
@@ -889,7 +720,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			if client != nil && client.TroyounceRate != nil && *client.TroyounceRate > 0 {
 				rate = *client.TroyounceRate
 			}
-			grp.totalTroyOunce += weightNet * rate
+			grp.totalTroyOunce += roundUpDecimals(weightNet*rate, 2)
 			grp.totalValue += value
 			grp.totalValueUSD += act.ValueUSD
 			grp.activityIndices = append(grp.activityIndices, i)
@@ -915,29 +746,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			continue
 		}
 
-		grpChargeableW := grp.totalWeightGross
-		if client != nil {
-			switch client.WeightType {
-			case models.WeightNet:
-				grpChargeableW = grp.totalWeightNet
-			case models.WeightGross:
-				grpChargeableW = grp.totalWeightGross
-			case models.WeightTroyounce:
-				rate := 32.151
-				if client.TroyounceRate != nil && *client.TroyounceRate > 0 {
-					rate = *client.TroyounceRate
-				}
-				grpChargeableW = grp.totalWeightNet * rate
-			}
-		}
-		if grpChargeableW <= 0 {
-			if grp.totalWeightGross > 0 {
-				grpChargeableW = grp.totalWeightGross
-			} else {
-				grpChargeableW = grp.totalWeightNet
-			}
-		}
-		grp.totalChargeableW = grpChargeableW
+		grp.totalChargeableW = computeChargeableWeight(client, grp.totalWeightNet, grp.totalWeightGross)
 
 		// Sort activity indices in the group by InstructionNo ASC, then ID ASC
 		sort.SliceStable(grp.activityIndices, func(a, b int) bool {
@@ -1074,7 +883,11 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 				if remainingQuota > 0 {
 					absorbed := math.Min(w, remainingQuota)
 					remainingQuota -= absorbed
-					pre.billableAdditionalKg = w - absorbed
+					wDec := 3
+					if client != nil && client.WeightType == models.WeightTroyounce {
+						wDec = 2
+					}
+					pre.billableAdditionalKg = roundUpDecimals(w-absorbed, wDec)
 				} else {
 					pre.billableAdditionalKg = w
 				}
@@ -1083,6 +896,61 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 	}
 
 	return preCalcs, groupMap, warnings
+}
+
+// getActivityValueUSD resolves the cargo value in USD.
+// For Bank Notes, it converts cur_amount lines to USD.
+// For other commodities, it uses act.ValueUSD (or converts IDR cur_amount to USD if ValueUSD is 0).
+func (s *proformaServiceImpl) getActivityValueUSD(
+	ctx context.Context,
+	act *models.Activity,
+	isBankNotes bool,
+	usdExchangeRate float64,
+	clientKurs models.KursType,
+	actRateDate *time.Time,
+) float64 {
+	if isBankNotes {
+		curLines := parseCurAmountLines(act.CurAmount)
+		if len(curLines) > 0 {
+			var totalUSD float64
+			for _, cl := range curLines {
+				if strings.EqualFold(cl.CurrencyCode, "USD") {
+					totalUSD += cl.Amount
+				} else if strings.EqualFold(cl.CurrencyCode, "IDR") {
+					if usdExchangeRate > 0 {
+						totalUSD += cl.Amount / usdExchangeRate
+					}
+				} else {
+					exRate, err := s.exchangeRateService.GetRate(ctx, clientKurs, cl.CurrencyCode, actRateDate)
+					if err == nil && exRate != nil && exRate.Rate > 0 && usdExchangeRate > 0 {
+						totalUSD += (cl.Amount * exRate.Rate) / usdExchangeRate
+					} else {
+						totalUSD += cl.Amount
+					}
+				}
+			}
+			if totalUSD > 0 {
+				return totalUSD
+			}
+		}
+	}
+
+	if act.ValueUSD > 0 {
+		return act.ValueUSD
+	}
+
+	if act.CurAmount != "" && usdExchangeRate > 0 {
+		curLines := parseCurAmountLines(act.CurAmount)
+		for _, cl := range curLines {
+			if strings.EqualFold(cl.CurrencyCode, "USD") {
+				return cl.Amount
+			} else if strings.EqualFold(cl.CurrencyCode, "IDR") {
+				return cl.Amount / usdExchangeRate
+			}
+		}
+	}
+
+	return 0.0
 }
 
 // buildActivityRows evaluates quotation pricing items across activities and generates detailed rows and insurance details.
@@ -1114,6 +982,11 @@ func (s *proformaServiceImpl) buildActivityRows(
 		isBankNotes := pre.isBankNotes
 		value := pre.value
 		matchedRoute := pre.matchedRoute
+
+		clientKurs := models.KursKMK
+		if client != nil && client.Kurs != "" {
+			clientKurs = client.Kurs
+		}
 
 		charges := make(map[string]any)
 		charges["currency"] = activeCurrency
@@ -1327,7 +1200,10 @@ func (s *proformaServiceImpl) buildActivityRows(
 						} else {
 							valForCalc = act.ValueUSD
 						}
+					} else if (matrix == models.ChargeMatrixPerShipment || matrix == models.ChargeMatrixPerVaulting) && item.IsPercentage() {
+						valForCalc = s.getActivityValueUSD(ctx, &act, isBankNotes, exchangeRate, clientKurs, actRateDate)
 					}
+
 					matches, rawCharge := calculatePricingItem(item, chargeableWeight, valForCalc, baseCharge, vaultingCharge, act.StartDate, act.DueDate, holidayMap, matchedRoute.PricingItems)
 					if !matches {
 						if _, exists := charges[chargeName]; !exists {
@@ -1336,7 +1212,17 @@ func (s *proformaServiceImpl) buildActivityRows(
 						continue
 					}
 
-					if item.IsPercentage() || matrix == models.ChargeMatrixProgressiveValPerBase || matrix == models.ChargeMatrixPerVaulting {
+					if (matrix == models.ChargeMatrixPerShipment || matrix == models.ChargeMatrixPerVaulting) && item.IsPercentage() {
+						if activeCurrency == "IDR" {
+							if exchangeRate > 0 {
+								finalVal = rawCharge * exchangeRate
+							} else {
+								finalVal = rawCharge
+							}
+						} else {
+							finalVal = rawCharge
+						}
+					} else if item.IsPercentage() || matrix == models.ChargeMatrixProgressiveValPerBase {
 						finalVal = rawCharge
 					} else {
 						if activeCurrency == "IDR" && item.ChargeDenom == models.ChargeDenomUSD {
@@ -1746,6 +1632,67 @@ func CalculateProgressiveValTiers(valueUSD, limit float64) (int, int) {
 	return q, s
 }
 
+// roundUpDecimals rounds a positive float64 up (ceiling) to the specified number of decimal places,
+// taking into account IEEE-754 floating-point inaccuracies.
+func roundUpDecimals(val float64, decimals int) float64 {
+	if val <= 0 {
+		return 0
+	}
+	pow := math.Pow(10, float64(decimals))
+	scaled := val * pow
+	round := math.Round(scaled)
+	if math.Abs(scaled-round) < 1e-8 {
+		scaled = round
+	}
+	res := math.Ceil(scaled) / pow
+	return math.Round(res*pow) / pow
+}
+
+// computeChargeableWeight resolves and rounds the chargeable weight based on client WeightType:
+// - TroyOunce: 2 decimal places rounded up (ceil)
+// - Kg (Net/Gross/default): 3 decimal places rounded up (ceil)
+func computeChargeableWeight(client *models.Client, weightNet, weightGross float64) float64 {
+	isTroy := client != nil && client.WeightType == models.WeightTroyounce
+	var rawWeight float64
+
+	if client != nil {
+		switch client.WeightType {
+		case models.WeightNet:
+			rawWeight = weightNet
+		case models.WeightGross:
+			rawWeight = weightGross
+		case models.WeightTroyounce:
+			rate := 32.151
+			if client.TroyounceRate != nil && *client.TroyounceRate > 0 {
+				rate = *client.TroyounceRate
+			}
+			rawWeight = weightNet * rate
+		}
+	} else {
+		rawWeight = weightGross
+	}
+
+	if rawWeight <= 0 {
+		if weightGross > 0 {
+			rawWeight = weightGross
+		} else {
+			rawWeight = weightNet
+		}
+		if isTroy {
+			rate := 32.151
+			if client != nil && client.TroyounceRate != nil && *client.TroyounceRate > 0 {
+				rate = *client.TroyounceRate
+			}
+			rawWeight = rawWeight * rate
+		}
+	}
+
+	if isTroy {
+		return roundUpDecimals(rawWeight, 2)
+	}
+	return roundUpDecimals(rawWeight, 3)
+}
+
 // getChargeFamily normalizes charge names so that related tiered items share the same family key.
 // E.g. "Base price" -> "base price", "Airfreight 500Kgs-2000Kgs" -> "airfreight"
 func getChargeFamily(name string) string {
@@ -1904,11 +1851,21 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, value, baseC
 		return true, factor * baseCharge
 
 	case models.ChargeMatrixPerVaulting:
-		factor := rate
-		if item.IsPercentage() {
-			factor = rate / 100.0
+		hasVaulting := vaultingCharge > 0
+		if !hasVaulting && start != nil && due != nil {
+			y1, m1, d1 := start.Date()
+			y2, m2, d2 := due.Date()
+			if y2 > y1 || (y2 == y1 && m2 > m1) || (y2 == y1 && m2 == m1 && d2 > d1) {
+				hasVaulting = true
+			}
 		}
-		return true, factor * vaultingCharge
+		if !hasVaulting {
+			return true, 0
+		}
+		if item.IsPercentage() {
+			return true, value * (rate / 100.0)
+		}
+		return true, rate
 
 	case models.ChargeMatrixPerValue:
 		// Check tier bracket against value: if null or <= 0, then it's not tiering
@@ -1975,9 +1932,6 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, value, baseC
 			return false, 0
 		}
 		if item.IsPercentage() {
-			if baseCharge > 0 {
-				return true, baseCharge * (rate / 100.0)
-			}
 			return true, value * (rate / 100.0)
 		}
 		return true, rate
@@ -2058,7 +2012,7 @@ func parseCurAmountLines(curAmountStr string) []CurrencyAmountLine {
 		}
 		fields := strings.Fields(trimmed)
 		if len(fields) >= 2 {
-			code := strings.ToUpper(strings.TrimSpace(fields[0]))
+			code := strings.ToUpper(strings.Trim(fields[0], " :\t"))
 			rawNum := strings.Join(fields[1:], "")
 			rawNum = strings.ReplaceAll(rawNum, ",", "")
 			rawNum = strings.ReplaceAll(rawNum, " ", "")
@@ -2489,6 +2443,9 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	})
 
 	numFmtWeight := "#,##0.###;(#,##0.###);\"-\""
+	if result.Client != nil && result.Client.WeightType == models.WeightTroyounce {
+		numFmtWeight = "#,##0.00;(#,##0.00);\"-\""
+	}
 	cellWeightStyle, _ := f.NewStyle(&excelize.Style{
 		Border:       borderThin,
 		Font:         &excelize.Font{Size: 10, Color: "0F172A"},
@@ -2657,6 +2614,11 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	var dataStartRow int
 	_ = f.SetRowHeight(sheet, 4, 24)
 
+	weightHeader := "Weight (Kg)"
+	if result.Client != nil && result.Client.WeightType == models.WeightTroyounce {
+		weightHeader = "Weight (Tr.Oz)"
+	}
+
 	if hasVATGrouping {
 		// Super Header (Row 4)
 		_ = f.MergeCell(sheet, "A4", "H4")
@@ -2698,7 +2660,7 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			dataStartRow = 7
 
 			// Activity columns 1..8 merged vertically rows 5 to 6
-			colNames := []string{"No.", "Instruction No.", "OR Number", "Commodity", "Route (From -> To)", "Date Trip", "Weight (Kg)", fmt.Sprintf("Value (%s)", result.Currency)}
+			colNames := []string{"No.", "Instruction No.", "OR Number", "Commodity", "Route (From -> To)", "Date Trip", weightHeader, fmt.Sprintf("Value (%s)", result.Currency)}
 			for i := 1; i <= 8; i++ {
 				c1, _ := excelize.CoordinatesToCellName(i, 5)
 				c2, _ := excelize.CoordinatesToCellName(i, 6)
@@ -2750,7 +2712,7 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 		} else {
 			dataStartRow = 6
 
-			colNames := []string{"No.", "Instruction No.", "OR Number", "Commodity", "Route (From -> To)", "Date Trip", "Weight (Kg)", fmt.Sprintf("Value (%s)", result.Currency)}
+			colNames := []string{"No.", "Instruction No.", "OR Number", "Commodity", "Route (From -> To)", "Date Trip", weightHeader, fmt.Sprintf("Value (%s)", result.Currency)}
 			for i := 1; i <= 8; i++ {
 				c, _ := excelize.CoordinatesToCellName(i, 5)
 				_ = f.SetCellValue(sheet, c, colNames[i-1])
@@ -2785,7 +2747,7 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	} else {
 		// Single Header row
 		dataStartRow = 5
-		colNames := []string{"No.", "Instruction No.", "OR Number", "Commodity", "Route (From -> To)", "Date Trip", "Weight (Kg)", fmt.Sprintf("Value (%s)", result.Currency)}
+		colNames := []string{"No.", "Instruction No.", "OR Number", "Commodity", "Route (From -> To)", "Date Trip", weightHeader, fmt.Sprintf("Value (%s)", result.Currency)}
 		for i := 1; i <= 8; i++ {
 			c, _ := excelize.CoordinatesToCellName(i, 4)
 			_ = f.SetCellValue(sheet, c, colNames[i-1])

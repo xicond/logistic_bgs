@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/response"
@@ -332,13 +333,20 @@ func (h *RBACHandler) CreateRole(c *gin.Context) {
 		return
 	}
 
-	var req models.CreateRoleRequest
+	var req models.RoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return
 	}
 
-	if valErrors := validator.ValidateStruct(ctx, &req); valErrors != nil {
+	valErrors := validator.ValidateStruct(ctx, &req)
+	if valErrors == nil {
+		valErrors = make(map[string][]string)
+	}
+	if strings.TrimSpace(req.Name) == "" {
+		valErrors["name"] = append(valErrors["name"], "name is required")
+	}
+	if len(valErrors) > 0 {
 		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
 		return
 	}
@@ -374,7 +382,7 @@ func (h *RBACHandler) UpdateRole(c *gin.Context) {
 		return
 	}
 
-	var req models.UpdateRoleRequest
+	var req models.RoleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request payload", validator.FormatBindError(err))
 		return

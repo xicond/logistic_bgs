@@ -22,8 +22,8 @@ services:
   redis:
     image: redis:7-alpine
     container_name: logistic_bgs_redis
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    # ports:
+    #   - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
     healthcheck:
@@ -171,16 +171,14 @@ services:
     restart: unless-stopped
 
   vite:
-    build:
-      context: ./vue
-      dockerfile: Dockerfile
-      target: development
+    image: node:22-alpine
     container_name: logistic_bgs_vite
     working_dir: /app
+    restart: unless-stopped
     volumes:
       - ./vue:/app
       - /app/node_modules
-    command: [ "npm", "run", "dev", "--", "--host", "0.0.0.0" ]
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     environment:
       VITE_API_BASE_URL: "${VITE_API_BASE_URL:-http://localhost/api}"
       CHOKIDAR_USEPOLLING: "true"

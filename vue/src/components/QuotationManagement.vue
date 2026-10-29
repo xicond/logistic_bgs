@@ -186,7 +186,7 @@
           </template>
         </el-table-column> -->
 
-        <el-table-column prop="status" label="Status" width="110" align="center">
+        <el-table-column prop="status" label="Status" width="120" align="center">
           <template #default="{ row }">
             <el-tag :type="getStatusTagType(row.status)" effect="dark" size="small" round class="status-tag">
               <el-icon v-if="isStatusLocked(row.status)" style="margin-right: 3px; vertical-align: middle;">
@@ -194,6 +194,9 @@
               </el-icon>
               {{ row.status || 'Draft' }}
             </el-tag>
+            <div v-if="row.accepted_date" class="text-xs text-secondary mt-0.5" style="font-size: 11px;">
+              {{ formatDate(row.accepted_date) }}
+            </div>
           </template>
         </el-table-column>
 
@@ -324,6 +327,12 @@
                     }}
                   </div>
                 </div>
+                <div v-if="previewItem.accepted_date" class="meta-row">
+                  <div class="meta-label">Accepted Date</div>
+                  <div class="meta-value font-semibold" style="color: var(--el-color-success);">
+                    {{ formatDate(previewItem.accepted_date) }}
+                  </div>
+                </div>
                 <div v-if="previewItem.remark" class="meta-row">
                   <div class="meta-label">Note Reference</div>
                   <div class="meta-value">{{ previewItem.remark }}</div>
@@ -355,7 +364,7 @@
                       VICE VERSA
                     </el-tag>
                     <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                    }}</span>
+                      }}</span>
                   </div>
 
                   <table class="doc-price-table">
@@ -455,8 +464,8 @@
         </div>
 
         <div class="form-grid-3">
-          <el-form-item label="Quotation No." prop="quotation_no" required>
-            <el-input v-model="form.quotation_no" placeholder="e.g. 449/COM-DOM/III2025/AMNT" />
+          <el-form-item v-if="editingId" label="Quotation No." prop="quotation_no">
+            <el-input v-model="form.quotation_no" disabled placeholder="e.g. BGS/QUO/2026/10/0001" />
           </el-form-item>
 
           <el-form-item label="Client" prop="client_name" required>
@@ -1447,7 +1456,18 @@ function scheduleIdleProgressiveRoutes() {
 }
 
 const formRules: FormRules = {
-  quotation_no: [{ required: true, message: 'Quotation number is required', trigger: 'blur' }],
+  quotation_no: [
+    {
+      validator: (_rule, value, callback) => {
+        if (editingId.value && !value) {
+          callback(new Error('Quotation number is required'))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'blur',
+    },
+  ],
   client_name: [{ required: true, message: 'Client name is required', trigger: 'blur' }],
   shipping_method: [{ required: true, message: 'Shipping method is required', trigger: 'change' }],
   commodity: [{ required: true, message: 'Commodity is required', trigger: 'change' }],
@@ -2168,7 +2188,7 @@ function openCreateDialog() {
   selectedClientValue.value = undefined
   form.client_id = null
   form.client_name = ''
-  form.quotation_no = `BGS/QUO/${new Date().getFullYear()}/${String(Math.floor(100 + Math.random() * 900))}`
+  form.quotation_no = ''
   form.shipping_method = 'Air Domestic'
   form.commodity = 'Silver'
   form.quotation_validity = '30 Days from issuance'
@@ -2866,10 +2886,9 @@ async function submitForm() {
         }
       })
 
-      const payload = {
+      const payload: Record<string, any> = {
         client_id: form.client_id,
         client_name: form.client_name,
-        quotation_no: form.quotation_no,
         shipping_method: form.shipping_method,
         commodity: form.commodity,
         quotation_validity: form.quotation_validity,
@@ -2877,6 +2896,9 @@ async function submitForm() {
         remark: form.remark,
         status: form.status,
         routes: sanitizedRoutes,
+      }
+      if (form.quotation_no && form.quotation_no.trim() !== '') {
+        payload.quotation_no = form.quotation_no.trim()
       }
 
       if (isEditing.value && editingId.value) {

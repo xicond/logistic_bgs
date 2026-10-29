@@ -13,17 +13,14 @@ export interface Role {
   permissions?: Permission[]
 }
 
-export interface CreateRoleDTO {
+export interface RoleRequest {
   name: string
   description?: string
   permission_ids?: number[]
 }
 
-export interface UpdateRoleDTO {
-  name: string
-  description?: string
-  permission_ids?: number[]
-}
+export type CreateRoleDTO = RoleRequest
+export type UpdateRoleDTO = RoleRequest
 
 export interface RolePermission {
   role_id: number
@@ -69,6 +66,15 @@ export interface UserItem {
   roles: Role[]
   created_at: string
   updated_at: string
+}
+
+export interface UserRequest {
+  username?: string
+  password?: string
+  full_name?: string
+  role?: string
+  is_active?: boolean
+  role_ids?: number[]
 }
 
 export interface CreateUserPayload {
