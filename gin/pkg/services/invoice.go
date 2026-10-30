@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"strings"
 	"time"
@@ -89,6 +90,7 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 	if err := s.dbInstance.DB.WithContext(ctx).Model(&models.Invoice{}).
 		Where("LOWER(invoice_number) = LOWER(?)", cleanNumber).
 		Count(&existingCount).Error; err != nil {
+		log.Printf("[ERROR] failed to verify invoice number uniqueness: %v", err)
 		return nil, fmt.Errorf("failed to verify invoice number uniqueness: %w", err)
 	}
 	if existingCount > 0 {
@@ -108,6 +110,7 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 
 	proformaResult, err := s.proformaService.Generate(ctx, proformaFilter)
 	if err != nil {
+		log.Printf("[ERROR] failed to compute proforma calculations for invoice: %v", err)
 		return nil, fmt.Errorf("failed to compute proforma calculations for invoice: %w", err)
 	}
 
@@ -120,6 +123,7 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 	if err := s.dbInstance.DB.WithContext(ctx).
 		Where("id IN ?", req.ActivityIDs).
 		Find(&originalActivities).Error; err != nil {
+		log.Printf("[ERROR] failed to fetch cargo activities for invoice details: %v", err)
 		return nil, fmt.Errorf("failed to fetch cargo activities for invoice details: %w", err)
 	}
 
@@ -176,30 +180,31 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 
 	// Serialize footer charges payload
 	footerCharges := map[string]any{
-		"column_totals":         proformaResult.Summary.ColumnTotals,
-		"total_no_vat":          proformaResult.Summary.TotalNoVAT,
-		"total_vat_1_1":         proformaResult.Summary.TotalVAT1_1,
-		"total_vat_11":          proformaResult.Summary.TotalVAT11,
-		"subtotal":              subtotalBase,
-		"vat_1_1_amount":        vat1_1Amount,
-		"vat_11_amount":         vat11Amount,
-		"total_vat":             totalVAT,
-		"grand_total":           grandTotal,
-		"currency":              proformaResult.Currency,
-		"charge_columns":        proformaResult.ChargeColumns,
-		"no_vat_columns":        proformaResult.NoVATColumns,
-		"vat_1_1_columns":       proformaResult.VAT11Columns,
-		"vat_11_columns":        proformaResult.VATStandardColumns,
-		"subtotal_no_vat_idr":   subtotalNoVATIDR,
-		"subtotal_vat_1_1_idr":  subtotalVAT1_1IDR,
-		"subtotal_vat_11_idr":   subtotalVAT11IDR,
-		"grand_total_idr":       grandTotalIDR,
-		"exchange_rate":         proformaResult.ExchangeRate,
-		"kurs_type":             string(proformaResult.KursType),
+		"column_totals":        proformaResult.Summary.ColumnTotals,
+		"total_no_vat":         proformaResult.Summary.TotalNoVAT,
+		"total_vat_1_1":        proformaResult.Summary.TotalVAT1_1,
+		"total_vat_11":         proformaResult.Summary.TotalVAT11,
+		"subtotal":             subtotalBase,
+		"vat_1_1_amount":       vat1_1Amount,
+		"vat_11_amount":        vat11Amount,
+		"total_vat":            totalVAT,
+		"grand_total":          grandTotal,
+		"currency":             proformaResult.Currency,
+		"charge_columns":       proformaResult.ChargeColumns,
+		"no_vat_columns":       proformaResult.NoVATColumns,
+		"vat_1_1_columns":      proformaResult.VAT11Columns,
+		"vat_11_columns":       proformaResult.VATStandardColumns,
+		"subtotal_no_vat_idr":  subtotalNoVATIDR,
+		"subtotal_vat_1_1_idr": subtotalVAT1_1IDR,
+		"subtotal_vat_11_idr":  subtotalVAT11IDR,
+		"grand_total_idr":      grandTotalIDR,
+		"exchange_rate":        proformaResult.ExchangeRate,
+		"kurs_type":            string(proformaResult.KursType),
 	}
 
 	footerJSONBytes, err := json.Marshal(footerCharges)
 	if err != nil {
+		log.Printf("[ERROR] failed to marshal footer charges: %v", err)
 		return nil, fmt.Errorf("failed to marshal footer charges: %w", err)
 	}
 
@@ -255,6 +260,7 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 	// 5. Execute atomic database transaction to insert Invoice and InvoiceDetails
 	err = s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(&invoice).Error; err != nil {
+			log.Printf("[ERROR] failed to insert invoice header: %v", err)
 			return fmt.Errorf("failed to insert invoice header: %w", err)
 		}
 
@@ -264,6 +270,7 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 
 			rowChargesBytes, mErr := json.Marshal(row.Charges)
 			if mErr != nil {
+				log.Printf("[ERROR] failed to marshal row charges for activity %d: %v", row.ActivityID, mErr)
 				return fmt.Errorf("failed to marshal row charges for activity %d: %w", row.ActivityID, mErr)
 			}
 
@@ -353,6 +360,7 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 		}
 
 		if err := tx.Create(&invoiceDetails).Error; err != nil {
+			log.Printf("[ERROR] failed to insert invoice details: %v", err)
 			return fmt.Errorf("failed to insert invoice details: %w", err)
 		}
 
@@ -411,6 +419,7 @@ func (s *invoiceServiceImpl) List(ctx context.Context, filter models.InvoiceFilt
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
+		log.Printf("[ERROR] failed to count invoices: %v", err)
 		return nil, fmt.Errorf("failed to count invoices: %w", err)
 	}
 
@@ -438,6 +447,7 @@ func (s *invoiceServiceImpl) List(ctx context.Context, filter models.InvoiceFilt
 		Limit(limit).
 		Offset(offset).
 		Find(&invoices).Error; err != nil {
+		log.Printf("[ERROR] failed to retrieve invoices: %v", err)
 		return nil, fmt.Errorf("failed to retrieve invoices: %w", err)
 	}
 
@@ -472,6 +482,7 @@ func (s *invoiceServiceImpl) GetByID(ctx context.Context, id uint) (*models.Invo
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrInvoiceNotFound
 		}
+		log.Printf("[ERROR] failed to retrieve invoice %d: %v", id, err)
 		return nil, fmt.Errorf("failed to retrieve invoice %d: %w", id, err)
 	}
 
@@ -497,12 +508,14 @@ func (s *invoiceServiceImpl) Delete(ctx context.Context, id uint, username strin
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrInvoiceNotFound
 		}
+		log.Printf("[ERROR] failed to find invoice to delete: %v", err)
 		return fmt.Errorf("failed to find invoice to delete: %w", err)
 	}
 
 	return s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// Cascade soft delete details
 		if err := tx.Where("invoice_id = ?", id).Delete(&models.InvoiceDetail{}).Error; err != nil {
+			log.Printf("[ERROR] failed to delete invoice details: %v", err)
 			return fmt.Errorf("failed to delete invoice details: %w", err)
 		}
 
@@ -512,6 +525,7 @@ func (s *invoiceServiceImpl) Delete(ctx context.Context, id uint, username strin
 		}
 
 		if err := tx.Delete(&invoice).Error; err != nil {
+			log.Printf("[ERROR] failed to delete invoice header: %v", err)
 			return fmt.Errorf("failed to delete invoice header: %w", err)
 		}
 

@@ -1735,7 +1735,7 @@ func TestQuotationService_StatusPermissions(t *testing.T) {
 		t.Fatalf("Expected ErrQuotationLocked when modifying routes on Accepted quotation, got: %v", err)
 	}
 
-	// 3b. Status and header fields can still be edited ("status masih bisa edit kemana aja")
+	// 3b. Status and header fields can still be edited on Accepted quotation
 	statusChanged, err := svc.Update(ctx, q.QuotationID, &models.Quotation{
 		Status: models.QuotationStatusExpired,
 		Remark: "Updated note on accepted quotation",
@@ -1747,13 +1747,47 @@ func TestQuotationService_StatusPermissions(t *testing.T) {
 		t.Fatalf("Expected status 'Expired', got: %s", statusChanged.Status)
 	}
 
-	// Transition back to Accepted for delete test
-	_, _ = svc.Update(ctx, q.QuotationID, &models.Quotation{Status: models.QuotationStatusAccepted}, "tester")
+	// 3c. When quotation status is Expired, it cannot have its status changed to Accepted or Draft
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusAccepted,
+	}, "tester")
+	if !errors.Is(err, services.ErrQuotationLocked) {
+		t.Fatalf("Expected ErrQuotationLocked when attempting to update Expired quotation status, got: %v", err)
+	}
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Remark: "Attempt modifying note on expired",
+	}, "tester")
+	if !errors.Is(err, services.ErrQuotationLocked) {
+		t.Fatalf("Expected ErrQuotationLocked when attempting to modify note on Expired quotation, got: %v", err)
+	}
 
-	// 3c. Delete on Accepted quotation must return ErrQuotationLocked
+	// 3d. Delete on Expired quotation must return ErrQuotationLocked
 	err = svc.Delete(ctx, q.QuotationID, "tester")
 	if !errors.Is(err, services.ErrQuotationLocked) {
 		t.Fatalf("Expected ErrQuotationLocked on Delete, got: %v", err)
+	}
+
+	// 3e. Transitioning to Archived from Expired is permitted
+	archivedQ, err := svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusArchived,
+	}, "tester")
+	if err != nil {
+		t.Fatalf("Expected transition from Expired to Archived to succeed, got: %v", err)
+	}
+	if archivedQ.Status != models.QuotationStatusArchived {
+		t.Fatalf("Expected status 'Archived', got: %s", archivedQ.Status)
+	}
+
+	// 3f. When quotation status is Archived, it is completely locked (cannot modify, change status, or delete)
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusDraft,
+	}, "tester")
+	if !errors.Is(err, services.ErrQuotationLocked) {
+		t.Fatalf("Expected ErrQuotationLocked when attempting to update Archived quotation status, got: %v", err)
+	}
+	err = svc.Delete(ctx, q.QuotationID, "tester")
+	if !errors.Is(err, services.ErrQuotationLocked) {
+		t.Fatalf("Expected ErrQuotationLocked when attempting to delete Archived quotation, got: %v", err)
 	}
 }
 
@@ -1810,9 +1844,9 @@ func TestQuotationService_AcceptedDateAndValidityDate(t *testing.T) {
 	require.NotNil(t, updatedRemark.AcceptedDate)
 	assert.Equal(t, firstAcceptedDate.UnixNano(), updatedRemark.AcceptedDate.UnixNano(), "AcceptedDate should not change on non-status update")
 
-	// 5. Change to Expired, then back to Accepted -> AcceptedDate MUST be updated to new timestamp
+	// 5. Change to Draft, then back to Accepted -> AcceptedDate MUST be updated to new timestamp
 	_, err = svc.Update(ctx, quoDraft.QuotationID, &models.Quotation{
-		Status: models.QuotationStatusExpired,
+		Status: models.QuotationStatusDraft,
 	}, "admin")
 	require.NoError(t, err)
 
@@ -2124,6 +2158,99 @@ func TestQuotationService_AutoQuotationNo(t *testing.T) {
 	assert.Equal(t, expectedPrefix+"0003", qAuto2.QuotationNo)
 }
 
+func TestQuotationService_ArchivedStatusRules(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
 
+	client := models.Client{
+		Nama: "PT Archive Status Test Client",
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
+	// 1. Cannot create new quotation directly with status Archived (or archieved)
+	qDirectArchived := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusArchived,
+	}
+	err := svc.Create(ctx, &qDirectArchived)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationStatusTransition))
 
+	// 2. Create quotation with status Draft
+	q := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusDraft,
+	}
+	require.NoError(t, svc.Create(ctx, &q))
+
+	// 3. Attempting transition from Draft to Archived must fail
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusArchived,
+	}, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationStatusTransition))
+
+	// 4. Transition Draft -> Issued
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusIssued,
+	}, "tester")
+	require.NoError(t, err)
+
+	// Attempting transition from Issued to Archived must fail
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusArchived,
+	}, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationStatusTransition))
+
+	// 5. Transition Issued -> Accepted
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusAccepted,
+	}, "tester")
+	require.NoError(t, err)
+
+	// Attempting transition from Accepted to Archived must fail
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusArchived,
+	}, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationStatusTransition))
+
+	// 6. Transition Accepted -> Expired
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusExpired,
+	}, "tester")
+	require.NoError(t, err)
+
+	// 7. Transition from Expired to Archived (with "archieved" spelling test) must SUCCEED!
+	updArchived, err := svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: "archieved",
+	}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusArchived, updArchived.Status)
+
+	// 8. Once Archived, any update or status change must be rejected with ErrQuotationLocked
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusDraft,
+	}, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+
+	_, err = svc.Update(ctx, q.QuotationID, &models.Quotation{
+		Remark: "Should not change",
+	}, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+
+	// 9. Deleting Archived quotation must be rejected with ErrQuotationLocked
+	err = svc.Delete(ctx, q.QuotationID, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+}

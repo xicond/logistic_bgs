@@ -4,6 +4,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 )
@@ -68,6 +69,7 @@ func (d *DateOnly) Scan(value any) error {
 	case []byte:
 		return d.parseString(string(v))
 	default:
+		log.Printf("[ERROR] cannot scan type %T into DateOnly", value)
 		return fmt.Errorf("cannot scan type %T into DateOnly", value)
 	}
 }
@@ -90,6 +92,7 @@ func (d *DateOnly) parseString(s string) error {
 			return nil
 		}
 	}
+	log.Printf("[ERROR] cannot parse date string %q into DateOnly", s)
 	return fmt.Errorf("cannot parse date string %q into DateOnly", s)
 }
 
@@ -139,4 +142,3 @@ func (d DateOnly) String() string {
 	}
 	return d.Format("2006-01-02")
 }
-

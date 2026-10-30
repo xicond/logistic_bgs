@@ -282,5 +282,3 @@ func TestFormatBindError_NestedUnmarshalTypeError(t *testing.T) {
 		}
 	}
 }
-
-

@@ -3,6 +3,7 @@ package models
 import (
 	"database/sql/driver"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -39,6 +40,7 @@ func (u ActivityUoM) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	if !IsValidActivityUoM(u) {
+		log.Printf("[ERROR] invalid ActivityUoM: %s", u)
 		return nil, fmt.Errorf("invalid ActivityUoM: %s", u)
 	}
 	return string(u), nil
@@ -57,6 +59,7 @@ func (u *ActivityUoM) Scan(value any) error {
 	case []byte:
 		strVal = string(v)
 	default:
+		log.Printf("[ERROR] cannot scan %T into ActivityUoM", value)
 		return fmt.Errorf("cannot scan %T into ActivityUoM", value)
 	}
 	strVal = strings.TrimSpace(strVal)
@@ -74,6 +77,7 @@ func (u *ActivityUoM) Scan(value any) error {
 			*u = ActivityUoMGram
 			return nil
 		}
+		log.Printf("[ERROR] invalid ActivityUoM: %s", strVal)
 		return fmt.Errorf("invalid ActivityUoM: %s", strVal)
 	}
 	*u = parsed

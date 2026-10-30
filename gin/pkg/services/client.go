@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -162,6 +163,7 @@ func (s *clientServiceImpl) GetByID(ctx context.Context, id uint) (*models.Clien
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrClientNotFound
 		}
+		log.Printf("[ERROR] failed to get client: %v", err)
 		return nil, fmt.Errorf("failed to get client: %w", err)
 	}
 
@@ -182,12 +184,14 @@ func (s *clientServiceImpl) Create(ctx context.Context, client *models.Client) e
 	}
 
 	if !models.IsValidKurs(client.Kurs) {
+		log.Printf("[ERROR] %v: invalid kurs %q", ErrInvalidClientData, client.Kurs)
 		return fmt.Errorf("%w: invalid kurs %q", ErrInvalidClientData, client.Kurs)
 	}
 	if client.WeightType == "" {
 		client.WeightType = models.WeightNet
 	}
 	if !models.IsValidWeightType(client.WeightType) {
+		log.Printf("[ERROR] %v: invalid weight_type %q", ErrInvalidClientData, client.WeightType)
 		return fmt.Errorf("%w: invalid weight_type %q", ErrInvalidClientData, client.WeightType)
 	}
 	if client.WeightType == models.WeightTroyounce && (client.TroyounceRate == nil || *client.TroyounceRate <= 0) {
@@ -196,6 +200,7 @@ func (s *clientServiceImpl) Create(ctx context.Context, client *models.Client) e
 	}
 	if client.InstCombine != nil && *client.InstCombine != "" {
 		if !models.IsValidInstCombineType(*client.InstCombine) {
+			log.Printf("[ERROR] %v: invalid inst_combine %q", ErrInvalidClientData, *client.InstCombine)
 			return fmt.Errorf("%w: invalid inst_combine %q", ErrInvalidClientData, *client.InstCombine)
 		}
 	} else {
@@ -203,6 +208,7 @@ func (s *clientServiceImpl) Create(ctx context.Context, client *models.Client) e
 	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Create(client).Error; err != nil {
+		log.Printf("[ERROR] failed to create client: %v", err)
 		return fmt.Errorf("failed to create client: %w", err)
 	}
 
@@ -230,6 +236,7 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrClientNotFound
 		}
+		log.Printf("[ERROR] failed to find client for update: %v", err)
 		return nil, fmt.Errorf("failed to find client for update: %w", err)
 	}
 
@@ -241,9 +248,11 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 		case string:
 			k = models.KursType(v)
 		default:
+			log.Printf("[ERROR] %v: invalid kurs format", ErrInvalidClientData)
 			return nil, fmt.Errorf("%w: invalid kurs format", ErrInvalidClientData)
 		}
 		if !models.IsValidKurs(k) {
+			log.Printf("[ERROR] %v: invalid kurs %q", ErrInvalidClientData, k)
 			return nil, fmt.Errorf("%w: invalid kurs %q", ErrInvalidClientData, k)
 		}
 		updates["kurs"] = k
@@ -257,9 +266,11 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 		case string:
 			w = models.WeightType(v)
 		default:
+			log.Printf("[ERROR] %v: invalid weight_type format", ErrInvalidClientData)
 			return nil, fmt.Errorf("%w: invalid weight_type format", ErrInvalidClientData)
 		}
 		if !models.IsValidWeightType(w) {
+			log.Printf("[ERROR] %v: invalid weight_type %q", ErrInvalidClientData, w)
 			return nil, fmt.Errorf("%w: invalid weight_type %q", ErrInvalidClientData, w)
 		}
 		updates["weight_type"] = w
@@ -273,12 +284,14 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 		switch v := trVal.(type) {
 		case float64:
 			if v < 0 {
+				log.Printf("[ERROR] %v: troyounce_rate must be non-negative", ErrInvalidClientData)
 				return nil, fmt.Errorf("%w: troyounce_rate must be non-negative", ErrInvalidClientData)
 			}
 			updates["troyounce_rate"] = v
 		case *float64:
 			if v != nil {
 				if *v < 0 {
+					log.Printf("[ERROR] %v: troyounce_rate must be non-negative", ErrInvalidClientData)
 					return nil, fmt.Errorf("%w: troyounce_rate must be non-negative", ErrInvalidClientData)
 				}
 				updates["troyounce_rate"] = *v
@@ -303,12 +316,14 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 			case string:
 				ic = models.InstCombineType(v)
 			default:
+				log.Printf("[ERROR] %v: invalid inst_combine format", ErrInvalidClientData)
 				return nil, fmt.Errorf("%w: invalid inst_combine format", ErrInvalidClientData)
 			}
 			if ic == "" {
 				updates["inst_combine"] = nil
 			} else {
 				if !models.IsValidInstCombineType(ic) {
+					log.Printf("[ERROR] %v: invalid inst_combine %q", ErrInvalidClientData, ic)
 					return nil, fmt.Errorf("%w: invalid inst_combine %q", ErrInvalidClientData, ic)
 				}
 				updates["inst_combine"] = ic
@@ -321,11 +336,13 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Model(&client).Updates(updates).Error; err != nil {
+		log.Printf("[ERROR] failed to update client: %v", err)
 		return nil, fmt.Errorf("failed to update client: %w", err)
 	}
 
 	// Reload updated record
 	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+		log.Printf("[ERROR] failed to reload updated client: %v", err)
 		return nil, fmt.Errorf("failed to reload updated client: %w", err)
 	}
 
@@ -351,6 +368,7 @@ func (s *clientServiceImpl) Delete(ctx context.Context, id uint, deletedBy strin
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrClientNotFound
 		}
+		log.Printf("[ERROR] failed to find client for deletion: %v", err)
 		return fmt.Errorf("failed to find client for deletion: %w", err)
 	}
 
@@ -361,6 +379,7 @@ func (s *clientServiceImpl) Delete(ctx context.Context, id uint, deletedBy strin
 
 	// Soft delete via DeletedAt
 	if err := s.dbInstance.DB.WithContext(ctx).Delete(&client).Error; err != nil {
+		log.Printf("[ERROR] failed to soft delete client: %v", err)
 		return fmt.Errorf("failed to soft delete client: %w", err)
 	}
 
@@ -372,6 +391,7 @@ func (s *clientServiceImpl) Delete(ctx context.Context, id uint, deletedBy strin
 func (s *clientServiceImpl) ExtractClientsFromExcel(buf []byte) ([]string, error) {
 	rawRows, err := ReadExcelData(buf)
 	if err != nil {
+		log.Printf("[ERROR] failed to read excel workbook: %v", err)
 		return nil, fmt.Errorf("failed to read excel workbook: %w", err)
 	}
 
@@ -473,6 +493,7 @@ func (s *clientServiceImpl) SeedClientsFromExcel(ctx context.Context, buf []byte
 	// Fetch all existing clients from DB to build existing cache
 	var existingClients []models.Client
 	if err := s.dbInstance.DB.WithContext(ctx).Find(&existingClients).Error; err != nil {
+		log.Printf("[ERROR] failed to query existing clients: %v", err)
 		return 0, fmt.Errorf("failed to query existing clients: %w", err)
 	}
 
@@ -554,6 +575,7 @@ func (s *clientServiceImpl) SeedClientsFromExcel(ctx context.Context, buf []byte
 		}
 
 		if err := s.dbInstance.DB.WithContext(ctx).Create(&newClient).Error; err != nil {
+			log.Printf("[ERROR] failed to insert client %q: %v", clientName, err)
 			return seededCount, fmt.Errorf("failed to insert client %q: %w", clientName, err)
 		}
 

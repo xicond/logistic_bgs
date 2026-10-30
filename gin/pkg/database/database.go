@@ -90,11 +90,13 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 	}
 
 	if err != nil {
+		log.Printf("[ERROR] failed to connect to database after %d attempts: %v", maxAttempts, err)
 		return nil, fmt.Errorf("failed to connect to database after %d attempts: %w", maxAttempts, err)
 	}
 
 	sqlDB, err := db.DB()
 	if err != nil {
+		log.Printf("[ERROR] failed to get sql.DB instance: %v", err)
 		return nil, fmt.Errorf("failed to get sql.DB instance: %w", err)
 	}
 
@@ -128,6 +130,7 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 		&models.Invoice{},
 		&models.InvoiceDetail{},
 	); err != nil {
+		log.Printf("[ERROR] failed to auto migrate models: %v", err)
 		return nil, fmt.Errorf("failed to auto migrate models: %w", err)
 	}
 
@@ -923,6 +926,13 @@ BEGIN
         WHERE qr.quotation_id = p_quotation_id
           AND qr.deleted_at IS NULL
           AND is_commodity_match(q.commodity, a.category)
+          AND (
+              COALESCE(a.start_date, a.due_date) IS NULL
+              OR (
+                  (q.accepted_date IS NULL OR COALESCE(a.start_date, a.due_date)::date >= q.accepted_date::date)
+                  AND (q.validity_date IS NULL OR COALESCE(a.start_date, a.due_date)::date <= q.validity_date)
+              )
+          )
           AND qr.route_type = CASE 
               WHEN LOWER(COALESCE(a.shipment, '')) LIKE '%export%' THEN 'export'
               WHEN LOWER(COALESCE(a.shipment, '')) LIKE '%import%' THEN 'import'
@@ -970,18 +980,22 @@ $$;
 	// function creation and avoid catalog race condition on pg_proc_proname_args_nsp_index.
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Exec("SELECT pg_advisory_xact_lock(718293847192)").Error; err != nil {
+			log.Printf("[ERROR] failed to acquire route matching advisory lock: %v", err)
 			return fmt.Errorf("failed to acquire route matching advisory lock: %w", err)
 		}
 
 		if err := tx.Exec(isCommodityMatchSQL).Error; err != nil {
+			log.Printf("[ERROR] failed to create is_commodity_match function: %v", err)
 			return fmt.Errorf("failed to create is_commodity_match function: %w", err)
 		}
 
 		if err := tx.Exec(isCityMatchSQL).Error; err != nil {
+			log.Printf("[ERROR] failed to create is_city_match function: %v", err)
 			return fmt.Errorf("failed to create is_city_match function: %w", err)
 		}
 
 		if err := tx.Exec(matchRoutesSQL).Error; err != nil {
+			log.Printf("[ERROR] failed to create match_quotation_routes_by_activity_ids function: %v", err)
 			return fmt.Errorf("failed to create match_quotation_routes_by_activity_ids function: %w", err)
 		}
 
@@ -1012,6 +1026,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	`, strings.Join(matrixVals, ", "))
 
 	if err := db.Exec(createMatrixSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to create or rename charge_matrix enum type: %v", err)
 		return fmt.Errorf("failed to create or rename charge_matrix enum type: %w", err)
 	}
 
@@ -1040,6 +1055,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	`, strings.Join(denomVals, ", "))
 
 	if err := db.Exec(createDenomSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to create or rename charge_denom enum type: %v", err)
 		return fmt.Errorf("failed to create or rename charge_denom enum type: %w", err)
 	}
 
@@ -1106,6 +1122,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 		END$$;
 	`
 	if err := db.Exec(migrateColsSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to migrate quotation_pricing_items columns: %v", err)
 		return fmt.Errorf("failed to migrate quotation_pricing_items columns: %w", err)
 	}
 
@@ -1124,6 +1141,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	`, strings.Join(kursVals, ", "))
 
 	if err := db.Exec(createKursSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to create kurs_type enum type: %v", err)
 		return fmt.Errorf("failed to create kurs_type enum type: %w", err)
 	}
 
@@ -1177,6 +1195,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	`, strings.Join(weightVals, ", "))
 
 	if err := db.Exec(createWeightSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to create weight_type enum type: %v", err)
 		return fmt.Errorf("failed to create weight_type enum type: %w", err)
 	}
 
@@ -1224,6 +1243,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 		END$$;
 	`
 	if err := db.Exec(migrateClientColsSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to migrate clients and exchange_rates enum columns: %v", err)
 		return fmt.Errorf("failed to migrate clients and exchange_rates enum columns: %w", err)
 	}
 
@@ -1242,6 +1262,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	`, strings.Join(uomVals, ", "))
 
 	if err := db.Exec(createUomSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to create activity_uom enum type: %v", err)
 		return fmt.Errorf("failed to create activity_uom enum type: %w", err)
 	}
 
@@ -1278,6 +1299,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 		END$$;
 	`
 	if err := db.Exec(migrateActivityUoMSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to migrate activities.uo_m column to activity_uom: %v", err)
 		return fmt.Errorf("failed to migrate activities.uo_m column to activity_uom: %w", err)
 	}
 
@@ -1296,6 +1318,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	`, strings.Join(vatVals, ", "))
 
 	if err := db.Exec(createVatSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to create vat_type enum type: %v", err)
 		return fmt.Errorf("failed to create vat_type enum type: %w", err)
 	}
 
@@ -1326,6 +1349,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 		END$$;
 	`
 	if err := db.Exec(migrateVatColsSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to migrate quotation_pricing_items.is_include_vat column: %v", err)
 		return fmt.Errorf("failed to migrate quotation_pricing_items.is_include_vat column: %w", err)
 	}
 
@@ -1344,6 +1368,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	`, strings.Join(instCombineVals, ", "))
 
 	if err := db.Exec(createInstCombineSQL).Error; err != nil {
+		log.Printf("[ERROR] failed to create inst_combine_type enum type: %v", err)
 		return fmt.Errorf("failed to create inst_combine_type enum type: %w", err)
 	}
 

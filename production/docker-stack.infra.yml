@@ -107,11 +107,11 @@ services:
 
   loki:
     image: grafana/loki:latest
-    ports:
-      - target: 3100
-        published: ${LOKI_PORT:-3100}
-        protocol: tcp
-        mode: ingress
+    # ports:
+    #   - target: 3100
+    #     published: ${LOKI_PORT:-3100}
+    #     protocol: tcp
+    #     mode: ingress
     command: -config.file=/etc/loki/loki-config.yaml
     stop_grace_period: 30s # Allows Loki to complete flush_on_shutdown to disk before SIGKILL
     volumes:
@@ -147,11 +147,11 @@ services:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-SuperSecretGrafanaAdmin2026!}
       GF_USERS_ALLOW_SIGN_UP: "false"
       # GF_SERVER_ENFORCE_DOMAIN: "false"
-    ports:
-      - target: 3000
-        published: ${GRAFANA_PORT:-3000}
-        protocol: tcp
-        mode: ingress
+    # ports:
+    #   - target: 3000
+    #     published: ${GRAFANA_PORT:-3000}
+    #     protocol: tcp
+    #     mode: ingress
     volumes:
       - grafana-data:/var/lib/grafana
     configs:

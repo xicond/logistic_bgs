@@ -390,4 +390,3 @@ func (h *ClientHandler) SeedFromExcel(c *gin.Context) {
 		"seeded_count": seededCount,
 	})
 }
-

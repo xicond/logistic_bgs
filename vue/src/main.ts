@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import { ElLoading } from 'element-plus'
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import {
@@ -67,7 +67,7 @@ for (const [key, component] of Object.entries(icons)) {
 
 app.use(pinia)
 app.use(router)
-app.use(ElementPlus)
+app.use(ElLoading)
 
 // Setup PWA service worker with page-navigation update activation
 setupPWA(router)

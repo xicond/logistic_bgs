@@ -88,10 +88,10 @@ func TestConfig_GetBasePath(t *testing.T) {
 
 func TestConfig_EnableGRPCReflection(t *testing.T) {
 	tests := []struct {
-		name             string
-		appEnv           string
-		explicitFlag     string
-		expectedReflect  bool
+		name            string
+		appEnv          string
+		explicitFlag    string
+		expectedReflect bool
 	}{
 		{
 			name:            "Production defaults to reflection disabled",
@@ -136,4 +136,3 @@ func TestConfig_EnableGRPCReflection(t *testing.T) {
 		})
 	}
 }
-

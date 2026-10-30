@@ -24,10 +24,10 @@ type contextKey string
 const dbContextKey contextKey = "validator_gorm_db"
 
 var (
-	defaultDB          atomic.Pointer[gorm.DB]
-	hasDeletedAtCache  sync.Map
-	globalValidate     *validator.Validate
-	initValidateOnce   sync.Once
+	defaultDB         atomic.Pointer[gorm.DB]
+	hasDeletedAtCache sync.Map
+	globalValidate    *validator.Validate
+	initValidateOnce  sync.Once
 )
 
 // SetDefaultDB registers the global default database connection for validator DB existence checks.

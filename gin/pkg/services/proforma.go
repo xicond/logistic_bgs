@@ -198,6 +198,7 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 
 	var activities []models.Activity
 	if err := actQuery.Order("COALESCE(start_date, due_date) ASC, start_date ASC, instruction_no ASC, id ASC").Find(&activities).Error; err != nil {
+		log.Printf("[ERROR] failed to query cargo activities: %v", err)
 		return nil, nil, fmt.Errorf("failed to query cargo activities: %w", err)
 	}
 
@@ -255,7 +256,7 @@ func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, 
 	var quotations []models.Quotation
 	qQuery := s.dbInstance.DB.WithContext(ctx).
 		Preload("Routes.PricingItems").
-		Where("status != 'Rejected'")
+		Where("status NOT IN ('Rejected', 'Archived', 'Archieved')")
 
 	var clientIDs []uint
 	var clientNames []string
@@ -306,7 +307,8 @@ func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, 
 	}
 
 	if len(clientIDs) > 0 || len(clientNames) > 0 {
-		if err := qQuery.Order("quotation_id DESC").Find(&quotations).Error; err != nil {
+		if err := qQuery.Order("CASE WHEN status = 'Accepted' THEN 1 ELSE 2 END, accepted_date DESC NULLS LAST, quotation_id DESC").Find(&quotations).Error; err != nil {
+			log.Printf("[ERROR] failed to fetch quotations: %v", err)
 			return nil, "", false, fmt.Errorf("failed to fetch quotations: %w", err)
 		}
 	}
@@ -439,6 +441,73 @@ type routeMatchRow struct {
 	MatchedRouteID *uint `gorm:"column:matched_route_id"`
 }
 
+// isActivityWithinQuotationDateRange checks if an activity's start date (fallback due date)
+// falls within the quotation's accepted_date ~ validity_date window.
+func isActivityWithinQuotationDateRange(act models.Activity, q models.Quotation) bool {
+	actDate := act.StartDate
+	if actDate == nil {
+		actDate = act.DueDate
+	}
+	if actDate == nil {
+		return true // If activity has no date, treat as matchable
+	}
+	actDay := actDate.Format("2006-01-02")
+
+	if q.AcceptedDate != nil {
+		acceptedDay := q.AcceptedDate.Format("2006-01-02")
+		if actDay < acceptedDay {
+			return false
+		}
+	}
+
+	if q.ValidityDate != nil && !q.ValidityDate.IsZero() {
+		validityDay := q.ValidityDate.String()
+		if len(validityDay) >= 10 {
+			validityDay = validityDay[:10]
+			if actDay > validityDay {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// sortQuotationsByAcceptedDateDesc sorts quotations prioritizing status='Accepted' first,
+// followed by latest accepted_date (DESC NULLS LAST), and highest quotation_id as tie-breaker.
+func sortQuotationsByAcceptedDateDesc(quotations []models.Quotation) []models.Quotation {
+	if len(quotations) <= 1 {
+		return quotations
+	}
+	sorted := make([]models.Quotation, len(quotations))
+	copy(sorted, quotations)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		q1 := &sorted[i]
+		q2 := &sorted[j]
+		isAcc1 := strings.EqualFold(q1.Status, models.QuotationStatusAccepted)
+		isAcc2 := strings.EqualFold(q2.Status, models.QuotationStatusAccepted)
+		if isAcc1 != isAcc2 {
+			return isAcc1 // Accepted comes first
+		}
+
+		var t1, t2 time.Time
+		if q1.AcceptedDate != nil {
+			t1 = *q1.AcceptedDate
+		}
+		if q2.AcceptedDate != nil {
+			t2 = *q2.AcceptedDate
+		}
+		if !t1.Equal(t2) {
+			if !t1.IsZero() && !t2.IsZero() {
+				return t1.After(t2)
+			}
+			return !t1.IsZero() // non-zero accepted_date takes precedence over zero/nil
+		}
+		return q1.QuotationID > q2.QuotationID
+	})
+	return sorted
+}
+
 // matchActivitiesWithQuotationRoutes resolves the matched quotation route for each activity.
 // Centralizes route matching in PostgreSQL via match_quotation_routes_by_activity_ids (Single Source of Truth).
 func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
@@ -451,6 +520,8 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 	if len(activities) == 0 || len(quotations) == 0 {
 		return matchedMap
 	}
+
+	quotations = sortQuotationsByAcceptedDateDesc(quotations)
 
 	routesByID := make(map[uint]*models.QuotationRoute)
 	for i := range quotations {
@@ -472,10 +543,10 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 		if q.QuotationID == 0 {
 			continue
 		}
-		// Only include activities that match this quotation's commodity and are not yet matched
+		// Only include activities that match this quotation's commodity, date range, and are not yet matched
 		var matchedActIDs []int64
 		for _, act := range activities {
-			if matchedMap[act.ID] == nil && isCommodityMatch(q.Commodity, act.Category) {
+			if matchedMap[act.ID] == nil && isCommodityMatch(q.Commodity, act.Category) && isActivityWithinQuotationDateRange(act, q) {
 				matchedActIDs = append(matchedActIDs, int64(act.ID))
 			}
 		}

@@ -2,6 +2,57 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## \[Done\] - 2026-10-30
+
+### UI/UX: Reusable SidebarMenuItem Component & Route Link Context Navigation ([vue/src/components/SidebarMenuItem.vue](./vue/src/components/SidebarMenuItem.vue), [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue))
+- **Reusable Sidebar Navigation Component**:
+  - Created `SidebarMenuItem.vue` encapsulating `<el-menu-item>` with `:route` and nested `<router-link to="..." class="clean-link">`.
+  - Added support for right-click "Open Link in New Tab", middle-click (wheel), and Ctrl/Cmd+click to open pages in a new browser tab/window without breaking Element Plus menu state or routing.
+  - Provided full support for both props (`index`, `to`, `route`, `title`, `icon`, `disabled`) and slots (`#default`, `#icon`).
+  - Added seamless normalization of route paths and tab indices whether supplied with or without leading slashes (e.g., `index="users"` or `index="/users"`).
+  - Maintained accessibility standards (a11y) with single focus target semantics (`aria-hidden="true"` and `tabindex="-1"` on icon wrapper) and clean CSS styling (`.clean-link`).
+  - Fully compatible with collapsed desktop sidebar tooltip poppers and mobile drawer navigation.
+- **Refactored Dashboard Navigation**:
+  - Replaced repetitive boilerplate `<el-menu-item>` declarations in `DashboardView.vue` (both desktop sidebar and mobile navigation drawer) with clean, reusable `<SidebarMenuItem>`.
+  - Standardized sidebar icons and normalized route handling in `handleMenuSelect`.
+
+
+### Quotation: Status `Archived` Transition Restricted from `Expired` ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/types/quotation.ts](./vue/src/types/quotation.ts))
+- **Status Lifecycle & Transition Guard**:
+  - Added new quotation status constant `QuotationStatusArchived = "Archived"` and helper `IsArchivedQuotationStatus(status string) bool` (tolerating both `"Archived"` and `"Archieved"` case-insensitively).
+  - Transition restriction: a quotation can **only** be transitioned to `Archived` from `Expired` status. Any attempt to create a quotation directly as `Archived`, or transition to `Archived` from `Draft`, `Issued`, `Accepted`, or `Rejected` is strictly rejected with `ErrQuotationStatusTransition`.
+  - Permanent lock on `Archived`: once in `Archived` status, the quotation is completely immutable and cannot have its status transitioned, its fields or pricing modified, or be deleted (`ErrQuotationLocked`).
+  - Auto-expiration immunity: updated `AutoExpireQuotations` to exclude `Archived` quotations from automated validity sweeps.
+  - Excluded from Proforma: updated `ProformaService` to ensure `Archived` quotations are excluded from proforma route resolution.
+- **Frontend UX & Archiving Controls**:
+  - In `QuotationManagement.vue`:
+    - Added dedicated "Archive Quotation" action button in the data table for quotations with `status: 'Expired'`.
+    - Added "Archive Quotation" button in edit dialog when viewing an expired quotation.
+    - Updated status select dropdown to disable `Archived` unless current status is `Expired`.
+    - Added tag styling and filter option for `Archived` status.
+- **Verification**:
+  - Added comprehensive unit tests `TestQuotationService_ArchivedStatusRules` and updated `TestQuotationService_StatusPermissions` in `quotation_test.go` (PASS 100%).
+  - Verified proforma tests and production build of Vue PWA (`npm run build`).
+
+### Quotation: Expired Immutability & Multi-Quotation Route Resolution by Latest Accepted Date ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/proforma_sqlite_matcher_test.go](./gin/pkg/services/proforma_sqlite_matcher_test.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Quotation Expired Immutability**:
+  - Backend enforcement: when quotation status is `Expired`, all updates to header attributes, pricing items, routes, and status transitions are strictly prohibited (`ErrQuotationLocked`).
+  - Added helper `IsExpiredQuotationStatus(status string) bool` in `models/quotation.go`.
+  - Frontend UX: disabled edit button in table for expired quotations with tooltip `"Quotation dengan status Expired tidak dapat dirubah"`. In dialog, form is completely disabled (`:disabled="isEditing && isExpired"`), displays error alert banner, and disables the submission button.
+- **Multi-Quotation Route Resolution by Latest Accepted Date (Proforma)**:
+  - Base matching criteria enforced across both PostgreSQL stored function (`match_quotation_routes_by_activity_ids`) and Go proforma service:
+    1. `status: 'Accepted'`
+    2. Matching `commodity`
+    3. Matching `route / postal code`
+    4. Matching `client_id`
+    5. Activity `FromDate` (`StartDate`, fallback `DueDate`) strictly falls within `quotation.accepted_date ~ quotation.validity_date`.
+  - When multiple quotations match an activity, prioritized in order of `accepted_date DESC NULLS LAST, quotation_id DESC` so that the latest accepted quotation is applied.
+  - Activities whose departure date is outside the accepted date range of newer quotations fall back gracefully to earlier quotations that were valid at that time.
+- **Verification**:
+  - Added unit tests `TestProformaService_MultipleQuotationsLatestAcceptedDate` and `TestProformaService_MultipleQuotationsDateRangeFiltering` in `proforma_test.go` (PASS 100%).
+  - Added unit test assertions in `quotation_test.go` verifying immutability of expired quotations (PASS 100%).
+  - Verified full test suite (`go test ./pkg/services/...`) and production build of Vue PWA (`npm run build`).
+
 ## \[Done\] - 2026-10-29
 
 ### Quotation: Automatic Quotation Numbering `BGS/QUO/YYYY/MM/XXXX` ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))

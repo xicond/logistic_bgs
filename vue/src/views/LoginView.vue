@@ -43,11 +43,7 @@
 
     <div class="login-card glass-panel">
       <div class="brand-header">
-        <div class="logo-badge">
-          <el-icon :size="28">
-            <Van />
-          </el-icon>
-        </div>
+        <BrandLogo :size="52" class="brand-hero-logo" />
         <h1 class="brand-title">Logistic <span class="gradient-text">BGS</span></h1>
         <p class="brand-subtitle">Enterprise Logistic Management</p>
       </div>
@@ -98,7 +94,8 @@ import { reactive, ref, computed } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
-import { User as UserIcon, Lock as LockIcon, Van, Connection, Sunny, Moon, Monitor } from '@element-plus/icons-vue'
+import BrandLogo from '@/components/BrandLogo.vue'
+import { User as UserIcon, Lock as LockIcon, Connection, Sunny, Moon, Monitor } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 
 const router = useRouter()

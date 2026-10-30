@@ -23,10 +23,10 @@ type cachedTokenResult struct {
 // CachedAuthServiceClient wraps any v1.AuthServiceClient with an ultra-fast
 // concurrent L1 in-memory cache (sync.Map) to achieve sub-microsecond validation throughput.
 type CachedAuthServiceClient struct {
-	client    v1.AuthServiceClient
-	conn      *grpc.ClientConn
-	l1Cache   sync.Map // map[string]cachedTokenResult
-	cacheTTL  time.Duration
+	client   v1.AuthServiceClient
+	conn     *grpc.ClientConn
+	l1Cache  sync.Map // map[string]cachedTokenResult
+	cacheTTL time.Duration
 }
 
 // NewCachedAuthServiceClient constructs a cached wrapper around a given v1.AuthServiceClient.

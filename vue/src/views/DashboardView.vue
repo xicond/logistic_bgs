@@ -4,23 +4,14 @@
     <aside v-if="!isMobile" class="dashboard-sidebar glass-panel" :class="{ 'is-collapsed': isCollapse }">
       <div class="sidebar-header">
         <div class="brand">
-          <div class="logo-badge-small">
-            <el-icon :size="20">
-              <Van />
-            </el-icon>
-          </div>
+          <BrandLogo :size="28" />
           <span v-show="!isCollapse" class="brand-name">Logistic <span class="gradient-text">BGS</span></span>
         </div>
       </div>
 
-      <el-menu :default-active="activeTab" class="sidebar-menu" :collapse="isCollapse" :collapse-transition="false"
-        :default-openeds="['admin', 'master', 'transactions']" @select="handleMenuSelect">
-        <el-menu-item index="dashboard">
-          <el-icon>
-            <HomeFilled />
-          </el-icon>
-          <template #title><span>Dashboard</span></template>
-        </el-menu-item>
+      <el-menu router :default-active="activeTab" class="sidebar-menu" :collapse="isCollapse"
+        :collapse-transition="false" :default-openeds="['admin', 'master', 'transactions']" @select="handleMenuSelect">
+        <SidebarMenuItem index="dashboard" to="/dashboard" :icon="HomeFilled" title="Dashboard" />
 
         <!-- Settings Group Submenu -->
         <el-sub-menu index="admin">
@@ -30,25 +21,10 @@
             </el-icon>
             <span>Settings</span>
           </template>
-          <el-menu-item v-if="canAccessUserManagement" index="users">
-            <el-icon>
-              <User />
-            </el-icon>
-            <template #title><span>User Management</span></template>
-          </el-menu-item>
-          <el-menu-item v-if="canAccessRbac" index="rbac">
-            <el-icon>
-              <Key />
-            </el-icon>
-            <template #title><span>Role & Permissions</span></template>
-          </el-menu-item>
-          <el-menu-item index="profile">
-            <el-icon>
-              <Avatar />
-            </el-icon>
-            <template #title><span>Profile</span></template>
-          </el-menu-item>
-
+          <SidebarMenuItem v-if="canAccessUserManagement" index="users" to="/users" :icon="User"
+            title="User Management" />
+          <SidebarMenuItem v-if="canAccessRbac" index="rbac" to="/rbac" :icon="Key" title="Role & Permissions" />
+          <SidebarMenuItem index="profile" to="/profile" :icon="Avatar" title="Profile" />
         </el-sub-menu>
 
         <!-- Master Data Group Submenu -->
@@ -59,18 +35,9 @@
             </el-icon>
             <span>Master</span>
           </template>
-          <el-menu-item v-if="canAccessClient" index="clients">
-            <el-icon>
-              <OfficeBuilding />
-            </el-icon>
-            <template #title><span>Client</span></template>
-          </el-menu-item>
-          <el-menu-item v-if="canAccessQuotation" index="quotations">
-            <el-icon>
-              <Memo />
-            </el-icon>
-            <template #title><span>Quotations</span></template>
-          </el-menu-item>
+          <SidebarMenuItem v-if="canAccessClient" index="clients" to="/clients" :icon="OfficeBuilding" title="Client" />
+          <SidebarMenuItem v-if="canAccessQuotation" index="quotations" to="/quotations" :icon="Memo"
+            title="Quotations" />
         </el-sub-menu>
 
         <!-- Transactions Group Submenu -->
@@ -81,33 +48,14 @@
             </el-icon>
             <span>Transactions</span>
           </template>
-          <el-menu-item v-if="canAccessActivity" index="activities">
-            <el-icon>
-              <List />
-            </el-icon>
-            <template #title><span>Cargo Activities</span></template>
-          </el-menu-item>
-          <el-menu-item v-if="canAccessProforma" index="proforma">
-            <el-icon>
-              <DocumentChecked />
-            </el-icon>
-            <template #title><span>Proforma Invoice</span></template>
-          </el-menu-item>
-          <el-menu-item v-if="canAccessInvoice" index="invoices">
-            <el-icon>
-              <Tickets />
-            </el-icon>
-            <template #title><span>Invoices</span></template>
-          </el-menu-item>
+          <SidebarMenuItem v-if="canAccessActivity" index="activities" to="/activities" :icon="List"
+            title="Cargo Activities" />
+          <SidebarMenuItem v-if="canAccessProforma" index="proforma" to="/proforma" :icon="DocumentChecked"
+            title="Proforma Invoice" />
+          <SidebarMenuItem v-if="canAccessInvoice" index="invoices" to="/invoices" :icon="Tickets" title="Invoices" />
         </el-sub-menu>
 
-        <el-menu-item v-if="isAdmin" index="diagnostics">
-          <el-icon>
-            <Odometer />
-          </el-icon>
-          <template #title><span>Diagnostics</span></template>
-        </el-menu-item>
-
+        <SidebarMenuItem v-if="isAdmin" index="diagnostics" to="/diagnostics" :icon="Odometer" title="Diagnostics" />
       </el-menu>
     </aside>
 
@@ -117,11 +65,7 @@
       <div class="mobile-drawer-content">
         <div class="sidebar-header">
           <div class="brand">
-            <div class="logo-badge-small">
-              <el-icon :size="20">
-                <Van />
-              </el-icon>
-            </div>
+            <BrandLogo :size="28" />
             <span class="brand-name">Logistic <span class="gradient-text">BGS</span></span>
           </div>
           <el-button class="collapse-toggle-btn drawer-fold-btn" text title="Close navigation"
@@ -134,32 +78,19 @@
 
         <el-menu :default-active="activeTab" class="sidebar-menu" :default-openeds="['admin', 'master', 'transactions']"
           @select="handleMenuSelect">
-          <el-menu-item index="dashboard">
-            <el-icon>
-              <Odometer />
-            </el-icon>
-            <template #title><span>Dashboard</span></template>
-          </el-menu-item>
+          <SidebarMenuItem index="dashboard" to="/dashboard" :icon="HomeFilled" title="Dashboard" />
 
-          <el-sub-menu v-if="canAccessAdmin" index="admin">
+          <el-sub-menu index="admin">
             <template #title>
               <el-icon class="sub-menu-main-icon">
                 <Setting />
               </el-icon>
-              <span>Admin</span>
+              <span>Settings</span>
             </template>
-            <el-menu-item v-if="canAccessUserManagement" index="users">
-              <el-icon>
-                <User />
-              </el-icon>
-              <template #title><span>User Management</span></template>
-            </el-menu-item>
-            <el-menu-item v-if="canAccessRbac" index="rbac">
-              <el-icon>
-                <Key />
-              </el-icon>
-              <template #title><span>Role & Permissions</span></template>
-            </el-menu-item>
+            <SidebarMenuItem v-if="canAccessUserManagement" index="users" to="/users" :icon="User"
+              title="User Management" />
+            <SidebarMenuItem v-if="canAccessRbac" index="rbac" to="/rbac" :icon="Key" title="Role & Permissions" />
+            <SidebarMenuItem index="profile" to="/profile" :icon="Avatar" title="Profile" />
           </el-sub-menu>
 
           <el-sub-menu v-if="canAccessMaster" index="master">
@@ -169,18 +100,10 @@
               </el-icon>
               <span>Master</span>
             </template>
-            <el-menu-item v-if="canAccessClient" index="clients">
-              <el-icon>
-                <UserFilled />
-              </el-icon>
-              <template #title><span>Client</span></template>
-            </el-menu-item>
-            <el-menu-item v-if="canAccessQuotation" index="quotations">
-              <el-icon>
-                <Tickets />
-              </el-icon>
-              <template #title><span>Quotations</span></template>
-            </el-menu-item>
+            <SidebarMenuItem v-if="canAccessClient" index="clients" to="/clients" :icon="OfficeBuilding"
+              title="Client" />
+            <SidebarMenuItem v-if="canAccessQuotation" index="quotations" to="/quotations" :icon="Memo"
+              title="Quotations" />
           </el-sub-menu>
 
           <el-sub-menu v-if="canAccessTransactions" index="transactions">
@@ -190,33 +113,14 @@
               </el-icon>
               <span>Transactions</span>
             </template>
-            <el-menu-item v-if="canAccessActivity" index="activities">
-              <el-icon>
-                <Document />
-              </el-icon>
-              <template #title><span>Cargo Activities</span></template>
-            </el-menu-item>
-            <el-menu-item v-if="canAccessProforma" index="proforma">
-              <el-icon>
-                <DocumentChecked />
-              </el-icon>
-              <template #title><span>Proforma Invoice</span></template>
-            </el-menu-item>
-            <el-menu-item v-if="canAccessInvoice" index="invoices">
-              <el-icon>
-                <Tickets />
-              </el-icon>
-              <template #title><span>Invoices</span></template>
-            </el-menu-item>
+            <SidebarMenuItem v-if="canAccessActivity" index="activities" to="/activities" :icon="List"
+              title="Cargo Activities" />
+            <SidebarMenuItem v-if="canAccessProforma" index="proforma" to="/proforma" :icon="DocumentChecked"
+              title="Proforma Invoice" />
+            <SidebarMenuItem v-if="canAccessInvoice" index="invoices" to="/invoices" :icon="Tickets" title="Invoices" />
           </el-sub-menu>
 
-        <el-menu-item v-if="isAdmin" index="diagnostics">
-            <el-icon>
-              <Connection />
-            </el-icon>
-            <template #title><span>Diagnostics</span></template>
-          </el-menu-item>
-
+          <SidebarMenuItem v-if="isAdmin" index="diagnostics" to="/diagnostics" :icon="Odometer" title="Diagnostics" />
         </el-menu>
       </div>
     </el-drawer>
@@ -238,7 +142,7 @@
             </template>
             <template v-else>
               <el-breadcrumb-item
-                v-if="!isSmallMobile && (activeTab === 'users' || activeTab === 'rbac')">Settings</el-breadcrumb-item>
+                v-if="!isSmallMobile && (activeTab === 'users' || activeTab === 'rbac' || activeTab === 'profile')">Settings</el-breadcrumb-item>
               <el-breadcrumb-item
                 v-else-if="!isSmallMobile && (activeTab === 'clients' || activeTab === 'quotations')">Master</el-breadcrumb-item>
               <el-breadcrumb-item
@@ -310,7 +214,7 @@
           <div class="welcome-card glass-panel">
             <div class="welcome-text">
               <h2>Welcome back, <span class="gradient-text">{{ authStore.user?.full_name || authStore.user?.username
-              }}</span>!</h2>
+                  }}</span>!</h2>
             </div>
             <div class="welcome-badge">
               <el-tag type="success" effect="dark" round>
@@ -465,8 +369,10 @@
                 <ul class="pprof-list">
                   <li><a href="/api/debug/pprof/" target="_blank">/api/debug/pprof/ (Index)</a></li>
                   <li><a href="/api/debug/pprof/heap" target="_blank">/api/debug/pprof/heap (Heap Profile)</a></li>
-                  <li><a href="/api/debug/pprof/goroutine" target="_blank">/api/debug/pprof/goroutine (Goroutines)</a></li>
-                  <li><a href="/api/debug/pprof/allocs" target="_blank">/api/debug/pprof/allocs (Memory Allocations)</a></li>
+                  <li><a href="/api/debug/pprof/goroutine" target="_blank">/api/debug/pprof/goroutine (Goroutines)</a>
+                  </li>
+                  <li><a href="/api/debug/pprof/allocs" target="_blank">/api/debug/pprof/allocs (Memory Allocations)</a>
+                  </li>
                 </ul>
               </div>
             </div>
@@ -549,6 +455,8 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
 import { authService, systemService } from '@/services'
+import BrandLogo from '@/components/BrandLogo.vue'
+import SidebarMenuItem from '@/components/SidebarMenuItem.vue'
 
 const ClientManagement = defineAsyncComponent(() => import('@/components/ClientManagement.vue'))
 const RbacManagement = defineAsyncComponent(() => import('@/components/RbacManagement.vue'))
@@ -562,12 +470,10 @@ import { useResponsive } from '@/composables/useResponsive'
 import { usePermissions } from '@/composables/usePermissions'
 import { ElMessage } from 'element-plus'
 import {
-  Van,
   User,
   List,
   Memo,
   Avatar,
-  UserFilled,
   OfficeBuilding,
   Key,
   SwitchButton,
@@ -582,7 +488,6 @@ import {
   Operation,
   Expand,
   Fold,
-  Document,
   HomeFilled,
   Tickets,
   Odometer,
@@ -596,7 +501,6 @@ const authStore = useAuthStore()
 const themeStore = useThemeStore()
 const { isMobile, isSmallMobile } = useResponsive()
 const {
-  canAccessAdmin,
   canAccessMaster,
   canAccessTransactions,
   canAccessUserManagement,
@@ -731,7 +635,8 @@ function handleMenuSelect(index: string) {
   if (isMobile.value) {
     mobileDrawerOpen.value = false
   }
-  const targetPath = index === 'dashboard' ? '/dashboard' : `/${index}`
+  const cleanIndex = index.startsWith('/') ? index.slice(1) : index
+  const targetPath = cleanIndex === 'dashboard' ? '/dashboard' : `/${cleanIndex}`
   if (route.path !== targetPath) {
     router.push(targetPath)
   }
@@ -1040,14 +945,42 @@ html.light .sidebar-menu::-webkit-scrollbar-thumb,
 .dashboard-sidebar.is-collapsed .sidebar-menu :deep(.el-menu-item span),
 .dashboard-sidebar.is-collapsed .sidebar-menu :deep(.el-sub-menu__title span),
 .dashboard-sidebar.is-collapsed .sidebar-menu :deep(.el-menu-tooltip__trigger span),
+.dashboard-sidebar.is-collapsed .sidebar-menu :deep(.sidebar-item-text-link),
 .sidebar-menu.el-menu--collapse :deep(.el-menu-item span),
 .sidebar-menu.el-menu--collapse :deep(.el-sub-menu__title span),
-.sidebar-menu.el-menu--collapse :deep(.el-menu-tooltip__trigger span) {
+.sidebar-menu.el-menu--collapse :deep(.el-menu-tooltip__trigger span),
+.sidebar-menu.el-menu--collapse :deep(.sidebar-item-text-link) {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
   visibility: hidden !important;
   overflow: hidden !important;
+}
+
+.sidebar-menu :deep(.sidebar-item-icon-link) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+.dashboard-sidebar.is-collapsed .sidebar-menu :deep(.sidebar-item-icon-link),
+.sidebar-menu.el-menu--collapse :deep(.sidebar-item-icon-link) {
+  width: 100% !important;
+  height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.sidebar-menu :deep(.sidebar-item-text-link) {
+  display: inline-flex;
+  align-items: center;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
 }
 
 @media (hover: hover) {

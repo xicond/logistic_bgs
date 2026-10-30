@@ -4,7 +4,7 @@
     <div class="glass-panel filter-panel">
       <div class="filter-left">
         <el-input v-model="filter.search" placeholder="Search by client name or NPWP..." clearable class="search-input"
-          @clear="handleSearch" @keyup.enter="handleSearch">
+          tabindex="1" @clear="handleSearch" @keyup.enter="handleSearch">
           <template #prefix>
             <el-icon>
               <Search />
@@ -13,7 +13,7 @@
         </el-input>
 
         <el-select v-model="filter.kurs" placeholder="Filter by Kurs" clearable class="kurs-select"
-          @change="handleSearch">
+          tabindex="2" @change="handleSearch">
           <el-option label="All Kurs Rates" value="" />
           <el-option label="KMK (Kementerian Keuangan)" value="kmk" />
           <el-option label="JISDOR (Bank Indonesia)" value="jisdor" />
@@ -21,13 +21,13 @@
         </el-select>
 
         <div class="filter-actions">
-          <el-button type="primary" plain @click="handleSearch">
+          <el-button type="primary" plain tabindex="3" @click="handleSearch">
             <el-icon>
               <Filter />
             </el-icon> Filter
           </el-button>
 
-          <el-button plain @click="resetFilter">
+          <el-button plain tabindex="4" @click="resetFilter">
             <el-icon>
               <Refresh />
             </el-icon> Reset
@@ -36,17 +36,7 @@
       </div>
 
       <div class="filter-right">
-        <!-- <el-button
-          v-if="canCreate('client')"
-          type="success"
-          plain
-          class="seed-btn"
-          :loading="seedLoading"
-          @click="handleSeedFromExcel"
-        >
-          <el-icon><Upload /></el-icon> Seed from Excel
-        </el-button> -->
-        <el-button v-if="canCreate('client')" type="primary" class="add-btn" @click="openCreateDialog">
+        <el-button v-if="canCreate('client')" type="primary" class="add-btn" tabindex="5" @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New Client
@@ -171,15 +161,15 @@
       :width="isMobile ? '92%' : '540px'" destroy-on-close class="client-modal">
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="client-form">
         <el-form-item label="Company / Client Name" prop="nama">
-          <el-input v-model="form.nama" placeholder="e.g. PT Mitra Logistik Utama" maxlength="255" show-word-limit />
+          <el-input v-model="form.nama" placeholder="e.g. PT Mitra Logistik Utama" maxlength="255" show-word-limit tabindex="10" />
         </el-form-item>
 
         <el-form-item label="NPWP (Tax Identification)" prop="npwp">
-          <el-input v-model="form.npwp" placeholder="e.g. 01.234.567.8-901.000" maxlength="64" />
+          <el-input v-model="form.npwp" placeholder="e.g. 01.234.567.8-901.000" maxlength="64" tabindex="11" />
         </el-form-item>
 
         <el-form-item label="Default Kurs (Exchange Rate Basis)" prop="kurs">
-          <el-select v-model="form.kurs" placeholder="Select Kurs classification" style="width: 100%">
+          <el-select v-model="form.kurs" placeholder="Select Kurs classification" style="width: 100%" tabindex="12">
             <el-option label="KMK (Kementerian Keuangan)" value="kmk" />
             <el-option label="JISDOR (Bank Indonesia)" value="jisdor" />
             <el-option label="On Demand (Negotiated Rate)" value="ondemand" />
@@ -188,11 +178,11 @@
 
         <el-form-item label="Carrier Code (Optional)" prop="carrier_code">
           <el-input v-model="form.carrier_code" placeholder="e.g. SQ, GA, CX (leave empty if not applicable)"
-            maxlength="32" />
+            maxlength="32" tabindex="13" />
         </el-form-item>
 
         <el-form-item label="Weight Type Basis" prop="weight_type">
-          <el-select v-model="form.weight_type" placeholder="Select Weight Basis" style="width: 100%"
+          <el-select v-model="form.weight_type" placeholder="Select Weight Basis" style="width: 100%" tabindex="14"
             @change="handleWeightTypeChange">
             <el-option label="Net Weight (net)" value="net" />
             <el-option label="Gross Weight (gross)" value="gross" />
@@ -202,11 +192,11 @@
 
         <el-form-item v-if="form.weight_type === 'troyounce'" label="Troy Ounce Rate (per Kg)" prop="troyounce_rate">
           <el-input-number v-model="form.troyounce_rate" :precision="3" :step="0.001" :min="0" placeholder="32.151"
-            style="width: 100%" />
+            style="width: 100%" tabindex="15" />
         </el-form-item>
 
         <el-form-item label="Instruction Combine Mode" prop="inst_combine">
-          <el-select v-model="form.inst_combine" placeholder="None (Default)" clearable style="width: 100%">
+          <el-select v-model="form.inst_combine" placeholder="None (Default)" clearable style="width: 100%" tabindex="16">
             <el-option label="None (Default)" :value="null" />
             <el-option label="Split Flat (split_flat)" value="split_flat" />
             <el-option label="Base + Additional (base_additional)" value="base_additional" />
@@ -215,14 +205,14 @@
 
         <el-form-item label="Address" prop="alamat">
           <el-input v-model="form.alamat" type="textarea" :rows="3"
-            placeholder="Complete warehouse or office address..." maxlength="1000" show-word-limit />
+            placeholder="Complete warehouse or office address..." maxlength="1000" show-word-limit tabindex="17" />
         </el-form-item>
       </el-form>
 
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="dialogVisible = false">Cancel</el-button>
-          <el-button type="primary" :loading="submitLoading" @click="submitForm">
+          <el-button tabindex="18" @click="dialogVisible = false">Cancel</el-button>
+          <el-button type="primary" :loading="submitLoading" tabindex="19" @click="submitForm">
             {{ isEditing ? 'Save Changes' : 'Create Client' }}
           </el-button>
         </span>
@@ -232,7 +222,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onUnmounted } from 'vue'
+import { ref, reactive, watch, onUnmounted, nextTick } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -520,8 +510,20 @@ function openEditDialog(row: Client) {
 
 async function submitForm() {
   if (!formRef.value) return
-  await formRef.value.validate(async (valid) => {
-    if (!valid) return
+  await formRef.value.validate(async (valid, invalidFields) => {
+    if (!valid) {
+      if (invalidFields) {
+        const firstField = Object.keys(invalidFields)[0]
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${firstField}"] input, [prop="${firstField}"] select, [name="${firstField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
+      }
+      return
+    }
 
     submitLoading.value = true
     try {
@@ -558,6 +560,13 @@ async function submitForm() {
         const firstField = Object.keys(errorMsg.errors)[0]
         const detail = errorMsg.errors[firstField]?.[0] || 'Validation failed'
         ElMessage.error(`${firstField}: ${detail}`)
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${firstField}"] input, [prop="${firstField}"] select, [name="${firstField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
       } else {
         ElMessage.error(errorMsg?.message || 'Operation failed')
       }

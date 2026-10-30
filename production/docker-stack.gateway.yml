@@ -19,7 +19,7 @@ services:
       - net.ipv4.tcp_tw_reuse=1
       - net.ipv4.tcp_fin_timeout=5
     configs:
-      - source: gateway_haproxy_cfg_v5
+      - source: gateway_haproxy_cfg_v6
         target: /usr/local/etc/haproxy/haproxy.cfg
       - source: gateway_active_pool_map
         target: /usr/local/etc/haproxy/maps/active_pool.map
@@ -57,7 +57,7 @@ services:
       start_period: 5s
 
 configs:
-  gateway_haproxy_cfg_v5:
+  gateway_haproxy_cfg_v6:
     file: ./gateway/haproxy.cfg
   gateway_active_pool_map:
     file: ./gateway/maps/active_pool.map

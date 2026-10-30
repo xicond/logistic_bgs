@@ -3,6 +3,7 @@ package models
 import (
 	"database/sql/driver"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -43,12 +44,24 @@ const (
 	QuotationStatusAccepted = "Accepted"
 	QuotationStatusRejected = "Rejected"
 	QuotationStatusExpired  = "Expired"
+	QuotationStatusArchived = "Archived"
 )
 
-// IsLockedQuotationStatus checks whether quotation status is in a finalized, locked state (Accepted, Rejected, Expired).
+// IsArchivedQuotationStatus checks whether quotation status is Archived (or archieved).
+func IsArchivedQuotationStatus(status string) bool {
+	st := strings.ToLower(strings.TrimSpace(status))
+	return st == "archived" || st == "archieved"
+}
+
+// IsExpiredQuotationStatus checks whether quotation status is Expired.
+func IsExpiredQuotationStatus(status string) bool {
+	return strings.EqualFold(strings.TrimSpace(status), QuotationStatusExpired)
+}
+
+// IsLockedQuotationStatus checks whether quotation status is in a finalized, locked state (Accepted, Rejected, Expired, Archived).
 func IsLockedQuotationStatus(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "accepted", "rejected", "expired":
+	case "accepted", "rejected", "expired", "archived", "archieved":
 		return true
 	default:
 		return false
@@ -104,16 +117,16 @@ const (
 	ChargeMatrixProgressiveValPerBase ChargeMatrix = "progressive_val_per_base"
 	ChargeMatrixPercentageBase        ChargeMatrix = "per_base"
 	ChargeMatrixPerVaulting           ChargeMatrix = "per_vaulting"
-	ChargeMatrixPerValue          ChargeMatrix = "per_value"
-	ChargeMatrixPerDay            ChargeMatrix = "per_day"
-	ChargeMatrixPerHoliday        ChargeMatrix = "per_holiday"
-	ChargeMatrixPerHolidayBase    ChargeMatrix = "per_holiday_base"
-	ChargeMatrixPerNight          ChargeMatrix = "per_night"
-	ChargeMatrixPerNightD2        ChargeMatrix = "per_night_d2"
-	ChargeMatrixPerTrip           ChargeMatrix = "per_trip"
-	ChargeMatrixPerMonth          ChargeMatrix = "per_month"
-	ChargeMatrixPerOThour         ChargeMatrix = "per_othour"
-	ChargeMatrixPerDayPerDelivery ChargeMatrix = "per_day_per_delivery"
+	ChargeMatrixPerValue              ChargeMatrix = "per_value"
+	ChargeMatrixPerDay                ChargeMatrix = "per_day"
+	ChargeMatrixPerHoliday            ChargeMatrix = "per_holiday"
+	ChargeMatrixPerHolidayBase        ChargeMatrix = "per_holiday_base"
+	ChargeMatrixPerNight              ChargeMatrix = "per_night"
+	ChargeMatrixPerNightD2            ChargeMatrix = "per_night_d2"
+	ChargeMatrixPerTrip               ChargeMatrix = "per_trip"
+	ChargeMatrixPerMonth              ChargeMatrix = "per_month"
+	ChargeMatrixPerOThour             ChargeMatrix = "per_othour"
+	ChargeMatrixPerDayPerDelivery     ChargeMatrix = "per_day_per_delivery"
 )
 
 // AllChargeMatrices lists all valid ChargeMatrix values for enum migrations and schema definitions.
@@ -161,7 +174,6 @@ func (m ChargeMatrix) SupportsProgressiveTier() bool {
 func (m ChargeMatrix) AllowsTierValues() bool {
 	return m.SupportsTiering() || m.SupportsProgressiveTier()
 }
-
 
 // ChargeDenom represents the denomination unit for pricing rates (currency or percentage).
 type ChargeDenom string
@@ -219,6 +231,7 @@ func (v VatType) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	if !IsValidVatType(v) {
+		log.Printf("[ERROR] invalid VatType: %s", v)
 		return nil, fmt.Errorf("invalid VatType: %s", v)
 	}
 	return string(v), nil
@@ -259,10 +272,12 @@ func (v *VatType) Scan(value any) error {
 			strVal = ""
 		}
 	default:
+		log.Printf("[ERROR] cannot scan %T into VatType", value)
 		return fmt.Errorf("cannot scan %T into VatType", value)
 	}
 	parsed := VatType(strVal)
 	if parsed != "" && !IsValidVatType(parsed) {
+		log.Printf("[ERROR] invalid VatType: %s", strVal)
 		return fmt.Errorf("invalid VatType: %s", strVal)
 	}
 	*v = parsed
@@ -298,6 +313,7 @@ func (v *VatType) UnmarshalJSON(data []byte) error {
 		*v = ""
 		return nil
 	default:
+		log.Printf("[ERROR] must be one of: 1_1, 11, or null")
 		return fmt.Errorf("must be one of: 1_1, 11, or null")
 	}
 }
@@ -447,8 +463,6 @@ type QuotationFilter struct {
 	SortBy         string `json:"sort_by"`
 	SortOrder      string `json:"sort_order"`
 }
-
-
 
 // QuotationImportWarning describes a warning or parsing failure encountered during Excel import.
 type QuotationImportWarning struct {

@@ -187,4 +187,3 @@ func TestClientService_InstCombineCRUD(t *testing.T) {
 		t.Errorf("Expected error updating client with invalid inst_combine, got nil")
 	}
 }
-

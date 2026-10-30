@@ -66,7 +66,7 @@ export interface Quotation {
   validity_date?: string | null
   accepted_date?: string | null
   remark?: string
-  status: 'Draft' | 'Issued' | 'Accepted' | 'Rejected' | 'Expired' | string
+  status: 'Draft' | 'Issued' | 'Accepted' | 'Rejected' | 'Expired' | 'Archived' | 'Archieved' | string
   created_by?: string
   modified_by?: string
   created_at: string

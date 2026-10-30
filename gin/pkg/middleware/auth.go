@@ -33,7 +33,7 @@ func newAuthCircuitBreaker() *gobreaker.CircuitBreaker {
 			return counts.Requests >= 3 && failureRatio >= 0.6
 		},
 		OnStateChange: func(name string, from gobreaker.State, to gobreaker.State) {
-			log.Printf("[CircuitBreaker] %s state changed from %s to %s", name, from, to)
+			log.Printf("[INFO] [CircuitBreaker] %s state changed from %s to %s", name, from, to)
 		},
 	})
 }

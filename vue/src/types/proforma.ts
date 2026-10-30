@@ -61,6 +61,7 @@ export interface ProformaActivityRow {
   subtotal_include_vat_idr?: number
   total_idr?: number
   insurance_details?: ProformaInsuranceDetail[]
+  _orNumbers?: string[]
 }
 
 export interface ProformaInsuranceDetail {

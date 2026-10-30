@@ -3030,3 +3030,244 @@ func TestProformaService_CommodityRouteMatching(t *testing.T) {
 	assert.Equal(t, 1500.0, silverRow.Charges["Base Charge"])
 }
 
+func TestProformaService_MultipleQuotationsLatestAcceptedDate(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama:       "PT Multi Quote Test",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	accDateOld := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	validDateOld, _ := models.ParseDateOnly("2026-10-31")
+	qOld := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "BGS/QUO/2026/10/0001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusAccepted,
+		AcceptedDate:   &accDateOld,
+		ValidityDate:   validDateOld,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Surabaya (Old Quote)",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(1000.0),
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&qOld).Error)
+
+	accDateNew := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
+	validDateNew, _ := models.ParseDateOnly("2026-10-31")
+	qNew := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "BGS/QUO/2026/10/0002",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusAccepted,
+		AcceptedDate:   &accDateNew,
+		ValidityDate:   validDateNew,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Surabaya (New Quote)",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(2500.0),
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&qNew).Error)
+
+	// Activity on 2026-10-20 (within both quotations) -> MUST pick qNew because accepted_date is later!
+	actDate := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+	act := models.Activity{
+		ClientID:      &client.ClientID,
+		InstructionNo: "ACT-MULTI-01",
+		Client:        client.Nama,
+		Category:      "Gold",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		WeightGross:   50.0,
+		ValueUSD:      10000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-10-01",
+		DueDate:      "2026-10-31",
+		ExchangeRate: 16000.0,
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 1)
+
+	// Must pick qNew with rate 2500.0
+	assert.Equal(t, "Jakarta - Surabaya (New Quote)", res.Rows[0].MatchedRouteName)
+	assert.Equal(t, 2500.0, res.Rows[0].Charges["Base Charge"])
+}
+
+func TestProformaService_MultipleQuotationsDateRangeFiltering(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama:       "PT Date Range Test",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	accDateOld := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	validDateOld, _ := models.ParseDateOnly("2026-10-31")
+	qOld := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "BGS/QUO/2026/10/0010",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusAccepted,
+		AcceptedDate:   &accDateOld,
+		ValidityDate:   validDateOld,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Route Early",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(1000.0),
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&qOld).Error)
+
+	accDateNew := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
+	validDateNew, _ := models.ParseDateOnly("2026-10-31")
+	qNew := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "BGS/QUO/2026/10/0011",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusAccepted,
+		AcceptedDate:   &accDateNew,
+		ValidityDate:   validDateNew,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Route Later",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(2500.0),
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&qNew).Error)
+
+	// Activity on 2026-10-05 (BEFORE qNew accepted_date) -> MUST match qOld because qNew is outside range!
+	actDateEarly := time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC)
+	actEarly := models.Activity{
+		ClientID:      &client.ClientID,
+		InstructionNo: "ACT-EARLY",
+		Client:        client.Nama,
+		Category:      "Gold",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &actDateEarly,
+		DueDate:       &actDateEarly,
+		WeightGross:   50.0,
+		ValueUSD:      10000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actEarly).Error)
+
+	// Activity on 2026-10-20 (AFTER qNew accepted_date) -> MUST match qNew (latest accepted_date)!
+	actDateLate := time.Date(2026, 10, 20, 10, 0, 0, 0, time.UTC)
+	actLate := models.Activity{
+		ClientID:      &client.ClientID,
+		InstructionNo: "ACT-LATE",
+		Client:        client.Nama,
+		Category:      "Gold",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &actDateLate,
+		DueDate:       &actDateLate,
+		WeightGross:   50.0,
+		ValueUSD:      10000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actLate).Error)
+
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-10-01",
+		DueDate:      "2026-10-31",
+		ExchangeRate: 16000.0,
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 2)
+
+	rowMap := make(map[string]models.ProformaActivityRow)
+	for _, r := range res.Rows {
+		rowMap[r.InstructionNo] = r
+	}
+
+	// Early activity must match Route Early ($1000)
+	assert.Equal(t, "Route Early", rowMap["ACT-EARLY"].MatchedRouteName)
+	assert.Equal(t, 1000.0, rowMap["ACT-EARLY"].Charges["Base Charge"])
+
+	// Later activity must match Route Later ($2500)
+	assert.Equal(t, "Route Later", rowMap["ACT-LATE"].MatchedRouteName)
+	assert.Equal(t, 2500.0, rowMap["ACT-LATE"].Charges["Base Charge"])
+}

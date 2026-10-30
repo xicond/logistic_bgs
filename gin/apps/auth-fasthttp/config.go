@@ -9,8 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/golang-jwt/jwt/v5"
 	"logistic_bgs/pkg/config"
+
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // AppVersion defines the semantic version of the Auth FastHTTP validation service.
@@ -18,13 +19,13 @@ const AppVersion = "1.0.0"
 
 // Config encapsulates runtime configuration for the auth-fasthttp service.
 type Config struct {
-	Port              string
-	AppEnv            string
-	PublicKeyPath     string
-	GOGC              string
-	GOMEMLIMIT        string
-	ParsedPublicKey   *rsa.PublicKey
-	PkgConfig         *config.Config
+	Port            string
+	AppEnv          string
+	PublicKeyPath   string
+	GOGC            string
+	GOMEMLIMIT      string
+	ParsedPublicKey *rsa.PublicKey
+	PkgConfig       *config.Config
 }
 
 // LoadConfig loads environment configurations and parses the RSA public key.
@@ -62,10 +63,11 @@ func LoadConfig() (*Config, error) {
 
 	pubKey, err := loadRSAPublicKey(keyPath)
 	if err != nil {
+		log.Printf("[ERROR] failed to load RSA public key: %v", err)
 		return nil, fmt.Errorf("failed to load RSA public key: %w", err)
 	}
 
-	log.Printf("[Auth-FastHTTP] Loaded RSA Public Key successfully from %s (Port: %s, Env: %s)",
+	log.Printf("[INFO] [Auth-FastHTTP] Loaded RSA Public Key successfully from %s (Port: %s, Env: %s)",
 		keyPath, port, appEnv)
 
 	return &Config{
@@ -95,6 +97,7 @@ func loadRSAPublicKey(path string) (*rsa.PublicKey, error) {
 
 	block, _ := pem.Decode(keyBytes)
 	if block == nil {
+		log.Printf("[ERROR] file '%s' does not contain a valid OpenSSL PEM block", path)
 		return nil, fmt.Errorf("file '%s' does not contain a valid OpenSSL PEM block", path)
 	}
 
@@ -140,6 +143,6 @@ func findKeyFile(path string) ([]byte, error) {
 			}
 		}
 	}
-
+	log.Printf("[ERROR] unable to locate RSA public key at '%s' or fallback directories", path)
 	return nil, fmt.Errorf("unable to locate RSA public key at '%s' or fallback directories", path)
 }

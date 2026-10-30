@@ -809,5 +809,3 @@ func TestActivityService_Update_AllVueParameters(t *testing.T) {
 		t.Errorf("Expected ModifiedBy=vue_editor_user, got %v", updated.ModifiedBy)
 	}
 }
-
-

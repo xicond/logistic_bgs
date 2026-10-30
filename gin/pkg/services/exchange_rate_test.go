@@ -367,4 +367,3 @@ func TestExchangeRateService_PrefetchRates_JISDOR_MultiCurrency(t *testing.T) {
 		t.Logf("Found %s = %f", curr, rate.Rate)
 	}
 }
-

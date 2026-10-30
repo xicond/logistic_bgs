@@ -17,9 +17,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/PuerkitoBio/goquery"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/models"
+
+	"github.com/PuerkitoBio/goquery"
 )
 
 // ExchangeRateService defines operations for querying, scraping, and managing currency exchange rates.
@@ -295,15 +296,15 @@ func (s *exchangeRateServiceImpl) GetOrFetchAsync(ctx context.Context, kursType 
 				}
 
 				if scrapeErr != nil {
-					log.Printf("[ExchangeRateScraper] Background scrape failed for %s on %s: %v", kursLower, dateStr, scrapeErr)
+					log.Printf("[ERROR] [ExchangeRateScraper] Background scrape failed for %s on %s: %v", kursLower, dateStr, scrapeErr)
 					return
 				}
 
 				if len(rates) > 0 {
 					if err := s.SaveRates(bgCtx, rates); err != nil {
-						log.Printf("[ExchangeRateScraper] Failed to save scraped rates for %s on %s: %v", kursLower, dateStr, err)
+						log.Printf("[ERROR] [ExchangeRateScraper] Failed to save scraped rates for %s on %s: %v", kursLower, dateStr, err)
 					} else {
-						log.Printf("[ExchangeRateScraper] Successfully scraped and saved %d rates for %s on %s", len(rates), kursLower, dateStr)
+						log.Printf("[INFO] [ExchangeRateScraper] Successfully scraped and saved %d rates for %s on %s", len(rates), kursLower, dateStr)
 					}
 				}
 			}()
@@ -402,15 +403,15 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 			}
 
 			if err != nil {
-				log.Printf("[ExchangeRateScraper] Eager scrape failed for %s on %s: %v", kursLower, targetDate.Format("2006-01-02"), err)
+				log.Printf("[ERROR] [ExchangeRateScraper] Eager scrape failed for %s on %s: %v", kursLower, targetDate.Format("2006-01-02"), err)
 				return
 			}
 
 			if len(rates) > 0 {
 				if saveErr := s.SaveRates(scrapeTimeoutCtx, rates); saveErr != nil {
-					log.Printf("[ExchangeRateScraper] Failed to save eager scraped rates for %s on %s: %v", kursLower, targetDate.Format("2006-01-02"), saveErr)
+					log.Printf("[ERROR] [ExchangeRateScraper] Failed to save eager scraped rates for %s on %s: %v", kursLower, targetDate.Format("2006-01-02"), saveErr)
 				} else {
-					log.Printf("[ExchangeRateScraper] Successfully eager-scraped and saved %d rates for %s on %s", len(rates), kursLower, targetDate.Format("2006-01-02"))
+					log.Printf("[INFO] [ExchangeRateScraper] Successfully eager-scraped and saved %d rates for %s on %s", len(rates), kursLower, targetDate.Format("2006-01-02"))
 				}
 			}
 		}(d, scrapeKey)
@@ -428,6 +429,7 @@ func (s *exchangeRateServiceImpl) ScrapeKMK(ctx context.Context, targetDate time
 
 	req, err := http.NewRequestWithContext(ctx, "GET", targetURL, nil)
 	if err != nil {
+		log.Printf("[ERROR] failed to create KMK request: %v", err)
 		return nil, fmt.Errorf("failed to create KMK request: %w", err)
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
@@ -453,6 +455,7 @@ func (s *exchangeRateServiceImpl) ScrapeKMK(ctx context.Context, targetDate time
 func ParseKMKHTML(r io.Reader, targetDate time.Time) ([]models.ExchangeRate, error) {
 	doc, err := goquery.NewDocumentFromReader(r)
 	if err != nil {
+		log.Printf("[ERROR] failed to parse KMK HTML: %v", err)
 		return nil, fmt.Errorf("failed to parse KMK HTML: %w", err)
 	}
 
@@ -525,6 +528,7 @@ func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate t
 	// Step 1: Initial GET to obtain session cookies and ASP.NET state tokens (__VIEWSTATE, etc.)
 	reqGet, err := http.NewRequestWithContext(ctx, "GET", jisdorURL, nil)
 	if err != nil {
+		log.Printf("[ERROR] failed to create JISDOR GET request: %v", err)
 		return nil, fmt.Errorf("failed to create JISDOR GET request: %w", err)
 	}
 	reqGet.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
@@ -545,6 +549,7 @@ func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate t
 
 	docGet, err := goquery.NewDocumentFromReader(respGet.Body)
 	if err != nil {
+		log.Printf("[ERROR] failed to parse JISDOR GET HTML: %v", err)
 		return nil, fmt.Errorf("failed to parse JISDOR GET HTML: %w", err)
 	}
 
@@ -596,6 +601,7 @@ func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate t
 
 	reqPost, err := http.NewRequestWithContext(ctx, "POST", jisdorURL, strings.NewReader(formData.Encode()))
 	if err != nil {
+		log.Printf("[ERROR] failed to create JISDOR POST request: %v", err)
 		return nil, fmt.Errorf("failed to create JISDOR POST request: %w", err)
 	}
 	reqPost.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
@@ -853,6 +859,7 @@ func parseIndonesianDate(raw string) (time.Time, error) {
 		}
 	}
 
+	log.Printf("[ERROR] unrecognized date format: %s", raw)
 	return time.Time{}, fmt.Errorf("unrecognized date format: %s", raw)
 }
 

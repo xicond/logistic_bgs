@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"strconv"
 	"unicode/utf16"
@@ -180,10 +181,12 @@ func unpackSST(datatab [][]byte, nstrings int) []string {
 func ReadLegacyXLS(buf []byte) ([][]string, error) {
 	ole, err := ole2.Open(bytes.NewReader(buf), "utf-8")
 	if err != nil {
+		log.Printf("[ERROR] failed to open OLE2 storage: %v", err)
 		return nil, fmt.Errorf("failed to open OLE2 storage: %w", err)
 	}
 	dir, err := ole.ListDir()
 	if err != nil {
+		log.Printf("[ERROR] failed to list OLE2 streams: %v", err)
 		return nil, fmt.Errorf("failed to list OLE2 streams: %w", err)
 	}
 
@@ -198,12 +201,14 @@ func ReadLegacyXLS(buf []byte) ([][]string, error) {
 		}
 	}
 	if book == nil {
+		log.Printf("[ERROR] no Workbook stream found in XLS file")
 		return nil, fmt.Errorf("no Workbook stream found in XLS file")
 	}
 
 	stream := ole.OpenFile(book, root)
 	streamData, err := io.ReadAll(stream)
 	if err != nil {
+		log.Printf("[ERROR] failed to read Workbook stream: %v", err)
 		return nil, fmt.Errorf("failed to read Workbook stream: %w", err)
 	}
 
@@ -252,6 +257,7 @@ func ReadLegacyXLS(buf []byte) ([][]string, error) {
 	}
 
 	if len(sheetOffsets) == 0 {
+		log.Printf("[ERROR] no sheets found in legacy XLS")
 		return nil, fmt.Errorf("no sheets found in legacy XLS")
 	}
 

@@ -30,7 +30,7 @@ export default defineConfig({
       devOptions: {
         enabled: true,
       },
-      includeAssets: ['favicon.ico', 'vite.svg'],
+      includeAssets: ['favicon.ico', 'favicon.svg', 'logo.svg'],
       manifest: {
         name: 'Logistic BGS - Enterprise Logistics Platform',
         short_name: 'Logistic BGS',
@@ -40,13 +40,13 @@ export default defineConfig({
         display: 'standalone',
         icons: [
           {
-            src: '/vite.svg',
+            src: '/logo.svg',
             sizes: '192x192',
             type: 'image/svg+xml',
             purpose: 'any maskable',
           },
           {
-            src: '/vite.svg',
+            src: '/logo.svg',
             sizes: '512x512',
             type: 'image/svg+xml',
             purpose: 'any maskable',
@@ -91,15 +91,41 @@ export default defineConfig({
           if (
             id.includes('node_modules/vue/') ||
             id.includes('node_modules/vue-router/') ||
-            id.includes('node_modules/pinia/')
+            id.includes('node_modules/pinia/') ||
+            id.includes('node_modules/@vueuse/')
           ) {
             return 'vendor-vue'
           }
+          if (id.includes('node_modules/@element-plus/icons-vue')) {
+            return 'vendor-element-icons'
+          }
+          if (
+            id.includes('node_modules/element-plus/es/components/table') ||
+            id.includes('node_modules/element-plus/es/components/table-v2')
+          ) {
+            return 'vendor-element-table'
+          }
+          if (
+            id.includes('node_modules/element-plus/es/components/date-picker') ||
+            id.includes('node_modules/element-plus/es/components/time-picker') ||
+            id.includes('node_modules/dayjs')
+          ) {
+            return 'vendor-element-datepicker'
+          }
+          if (
+            id.includes('node_modules/element-plus/es/components/select') ||
+            id.includes('node_modules/element-plus/es/components/tree-select')
+          ) {
+            return 'vendor-element-select'
+          }
           if (
             id.includes('node_modules/element-plus/') ||
-            id.includes('node_modules/@element-plus/')
+            id.includes('node_modules/@element-plus/') ||
+            id.includes('node_modules/@popperjs/') ||
+            id.includes('node_modules/async-validator') ||
+            id.includes('node_modules/@ctrl/tinycolor')
           ) {
-            return 'vendor-element'
+            return 'vendor-element-core'
           }
         },
       },

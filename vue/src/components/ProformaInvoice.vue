@@ -179,7 +179,6 @@
           <thead>
             <!-- Level 1 Super Headers (Only shown when mixed VAT categories exist) -->
             <tr v-if="isMixedVAT" class="super-header-row">
-              <th colspan="9" class="th-activity-group">CARGO ACTIVITY DETAILS</th>
               <th :colspan="canCreateInvoice ? 9 : 8" class="th-activity-group">CARGO ACTIVITY DETAILS</th>
               <th v-if="noVATCols.length > 0" :colspan="getVATColsColspan(noVATCols)" class="th-vat-group vat-novat">
                 INVOICE (Non VAT)
@@ -258,55 +257,30 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, idx) in proformaResult.rows" :key="'row-' + row.activity_id" class="data-row">
+            <tr v-for="(row, idx) in pagedRows" :key="'row-' + row.activity_id" class="data-row">
               <td v-if="canCreateInvoice" class="text-center" style="width: 44px;">
-                <el-checkbox :model-value="selectedActivityIds.includes(row.activity_id)"
+                <el-checkbox :model-value="selectedActivityIdSet.has(row.activity_id)"
                   @change="(val: boolean) => toggleActivitySelect(row.activity_id, val)" />
               </td>
-              <td class="text-center font-mono">{{ idx + 1 }}</td>
+              <td class="text-center font-mono">
+                {{ tablePageSize === -1 ? idx + 1 : (tablePage - 1) * tablePageSize + idx + 1 }}
+              </td>
               <td class="font-mono font-bold">{{ row.instruction_no }}</td>
               <td class="font-mono text-secondary">
-                <template v-for="items in [parseOrNumbers(row.or_number)]" :key="row.activity_id || idx">
-                  <span v-if="items.length === 0">-</span>
-                  <span v-else-if="items.length <= 3">{{ items.join(', ') }}</span>
-                  <span v-else-if="expandedOrRows[row.activity_id || idx]">
-                    {{ items.join(', ') }}
-                    <el-link type="primary" :underline="false" class="or-more-link"
-                      @click="toggleOrExpand(row.activity_id || idx)">
-                      less
-                    </el-link>
-                  </span>
-                  <span v-else class="or-cell-collapsed">
-                    {{ items.slice(0, 3).join(', ') }}
-                    <el-popover placement="top" :width="320" trigger="hover">
-                      <template #reference>
-                        <el-link type="primary" :underline="false" class="or-more-link"
-                          @click="toggleOrExpand(row.activity_id || idx)">
-                          +{{ items.length - 3 }} more
-                        </el-link>
-                      </template>
-                      <div class="or-popover-content" style="padding: 4px;">
-                        <div class="or-popover-header"
-                          style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid var(--el-border-color-lighter, #e2e8f0);">
-                          <span class="or-popover-title" style="font-size: 12px; font-weight: 700;">All OR Numbers ({{
-                            items.length }})</span>
-                          <el-button size="small" text type="primary"
-                            style="padding: 0 4px; height: 20px; font-size: 11px;"
-                            @click.stop="copyToClipboard(items.join(', '))">
-                            Copy All
-                          </el-button>
-                        </div>
-                        <div class="or-popover-tags"
-                          style="display: flex; flex-wrap: wrap; gap: 6px; max-height: 200px; overflow-y: auto;">
-                          <span v-for="(num, numIdx) in items" :key="numIdx" class="or-tag font-mono"
-                            style="background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; padding: 2px 6px; border-radius: 4px; font-size: 11px;">
-                            {{ num }}
-                          </span>
-                        </div>
-                      </div>
-                    </el-popover>
-                  </span>
-                </template>
+                <span v-if="!row._orNumbers || row._orNumbers.length === 0">-</span>
+                <span v-else-if="row._orNumbers.length <= 3">{{ row._orNumbers.join(', ') }}</span>
+                <span v-else class="or-cell-collapsed">
+                  {{ row._orNumbers.slice(0, 3).join(', ') }}
+                  <el-button
+                    type="primary"
+                    link
+                    size="small"
+                    class="or-more-btn font-mono"
+                    @click.stop="openOrNumbersModal(row)"
+                  >
+                    +{{ row._orNumbers.length - 3 }} more
+                  </el-button>
+                </span>
               </td>
               <td class="text-center">
                 <el-tag v-if="row.category || row.commodity" size="small" type="info" effect="plain"
@@ -326,14 +300,9 @@
                 {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.charges?.value ??
                   (proformaResult.currency === 'USD' ? row.value_usd : row.value_usd * proformaResult.exchange_rate),
                   proformaResult.currency === 'USD' ? 2 : 0) }}
-                <el-tooltip v-if="row.cur_amount" placement="top" raw-content>
-                  <template #content>
-                    <pre class="font-mono text-xs m-0"
-                      style="margin: 0; font-family: monospace;">{{ row.cur_amount }}</pre>
-                  </template>
-                  <el-tag size="small" type="info" effect="plain" class="pointer"
-                    style="cursor: pointer; margin-left: 4px; font-size: 10px; padding: 0 4px;">Valas</el-tag>
-                </el-tooltip>
+                <span v-if="row.cur_amount" class="pointer valas-badge" :title="`Valas Details:\n${row.cur_amount}`">
+                  Valas
+                </span>
               </td>
 
               <!-- Dynamic Non VAT Charge Values -->
@@ -349,54 +318,18 @@
                 <td v-else class="text-right font-mono" :class="{ 'vat-novat-bg': isMixedVAT }">
                   <div
                     v-if="col.toLowerCase().includes('insurance') && row.insurance_details && row.insurance_details.length > 0"
-                    class="flex items-center justify-end gap-1"
-                    style="display: flex; align-items: center; justify-content: flex-end; gap: 4px;">
+                    class="insurance-cell-wrapper"
+                  >
                     <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}</span>
-                    <el-popover placement="left" :width="450" trigger="hover">
-                      <template #reference>
-                        <el-tag size="small" type="warning" effect="dark" class="pointer"
-                          style="cursor: pointer; font-size: 10px; padding: 0 4px; height: 18px; line-height: 18px;">Detail</el-tag>
-                      </template>
-                      <div>
-                        <div class="font-bold text-xs mb-2 text-primary" style="font-weight: bold; margin-bottom: 8px;">
-                          Insurance Breakdown ({{ row.instruction_no }})</div>
-                        <table class="w-full text-xs font-mono border-collapse"
-                          style="width: 100%; border-collapse: collapse; font-size: 11px;">
-                          <thead>
-                            <tr
-                              style="border-bottom: 1px solid var(--border-color, #e2e8f0); text-align: left; opacity: 0.8;">
-                              <th style="padding: 4px 6px;">Cur</th>
-                              <th style="padding: 4px 6px; text-align: right;">Amount</th>
-                              <th style="padding: 4px 6px; text-align: right;">Kurs</th>
-                              <th style="padding: 4px 6px; text-align: right;">Nilai IDR</th>
-                              <th style="padding: 4px 6px; text-align: right;">Insurance (IDR)</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr v-for="ins in row.insurance_details" :key="ins.currency_code"
-                              style="border-bottom: 1px dashed rgba(150, 150, 150, 0.2);">
-                              <td style="padding: 4px 6px; font-weight: bold;">{{ ins.currency_code }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}
-                              </td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}
-                              </td>
-                              <td
-                                style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
-                                {{ formatNumber(ins.insurance_amount_idr, 0) }}</td>
-                            </tr>
-                          </tbody>
-                          <tfoot>
-                            <tr style="border-top: 1px solid var(--border-color, #e2e8f0); font-weight: bold;">
-                              <td colspan="4" style="padding: 4px 6px; text-align: right;">Total Insurance:</td>
-                              <td style="padding: 4px 6px; text-align: right; color: var(--el-color-primary, #409eff);">
-                                {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
-                              </td>
-                            </tr>
-                          </tfoot>
-                        </table>
-                      </div>
-                    </el-popover>
+                    <el-tag
+                      size="small"
+                      type="warning"
+                      effect="dark"
+                      class="pointer insurance-badge"
+                      @click.stop="openInsuranceModal(row)"
+                    >
+                      Detail
+                    </el-tag>
                   </div>
                   <template v-else>
                     {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
@@ -417,54 +350,18 @@
                 <td v-else class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
                   <div
                     v-if="col.toLowerCase().includes('insurance') && row.insurance_details && row.insurance_details.length > 0"
-                    class="flex items-center justify-end gap-1"
-                    style="display: flex; align-items: center; justify-content: flex-end; gap: 4px;">
+                    class="insurance-cell-wrapper"
+                  >
                     <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}</span>
-                    <el-popover placement="left" :width="450" trigger="hover">
-                      <template #reference>
-                        <el-tag size="small" type="warning" effect="dark" class="pointer"
-                          style="cursor: pointer; font-size: 10px; padding: 0 4px; height: 18px; line-height: 18px;">Detail</el-tag>
-                      </template>
-                      <div>
-                        <div class="font-bold text-xs mb-2 text-primary" style="font-weight: bold; margin-bottom: 8px;">
-                          Insurance Breakdown ({{ row.instruction_no }})</div>
-                        <table class="w-full text-xs font-mono border-collapse"
-                          style="width: 100%; border-collapse: collapse; font-size: 11px;">
-                          <thead>
-                            <tr
-                              style="border-bottom: 1px solid var(--border-color, #e2e8f0); text-align: left; opacity: 0.8;">
-                              <th style="padding: 4px 6px;">Cur</th>
-                              <th style="padding: 4px 6px; text-align: right;">Amount</th>
-                              <th style="padding: 4px 6px; text-align: right;">Kurs</th>
-                              <th style="padding: 4px 6px; text-align: right;">Nilai IDR</th>
-                              <th style="padding: 4px 6px; text-align: right;">Insurance (IDR)</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr v-for="ins in row.insurance_details" :key="ins.currency_code"
-                              style="border-bottom: 1px dashed rgba(150, 150, 150, 0.2);">
-                              <td style="padding: 4px 6px; font-weight: bold;">{{ ins.currency_code }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}
-                              </td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}
-                              </td>
-                              <td
-                                style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
-                                {{ formatNumber(ins.insurance_amount_idr, 0) }}</td>
-                            </tr>
-                          </tbody>
-                          <tfoot>
-                            <tr style="border-top: 1px solid var(--border-color, #e2e8f0); font-weight: bold;">
-                              <td colspan="4" style="padding: 4px 6px; text-align: right;">Total Insurance:</td>
-                              <td style="padding: 4px 6px; text-align: right; color: var(--el-color-primary, #409eff);">
-                                {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
-                              </td>
-                            </tr>
-                          </tfoot>
-                        </table>
-                      </div>
-                    </el-popover>
+                    <el-tag
+                      size="small"
+                      type="warning"
+                      effect="dark"
+                      class="pointer insurance-badge"
+                      @click.stop="openInsuranceModal(row)"
+                    >
+                      Detail
+                    </el-tag>
                   </div>
                   <template v-else>
                     {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
@@ -485,54 +382,18 @@
                 <td v-else class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
                   <div
                     v-if="col.toLowerCase().includes('insurance') && row.insurance_details && row.insurance_details.length > 0"
-                    class="flex items-center justify-end gap-1"
-                    style="display: flex; align-items: center; justify-content: flex-end; gap: 4px;">
+                    class="insurance-cell-wrapper"
+                  >
                     <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}</span>
-                    <el-popover placement="left" :width="450" trigger="hover">
-                      <template #reference>
-                        <el-tag size="small" type="warning" effect="dark" class="pointer"
-                          style="cursor: pointer; font-size: 10px; padding: 0 4px; height: 18px; line-height: 18px;">Detail</el-tag>
-                      </template>
-                      <div>
-                        <div class="font-bold text-xs mb-2 text-primary" style="font-weight: bold; margin-bottom: 8px;">
-                          Insurance Breakdown ({{ row.instruction_no }})</div>
-                        <table class="w-full text-xs font-mono border-collapse"
-                          style="width: 100%; border-collapse: collapse; font-size: 11px;">
-                          <thead>
-                            <tr
-                              style="border-bottom: 1px solid var(--border-color, #e2e8f0); text-align: left; opacity: 0.8;">
-                              <th style="padding: 4px 6px;">Cur</th>
-                              <th style="padding: 4px 6px; text-align: right;">Amount</th>
-                              <th style="padding: 4px 6px; text-align: right;">Kurs</th>
-                              <th style="padding: 4px 6px; text-align: right;">Nilai IDR</th>
-                              <th style="padding: 4px 6px; text-align: right;">Insurance (IDR)</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            <tr v-for="ins in row.insurance_details" :key="ins.currency_code"
-                              style="border-bottom: 1px dashed rgba(150, 150, 150, 0.2);">
-                              <td style="padding: 4px 6px; font-weight: bold;">{{ ins.currency_code }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount, 2) }}</td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.exchange_rate, 2) }}
-                              </td>
-                              <td style="padding: 4px 6px; text-align: right;">{{ formatNumber(ins.amount_idr, 0) }}
-                              </td>
-                              <td
-                                style="padding: 4px 6px; text-align: right; font-weight: bold; color: var(--el-color-primary, #409eff);">
-                                {{ formatNumber(ins.insurance_amount_idr, 0) }}</td>
-                            </tr>
-                          </tbody>
-                          <tfoot>
-                            <tr style="border-top: 1px solid var(--border-color, #e2e8f0); font-weight: bold;">
-                              <td colspan="4" style="padding: 4px 6px; text-align: right;">Total Insurance:</td>
-                              <td style="padding: 4px 6px; text-align: right; color: var(--el-color-primary, #409eff);">
-                                {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
-                              </td>
-                            </tr>
-                          </tfoot>
-                        </table>
-                      </div>
-                    </el-popover>
+                    <el-tag
+                      size="small"
+                      type="warning"
+                      effect="dark"
+                      class="pointer insurance-badge"
+                      @click.stop="openInsuranceModal(row)"
+                    >
+                      Detail
+                    </el-tag>
                   </div>
                   <template v-else>
                     {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}
@@ -551,7 +412,6 @@
           <tfoot>
             <!-- Row 1: SubTotal in active currency -->
             <tr class="summary-row" :class="{ 'summary-has-vat': hasAnyVAT }">
-              <td colspan="8" class="text-center font-bold">&nbsp;</td>
               <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold">{{ hasAnyVAT ? `SubTotal (${proformaResult.currency})` : `Total
                 (${proformaResult.currency})` }}</td>
@@ -619,7 +479,6 @@
 
             <!-- Row 2: VAT 1.1% (when hasVAT1_1) -->
             <tr v-if="hasVAT1_1" class="calc-footer-row vat-row">
-              <td colspan="8" class="text-center font-bold">&nbsp;</td>
               <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-amber-600">VAT 1.1% ({{ proformaResult.currency }})</td>
 
@@ -663,7 +522,6 @@
 
             <!-- Row 3: VAT 11% (when hasVAT11) -->
             <tr v-if="hasVAT11" class="calc-footer-row vat-row">
-              <td colspan="8" class="text-center font-bold">&nbsp;</td>
               <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-sky-700">VAT 11% ({{ proformaResult.currency }})</td>
 
@@ -707,7 +565,6 @@
 
             <!-- Row 4: Total (when hasAnyVAT) -->
             <tr v-if="hasAnyVAT" class="calc-footer-row total-row">
-              <td colspan="8" class="text-center font-bold">&nbsp;</td>
               <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
               <td class="text-center font-bold text-primary">Total ({{ proformaResult.currency }})</td>
 
@@ -768,7 +625,6 @@
             <!-- Dual Footer: Converted IDR (when currency is USD) -->
             <template v-if="proformaResult.currency === 'USD'">
               <tr class="summary-row idr-footer-row" :class="{ 'summary-has-vat': hasAnyVAT }">
-                <td colspan="8" class="text-center font-bold">&nbsp;</td>
                 <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-emerald-600">
                   SubTotal (IDR @ Rp {{ formatNumber(proformaResult.exchange_rate) }})
@@ -823,7 +679,6 @@
 
               <!-- Row IDR-2: VAT 1.1% IDR -->
               <tr v-if="hasVAT1_1" class="calc-footer-row vat-row idr-footer-row">
-                <td colspan="8" class="text-center font-bold">&nbsp;</td>
                 <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-amber-600">VAT 1.1% (IDR)</td>
 
@@ -864,7 +719,6 @@
 
               <!-- Row IDR-3: VAT 11% IDR -->
               <tr v-if="hasVAT11" class="calc-footer-row vat-row idr-footer-row">
-                <td colspan="8" class="text-center font-bold">&nbsp;</td>
                 <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-sky-700">VAT 11% (IDR)</td>
 
@@ -905,7 +759,6 @@
 
               <!-- Row IDR-4: Total IDR (when hasAnyVAT) -->
               <tr v-if="hasAnyVAT" class="calc-footer-row total-row idr-footer-row">
-                <td colspan="8" class="text-center font-bold">&nbsp;</td>
                 <td :colspan="canCreateInvoice ? 8 : 7" class="text-center font-bold">&nbsp;</td>
                 <td class="text-center font-bold text-primary">Total (IDR)</td>
 
@@ -958,6 +811,32 @@
             </template>
           </tfoot>
         </table>
+      </div>
+
+      <!-- Pagination Footer -->
+      <div v-if="proformaResult && proformaResult.rows.length > 0" class="pagination-footer">
+        <div class="pagination-summary">
+          Showing
+          <span class="font-bold font-mono">
+            {{ tablePageSize === -1 ? 1 : ((tablePage - 1) * tablePageSize) + 1 }}
+          </span>
+          to
+          <span class="font-bold font-mono">
+            {{ tablePageSize === -1 ? proformaResult.rows.length : Math.min(tablePage * tablePageSize, proformaResult.rows.length) }}
+          </span>
+          of
+          <span class="font-bold font-mono">{{ proformaResult.rows.length }}</span>
+          activities
+        </div>
+        <el-pagination
+          v-model:current-page="tablePage"
+          v-model:page-size="tablePageSize"
+          :page-sizes="[25, 50, 100, 200, 500, -1]"
+          layout="total, sizes, prev, pager, next, jumper"
+          :total="proformaResult.rows.length"
+          background
+          size="small"
+        />
       </div>
     </div>
 
@@ -1031,6 +910,101 @@
         </div>
       </template>
     </el-dialog>
+
+    <!-- Singleton Modal: OR Numbers List -->
+    <el-dialog
+      v-model="orModalVisible"
+      title="Official Receipt (OR) Numbers"
+      width="440px"
+      destroy-on-close
+      append-to-body
+      class="or-numbers-dialog"
+    >
+      <div v-if="activeOrRow" class="or-modal-body">
+        <div class="or-modal-header">
+          <span class="text-secondary font-mono" style="font-size: 13px;">
+            Instruction #{{ activeOrRow.instruction_no }} (Total {{ activeOrRow._orNumbers?.length || 0 }})
+          </span>
+          <el-button
+            size="small"
+            plain
+            type="primary"
+            @click="copyToClipboard((activeOrRow._orNumbers || []).join('\n'))"
+          >
+            Copy All
+          </el-button>
+        </div>
+        <div class="or-tags-scroll">
+          <span
+            v-for="(orNum, oIdx) in activeOrRow._orNumbers"
+            :key="oIdx"
+            class="or-tag font-mono pointer"
+            title="Click to copy"
+            @click="copyToClipboard(orNum)"
+          >
+            {{ orNum }}
+          </span>
+        </div>
+      </div>
+      <template #footer>
+        <div style="display: flex; justify-content: flex-end;">
+          <el-button @click="orModalVisible = false">Close</el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- Singleton Modal: Insurance Breakdown -->
+    <el-dialog
+      v-model="insuranceModalVisible"
+      title="Insurance Calculation Breakdown"
+      width="640px"
+      destroy-on-close
+      append-to-body
+      class="insurance-breakdown-dialog"
+    >
+      <div v-if="activeInsuranceRow" class="insurance-modal-body">
+        <div class="insurance-modal-subtitle">
+          Activity Instruction: <strong class="font-mono">#{{ activeInsuranceRow.instruction_no }}</strong>
+          &bull; Currency: <strong class="font-mono">{{ proformaResult?.currency }}</strong>
+        </div>
+
+        <table class="insurance-modal-table">
+          <thead>
+            <tr>
+              <th class="text-left">Cur</th>
+              <th class="text-right">Amount</th>
+              <th class="text-right">Exchange Rate</th>
+              <th class="text-right">Amount (IDR)</th>
+              <th class="text-center">Rate</th>
+              <th class="text-right">Insurance (IDR)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="(ins, insIdx) in activeInsuranceRow.insurance_details" :key="insIdx">
+              <td class="font-bold">{{ ins.currency_code }}</td>
+              <td class="text-right font-mono">{{ formatNumber(ins.amount, 2) }}</td>
+              <td class="text-right font-mono">{{ formatNumber(ins.exchange_rate, 0) }}</td>
+              <td class="text-right font-mono">{{ formatNumber(ins.amount_idr, 0) }}</td>
+              <td class="text-center font-mono font-bold">{{ (ins.insurance_rate * 100).toFixed(2) }}%</td>
+              <td class="text-right font-mono font-bold text-amber-600">{{ formatNumber(ins.insurance_amount_idr, 0) }}</td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr>
+              <td colspan="5" class="font-bold text-right">Total Insurance (IDR):</td>
+              <td class="text-right font-mono font-bold text-amber-600">
+                Rp {{ formatNumber(activeInsuranceRow.insurance_details?.reduce((s, d) => s + (d.insurance_amount_idr || 0), 0) || 0, 0) }}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+      <template #footer>
+        <div style="display: flex; justify-content: flex-end;">
+          <el-button @click="insuranceModalVisible = false">Close</el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1057,7 +1031,7 @@ import { useQuerySync } from '@/composables/useQuerySync'
 import { useResponsive } from '@/composables/useResponsive'
 import { usePermissions } from '@/composables/usePermissions'
 import type { Client } from '@/types/client'
-import type { ProformaFilter, ProformaResult } from '@/types/proforma'
+import type { ProformaActivityRow, ProformaFilter, ProformaResult } from '@/types/proforma'
 
 const router = useRouter()
 const { canWriteInvoice } = usePermissions()
@@ -1092,8 +1066,37 @@ const totalClientPages = computed(() => Math.max(1, Math.ceil(clientTotal.value 
 
 const proformaResult = ref<ProformaResult | null>(null)
 
+// Client-side pagination state for high-volume rendering (>1,000 rows)
+const tablePage = ref(1)
+const tablePageSize = ref(50)
+
+const pagedRows = computed(() => {
+  if (!proformaResult.value?.rows) return []
+  if (tablePageSize.value === -1) return proformaResult.value.rows
+  const start = (tablePage.value - 1) * tablePageSize.value
+  return proformaResult.value.rows.slice(start, start + tablePageSize.value)
+})
+
+// Modal states for singletons (replacing thousands of dormant el-popovers)
+const orModalVisible = ref(false)
+const activeOrRow = ref<ProformaActivityRow | null>(null)
+
+function openOrNumbersModal(row: ProformaActivityRow) {
+  activeOrRow.value = row
+  orModalVisible.value = true
+}
+
+const insuranceModalVisible = ref(false)
+const activeInsuranceRow = ref<ProformaActivityRow | null>(null)
+
+function openInsuranceModal(row: ProformaActivityRow) {
+  activeInsuranceRow.value = row
+  insuranceModalVisible.value = true
+}
+
 // Invoice Generation & Selection State
 const selectedActivityIds = ref<number[]>([])
+const selectedActivityIdSet = computed(() => new Set(selectedActivityIds.value))
 const invoiceDialogVisible = ref(false)
 const invoiceSubmitting = ref(false)
 const invoiceForm = reactive({
@@ -1114,7 +1117,7 @@ const isActivitiesIndeterminate = computed(() => {
 
 const selectedEstimatedTotal = computed(() => {
   if (!proformaResult.value?.rows) return 0
-  const selSet = new Set(selectedActivityIds.value)
+  const selSet = selectedActivityIdSet.value
   return proformaResult.value.rows
     .filter((r) => selSet.has(r.activity_id))
     .reduce((acc, r) => acc + (r.total || 0), 0)
@@ -1130,13 +1133,13 @@ function toggleSelectAllActivities(val: any) {
 
 function toggleActivitySelect(activityId: number, val: any) {
   const isChecked = Boolean(val)
+  const currentSet = new Set(selectedActivityIds.value)
   if (isChecked) {
-    if (!selectedActivityIds.value.includes(activityId)) {
-      selectedActivityIds.value.push(activityId)
-    }
+    currentSet.add(activityId)
   } else {
-    selectedActivityIds.value = selectedActivityIds.value.filter((id) => id !== activityId)
+    currentSet.delete(activityId)
   }
+  selectedActivityIds.value = Array.from(currentSet)
 }
 
 const initialClientId =
@@ -1677,8 +1680,15 @@ async function submitGenerateInvoice() {
           priority: 'high'
         })
         if (res.status && res.data) {
+          // Precompute OR numbers array to avoid regex parsing during template render
+          if (res.data.rows) {
+            for (let i = 0; i < res.data.rows.length; i++) {
+              const r = res.data.rows[i]
+              r._orNumbers = parseOrNumbers(r.or_number)
+            }
+          }
+          tablePage.value = 1
           proformaResult.value = res.data
-          expandedOrRows.value = {}
           selectedActivityIds.value = res.data.rows.map((r) => r.activity_id)
 
           // Switch viewMode based on active currency
@@ -1714,10 +1724,10 @@ async function submitGenerateInvoice() {
         exchange_rate: 17717,
       }
       proformaResult.value = null
+      tablePage.value = 1
       selectedActivityIds.value = []
       invoiceForm.invoice_number = ''
       invoiceForm.period = ''
-      expandedOrRows.value = {}
       viewMode.value = 'both'
       dateRange.value = null
       syncUrl()
@@ -1749,12 +1759,6 @@ async function submitGenerateInvoice() {
     function formatCellCharge(val: number | undefined, currency: string = 'USD'): string {
       if (val === undefined || val === null || val === 0) return '-'
       return formatNumber(val, currency === 'USD' ? 2 : 0)
-    }
-
-    const expandedOrRows = ref<Record<string | number, boolean>>({})
-
-    function toggleOrExpand(key: string | number) {
-      expandedOrRows.value[key] = !expandedOrRows.value[key]
     }
 
     function parseOrNumbers(raw?: string): string[] {
@@ -2525,5 +2529,120 @@ html.dark .or-popover-header {
 
 html.dark .or-popover-title {
   color: #f1f5f9 !important;
+}
+
+/* Pagination Footer */
+.pagination-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  background: rgba(255, 255, 255, 0.6);
+  backdrop-filter: blur(8px);
+  border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.pagination-summary {
+  font-size: 13px;
+  color: var(--el-text-color-secondary, #64748b);
+}
+
+html.dark .pagination-footer {
+  background: rgba(30, 41, 59, 0.7);
+  border-top-color: #334155;
+}
+
+/* Modal Singleton Styles */
+.or-modal-body {
+  padding: 8px 0;
+}
+
+.or-modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.or-tags-scroll {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid var(--el-border-color-lighter, #e2e8f0);
+  border-radius: 6px;
+  background: #f8fafc;
+}
+
+html.dark .or-tags-scroll {
+  background: #0f172a;
+  border-color: #334155;
+}
+
+.insurance-modal-body {
+  padding: 8px 0;
+}
+
+.insurance-modal-subtitle {
+  font-size: 13px;
+  color: var(--el-text-color-secondary, #64748b);
+  margin-bottom: 12px;
+}
+
+.insurance-modal-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.insurance-modal-table th,
+.insurance-modal-table td {
+  padding: 8px 12px;
+  border: 1px solid var(--el-border-color-lighter, #e2e8f0);
+}
+
+.insurance-modal-table th {
+  background: #f1f5f9;
+  font-weight: 600;
+}
+
+html.dark .insurance-modal-table th {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+html.dark .insurance-modal-table td {
+  border-color: #334155;
+}
+
+.insurance-cell-wrapper {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.insurance-badge {
+  cursor: pointer;
+  font-size: 10px;
+  padding: 0 4px;
+  height: 18px;
+  line-height: 16px;
+}
+
+.or-more-btn {
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.valas-badge {
+  font-size: 11px;
 }
 </style>

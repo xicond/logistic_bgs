@@ -289,6 +289,7 @@ func parseExcelDate(val string) (*time.Time, error) {
 		}
 	}
 
+	log.Printf("[ERROR] unable to parse date: %s", val)
 	return nil, fmt.Errorf("unable to parse date: %s", val)
 }
 
@@ -426,9 +427,11 @@ func (s *activityServiceImpl) List(ctx context.Context, filter models.ActivityFi
 	wg.Wait()
 
 	if countErr != nil {
+		log.Printf("[ERROR] failed to count activities: %v", countErr)
 		return nil, fmt.Errorf("failed to count activities: %w", countErr)
 	}
 	if findErr != nil {
+		log.Printf("[ERROR] failed to query activities: %v", findErr)
 		return nil, fmt.Errorf("failed to query activities: %w", findErr)
 	}
 
@@ -451,6 +454,7 @@ func (s *activityServiceImpl) GetByID(ctx context.Context, id uint) (*models.Act
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrActivityNotFound
 		}
+		log.Printf("[ERROR] failed to get activity: %v", err)
 		return nil, fmt.Errorf("failed to get activity: %w", err)
 	}
 
@@ -594,6 +598,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.ActivityRe
 	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Create(&act).Error; err != nil {
+		log.Printf("[ERROR] failed to create activity: %v", err)
 		return nil, fmt.Errorf("failed to create activity: %w", err)
 	}
 
@@ -611,6 +616,7 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.A
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrActivityNotFound
 		}
+		log.Printf("[ERROR] failed to find activity for update: %v", err)
 		return nil, fmt.Errorf("failed to find activity for update: %w", err)
 	}
 
@@ -821,6 +827,7 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.A
 	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Model(&act).Updates(updates).Error; err != nil {
+		log.Printf("[ERROR] failed to update activity: %v", err)
 		return nil, fmt.Errorf("failed to update activity: %w", err)
 	}
 
@@ -838,6 +845,7 @@ func (s *activityServiceImpl) Delete(ctx context.Context, id uint, deletedBy str
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrActivityNotFound
 		}
+		log.Printf("[ERROR] failed to find activity for deletion: %v", err)
 		return fmt.Errorf("failed to find activity for deletion: %w", err)
 	}
 
@@ -846,6 +854,7 @@ func (s *activityServiceImpl) Delete(ctx context.Context, id uint, deletedBy str
 	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Delete(&act).Error; err != nil {
+		log.Printf("[ERROR] failed to soft delete activity: %v", err)
 		return fmt.Errorf("failed to soft delete activity: %w", err)
 	}
 
@@ -908,6 +917,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 
 	rawRows, err := ReadExcelData(buf)
 	if err != nil {
+		log.Printf("[ERROR] failed to parse Excel content: %v", err)
 		return nil, fmt.Errorf("failed to parse Excel content: %w", err)
 	}
 

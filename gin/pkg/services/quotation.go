@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"os"
 	"os/exec"
@@ -27,8 +28,10 @@ var (
 	ErrQuotationNoTaken = errors.New("quotation number already exists")
 	// ErrInvalidQuotationData indicates invalid quotation attributes.
 	ErrInvalidQuotationData = errors.New("invalid quotation data")
-	// ErrQuotationLocked indicates that the quotation is in a locked status (Accepted, Rejected, Expired) and cannot be modified or deleted.
+	// ErrQuotationLocked indicates that the quotation is in a locked status (Accepted, Rejected, Expired, Archived) and cannot be modified or deleted.
 	ErrQuotationLocked = errors.New("quotation is locked")
+	// ErrQuotationStatusTransition indicates an invalid or disallowed status transition.
+	ErrQuotationStatusTransition = errors.New("invalid quotation status transition")
 )
 
 // QuotationService defines contract operations for managing quotation headers, routes, and pricing items.
@@ -91,8 +94,8 @@ func AutoExpireQuotations(ctx context.Context, db *gorm.DB) (int64, error) {
 	todayStr := time.Now().Format("2006-01-02")
 	res := db.WithContext(ctx).
 		Model(&models.Quotation{}).
-		Where("validity_date IS NOT NULL AND validity_date < ? AND status NOT IN (?, ?)",
-			todayStr, models.QuotationStatusRejected, models.QuotationStatusExpired).
+		Where("validity_date IS NOT NULL AND validity_date < ? AND status NOT IN (?, ?, ?, ?)",
+			todayStr, models.QuotationStatusRejected, models.QuotationStatusExpired, models.QuotationStatusArchived, "Archieved").
 		Updates(map[string]any{
 			"status": models.QuotationStatusExpired,
 		})
@@ -134,6 +137,7 @@ func generateQuotationNo(ctx context.Context, db *gorm.DB, now time.Time) (strin
 	if err := db.WithContext(ctx).Unscoped().Model(&models.Quotation{}).
 		Where("created_at >= ? AND created_at < ?", startOfYear, endOfYear).
 		Count(&count).Error; err != nil {
+		log.Printf("[ERROR] failed to count quotations for auto-numbering: %v", err)
 		return "", fmt.Errorf("failed to count quotations for auto-numbering: %w", err)
 	}
 
@@ -144,6 +148,7 @@ func generateQuotationNo(ctx context.Context, db *gorm.DB, now time.Time) (strin
 		if err := db.WithContext(ctx).Unscoped().Model(&models.Quotation{}).
 			Where("quotation_no = ?", candidate).
 			Count(&exists).Error; err != nil {
+			log.Printf("[ERROR] failed to verify quotation_no uniqueness: %v", err)
 			return "", fmt.Errorf("failed to verify quotation_no uniqueness: %w", err)
 		}
 		if exists == 0 {
@@ -264,9 +269,11 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 	wg.Wait()
 
 	if countErr != nil {
+		log.Printf("[ERROR] failed to count quotations: %v", countErr)
 		return nil, fmt.Errorf("failed to count quotations: %w", countErr)
 	}
 	if listErr != nil {
+		log.Printf("[ERROR] failed to list quotations: %v", listErr)
 		return nil, fmt.Errorf("failed to list quotations: %w", listErr)
 	}
 
@@ -302,6 +309,7 @@ func (s *quotationServiceImpl) GetByID(ctx context.Context, id uint) (*models.Qu
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrQuotationNotFound
 		}
+		log.Printf("[ERROR] failed to get quotation by id: %v", err)
 		return nil, fmt.Errorf("failed to get quotation by id: %w", err)
 	}
 
@@ -332,6 +340,7 @@ func (s *quotationServiceImpl) GetByQuotationNo(ctx context.Context, quotationNo
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrQuotationNotFound
 		}
+		log.Printf("[ERROR] failed to get quotation by no: %v", err)
 		return nil, fmt.Errorf("failed to get quotation by no: %w", err)
 	}
 
@@ -353,18 +362,22 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 		cCode := strings.TrimSpace(r.CarrierCode)
 		key := fmt.Sprintf("%s|%s", strings.ToLower(rName), strings.ToLower(cCode))
 		if seenRoutes[key] {
+			log.Printf("[ERROR] %v: duplicate route '%s' with carrier '%s'", ErrInvalidQuotationData, rName, cCode)
 			return fmt.Errorf("%w: duplicate route '%s' with carrier '%s'", ErrInvalidQuotationData, rName, cCode)
 		}
 		seenRoutes[key] = true
 
 		if r.RouteType != "" && !models.IsValidRouteType(r.RouteType) {
+			log.Printf("[ERROR] %v: invalid route_type '%s'", ErrInvalidQuotationData, r.RouteType)
 			return fmt.Errorf("%w: invalid route_type '%s'", ErrInvalidQuotationData, r.RouteType)
 		}
 
 		if strings.TrimSpace(r.OriginName) == "" && strings.TrimSpace(r.OriginPostCode) == "" {
+			log.Printf("[ERROR] %v: route '%s' must have either OriginName or OriginPostCode", ErrInvalidQuotationData, rName)
 			return fmt.Errorf("%w: route '%s' must have either OriginName or OriginPostCode", ErrInvalidQuotationData, rName)
 		}
 		if strings.TrimSpace(r.DestinationName) == "" && strings.TrimSpace(r.DestPostCode) == "" {
+			log.Printf("[ERROR] %v: route '%s' must have either DestinationName or DestPostCode", ErrInvalidQuotationData, rName)
 			return fmt.Errorf("%w: route '%s' must have either DestinationName or DestPostCode", ErrInvalidQuotationData, rName)
 		}
 
@@ -381,28 +394,34 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 
 			if item.ChargeDenom == models.ChargeDenomPercent {
 				if item.RateAmount == nil || *item.RateAmount <= 0 || *item.RateAmount > 100 {
+					log.Printf("[ERROR] %v: rate_amount must be greater than 0 and less than or equal to 100 when charge_denom is Percent", ErrInvalidQuotationData)
 					return fmt.Errorf("%w: rate_amount must be greater than 0 and less than or equal to 100 when charge_denom is Percent", ErrInvalidQuotationData)
 				}
 			}
 			if item.ChargeMatrix == models.ChargeMatrixPercentageBase || item.ChargeMatrix == models.ChargeMatrixPerVaulting || item.ChargeMatrix == models.ChargeMatrixPerHolidayBase || item.ChargeMatrix == models.ChargeMatrixProgressiveValPerBase {
 				if item.ChargeDenom != models.ChargeDenomPercent {
+					log.Printf("[ERROR] %v: charge matrix '%s' requires charge_denom to be 'Percent'", ErrInvalidQuotationData, item.ChargeMatrix)
 					return fmt.Errorf("%w: charge matrix '%s' requires charge_denom to be 'Percent'", ErrInvalidQuotationData, item.ChargeMatrix)
 				}
 			}
 			if item.ChargeDenom != "" && !models.IsValidChargeDenom(item.ChargeDenom) {
+				log.Printf("[ERROR] %v: invalid charge_denom '%s'", ErrInvalidQuotationData, item.ChargeDenom)
 				return fmt.Errorf("%w: invalid charge_denom '%s'", ErrInvalidQuotationData, item.ChargeDenom)
 			}
 			if item.ChargeMatrix != "" && !models.IsValidChargeMatrix(item.ChargeMatrix) {
+				log.Printf("[ERROR] %v: invalid charge_matrix '%s'", ErrInvalidQuotationData, item.ChargeMatrix)
 				return fmt.Errorf("%w: invalid charge_matrix '%s'", ErrInvalidQuotationData, item.ChargeMatrix)
 			}
 			if item.ChargeMatrix == models.ChargeMatrixPerAdditionalKg {
 				if item.MaxValueTier != nil && *item.MaxValueTier > 0 {
+					log.Printf("[ERROR] %v: charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed", ErrInvalidQuotationData)
 					return fmt.Errorf("%w: charge matrix 'per_additional_kg' only supports progressive min_value_tier, max_value_tier is not allowed", ErrInvalidQuotationData)
 				}
 			} else if !item.ChargeMatrix.SupportsTiering() {
 				hasMin := item.MinValueTier != nil && *item.MinValueTier > 0
 				hasMax := item.MaxValueTier != nil && *item.MaxValueTier > 0
 				if hasMin || hasMax {
+					log.Printf("[ERROR] %v: tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", ErrInvalidQuotationData, item.ChargeMatrix)
 					return fmt.Errorf("%w: tiering (min_value_tier/max_value_tier) is only allowed for charge matrix 'per_kg' and 'per_value', got '%s'", ErrInvalidQuotationData, item.ChargeMatrix)
 				}
 			} else if item.ChargeMatrix == models.ChargeMatrixProgressiveValPerBase {
@@ -410,12 +429,14 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 				// so min_value_tier can validly be greater than max_value_tier.
 			} else {
 				if item.MinValueTier != nil && item.MaxValueTier != nil && *item.MaxValueTier > 0 && *item.MinValueTier > *item.MaxValueTier {
+					log.Printf("[ERROR] %v: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
 					return fmt.Errorf("%w: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
 				}
 			}
 		}
 
 		if hasPerBaseMatrix && !hasBaseChargeName {
+			log.Printf("[ERROR] %v: route '%s' with 'per_base' matrix must have a pricing item with Charge Name 'Base Charge'", ErrInvalidQuotationData, rName)
 			return fmt.Errorf("%w: route '%s' with 'per_base' matrix must have a pricing item with Charge Name 'Base Charge'", ErrInvalidQuotationData, rName)
 		}
 	}
@@ -526,6 +547,10 @@ func (s *quotationServiceImpl) Create(ctx context.Context, q *models.Quotation) 
 	if q == nil {
 		return ErrInvalidQuotationData
 	}
+	if models.IsArchivedQuotationStatus(q.Status) {
+		log.Printf("[ERROR] %v: quotation cannot be created with 'Archived' status; can only transition from 'Expired'", ErrQuotationStatusTransition)
+		return fmt.Errorf("%w: quotation cannot be created with 'Archived' status; can only transition from 'Expired'", ErrQuotationStatusTransition)
+	}
 
 	return s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		q.QuotationNo = strings.TrimSpace(q.QuotationNo)
@@ -557,6 +582,7 @@ func (s *quotationServiceImpl) Create(ctx context.Context, q *models.Quotation) 
 			var client models.Client
 			if err := tx.First(&client, "client_id = ?", *q.ClientID).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
+					log.Printf("[ERROR] %v: client_id %d does not exist", ErrInvalidQuotationData, *q.ClientID)
 					return fmt.Errorf("%w: client_id %d does not exist", ErrInvalidQuotationData, *q.ClientID)
 				}
 				return err
@@ -583,6 +609,7 @@ func (s *quotationServiceImpl) Create(ctx context.Context, q *models.Quotation) 
 
 		// 3. Create Quotation header and cascade routes/pricing items
 		if err := tx.Create(q).Error; err != nil {
+			log.Printf("[ERROR] failed to create quotation: %v", err)
 			return fmt.Errorf("failed to create quotation: %w", err)
 		}
 
@@ -627,6 +654,38 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 		targetStatus := existingStatus
 		if q.Status != "" {
 			targetStatus = strings.TrimSpace(q.Status)
+			if strings.EqualFold(targetStatus, "archieved") {
+				targetStatus = models.QuotationStatusArchived
+			}
+		}
+
+		// 1. When quotation status is Archived, it is completely immutable
+		if models.IsArchivedQuotationStatus(existingStatus) {
+			log.Printf("[ERROR] %v: quotation with status 'Archived' is totally locked and cannot be modified or have its status changed", ErrQuotationLocked)
+			return fmt.Errorf("%w: quotation with status 'Archived' is totally locked and cannot be modified or have its status changed", ErrQuotationLocked)
+		}
+
+		// 2. When quotation status is Expired, it is completely immutable except transitioning to Archived
+		if models.IsExpiredQuotationStatus(existingStatus) {
+			if models.IsArchivedQuotationStatus(targetStatus) {
+				existing.Status = models.QuotationStatusArchived
+				if q.ModifiedBy != "" {
+					existing.ModifiedBy = q.ModifiedBy
+				}
+				if err := tx.Model(&existing).Select("status", "modified_by", "updated_at").Updates(&existing).Error; err != nil {
+					return err
+				}
+				updated = existing
+				return nil
+			}
+			log.Printf("[ERROR] %v: quotation with status 'Expired' is totally locked and cannot be modified or have its status changed except to 'Archived'", ErrQuotationLocked)
+			return fmt.Errorf("%w: quotation with status 'Expired' is totally locked and cannot be modified or have its status changed except to 'Archived'", ErrQuotationLocked)
+		}
+
+		// 3. For any other status, transitioning to Archived is not allowed (only from Expired)
+		if models.IsArchivedQuotationStatus(targetStatus) {
+			log.Printf("[ERROR] %v: quotation can only be archived from 'Expired' status (current status: '%s')", ErrQuotationStatusTransition, existingStatus)
+			return fmt.Errorf("%w: quotation can only be archived from 'Expired' status (current status: '%s')", ErrQuotationStatusTransition, existingStatus)
 		}
 
 		// Check uniqueness if quotation_no or client_id changed
@@ -674,6 +733,7 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 				}
 				if err := query.First(&client, "client_id = ?", *q.ClientID).Error; err != nil {
 					if errors.Is(err, gorm.ErrRecordNotFound) {
+						log.Printf("[ERROR] %v: client_id %d does not exist", ErrInvalidQuotationData, *q.ClientID)
 						return fmt.Errorf("%w: client_id %d does not exist", ErrInvalidQuotationData, *q.ClientID)
 					}
 					return err
@@ -727,6 +787,7 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 		existing.UpdatedAt = time.Now()
 
 		if err := tx.Save(&existing).Error; err != nil {
+			log.Printf("[ERROR] failed to update quotation header: %v", err)
 			return fmt.Errorf("failed to update quotation header: %w", err)
 		}
 
@@ -742,6 +803,7 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 				if len(existing.Routes) > 0 && areRoutesModified(existing.Routes, q.Routes) {
 					// Only allow modifying routes if status is being explicitly reverted to Draft
 					if !models.IsDraftQuotationStatus(targetStatus) {
+						log.Printf("[ERROR] %v: route and pricing are totally locked when quotation status is '%s'", ErrQuotationLocked, existingStatus)
 						return fmt.Errorf("%w: route and pricing are totally locked when quotation status is '%s'", ErrQuotationLocked, existingStatus)
 					}
 				} else {
@@ -752,9 +814,11 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 				// When status is Issued: only editing existing routes and pricing items is allowed.
 				// Adding new routes/pricing or deleting existing routes/pricing is forbidden.
 				if len(q.Routes) > len(existing.Routes) {
+					log.Printf("[ERROR] %v: cannot add new routes to an issued quotation (only editing existing routes is allowed)", ErrInvalidQuotationData)
 					return fmt.Errorf("%w: cannot add new routes to an issued quotation (only editing existing routes is allowed)", ErrInvalidQuotationData)
 				}
 				if len(q.Routes) < len(existing.Routes) {
+					log.Printf("[ERROR] %v: cannot delete routes from an issued quotation (only editing existing routes is allowed)", ErrInvalidQuotationData)
 					return fmt.Errorf("%w: cannot delete routes from an issued quotation (only editing existing routes is allowed)", ErrInvalidQuotationData)
 				}
 
@@ -776,18 +840,22 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 
 					existingRoute, exists := existingRouteMap[targetRouteID]
 					if !exists {
+						log.Printf("[ERROR] %v: route with ID %d does not belong to this quotation", ErrInvalidQuotationData, targetRouteID)
 						return fmt.Errorf("%w: route with ID %d does not belong to this quotation", ErrInvalidQuotationData, targetRouteID)
 					}
 					if seenRoutes[targetRouteID] {
+						log.Printf("[ERROR] %v: duplicate route ID %d in update payload", ErrInvalidQuotationData, targetRouteID)
 						return fmt.Errorf("%w: duplicate route ID %d in update payload", ErrInvalidQuotationData, targetRouteID)
 					}
 					seenRoutes[targetRouteID] = true
 
 					// Check pricing items of this route
 					if len(r.PricingItems) > len(existingRoute.PricingItems) {
+						log.Printf("[ERROR] %v: cannot add new pricing items to route '%s' in an issued quotation (only editing existing items is allowed)", ErrInvalidQuotationData, r.RouteName)
 						return fmt.Errorf("%w: cannot add new pricing items to route '%s' in an issued quotation (only editing existing items is allowed)", ErrInvalidQuotationData, r.RouteName)
 					}
 					if len(r.PricingItems) < len(existingRoute.PricingItems) {
+						log.Printf("[ERROR] %v: cannot delete pricing items from route '%s' in an issued quotation (only editing existing items is allowed)", ErrInvalidQuotationData, r.RouteName)
 						return fmt.Errorf("%w: cannot delete pricing items from route '%s' in an issued quotation (only editing existing items is allowed)", ErrInvalidQuotationData, r.RouteName)
 					}
 
@@ -806,9 +874,11 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 						}
 
 						if _, itemExists := existingItemMap[targetItemID]; !itemExists {
+							log.Printf("[ERROR] %v: pricing item with ID %d does not belong to route '%s'", ErrInvalidQuotationData, targetItemID, r.RouteName)
 							return fmt.Errorf("%w: pricing item with ID %d does not belong to route '%s'", ErrInvalidQuotationData, targetItemID, r.RouteName)
 						}
 						if seenItems[targetItemID] {
+							log.Printf("[ERROR] %v: duplicate pricing item ID %d in route '%s'", ErrInvalidQuotationData, targetItemID, r.RouteName)
 							return fmt.Errorf("%w: duplicate pricing item ID %d in route '%s'", ErrInvalidQuotationData, targetItemID, r.RouteName)
 						}
 						seenItems[targetItemID] = true
@@ -828,6 +898,7 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 						if err := tx.Model(&models.QuotationPricingItem{}).
 							Where("item_id = ? AND route_id = ?", targetItemID, targetRouteID).
 							Updates(updateItemMap).Error; err != nil {
+							log.Printf("[ERROR] failed to update pricing item: %v", err)
 							return fmt.Errorf("failed to update pricing item: %w", err)
 						}
 					}
@@ -848,6 +919,7 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 					if err := tx.Model(&models.QuotationRoute{}).
 						Where("route_id = ? AND quotation_id = ?", targetRouteID, id).
 						Updates(updateRouteMap).Error; err != nil {
+						log.Printf("[ERROR] failed to update route: %v", err)
 						return fmt.Errorf("failed to update route: %w", err)
 					}
 				}
@@ -866,6 +938,7 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 						q.Routes[i].PricingItems[j].RouteID = 0
 					}
 					if err := tx.Create(&q.Routes[i]).Error; err != nil {
+						log.Printf("[ERROR] failed to recreate quotation route: %v", err)
 						return fmt.Errorf("failed to recreate quotation route: %w", err)
 					}
 				}
@@ -909,6 +982,7 @@ func (s *quotationServiceImpl) Delete(ctx context.Context, id uint, deletedBy st
 
 		// Status Accepted, Rejected, Expired are totally locked and cannot be deleted
 		if models.IsLockedQuotationStatus(q.Status) {
+			log.Printf("[ERROR] %v: quotation with status '%s' is totally locked and cannot be deleted", ErrQuotationLocked, q.Status)
 			return fmt.Errorf("%w: quotation with status '%s' is totally locked and cannot be deleted", ErrQuotationLocked, q.Status)
 		}
 
@@ -926,6 +1000,7 @@ func (s *quotationServiceImpl) Delete(ctx context.Context, id uint, deletedBy st
 
 		// Soft delete quotation
 		if err := tx.Delete(&q).Error; err != nil {
+			log.Printf("[ERROR] failed to delete quotation: %v", err)
 			return fmt.Errorf("failed to delete quotation: %w", err)
 		}
 
@@ -956,6 +1031,7 @@ func (s *quotationServiceImpl) ListByClient(ctx context.Context, clientID uint) 
 		Order("quotation_id DESC").
 		Find(&items).Error
 	if err != nil {
+		log.Printf("[ERROR] failed to query client quotations: %v", err)
 		return nil, fmt.Errorf("failed to query client quotations: %w", err)
 	}
 
@@ -1075,10 +1151,12 @@ func (s *quotationServiceImpl) SaveQuotationFromRawJSON(ctx context.Context, raw
 
 	var payload parsedQuotationPayload
 	if err := json.Unmarshal(rawJSON, &payload); err != nil {
+		log.Printf("[ERROR] failed to decode python parser JSON output: %v", err)
 		return nil, fmt.Errorf("failed to decode python parser JSON output: %w", err)
 	}
 
 	if payload.QuotationNo == "" {
+		log.Printf("[ERROR] %v: parser could not extract quotation_no", ErrInvalidQuotationData)
 		return nil, fmt.Errorf("%w: parser could not extract quotation_no", ErrInvalidQuotationData)
 	}
 
@@ -1092,6 +1170,7 @@ func (s *quotationServiceImpl) SaveQuotationFromRawJSON(ctx context.Context, raw
 			var c models.Client
 			if err := tx.First(&c, "client_id = ?", *clientID).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
+					log.Printf("[ERROR] %v: client_id %d does not exist", ErrInvalidQuotationData, *clientID)
 					return fmt.Errorf("%w: client_id %d does not exist", ErrInvalidQuotationData, *clientID)
 				}
 				return err
@@ -1272,6 +1351,7 @@ func (s *quotationServiceImpl) SaveQuotationFromRawJSON(ctx context.Context, raw
 		}
 
 		if err := tx.Create(&newQ).Error; err != nil {
+			log.Printf("[ERROR] failed to insert imported quotation: %v", err)
 			return fmt.Errorf("failed to insert imported quotation: %w", err)
 		}
 
@@ -1312,6 +1392,7 @@ func (s *quotationServiceImpl) ImportPDF(ctx context.Context, clientID *uint, pd
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
+		log.Printf("[ERROR] python parser failed: %v (stderr: %s)", err, stderr.String())
 		return nil, fmt.Errorf("python parser failed: %w (stderr: %s)", err, stderr.String())
 	}
 

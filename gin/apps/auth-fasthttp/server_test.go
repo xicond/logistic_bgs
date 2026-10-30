@@ -395,4 +395,3 @@ func TestAuthFastHTTPServer_PermissionValidation(t *testing.T) {
 		}
 	})
 }
-

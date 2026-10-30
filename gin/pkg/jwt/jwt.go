@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -53,21 +54,25 @@ type JWTService struct {
 func NewJWTService(cfg *config.Config) (*JWTService, error) {
 	accessPriv, err := loadRSAPrivateKey(cfg.JWTAccessPrivateKeyPath)
 	if err != nil {
+		log.Printf("[ERROR] access private key error: %v", err)
 		return nil, fmt.Errorf("access private key error: %w", err)
 	}
 
 	accessPub, err := loadRSAPublicKey(cfg.JWTAccessPublicKeyPath)
 	if err != nil {
+		log.Printf("[ERROR] access public key error: %v", err)
 		return nil, fmt.Errorf("access public key error: %w", err)
 	}
 
 	refreshPriv, err := loadRSAPrivateKey(cfg.JWTRefreshPrivateKeyPath)
 	if err != nil {
+		log.Printf("[ERROR] refresh private key error: %v", err)
 		return nil, fmt.Errorf("refresh private key error: %w", err)
 	}
 
 	refreshPub, err := loadRSAPublicKey(cfg.JWTRefreshPublicKeyPath)
 	if err != nil {
+		log.Printf("[ERROR] refresh public key error: %v", err)
 		return nil, fmt.Errorf("refresh public key error: %w", err)
 	}
 
@@ -98,12 +103,14 @@ func findKeyFile(path string) ([]byte, error) {
 			return data, nil
 		}
 	}
+	log.Printf("[ERROR] unable to find key file at %s or related paths", path)
 	return nil, fmt.Errorf("unable to find key file at %s or related paths", path)
 }
 
 // validatePemPath validates that the specified file path ends with a .pem extension.
 func validatePemPath(path string) error {
 	if !strings.HasSuffix(strings.ToLower(strings.TrimSpace(path)), ".pem") {
+		log.Printf("[ERROR] invalid key file '%s': only .pem files of OpenSSL are supported for JWT_SECRET and REFRESH_SECRET", path)
 		return fmt.Errorf("invalid key file '%s': only .pem files of OpenSSL are supported for JWT_SECRET and REFRESH_SECRET", path)
 	}
 	return nil
@@ -120,6 +127,7 @@ func loadRSAPrivateKey(path string) (*rsa.PrivateKey, error) {
 	}
 	block, _ := pem.Decode(keyBytes)
 	if block == nil {
+		log.Printf("[ERROR] file '%s' does not contain a valid OpenSSL PEM block", path)
 		return nil, fmt.Errorf("file '%s' does not contain a valid OpenSSL PEM block", path)
 	}
 	return jwt.ParseRSAPrivateKeyFromPEM(keyBytes)
@@ -136,6 +144,7 @@ func loadRSAPublicKey(path string) (*rsa.PublicKey, error) {
 	}
 	block, _ := pem.Decode(keyBytes)
 	if block == nil {
+		log.Printf("[ERROR] file '%s' does not contain a valid OpenSSL PEM block", path)
 		return nil, fmt.Errorf("file '%s' does not contain a valid OpenSSL PEM block", path)
 	}
 	return jwt.ParseRSAPublicKeyFromPEM(keyBytes)
@@ -182,6 +191,7 @@ func (s *JWTService) GenerateTokenPair(user *models.User) (*TokenPair, error) {
 	accessTokenObj := jwt.NewWithClaims(jwt.SigningMethodRS256, accessClaims)
 	accessTokenStr, err := accessTokenObj.SignedString(s.accessPrivateKey)
 	if err != nil {
+		log.Printf("[ERROR] signing access token: %v", err)
 		return nil, fmt.Errorf("signing access token: %w", err)
 	}
 
@@ -204,6 +214,7 @@ func (s *JWTService) GenerateTokenPair(user *models.User) (*TokenPair, error) {
 	refreshTokenObj := jwt.NewWithClaims(jwt.SigningMethodRS256, refreshClaims)
 	refreshTokenStr, err := refreshTokenObj.SignedString(s.refreshPrivateKey)
 	if err != nil {
+		log.Printf("[ERROR] signing refresh token: %v", err)
 		return nil, fmt.Errorf("signing refresh token: %w", err)
 	}
 
@@ -227,6 +238,7 @@ func (s *JWTService) GenerateTokenPair(user *models.User) (*TokenPair, error) {
 func (s *JWTService) ValidateAccessToken(tokenStr string) (*CustomClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenStr, &CustomClaims{}, func(t *jwt.Token) (interface{}, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
+			log.Printf("[ERROR] unexpected signing method: %v", t.Header["alg"])
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
 		return s.accessPublicKey, nil
@@ -255,6 +267,7 @@ func (s *JWTService) ValidateAccessToken(tokenStr string) (*CustomClaims, error)
 func (s *JWTService) ValidateRefreshToken(tokenStr string) (*CustomClaims, error) {
 	token, err := jwt.ParseWithClaims(tokenStr, &CustomClaims{}, func(t *jwt.Token) (interface{}, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
+			log.Printf("[ERROR] unexpected signing method: %v", t.Header["alg"])
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
 		return s.refreshPublicKey, nil
@@ -301,6 +314,7 @@ func (s *JWTService) GetPublicKeyPEM() (string, error) {
 func (s *JWTService) DecryptAsymmetricPassword(cipherBase64 string) (string, error) {
 	cipherBytes, err := base64.StdEncoding.DecodeString(cipherBase64)
 	if err != nil {
+		log.Printf("[ERROR] invalid base64 cipher: %v", err)
 		return "", fmt.Errorf("invalid base64 cipher: %w", err)
 	}
 

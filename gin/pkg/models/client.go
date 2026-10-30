@@ -3,6 +3,7 @@ package models
 import (
 	"database/sql/driver"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -47,6 +48,7 @@ func (k KursType) Value() (driver.Value, error) {
 		return string(KursKMK), nil
 	}
 	if !IsValidKurs(k) {
+		log.Printf("[ERROR] invalid KursType: %s", k)
 		return nil, fmt.Errorf("invalid KursType: %s", k)
 	}
 	return string(k), nil
@@ -65,10 +67,12 @@ func (k *KursType) Scan(value any) error {
 	case []byte:
 		strVal = string(v)
 	default:
+		log.Printf("[ERROR] cannot scan %T into KursType", value)
 		return fmt.Errorf("cannot scan %T into KursType", value)
 	}
 	parsed := KursType(strVal)
 	if !IsValidKurs(parsed) {
+		log.Printf("[ERROR] invalid KursType: %s", strVal)
 		return fmt.Errorf("invalid KursType: %s", strVal)
 	}
 	*k = parsed
@@ -113,6 +117,7 @@ func (w WeightType) Value() (driver.Value, error) {
 		return string(WeightNet), nil
 	}
 	if !IsValidWeightType(w) {
+		log.Printf("[ERROR] invalid WeightType: %s", w)
 		return nil, fmt.Errorf("invalid WeightType: %s", w)
 	}
 	return string(w), nil
@@ -131,10 +136,12 @@ func (w *WeightType) Scan(value any) error {
 	case []byte:
 		strVal = string(v)
 	default:
+		log.Printf("[ERROR] cannot scan %T into WeightType", value)
 		return fmt.Errorf("cannot scan %T into WeightType", value)
 	}
 	parsed := WeightType(strVal)
 	if !IsValidWeightType(parsed) {
+		log.Printf("[ERROR] invalid WeightType: %s", strVal)
 		return fmt.Errorf("invalid WeightType: %s", strVal)
 	}
 	*w = parsed
@@ -145,8 +152,8 @@ func (w *WeightType) Scan(value any) error {
 type InstCombineType string
 
 const (
-	InstCombineSplitFlat       InstCombineType = "split_flat"
-	InstCombineBaseAdditional  InstCombineType = "base_additional"
+	InstCombineSplitFlat      InstCombineType = "split_flat"
+	InstCombineBaseAdditional InstCombineType = "base_additional"
 )
 
 // AllInstCombineTypes lists all valid InstCombineType enum values for migrations and validations.
@@ -171,6 +178,7 @@ func (t InstCombineType) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	if !IsValidInstCombineType(t) {
+		log.Printf("[ERROR] invalid InstCombineType: %s", t)
 		return nil, fmt.Errorf("invalid InstCombineType: %s", t)
 	}
 	return string(t), nil
@@ -189,6 +197,7 @@ func (t *InstCombineType) Scan(value any) error {
 	case []byte:
 		strVal = string(v)
 	default:
+		log.Printf("[ERROR] cannot scan %T into InstCombineType", value)
 		return fmt.Errorf("cannot scan %T into InstCombineType", value)
 	}
 	if strVal == "" {
@@ -197,6 +206,7 @@ func (t *InstCombineType) Scan(value any) error {
 	}
 	parsed := InstCombineType(strVal)
 	if !IsValidInstCombineType(parsed) {
+		log.Printf("[ERROR] invalid InstCombineType: %s", strVal)
 		return fmt.Errorf("invalid InstCombineType: %s", strVal)
 	}
 	*t = parsed
@@ -220,6 +230,7 @@ func (t *InstCombineType) UnmarshalJSON(data []byte) error {
 	}
 	parsed := InstCombineType(str)
 	if !IsValidInstCombineType(parsed) {
+		log.Printf("[ERROR] must be one of: split_flat, base_additional, or null")
 		return fmt.Errorf("must be one of: split_flat, base_additional, or null")
 	}
 	*t = parsed
@@ -229,11 +240,11 @@ func (t *InstCombineType) UnmarshalJSON(data []byte) error {
 // Client represents a logistics client profile corresponding to the "clients" table.
 // Supports automated primary keys, audit tracking via ModifiedBy, and GORM soft deletion.
 type Client struct {
-	ClientID    uint             `gorm:"primaryKey;autoIncrement;column:client_id" json:"client_id"`
-	Nama        string           `gorm:"type:varchar(255);not null;index:idx_clients_nama" json:"nama"`
-	NPWP        string           `gorm:"type:varchar(64);index:idx_clients_npwp" json:"npwp"`
-	Kurs        KursType         `gorm:"type:kurs_type;not null;default:'kmk';index:idx_clients_kurs" json:"kurs"`
-	Alamat      string           `gorm:"type:text" json:"alamat"`
+	ClientID      uint             `gorm:"primaryKey;autoIncrement;column:client_id" json:"client_id"`
+	Nama          string           `gorm:"type:varchar(255);not null;index:idx_clients_nama" json:"nama"`
+	NPWP          string           `gorm:"type:varchar(64);index:idx_clients_npwp" json:"npwp"`
+	Kurs          KursType         `gorm:"type:kurs_type;not null;default:'kmk';index:idx_clients_kurs" json:"kurs"`
+	Alamat        string           `gorm:"type:text" json:"alamat"`
 	CarrierCode   *string          `gorm:"type:varchar(32)" json:"carrier_code"`
 	WeightType    WeightType       `gorm:"type:weight_type;not null;default:'net';index:idx_clients_weight_type" json:"weight_type"`
 	TroyounceRate *float64         `gorm:"type:numeric(15,4);column:troyounce_rate" json:"troyounce_rate"`
@@ -266,4 +277,3 @@ type ClientRequest struct {
 	TroyounceRate *float64         `json:"troyounce_rate" validate:"omitempty,gte=0"`
 	InstCombine   *InstCombineType `json:"inst_combine" validate:"omitempty,oneof=split_flat base_additional"`
 }
-

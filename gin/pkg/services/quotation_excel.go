@@ -281,6 +281,7 @@ func (s *quotationServiceImpl) GenerateExcelTemplate() ([]byte, string, error) {
 
 	headerStyle, titleBannerStyle, sectionBannerStyle, formLabelStyle, formValueStyle, cellTextLeft, cellTextCenter, cellNumber, cellPercent, err := buildQuotationExcelStyles(f)
 	if err != nil {
+		log.Printf("[ERROR] failed to build Excel styles: %v", err)
 		return nil, "", fmt.Errorf("failed to build Excel styles: %w", err)
 	}
 
@@ -429,6 +430,7 @@ func (s *quotationServiceImpl) GenerateExcelTemplate() ([]byte, string, error) {
 
 	buf, err := f.WriteToBuffer()
 	if err != nil {
+		log.Printf("[ERROR] failed to serialize Excel template: %v", err)
 		return nil, "", fmt.Errorf("failed to serialize Excel template: %w", err)
 	}
 
@@ -456,6 +458,7 @@ func (s *quotationServiceImpl) ExportExcel(ctx context.Context, id uint) ([]byte
 
 	headerStyle, titleBannerStyle, sectionBannerStyle, formLabelStyle, formValueStyle, cellTextLeft, cellTextCenter, cellNumber, cellPercent, err := buildQuotationExcelStyles(f)
 	if err != nil {
+		log.Printf("[ERROR] failed to build Excel styles: %v", err)
 		return nil, "", fmt.Errorf("failed to build Excel styles: %w", err)
 	}
 
@@ -673,6 +676,7 @@ func (s *quotationServiceImpl) ExportExcel(ctx context.Context, id uint) ([]byte
 
 	buf, err := f.WriteToBuffer()
 	if err != nil {
+		log.Printf("[ERROR] failed to serialize exported quotation Excel: %v", err)
 		return nil, "", fmt.Errorf("failed to serialize exported quotation Excel: %w", err)
 	}
 
@@ -1440,10 +1444,12 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 			if errFind == nil {
 				// Locked status (Accepted, Rejected, Expired) cannot be overwritten via import
 				if models.IsLockedQuotationStatus(existing.Status) {
+					log.Printf("[ERROR] quotation '%s' is locked (%s) and cannot be modified by import", existing.QuotationNo, existing.Status)
 					return fmt.Errorf("quotation '%s' is locked (%s) and cannot be modified by import", existing.QuotationNo, existing.Status)
 				}
 				// Issued status cannot have its routes/pricing replaced via import
 				if models.IsIssuedQuotationStatus(existing.Status) {
+					log.Printf("[ERROR] quotation '%s' is in Issued status; route and pricing structure cannot be replaced via import", existing.QuotationNo)
 					return fmt.Errorf("quotation '%s' is in Issued status; route and pricing structure cannot be replaced via import", existing.QuotationNo)
 				}
 
@@ -1458,6 +1464,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 				existing.ModifiedBy = importedBy
 
 				if errSave := tx.Save(&existing).Error; errSave != nil {
+					log.Printf("[ERROR] failed to update quotation header: %v", errSave)
 					return fmt.Errorf("failed to update quotation header: %w", errSave)
 				}
 
@@ -1469,6 +1476,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 				for i := range routes {
 					routes[i].QuotationID = existing.QuotationID
 					if errCreateRoute := tx.Create(&routes[i]).Error; errCreateRoute != nil {
+						log.Printf("[ERROR] failed to insert quotation route: %v", errCreateRoute)
 						return fmt.Errorf("failed to insert quotation route: %w", errCreateRoute)
 					}
 				}
@@ -1481,6 +1489,7 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 				// Ensure new quotation status is Draft
 				quo.header.Status = "Draft"
 				if errCreate := tx.Create(&quo.header).Error; errCreate != nil {
+					log.Printf("[ERROR] failed to create new quotation: %v", errCreate)
 					return fmt.Errorf("failed to create new quotation: %w", errCreate)
 				}
 				importedIDs = append(importedIDs, quo.header.QuotationID)

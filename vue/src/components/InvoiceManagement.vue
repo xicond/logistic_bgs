@@ -95,7 +95,13 @@
         stripe
         border
       >
-        <el-table-column type="index" label="No." width="60" align="center" />
+        <el-table-column
+          type="index"
+          :index="(i: number) => ((filter.page || 1) - 1) * (filter.limit || 20) + i + 1"
+          label="No."
+          width="60"
+          align="center"
+        />
 
         <el-table-column prop="invoice_number" label="Invoice No." min-width="160">
           <template #default="{ row }">

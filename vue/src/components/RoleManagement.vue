@@ -4,7 +4,7 @@
     <div class="glass-panel filter-panel">
       <div class="filter-left">
         <el-input v-model="searchQuery" placeholder="Search role name or description..." clearable class="search-input"
-          @clear="handleFilter" @input="handleFilter">
+          tabindex="1" @clear="handleFilter" @input="handleFilter">
           <template #prefix>
             <el-icon>
               <Search />
@@ -12,7 +12,7 @@
           </template>
         </el-input>
 
-        <el-button plain :loading="loading" @click="fetchRolesAndPermissions">
+        <el-button plain :loading="loading" tabindex="2" @click="fetchRolesAndPermissions">
           <el-icon>
             <Refresh />
           </el-icon> Refresh
@@ -20,7 +20,7 @@
       </div>
 
       <div class="filter-right">
-        <el-button type="primary" class="add-btn" @click="openCreateDialog">
+        <el-button type="primary" class="add-btn" tabindex="3" @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New Role
@@ -132,12 +132,12 @@
       <el-form ref="roleFormRef" :model="roleForm" :rules="roleRules" label-position="top">
         <el-form-item label="Role Name" prop="name">
           <el-input v-model="roleForm.name" placeholder="e.g. Manager, Finance, Warehouse"
-            :disabled="isEditing && isDefaultAdmin" clearable />
+            :disabled="isEditing && isDefaultAdmin" clearable tabindex="10" />
         </el-form-item>
 
         <el-form-item label="Description" prop="description">
           <el-input v-model="roleForm.description" type="textarea" :rows="2"
-            placeholder="Briefly describe the responsibilities and scope of this role..." />
+            placeholder="Briefly describe the responsibilities and scope of this role..." tabindex="11" />
         </el-form-item>
 
         <el-form-item label="Assigned Permissions">
@@ -178,8 +178,8 @@
       </el-form>
 
       <template #footer>
-        <el-button @click="roleDialogVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitRoleForm">
+        <el-button tabindex="12" @click="roleDialogVisible = false">Cancel</el-button>
+        <el-button type="primary" :loading="submitting" tabindex="13" @click="submitRoleForm">
           {{ isEditing ? 'Save Changes' : 'Create Role' }}
         </el-button>
       </template>
@@ -237,7 +237,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, reactive, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, reactive, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import axios from 'axios'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
@@ -491,8 +491,20 @@ const quickClearAll = () => {
 // Submit Create / Edit
 const submitRoleForm = async () => {
   if (!roleFormRef.value) return
-  await roleFormRef.value.validate(async (valid) => {
-    if (!valid) return
+  await roleFormRef.value.validate(async (valid, invalidFields) => {
+    if (!valid) {
+      if (invalidFields) {
+        const firstField = Object.keys(invalidFields)[0]
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${firstField}"] input, [prop="${firstField}"] textarea, [name="${firstField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
+      }
+      return
+    }
     submitting.value = true
     try {
       if (isEditing.value && editingRoleId.value) {

@@ -21,26 +21,37 @@ func sqliteTestRouteMatcher(
 	routesByID map[uint]*models.QuotationRoute,
 ) map[uint]*models.QuotationRoute {
 	matchedMap := make(map[uint]*models.QuotationRoute, len(activities))
-	var allRoutes []models.QuotationRoute
-	routeCommodityMap := make(map[uint]string)
-	for i := range quotations {
-		for j := range quotations[i].Routes {
-			r := &quotations[i].Routes[j]
-			routeCommodityMap[r.RouteID] = quotations[i].Commodity
-			allRoutes = append(allRoutes, *r)
-		}
-	}
 
-	for _, act := range activities {
-		shipmentLower := strings.ToLower(strings.TrimSpace(act.Shipment))
-		var targetRouteType models.RouteType = models.RouteDomestic
-		if strings.Contains(shipmentLower, "export") {
-			targetRouteType = models.RouteExport
-		} else if strings.Contains(shipmentLower, "import") {
-			targetRouteType = models.RouteImport
+	for _, q := range quotations {
+		if len(q.Routes) == 0 {
+			continue
 		}
-		if r := matchRouteTestFallback(allRoutes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, routeCommodityMap, client); r != nil {
-			matchedMap[act.ID] = routesByID[r.RouteID]
+		routeCommodityMap := make(map[uint]string, len(q.Routes))
+		for j := range q.Routes {
+			routeCommodityMap[q.Routes[j].RouteID] = q.Commodity
+		}
+
+		for _, act := range activities {
+			if matchedMap[act.ID] != nil {
+				continue
+			}
+			if !isCommodityMatch(q.Commodity, act.Category) {
+				continue
+			}
+			if !isActivityWithinQuotationDateRange(act, q) {
+				continue
+			}
+
+			shipmentLower := strings.ToLower(strings.TrimSpace(act.Shipment))
+			var targetRouteType models.RouteType = models.RouteDomestic
+			if strings.Contains(shipmentLower, "export") {
+				targetRouteType = models.RouteExport
+			} else if strings.Contains(shipmentLower, "import") {
+				targetRouteType = models.RouteImport
+			}
+			if r := matchRouteTestFallback(q.Routes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, routeCommodityMap, client); r != nil {
+				matchedMap[act.ID] = routesByID[r.RouteID]
+			}
 		}
 	}
 

@@ -74,6 +74,7 @@
             <el-option label="Accepted" value="Accepted" />
             <el-option label="Rejected" value="Rejected" />
             <el-option label="Expired" value="Expired" />
+            <el-option label="Archived" value="Archived" />
           </el-select>
         </div>
 
@@ -220,8 +221,20 @@
                 </el-button>
               </el-tooltip>
 
-              <el-tooltip v-if="canUpdate('quotation')" content="Edit Quotation" placement="top">
-                <el-button size="small" type="warning" plain circle @click="openEditDialog(row)">
+              <el-tooltip v-if="canUpdate('quotation') && row.status === 'Expired'" content="Archive Quotation" placement="top">
+                <el-button size="small" type="info" plain circle :loading="archivingId === (row.quotation_id || row.id)"
+                  @click="confirmArchive(row)">
+                  <el-icon>
+                    <Box />
+                  </el-icon>
+                </el-button>
+              </el-tooltip>
+
+              <el-tooltip v-if="canUpdate('quotation')"
+                :content="row.status === 'Expired' ? 'Quotation dengan status Expired tidak dapat dirubah (hanya dapat diarsipkan)' : (isArchivedStatus(row.status) ? 'Quotation dengan status Archived terkunci sepenuhnya' : 'Edit Quotation')"
+                placement="top">
+                <el-button size="small" :type="row.status === 'Expired' || isArchivedStatus(row.status) ? 'info' : 'warning'" plain circle
+                  :disabled="row.status === 'Expired' || isArchivedStatus(row.status)" @click="openEditDialog(row)">
                   <el-icon>
                     <Edit />
                   </el-icon>
@@ -364,7 +377,7 @@
                       VICE VERSA
                     </el-tag>
                     <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                      }}</span>
+                    }}</span>
                   </div>
 
                   <table class="doc-price-table">
@@ -454,8 +467,22 @@
     <el-dialog v-if="editDialogMounted" v-model="editDialogVisible"
       :title="isEditing ? 'Edit Quotation' : 'Create New Quotation'" :width="'min(980px, 95vw)'"
       class="quotation-form-dialog" @closed="handleEditDialogClosed">
+      <el-alert v-if="isEditing && isExpired"
+        title="Quotation ini berstatus Expired. Data terkunci dan hanya dapat diarsipkan (Archived)."
+        type="warning" :closable="false" show-icon style="margin-bottom: 16px;">
+        <template #default>
+          <div style="margin-top: 8px;">
+            <el-button size="small" type="warning" :loading="archivingId === editingId" @click="archiveCurrentQuotation">
+              <el-icon style="margin-right: 4px;"><Box /></el-icon> Arsipkan Quotation Sekarang
+            </el-button>
+          </div>
+        </template>
+      </el-alert>
+      <el-alert v-else-if="isEditing && isArchived"
+        title="Quotation ini berstatus Archived. Semua data dan status terkunci permanen."
+        type="info" :closable="false" show-icon style="margin-bottom: 16px;" />
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top" class="quotation-form"
-        v-loading="editDialogLoading">
+        v-loading="editDialogLoading" :disabled="isEditing && (isExpired || isArchived)">
         <!-- Header Info Group -->
         <div class="form-section-title">
           <el-icon>
@@ -526,6 +553,7 @@
               <el-option label="Accepted" value="Accepted" />
               <el-option label="Rejected" value="Rejected" />
               <el-option label="Expired" value="Expired" />
+              <el-option label="Archived" value="Archived" :disabled="form.status !== 'Expired'" />
             </el-select>
           </el-form-item>
         </div>
@@ -857,7 +885,14 @@
             <Download />
           </el-icon> Export Excel
         </el-button>
-        <el-button type="primary" :loading="submitLoading" :disabled="editDialogLoading" @click="submitForm">
+        <el-button v-if="isEditing && isExpired" type="warning" plain :loading="archivingId === editingId"
+          @click="archiveCurrentQuotation">
+          <el-icon>
+            <Box />
+          </el-icon> Archive
+        </el-button>
+        <el-button type="primary" :loading="submitLoading" :disabled="editDialogLoading || (isEditing && (isExpired || isArchived))"
+          @click="submitForm">
           <el-icon>
             <Check />
           </el-icon> {{ isEditing ? 'Save Changes' : 'Create Quotation' }}
@@ -1114,6 +1149,7 @@ import {
   ZoomIn,
   ZoomOut,
   Lock,
+  Box,
 } from '@element-plus/icons-vue'
 import { quotationService } from '@/services/quotation.service'
 import { clientService } from '@/services/client.service'
@@ -1397,12 +1433,19 @@ const form = reactive({
 
 const isDraft = computed(() => !form.status || form.status === 'Draft')
 const isIssued = computed(() => form.status === 'Issued')
-const isLocked = computed(() => ['Accepted', 'Rejected', 'Expired'].includes(form.status))
-const canAddDeleteRouteAndPricing = computed(() => isDraft.value)
+const isLocked = computed(() => ['Accepted', 'Rejected', 'Expired', 'Archived', 'Archieved'].includes(form.status))
+const isExpired = computed(() => form.status === 'Expired')
+const isArchived = computed(() => form.status === 'Archived' || form.status === 'Archieved')
+const canAddDeleteRouteAndPricing = computed(() => isDraft.value && !isExpired.value && !isArchived.value)
 
 function isStatusLocked(status?: string): boolean {
   if (!status) return false
-  return ['Accepted', 'Rejected', 'Expired'].includes(status)
+  return ['Accepted', 'Rejected', 'Expired', 'Archived', 'Archieved'].includes(status)
+}
+
+function isArchivedStatus(status?: string): boolean {
+  if (!status) return false
+  return ['Archived', 'Archieved'].includes(status)
 }
 
 const filteredRoutes = computed(() => {
@@ -2701,6 +2744,10 @@ function onChargeMatrixChange(pi: any) {
 }
 
 async function submitForm() {
+  if (isEditing.value && (form.status === 'Expired' || isArchived.value)) {
+    ElMessage.warning('Quotation dengan status Expired atau Archived terkunci dan tidak dapat diubah melalui form.')
+    return
+  }
   if (!formRef.value) return
   await formRef.value.validate(async (valid, invalidFields) => {
     if (!valid) {
@@ -2981,6 +3028,59 @@ function formatMatrix(matrix: string): string {
   return matrix.replace(/_/g, ' ')
 }
 
+const archivingId = ref<number | null>(null)
+
+async function confirmArchive(row: Quotation) {
+  const id = row.quotation_id || (row as any).id
+  try {
+    await ElMessageBox.confirm(
+      `Apakah Anda yakin ingin mengarsipkan quotation "${row.quotation_no}"? Quotation yang diarsipkan akan terkunci permanen.`,
+      'Konfirmasi Arsip Quotation',
+      {
+        confirmButtonText: 'Arsipkan',
+        cancelButtonText: 'Batal',
+        type: 'warning',
+      }
+    )
+    archivingId.value = id
+    await quotationService.update(id, { status: 'Archived' })
+    ElMessage.success(`Quotation "${row.quotation_no}" berhasil diarsipkan`)
+    loadQuotations()
+  } catch (e: any) {
+    if (e !== 'cancel') {
+      ElMessage.error(e?.response?.data?.message || 'Gagal mengarsipkan quotation')
+    }
+  } finally {
+    archivingId.value = null
+  }
+}
+
+async function archiveCurrentQuotation() {
+  if (!editingId.value) return
+  try {
+    await ElMessageBox.confirm(
+      `Apakah Anda yakin ingin mengarsipkan quotation ini? Status akan berubah menjadi Archived dan terkunci permanen.`,
+      'Konfirmasi Arsip Quotation',
+      {
+        confirmButtonText: 'Arsipkan',
+        cancelButtonText: 'Batal',
+        type: 'warning',
+      }
+    )
+    archivingId.value = editingId.value
+    await quotationService.update(editingId.value, { status: 'Archived' })
+    ElMessage.success('Quotation berhasil diarsipkan')
+    editDialogVisible.value = false
+    loadQuotations()
+  } catch (e: any) {
+    if (e !== 'cancel') {
+      ElMessage.error(e?.response?.data?.message || 'Gagal mengarsipkan quotation')
+    }
+  } finally {
+    archivingId.value = null
+  }
+}
+
 function getStatusTagType(status: string): string {
   switch (status?.toLowerCase()) {
     case 'accepted':
@@ -2991,6 +3091,9 @@ function getStatusTagType(status: string): string {
       return 'danger'
     case 'expired':
       return 'warning'
+    case 'archived':
+    case 'archieved':
+      return 'info'
     default:
       return 'info'
   }

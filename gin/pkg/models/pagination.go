@@ -69,4 +69,3 @@ type InvoicePagination = Pagination[Invoice]
 type QuotationPagination = Pagination[Quotation]
 type ClientPagination = Pagination[Client]
 type UserPagination = Pagination[User]
-

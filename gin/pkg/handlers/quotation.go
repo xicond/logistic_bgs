@@ -57,6 +57,7 @@ func (f *FlexFloat) UnmarshalJSON(b []byte) error {
 			return nil
 		}
 	}
+	log.Printf("[ERROR] invalid float value: %s", s)
 	return fmt.Errorf("invalid float value: %s", s)
 }
 
@@ -112,7 +113,7 @@ type QuotationRequest struct {
 	ValidityDate      *models.DateOnly        `json:"validity_date" validate:"omitempty"`
 	AcceptedDate      *time.Time              `json:"accepted_date" validate:"omitempty"`
 	Remark            *string                 `json:"remark"`
-	Status            *string                 `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired"`
+	Status            *string                 `json:"status" validate:"omitempty,oneof=Draft Issued Accepted Rejected Expired Archived Archieved"`
 	Routes            []QuotationRouteRequest `json:"routes" validate:"omitempty,dive"`
 }
 
@@ -417,6 +418,9 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 	status := "Draft"
 	if req.Status != nil && strings.TrimSpace(*req.Status) != "" {
 		status = strings.TrimSpace(*req.Status)
+		if strings.EqualFold(status, "archieved") {
+			status = models.QuotationStatusArchived
+		}
 	}
 
 	var validityDate *models.DateOnly
@@ -456,6 +460,12 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 		if errors.Is(err, services.ErrInvalidQuotationData) {
 			response.ValidationError(c, http.StatusBadRequest, "Invalid quotation data", map[string][]string{
 				"quotation": {err.Error()},
+			})
+			return
+		}
+		if errors.Is(err, services.ErrQuotationStatusTransition) {
+			response.ValidationError(c, http.StatusBadRequest, "Invalid status transition", map[string][]string{
+				"status": {err.Error()},
 			})
 			return
 		}
@@ -537,8 +547,12 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 		}
 	}
 	if req.Status != nil {
-		quotation.Status = *req.Status
-		if strings.EqualFold(strings.TrimSpace(*req.Status), models.QuotationStatusAccepted) && req.AcceptedDate == nil {
+		st := strings.TrimSpace(*req.Status)
+		if strings.EqualFold(st, "archieved") {
+			st = models.QuotationStatusArchived
+		}
+		quotation.Status = st
+		if strings.EqualFold(st, models.QuotationStatusAccepted) && req.AcceptedDate == nil {
 			now := time.Now()
 			quotation.AcceptedDate = &now
 		}
@@ -574,6 +588,12 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 		if errors.Is(err, services.ErrInvalidQuotationData) {
 			response.ValidationError(c, http.StatusBadRequest, "Invalid quotation data", map[string][]string{
 				"quotation": {err.Error()},
+			})
+			return
+		}
+		if errors.Is(err, services.ErrQuotationStatusTransition) {
+			response.ValidationError(c, http.StatusBadRequest, "Invalid status transition", map[string][]string{
+				"status": {err.Error()},
 			})
 			return
 		}

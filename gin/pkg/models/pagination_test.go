@@ -72,4 +72,3 @@ func TestGenericPagination_EntitiesConstraintCompatibility(t *testing.T) {
 	_ = Pagination[Client]{}
 	_ = Pagination[User]{}
 }
-

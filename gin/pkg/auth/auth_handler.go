@@ -192,7 +192,6 @@ func (h *AuthHandler) buildUserDTOAndResponse(ctx context.Context, user *models.
 	return userDTO, roles, permissions, menus
 }
 
-
 // formatAuthValidationErrors groups validator.ValidationErrors into map[string][]string.
 func formatAuthValidationErrors(err error) map[string][]string {
 	errMap := make(map[string][]string)

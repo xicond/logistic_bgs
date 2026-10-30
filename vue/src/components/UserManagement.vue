@@ -4,7 +4,7 @@
     <div class="glass-panel filter-panel">
       <div class="filter-left">
         <el-input v-model="filter.search" placeholder="Search username or name..." clearable class="search-input"
-          @clear="handleSearch" @keyup.enter="handleSearch">
+          tabindex="1" @clear="handleSearch" @keyup.enter="handleSearch">
           <template #prefix>
             <el-icon>
               <Search />
@@ -12,19 +12,19 @@
           </template>
         </el-input>
 
-        <el-select v-model="filter.role" placeholder="Filter by Role" clearable class="role-select"
+        <el-select v-model="filter.role" placeholder="Filter by Role" clearable class="role-select" tabindex="2"
           @change="handleSearch">
           <el-option label="All System Roles" value="" />
           <el-option v-for="r in rolesList" :key="r.id" :label="r.name" :value="r.name.toLowerCase()" />
         </el-select>
 
-        <el-button type="primary" plain @click="handleSearch">
+        <el-button type="primary" plain tabindex="3" @click="handleSearch">
           <el-icon>
             <Filter />
           </el-icon> Filter
         </el-button>
 
-        <el-button plain @click="resetFilter">
+        <el-button plain tabindex="4" @click="resetFilter">
           <el-icon>
             <Refresh />
           </el-icon> Reset
@@ -32,7 +32,7 @@
       </div>
 
       <div class="filter-right">
-        <el-button v-if="canCreate('user_login')" type="primary" class="add-btn" @click="openCreateDialog">
+        <el-button v-if="canCreate('user_login')" type="primary" class="add-btn" tabindex="5" @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New User
@@ -164,27 +164,27 @@
       destroy-on-close class="rbac-modal">
       <el-form ref="createFormRef" :model="createForm" :rules="userRules" label-position="top">
         <el-form-item label="Username" prop="username">
-          <el-input v-model="createForm.username" placeholder="e.g. jdoe (min. 3 characters)" clearable />
+          <el-input v-model="createForm.username" placeholder="e.g. jdoe (min. 3 characters)" clearable tabindex="10" />
         </el-form-item>
 
         <el-form-item label="Full Name" prop="full_name">
-          <el-input v-model="createForm.full_name" placeholder="e.g. John Doe" clearable />
+          <el-input v-model="createForm.full_name" placeholder="e.g. John Doe" clearable tabindex="11" />
         </el-form-item>
 
         <el-form-item label="Password" prop="password">
           <el-input v-model="createForm.password" type="password" show-password
-            placeholder="Enter secure initial password (min. 6 characters)" />
+            placeholder="Enter secure initial password (min. 6 characters)" tabindex="12" />
         </el-form-item>
 
         <el-row :gutter="16">
           <el-col :span="isMobile ? 24 : 12">
             <el-form-item label="Base Role" prop="role">
-              <el-input v-model="createForm.role" placeholder="e.g. user, operator, manager" />
+              <el-input v-model="createForm.role" placeholder="e.g. user, operator, manager" tabindex="13" />
             </el-form-item>
           </el-col>
           <el-col :span="isMobile ? 24 : 12">
             <el-form-item label="Account Active">
-              <el-switch v-model="createForm.is_active" active-text="Active" inactive-text="Disabled" />
+              <el-switch v-model="createForm.is_active" active-text="Active" inactive-text="Disabled" tabindex="14" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -202,8 +202,8 @@
       </el-form>
 
       <template #footer>
-        <el-button @click="createDialogVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitCreateUser">
+        <el-button tabindex="15" @click="createDialogVisible = false">Cancel</el-button>
+        <el-button type="primary" :loading="submitting" tabindex="16" @click="submitCreateUser">
           Create Account
         </el-button>
       </template>
@@ -220,23 +220,23 @@
         </el-form-item>
 
         <el-form-item label="Full Name" prop="full_name">
-          <el-input v-model="editForm.full_name" placeholder="Enter full name" clearable />
+          <el-input v-model="editForm.full_name" placeholder="Enter full name" clearable tabindex="20" />
         </el-form-item>
 
         <el-form-item label="Reset Password (optional)" prop="password">
           <el-input v-model="editForm.password" type="password" show-password
-            placeholder="Leave blank to retain current password" />
+            placeholder="Leave blank to retain current password" tabindex="21" />
         </el-form-item>
 
         <el-row :gutter="16">
           <el-col :span="isMobile ? 24 : 12">
             <el-form-item label="Base Role" prop="role">
-              <el-input v-model="editForm.role" placeholder="e.g. user, operator" />
+              <el-input v-model="editForm.role" placeholder="e.g. user, operator" tabindex="22" />
             </el-form-item>
           </el-col>
           <el-col :span="isMobile ? 24 : 12">
             <el-form-item label="Account Active">
-              <el-switch v-model="editForm.is_active" active-text="Active" inactive-text="Disabled" />
+              <el-switch v-model="editForm.is_active" active-text="Active" inactive-text="Disabled" tabindex="23" />
             </el-form-item>
           </el-col>
         </el-row>
@@ -254,8 +254,8 @@
       </el-form>
 
       <template #footer>
-        <el-button @click="editDialogVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitUpdateUser">
+        <el-button tabindex="24" @click="editDialogVisible = false">Cancel</el-button>
+        <el-button type="primary" :loading="submitting" tabindex="25" @click="submitUpdateUser">
           Save Changes
         </el-button>
       </template>
@@ -292,7 +292,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
   User,
@@ -541,8 +541,20 @@ const openAssignRolesDialog = (user: UserItem) => {
 // Submit Create User
 const submitCreateUser = async () => {
   if (!createFormRef.value) return
-  await createFormRef.value.validate(async (valid) => {
-    if (!valid) return
+  await createFormRef.value.validate(async (valid, invalidFields) => {
+    if (!valid) {
+      if (invalidFields) {
+        const firstField = Object.keys(invalidFields)[0]
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${firstField}"] input, [prop="${firstField}"] select, [name="${firstField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
+      }
+      return
+    }
     submitting.value = true
     try {
       await userService.create(createForm)
@@ -551,11 +563,13 @@ const submitCreateUser = async () => {
       fetchUsers()
     } catch (err: unknown) {
       let msg = 'Failed to create user'
+      let errorField = ''
       if (axios.isAxiosError(err)) {
         const data = err.response?.data
         if (data?.errors && typeof data.errors === 'object') {
           const entries = Object.entries(data.errors)
           if (entries.length > 0) {
+            errorField = entries[0][0]
             const firstErr = entries[0][1]
             msg = Array.isArray(firstErr) ? firstErr[0] : String(firstErr)
           }
@@ -564,6 +578,15 @@ const submitCreateUser = async () => {
         }
       }
       ElMessage.error(msg)
+      if (errorField) {
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${errorField}"] input, [prop="${errorField}"] select, [name="${errorField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
+      }
     } finally {
       submitting.value = false
     }
@@ -574,8 +597,20 @@ const submitCreateUser = async () => {
 const submitUpdateUser = async () => {
   if (!selectedUser.value || !editFormRef.value) return
   const userId = selectedUser.value.id
-  await editFormRef.value.validate(async (valid) => {
-    if (!valid) return
+  await editFormRef.value.validate(async (valid, invalidFields) => {
+    if (!valid) {
+      if (invalidFields) {
+        const firstField = Object.keys(invalidFields)[0]
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${firstField}"] input, [prop="${firstField}"] select, [name="${firstField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
+      }
+      return
+    }
     submitting.value = true
     try {
       const payload: UpdateUserPayload = {
@@ -593,11 +628,13 @@ const submitUpdateUser = async () => {
       fetchUsers()
     } catch (err: unknown) {
       let msg = 'Failed to update user'
+      let errorField = ''
       if (axios.isAxiosError(err)) {
         const data = err.response?.data
         if (data?.errors && typeof data.errors === 'object') {
           const entries = Object.entries(data.errors)
           if (entries.length > 0) {
+            errorField = entries[0][0]
             const firstErr = entries[0][1]
             msg = Array.isArray(firstErr) ? firstErr[0] : String(firstErr)
           }
@@ -606,6 +643,15 @@ const submitUpdateUser = async () => {
         }
       }
       ElMessage.error(msg)
+      if (errorField) {
+        nextTick(() => {
+          const el = document.querySelector(`[prop="${errorField}"] input, [prop="${errorField}"] select, [name="${errorField}"]`) as HTMLElement | null
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        })
+      }
     } finally {
       submitting.value = false
     }

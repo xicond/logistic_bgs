@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 
 	"logistic_bgs/pkg/database"
@@ -105,6 +106,7 @@ func (s *rbacServiceImpl) ListRolePermissions(ctx context.Context, roleID, permi
 
 	items := make([]models.RolePermission, 0, 32)
 	if err := query.Order("role_id ASC, permission_id ASC").Find(&items).Error; err != nil {
+		log.Printf("[ERROR] failed to query role permissions: %v", err)
 		return nil, fmt.Errorf("failed to query role permissions: %w", err)
 	}
 
@@ -166,6 +168,7 @@ func (s *rbacServiceImpl) AssignRolePermission(ctx context.Context, roleID, perm
 	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Create(&rp).Error; err != nil {
+		log.Printf("[ERROR] failed to create role permission: %v", err)
 		return nil, fmt.Errorf("failed to create role permission: %w", err)
 	}
 
@@ -229,6 +232,7 @@ func (s *rbacServiceImpl) SyncRolePermissions(ctx context.Context, roleID uint, 
 	})
 
 	if err != nil {
+		log.Printf("[ERROR] failed to sync role permissions: %v", err)
 		return nil, fmt.Errorf("failed to sync role permissions: %w", err)
 	}
 
@@ -270,6 +274,7 @@ func (s *rbacServiceImpl) DeleteRolePermission(ctx context.Context, roleID, perm
 		Delete(&models.RolePermission{})
 
 	if result.Error != nil {
+		log.Printf("[ERROR] failed to delete role permission: %v", result.Error)
 		return fmt.Errorf("failed to delete role permission: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
@@ -309,6 +314,7 @@ func (s *rbacServiceImpl) ListUserRoles(ctx context.Context, userID, roleID uint
 
 	items := make([]models.UserRole, 0, 32)
 	if err := query.Order("user_id ASC, role_id ASC").Find(&items).Error; err != nil {
+		log.Printf("[ERROR] failed to query user roles: %v", err)
 		return nil, fmt.Errorf("failed to query user roles: %w", err)
 	}
 
@@ -359,6 +365,7 @@ func (s *rbacServiceImpl) AssignUserRole(ctx context.Context, userID, roleID uin
 	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Create(&ur).Error; err != nil {
+		log.Printf("[ERROR] failed to create user role: %v", err)
 		return nil, fmt.Errorf("failed to create user role: %w", err)
 	}
 
@@ -415,6 +422,7 @@ func (s *rbacServiceImpl) SyncUserRoles(ctx context.Context, userID uint, roleID
 	})
 
 	if err != nil {
+		log.Printf("[ERROR] failed to sync user roles: %v", err)
 		return nil, fmt.Errorf("failed to sync user roles: %w", err)
 	}
 
@@ -440,6 +448,7 @@ func (s *rbacServiceImpl) DeleteUserRole(ctx context.Context, userID, roleID uin
 		Delete(&models.UserRole{})
 
 	if result.Error != nil {
+		log.Printf("[ERROR] failed to delete user role: %v", result.Error)
 		return fmt.Errorf("failed to delete user role: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
@@ -464,6 +473,7 @@ func (s *rbacServiceImpl) ListRoles(ctx context.Context) ([]models.Role, error) 
 
 	roles := make([]models.Role, 0, 16)
 	if err := s.dbInstance.DB.WithContext(ctx).Preload("Permissions").Order("id ASC").Find(&roles).Error; err != nil {
+		log.Printf("[ERROR] failed to list roles: %v", err)
 		return nil, fmt.Errorf("failed to list roles: %w", err)
 	}
 	return roles, nil
@@ -488,6 +498,7 @@ func (s *rbacServiceImpl) GetRole(ctx context.Context, roleID uint) (*models.Rol
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrRoleNotFound
 		}
+		log.Printf("[ERROR] failed to get role: %v", err)
 		return nil, fmt.Errorf("failed to get role: %w", err)
 	}
 	return &role, nil
@@ -540,6 +551,7 @@ func (s *rbacServiceImpl) CreateRole(ctx context.Context, req *models.RoleReques
 		return nil
 	})
 	if err != nil {
+		log.Printf("[ERROR] failed to create role: %v", err)
 		return nil, fmt.Errorf("failed to create role: %w", err)
 	}
 
@@ -614,6 +626,7 @@ func (s *rbacServiceImpl) UpdateRole(ctx context.Context, roleID uint, req *mode
 		return nil
 	})
 	if err != nil {
+		log.Printf("[ERROR] failed to update role: %v", err)
 		return nil, fmt.Errorf("failed to update role: %w", err)
 	}
 
@@ -680,6 +693,7 @@ func (s *rbacServiceImpl) ListPermissions(ctx context.Context) ([]models.Permiss
 
 	permissions := make([]models.Permission, 0, 32)
 	if err := s.dbInstance.DB.WithContext(ctx).Order("resource ASC, action ASC").Find(&permissions).Error; err != nil {
+		log.Printf("[ERROR] failed to list permissions: %v", err)
 		return nil, fmt.Errorf("failed to list permissions: %w", err)
 	}
 	return permissions, nil

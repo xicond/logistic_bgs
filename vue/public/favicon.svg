@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <!-- Primary Brand Gradient -->
+    <linearGradient id="bgs-fav-grad" x1="10%" y1="10%" x2="90%" y2="90%">
+      <stop offset="0%" stop-color="#6366F1" />
+      <stop offset="50%" stop-color="#3B82F6" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+
+    <!-- Accent Glow Gradient -->
+    <linearGradient id="bgs-fav-accent" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#06B6D4" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#A855F7" stop-opacity="0.9" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer Protective Shield / Hexagon -->
+  <polygon points="60,8 106,34 106,86 60,112 14,86 14,34" 
+    stroke="url(#bgs-fav-grad)" 
+    stroke-width="6" 
+    stroke-linejoin="round"
+    fill="#0F172A" />
+
+  <!-- Dynamic Airfreight Speed Wing -->
+  <path d="M32 64 L54 36 L78 36 L48 74 L32 64 Z" 
+    fill="url(#bgs-fav-accent)" />
+
+  <!-- Forward Momentum Arrow -->
+  <path d="M48 36 L88 36 L72 84 L56 84 L68 52 L38 52 Z" 
+    fill="url(#bgs-fav-grad)" />
+
+  <!-- Core Security Spark -->
+  <circle cx="60" cy="60" r="4" fill="#FFFFFF" />
+</svg>
+
