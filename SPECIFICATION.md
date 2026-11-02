@@ -68,6 +68,7 @@
 - vue: apply abortable request to save resources
 - show each input error message returned by server, if possible scroll to first error field and focus to it.
 - vue: consider mobile responsive layout and theme dark/light (utilize @vueuse/core), mobile cannot hover
+- When updating NPM packages, prioritize making them direct dependencies (dependencies or devDependencies) without using overrides (or resolution pinning), unless dealing with a Breaking Major Version or upstream conflict that strictly mandates it.
 - for table / list, if not asked, use element plus table sequence index instead of show ID auto increment
 - input type: follow Table stracture, if enum then dropdown, if string then input, if ID to other table then select/searchable with server filter/pagination.
 
