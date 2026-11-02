@@ -1,6 +1,6 @@
 # Healthcheck Micro-Utility (Zig)
 
-Program healthcheck statis berukuran ultra-lean (~850 KB) berbasis **Zig** (`x86_64-linux-musl`), dirancang khusus untuk container Distroless (`gcr.io/distroless/static-debian12`) dan Alpine tanpa ketergantungan shell (`/bin/sh`) atau runtime dinamis libc.
+Program healthcheck statis berukuran ultra-lean (~850 KB) berbasis **Zig** (`x86_64-linux-musl`), dirancang khusus untuk container Distroless (`gcr.io/distroless/static-debian13`) dan Alpine tanpa ketergantungan shell (`/bin/sh`) atau runtime dinamis libc.
 
 ## Fitur
 - **Ultra-lean**: Binary berukuran ~850 KB (jauh lebih kecil dibandingkan Go ~8–10 MB).

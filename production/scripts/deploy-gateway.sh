@@ -48,7 +48,11 @@ echo "=========================================================="
 # Build gateway image if not exists
 if ! docker image inspect "${IMAGE_REGISTRY:-logistic_bgs}/gateway:latest" >/dev/null 2>&1; then
   echo "==> Gateway image not found locally, building..."
-  docker build -t "${IMAGE_REGISTRY:-logistic_bgs}/gateway:latest" "${PROD_DIR}/gateway"
+  if [[ -f "${SCRIPT_DIR}/build-images.sh" ]]; then
+    "${SCRIPT_DIR}/build-images.sh" gateway "${IMAGE_REGISTRY:-logistic_bgs}"
+  else
+    docker build -t "${IMAGE_REGISTRY:-logistic_bgs}/gateway:latest" "${PROD_DIR}/gateway"
+  fi
 fi
 
 # Detect if gateway is currently running with a different published port

@@ -20,8 +20,10 @@ ENV VITE_APP_VERSION=$APP_VERSION
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
-# Stage 2: Build Go FastHTTP SPA Server binary
-FROM golang:1.27.3-alpine3.24 AS go-builder
+ARG BINARY_SOURCE=dist
+
+# Stage 2a: In-container fallback builder (used when BINARY_SOURCE=builder)
+FROM golang:1.27.3-alpine3.24 AS go-source-builder
 
 WORKDIR /workspace/apps/spa-fasthttp
 
@@ -32,9 +34,16 @@ RUN --mount=type=cache,target=/go/pkg/mod \
   --mount=type=cache,target=/root/.cache/go-build \
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOWORK=off go build -ldflags="-w -s" -o /workspace/bin/spa-fasthttp .
 
+# Stage 2b: Pre-compiled binary stage (default: ultra-fast via go-compiler-cache & go-modules-cache)
+FROM scratch AS go-source-dist
+COPY gin/dist/spa-fasthttp /workspace/bin/spa-fasthttp
+
+# Stage 2: Selected builder stage
+FROM go-source-${BINARY_SOURCE} AS go-builder
+
 
 # Stage 3: Ultra-lean Production Runtime
-FROM gcr.io/distroless/static-debian12 AS runtime
+FROM gcr.io/distroless/static-debian13 AS runtime
 
 ENV TZ=Asia/Jakarta \
   PORT=80 \

@@ -221,7 +221,8 @@
                 </el-button>
               </el-tooltip>
 
-              <el-tooltip v-if="canUpdate('quotation') && row.status === 'Expired'" content="Archive Quotation" placement="top">
+              <el-tooltip v-if="canUpdate('quotation') && row.status === 'Expired'" content="Archive Quotation"
+                placement="top">
                 <el-button size="small" type="info" plain circle :loading="archivingId === (row.quotation_id || row.id)"
                   @click="confirmArchive(row)">
                   <el-icon>
@@ -233,7 +234,8 @@
               <el-tooltip v-if="canUpdate('quotation')"
                 :content="row.status === 'Expired' ? 'Quotation dengan status Expired tidak dapat dirubah (hanya dapat diarsipkan)' : (isArchivedStatus(row.status) ? 'Quotation dengan status Archived terkunci sepenuhnya' : 'Edit Quotation')"
                 placement="top">
-                <el-button size="small" :type="row.status === 'Expired' || isArchivedStatus(row.status) ? 'info' : 'warning'" plain circle
+                <el-button size="small"
+                  :type="row.status === 'Expired' || isArchivedStatus(row.status) ? 'info' : 'warning'" plain circle
                   :disabled="row.status === 'Expired' || isArchivedStatus(row.status)" @click="openEditDialog(row)">
                   <el-icon>
                     <Edit />
@@ -377,7 +379,7 @@
                       VICE VERSA
                     </el-tag>
                     <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                    }}</span>
+                      }}</span>
                   </div>
 
                   <table class="doc-price-table">
@@ -468,19 +470,22 @@
       :title="isEditing ? 'Edit Quotation' : 'Create New Quotation'" :width="'min(980px, 95vw)'"
       class="quotation-form-dialog" @closed="handleEditDialogClosed">
       <el-alert v-if="isEditing && isExpired"
-        title="Quotation ini berstatus Expired. Data terkunci dan hanya dapat diarsipkan (Archived)."
-        type="warning" :closable="false" show-icon style="margin-bottom: 16px;">
+        title="Quotation ini berstatus Expired. Data terkunci dan hanya dapat diarsipkan (Archived)." type="warning"
+        :closable="false" show-icon style="margin-bottom: 16px;">
         <template #default>
           <div style="margin-top: 8px;">
-            <el-button size="small" type="warning" :loading="archivingId === editingId" @click="archiveCurrentQuotation">
-              <el-icon style="margin-right: 4px;"><Box /></el-icon> Arsipkan Quotation Sekarang
+            <el-button size="small" type="warning" :loading="archivingId === editingId"
+              @click="archiveCurrentQuotation">
+              <el-icon style="margin-right: 4px;">
+                <Box />
+              </el-icon> Arsipkan Quotation Sekarang
             </el-button>
           </div>
         </template>
       </el-alert>
       <el-alert v-else-if="isEditing && isArchived"
-        title="Quotation ini berstatus Archived. Semua data dan status terkunci permanen."
-        type="info" :closable="false" show-icon style="margin-bottom: 16px;" />
+        title="Quotation ini berstatus Archived. Semua data dan status terkunci permanen." type="info" :closable="false"
+        show-icon style="margin-bottom: 16px;" />
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top" class="quotation-form"
         v-loading="editDialogLoading" :disabled="isEditing && (isExpired || isArchived)">
         <!-- Header Info Group -->
@@ -797,11 +802,12 @@
                     <div class="pi-col-label">Rate / Amount</div>
                     <div class="pi-rate-inputs">
                       <el-input-number v-model="pi.rate_amount"
-                        :formatter="(value: number | string) => value ? new Intl.NumberFormat('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 4 }).format(Number(value)) : ''"
-                        :parser="(value: string) => value ? value.replace(/\./g, '').replace(/,/g, '.') : ''"
+                        :formatter="(val: number | string) => formatRateInputWithItem(val, pi)"
+                        :parser="parseRateInput"
+                        @focus="onRateInputFocus(pi)"
+                        @blur="(e: FocusEvent) => onRateInputBlur(e, pi)"
                         :placeholder="pi.charge_denom === 'Percent' ? 'Rate %' : 'Amount'"
-                        :precision="pi.charge_denom === 'Percent' ? 4 : 2"
-                        :step="pi.charge_denom === 'Percent' ? 0.001 : 1" :min="0"
+                        :precision="getRatePrecision(pi.charge_denom)" :step="getRateStep(pi.charge_denom)" :min="0"
                         :max="pi.charge_denom === 'Percent' ? 100 : undefined" size="small" controls-position="right"
                         class="pi-rate-amount-input" :disabled="isLocked" />
                     </div>
@@ -891,8 +897,8 @@
             <Box />
           </el-icon> Archive
         </el-button>
-        <el-button type="primary" :loading="submitLoading" :disabled="editDialogLoading || (isEditing && (isExpired || isArchived))"
-          @click="submitForm">
+        <el-button type="primary" :loading="submitLoading"
+          :disabled="editDialogLoading || (isEditing && (isExpired || isArchived))" @click="submitForm">
           <el-icon>
             <Check />
           </el-icon> {{ isEditing ? 'Save Changes' : 'Create Quotation' }}
@@ -995,71 +1001,52 @@
 
     <!-- Import Excel Modal -->
     <el-dialog v-if="importExcelMounted" v-model="importExcelVisible" title="Import Quotations from Excel" width="650px"
-      class="import-excel-dialog" destroy-on-close>
+      class="import-excel-dialog" destroy-on-close @closed="handleImportExcelClosed">
       <div class="import-dialog-body">
         <p class="import-dialog-desc">
-          Upload an Excel workbook (<code>.xlsx</code> or <code>.xls</code>) adhering to the standard Quotation
-          Template.
+          Upload Excel workbook (<code>.xlsx</code> or <code>.xls</code>) adhering to the standard Quotation
+          Template. You can upload up to <strong>3 Excel files</strong> at once (max 20MB per file).
           Quotation details (Quotation No, Client Name, Shipping Method, Commodity, Validity) are configured in the top
           form, with routes and pricing items listed below.
-          Imported quotations will automatically have their status set to <strong>Draft</strong>. Max 20MB.
+          Imported quotations will automatically have their status set to <strong>Draft</strong>.
         </p>
 
-        <el-upload ref="excelUploadRef" drag action="#" accept=".xlsx,.xls" :auto-upload="false" :limit="1"
-          :on-change="handleExcelFileChange" :on-remove="handleExcelFileRemove" class="upload-area">
+        <el-upload ref="excelUploadRef" drag action="#" accept=".xlsx,.xls" :auto-upload="false" multiple :limit="3"
+          :on-change="handleExcelFileChange" :on-remove="handleExcelFileRemove" :on-exceed="handleExcelExceed"
+          class="upload-area">
           <el-icon class="el-icon--upload">
             <UploadFilled />
           </el-icon>
           <div class="el-upload__text">
-            Drop Excel file here or <em>click to browse</em>
+            Drop up to 3 Excel files here or <em>click to browse</em>
           </div>
           <template #tip>
             <div class="el-upload__tip text-xs text-muted" style="margin-top: 8px;">
-              Supported formats: .xlsx (Excelize) and .xls. Limit: 20MB per file.
+              Supported formats: .xlsx (Excelize) and .xls. Limit: max 3 files, 20MB per file.
             </div>
           </template>
         </el-upload>
-
-        <!-- Import Results & Warnings -->
-        <div v-if="importExcelResult" class="import-result-summary" style="margin-top: 16px;">
-          <el-alert
-            :title="`Import Complete: ${importExcelResult.imported_count} quotations created/updated successfully.`"
-            type="success" :closable="false" show-icon />
-
-          <div v-if="importExcelResult.warnings && importExcelResult.warnings.length > 0" class="warnings-box"
-            style="margin-top: 12px;">
-            <h4 class="warning-title"
-              style="display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 8px;">
-              <el-icon color="#e6a23c">
-                <WarningFilled />
-              </el-icon> Warnings Collected ({{ importExcelResult.warnings.length }})
-            </h4>
-            <el-table :data="importExcelResult.warnings" size="small" max-height="220" style="width: 100%" border>
-              <el-table-column prop="row" label="Row" width="70" align="center" />
-              <el-table-column prop="quotation_no" label="Quotation No." width="170">
-                <template #default="{ row }">
-                  <span class="font-mono font-bold">{{ row.quotation_no || '-' }}</span>
-                </template>
-              </el-table-column>
-              <el-table-column prop="warning" label="Warning Note" min-width="220" />
-            </el-table>
-          </div>
-        </div>
       </div>
 
       <template #footer>
         <span class="dialog-footer">
-          <el-button @click="importExcelVisible = false">Close</el-button>
-          <el-button type="info" plain :loading="templateLoading" @click="downloadExcelTemplate">
+          <el-button :disabled="importExcelLoading" @click="importExcelVisible = false">Close</el-button>
+          <el-button v-if="importExcelLoading" type="danger" plain @click="cancelImportExcel">
+            <el-icon>
+              <Close />
+            </el-icon>&nbsp;Cancel
+          </el-button>
+          <el-button type="info" plain :loading="templateLoading" :disabled="importExcelLoading"
+            @click="downloadExcelTemplate">
             <el-icon>
               <Download />
             </el-icon> Download Template
           </el-button>
-          <el-button type="primary" :loading="importExcelLoading" :disabled="!importExcelFile"
+          <el-button type="primary" :loading="importExcelLoading" :disabled="importExcelFiles.length === 0"
             @click="executeImportExcel">
             <el-icon>
               <Upload />
-            </el-icon> Start Import
+            </el-icon> Start Import<span v-if="importExcelFiles.length > 0">&nbsp;({{ importExcelFiles.length }})</span>
           </el-button>
         </span>
       </template>
@@ -1137,7 +1124,6 @@ import {
   Upload,
   UploadFilled,
   Download,
-  WarningFilled,
   Timer,
   Loading,
   ArrowLeft,
@@ -1281,7 +1267,8 @@ const exportingId = ref<number | null>(null)
 const importExcelMounted = ref(false)
 const importExcelVisible = ref(false)
 const importExcelLoading = ref(false)
-const importExcelFile = ref<File | null>(null)
+const importExcelFiles = ref<File[]>([])
+let importExcelAbortController: AbortController | null = null
 const importExcelResult = ref<QuotationImportResult | null>(null)
 const excelUploadRef = ref<{ clearFiles: () => void }>()
 
@@ -1963,57 +1950,106 @@ async function handleExportExcelById(id: number) {
   await handleExportExcel(item)
 }
 
+function resetImportExcelState() {
+  if (importExcelAbortController) {
+    importExcelAbortController.abort()
+    importExcelAbortController = null
+  }
+  importExcelFiles.value = []
+  importExcelResult.value = null
+  excelUploadRef.value?.clearFiles()
+}
+
+function handleImportExcelClosed() {
+  resetImportExcelState()
+}
+
+function cancelImportExcel() {
+  if (importExcelAbortController) {
+    importExcelAbortController.abort()
+    importExcelAbortController = null
+    importExcelLoading.value = false
+    ElMessage.info('Proses import Excel dibatalkan')
+  }
+}
+
 function openImportExcelDialog() {
   if (!canImportQuotation.value) return
   importExcelMounted.value = true
-  importExcelFile.value = null
-  importExcelResult.value = null
-  excelUploadRef.value?.clearFiles()
+  resetImportExcelState()
   requestAnimationFrame(() => {
     importExcelVisible.value = true
   })
 }
 
-function handleExcelFileChange(uploadFile: { raw?: File }) {
-  if (uploadFile && uploadFile.raw) {
-    if (uploadFile.raw.size > 20 * 1024 * 1024) {
-      ElMessage.warning('Ukuran file melebihi batas maksimal 20MB')
-      importExcelFile.value = null
-      return
-    }
-    importExcelFile.value = uploadFile.raw
-  }
+function handleExcelExceed() {
+  ElMessage.warning('Maksimal 3 file Excel yang dapat diupload sekaligus')
 }
 
-function handleExcelFileRemove() {
-  importExcelFile.value = null
+function handleExcelFileChange(_uploadFile: { raw?: File }, uploadFiles: Array<{ raw?: File }>) {
+  if (uploadFiles.length > 3) {
+    ElMessage.warning('Maksimal 3 file Excel yang dapat diupload sekaligus. Hanya 3 file pertama yang akan diproses.')
+  }
+  const validFiles: File[] = []
+  for (const f of uploadFiles.slice(0, 3)) {
+    if (f.raw) {
+      if (f.raw.size > 20 * 1024 * 1024) {
+        ElMessage.warning(`File '${f.raw.name}' melebihi batas maksimal 20MB`)
+        continue
+      }
+      const ext = f.raw.name.toLowerCase()
+      if (!ext.endsWith('.xlsx') && !ext.endsWith('.xls')) {
+        ElMessage.warning(`File '${f.raw.name}' bukan format Excel yang didukung (.xlsx, .xls)`)
+        continue
+      }
+      validFiles.push(f.raw)
+    }
+  }
+  importExcelFiles.value = validFiles
+}
+
+function handleExcelFileRemove(_uploadFile: unknown, uploadFiles: Array<{ raw?: File }>) {
+  importExcelFiles.value = uploadFiles.map((f) => f.raw).filter(Boolean) as File[]
 }
 
 async function executeImportExcel() {
-  if (!importExcelFile.value) {
-    ElMessage.warning('Silakan pilih file Excel (.xlsx atau .xls) untuk diimport')
+  if (importExcelFiles.value.length === 0) {
+    ElMessage.warning('Silakan pilih minimal 1 file Excel (.xlsx atau .xls) untuk diimport')
     return
   }
+  if (importExcelFiles.value.length > 3) {
+    ElMessage.warning('Maksimal 3 file Excel yang dapat diupload sekaligus')
+    return
+  }
+
   importExcelLoading.value = true
+  importExcelAbortController = new AbortController()
+
   try {
-    const res = await quotationService.importExcel(importExcelFile.value)
+    const res = await quotationService.importExcel(importExcelFiles.value, importExcelAbortController.signal)
     if (res.data) {
-      importExcelResult.value = res.data
       ElMessage.success(res.message || 'Quotation berhasil diimport dari Excel')
+      // Requirement: kalau sudah sukses upload excel import, harusnya dialognya menutup dan direset
+      importExcelVisible.value = false
+      resetImportExcelState()
       loadQuotations()
     }
   } catch (err: unknown) {
+    if (axios.isCancel(err) || (err as any)?.name === 'CanceledError') {
+      ElMessage.info('Import Excel dibatalkan')
+      return
+    }
     let errorMsg = 'Import Excel gagal'
     if (axios.isAxiosError(err)) {
       if (err.response?.status === 413 || (typeof err.response?.data === 'string' && err.response.data.includes('Request Entity Too Large'))) {
-        errorMsg = 'Gateway Error: Request Entity Too Large'
+        errorMsg = 'Gateway Error: Request Entity Too Large (maksimal 20MB per file)'
       } else if (err.response?.data?.message) {
         errorMsg = err.response.data.message
       }
     } else {
       const resp = (err as { response?: { status?: number; data?: { message?: string } | string } })?.response
       if (resp?.status === 413 || (typeof resp?.data === 'string' && resp.data.includes('Request Entity Too Large'))) {
-        errorMsg = 'Gateway Error: Request Entity Too Large'
+        errorMsg = 'Gateway Error: Request Entity Too Large (maksimal 20MB per file)'
       } else if (typeof resp?.data === 'object' && resp?.data && 'message' in resp.data && resp.data.message) {
         errorMsg = resp.data.message
       }
@@ -2021,6 +2057,7 @@ async function executeImportExcel() {
     ElMessage.error(errorMsg)
   } finally {
     importExcelLoading.value = false
+    importExcelAbortController = null
   }
 }
 
@@ -2729,6 +2766,61 @@ function hasMaxTierValue(val: any): boolean {
   if (val === null || val === undefined || val === '') return false
   const n = Number(val)
   return !isNaN(n) && n > 0
+}
+
+function getRatePrecision(denom?: string): number {
+  if (denom === 'Percent') return 6
+  if (denom === 'IDR') return 0
+  return 2 // default USD
+}
+
+function getRateStep(denom?: string): number {
+  if (denom === 'Percent') return 0.000001
+  if (denom === 'IDR') return 1000
+  return 0.01 // default USD
+}
+
+const focusedRateItem = ref<any>(null)
+
+function onRateInputFocus(pi: any) {
+  focusedRateItem.value = pi
+}
+
+function onRateInputBlur(event: FocusEvent, pi: any) {
+  if (focusedRateItem.value === pi) {
+    focusedRateItem.value = null
+  }
+  const target = event.target as HTMLInputElement | null
+  if (target && target.value) {
+    let clean = target.value
+    if (clean.includes(',')) {
+      clean = clean.replace(/,0+$/, '').replace(/(,\d*?[1-9])0+$/, '$1').replace(/,$/, '')
+      target.value = clean
+    }
+  }
+}
+
+function formatRateInputWithItem(value: number | string | null | undefined, pi: any): string {
+  if (value === null || value === undefined || value === '') return ''
+  const str = String(value)
+  const parts = str.split('.')
+  const intPart = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  if (parts.length > 1) {
+    let decPart = parts.slice(1).join('')
+    if (focusedRateItem.value !== pi) {
+      // Saat blur (tidak fokus): hilangkan 0 di belakang koma dan koma gantung
+      decPart = decPart.replace(/0+$/, '')
+      return decPart ? (intPart + ',' + decPart) : intPart
+    }
+    // Saat fokus/sedang mengetik: pertahankan koma dan angka yang sedang diketik
+    return intPart + ',' + decPart
+  }
+  return intPart
+}
+
+function parseRateInput(value: string): string {
+  if (!value) return ''
+  return value.replace(/\./g, '').replace(/,/g, '.')
 }
 
 function onChargeMatrixChange(pi: any) {

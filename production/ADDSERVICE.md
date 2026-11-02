@@ -129,7 +129,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/billing .
 
    # --- Pilihan A: Runtime Standar Distroless Tanpa Python (Direkomendasikan) ---
-   FROM gcr.io/distroless/static-debian12 AS billing-runtime
+   FROM gcr.io/distroless/static-debian13 AS billing-runtime
    ENV TZ=Asia/Jakarta
    WORKDIR /app
    COPY --from=builder /workspace/bin/billing /app/billing
@@ -139,7 +139,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    CMD ["/app/billing"]
 
    # --- Pilihan B: Runtime Alpine Dengan Python3 (Hanya jika service butuh Python) ---
-   FROM alpine:3.20 AS billing-runtime-py
+   FROM alpine:3.24 AS billing-runtime-py
    RUN apk add --no-cache ca-certificates tzdata python3
    ENV TZ=Asia/Jakarta
    WORKDIR /app

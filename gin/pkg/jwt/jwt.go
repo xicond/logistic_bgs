@@ -3,6 +3,7 @@ package jwt
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -303,7 +304,7 @@ func (s *JWTService) GetPublicKeyPEM() (string, error) {
 }
 
 // DecryptAsymmetricPassword decrypts a base64-encoded RSA ciphertext password,
-// attempting modern RSA-OAEP (SHA-256) first, followed by PKCS#1 v1.5 fallback.
+// attempting modern RSA-OAEP with SHA-256 first, followed by RSA-OAEP with SHA-1.
 //
 // Params:
 //   - cipherBase64: base64-encoded RSA encrypted ciphertext string.
@@ -324,8 +325,8 @@ func (s *JWTService) DecryptAsymmetricPassword(cipherBase64 string) (string, err
 		return string(decryptedBytes), nil
 	}
 
-	// 2. Try PKCS#1 v1.5 fallback (common in JSEncrypt / legacy JSP client migrations)
-	decryptedBytes, err = rsa.DecryptPKCS1v15(rand.Reader, s.accessPrivateKey, cipherBytes)
+	// 2. Try RSA-OAEP with SHA-1 (common in standard WebCrypto default configs)
+	decryptedBytes, err = rsa.DecryptOAEP(sha1.New(), rand.Reader, s.accessPrivateKey, cipherBytes, nil)
 	if err == nil {
 		return string(decryptedBytes), nil
 	}

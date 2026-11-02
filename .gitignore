@@ -3,6 +3,7 @@ gin/dist/
 gin/bin/
 gin/certs/
 healthcheck/dist/
+production/gateway/healthcheck
 *.exe
 *.exe~
 *.dll

@@ -1164,7 +1164,7 @@ func (s *quotationServiceImpl) SaveQuotationFromRawJSON(ctx context.Context, raw
 	err := s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 1. Resolve Client
 		var targetClientID *uint
-		var clientName string = strings.TrimSpace(payload.ClientName)
+		var clientName = strings.TrimSpace(payload.ClientName)
 
 		if clientID != nil && *clientID > 0 {
 			var c models.Client

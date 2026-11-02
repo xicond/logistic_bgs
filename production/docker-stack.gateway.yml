@@ -50,7 +50,7 @@ services:
           cpus: "0.1"
           memory: 64M
     healthcheck:
-      test: [ "CMD-SHELL", "curl -sf http://127.0.0.1/gateway-healthz || exit 1" ]
+      test: [ "CMD", "/usr/local/bin/healthcheck", "http://127.0.0.1/gateway-healthz" ]
       interval: 10s
       timeout: 3s
       retries: 3

@@ -17,13 +17,6 @@ import (
 	"github.com/valyala/fasthttp"
 )
 
-var (
-	headerAuthBytes   = []byte("Authorization")
-	headerXTokenBytes = []byte("X-Token")
-	bearerPrefixBytes = []byte("Bearer ")
-	bearerLowerPrefix = []byte("bearer ")
-)
-
 // CustomClaims represents the standard token claims structure expected by Logistic BGS.
 type CustomClaims struct {
 	UserID    uint   `json:"user_id"`

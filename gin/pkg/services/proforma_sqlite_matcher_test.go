@@ -43,7 +43,7 @@ func sqliteTestRouteMatcher(
 			}
 
 			shipmentLower := strings.ToLower(strings.TrimSpace(act.Shipment))
-			var targetRouteType models.RouteType = models.RouteDomestic
+			var targetRouteType = models.RouteDomestic
 			if strings.Contains(shipmentLower, "export") {
 				targetRouteType = models.RouteExport
 			} else if strings.Contains(shipmentLower, "import") {

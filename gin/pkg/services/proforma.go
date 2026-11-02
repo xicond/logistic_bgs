@@ -124,7 +124,7 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	}
 
 	clientName := filter.ClientName
-	var kursType models.KursType = models.KursKMK
+	var kursType = models.KursKMK
 	if client != nil {
 		clientName = client.Nama
 		kursType = client.Kurs
@@ -334,8 +334,6 @@ currencyScanLoop:
 			weightGross = weightGross / 1000.0
 		}
 		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross)
-		weightNet = roundUpDecimals(weightNet, 3)
-		weightGross = roundUpDecimals(weightGross, 3)
 
 		matchedRoute := matchedRouteMap[act.ID]
 		if matchedRoute != nil {
@@ -535,7 +533,7 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 	}
 
 	// In SQLite unit tests (proforma_sqlite_matcher_test.go), allow test mock matcher
-	if testRouteMatcherHook != nil && s.dbInstance != nil && s.dbInstance.DB != nil && s.dbInstance.DB.Dialector.Name() == "sqlite" {
+	if testRouteMatcherHook != nil && s.dbInstance != nil && s.dbInstance.DB != nil && s.dbInstance.DB.Name() == "sqlite" {
 		return testRouteMatcherHook(ctx, quotations, activities, client, routesByID)
 	}
 
@@ -2098,14 +2096,6 @@ func parseCurAmountLines(curAmountStr string) []CurrencyAmountLine {
 	return lines
 }
 
-type proformaExcelColumn struct {
-	chargeName string
-	subColName string // "Collect", "Delivery", or ""
-	isExclude  bool
-	isInclude  bool
-	isTrip     bool
-}
-
 var nonAlphaNumRegex = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
 
 // sanitizeFilename strips illegal filesystem characters from a name.
@@ -2366,19 +2356,6 @@ func computeVat11InIDR(result *models.ProformaResult) float64 {
 		}
 	}
 	return sum
-}
-
-func computeVatAmount(result *models.ProformaResult) float64 {
-	v1 := computeVat1_1Amount(result)
-	v2 := computeVat11Amount(result)
-	if result.Currency == "USD" {
-		return math.Round((v1+v2)*100) / 100
-	}
-	return v1 + v2
-}
-
-func computeVatInIDR(result *models.ProformaResult) float64 {
-	return computeVat1_1InIDR(result) + computeVat11InIDR(result)
 }
 
 // GenerateExcel builds a fully-styled, grouped Excel report matching the ProformaInvoice table view.
@@ -3243,7 +3220,6 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			cTot, _ = excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
 			_ = f.SetCellValue(sheet, cTot, finalTotalIDR)
 			_ = f.SetCellStyle(sheet, cTot, cTot, footerGrandTotalIDRStyle)
-			currentFooterRow++
 		}
 	}
 

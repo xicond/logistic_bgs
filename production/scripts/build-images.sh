@@ -87,6 +87,43 @@ echo "Registry Prefix: ${REGISTRY}"
 echo "Runtime Flavor:  ${RUNTIME_DESC}"
 echo "=========================================================="
 
+COMPILED_ALL=false
+
+compile_go() {
+  local target="${1:-all}"
+  if [[ "${COMPILED_ALL}" == "true" ]]; then
+    return 0
+  fi
+
+  echo "==> Compiling Go binary for [${target}] using Docker Compose (mounted go-compiler-cache & go-modules-cache)..."
+  case "${target}" in
+    auth)
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth ./apps/auth"
+      ;;
+    auth-fasthttp)
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth-fasthttp ./apps/auth-fasthttp"
+      ;;
+    server)
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/server ./apps/server"
+      ;;
+    client|spa-fasthttp)
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa-fasthttp ./apps/spa-fasthttp"
+      ;;
+    all)
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler
+      COMPILED_ALL=true
+      ;;
+    *)
+      echo "Unknown Go compile target: ${target}"
+      exit 1
+      ;;
+  esac
+}
+
 ensure_healthcheck() {
   if [[ ! -f "${ROOT_DIR}/healthcheck/dist/healthcheck" ]]; then
     echo "==> Healthcheck binary not found. Compiling via Docker Compose..."
@@ -96,6 +133,7 @@ ensure_healthcheck() {
 
 build_auth() {
   ensure_healthcheck
+  compile_go "auth"
   echo "==> Building Auth Microservice (${AUTH_TARGET})..."
   docker build \
     -t "${REGISTRY}/auth:${VERSION}" \
@@ -106,6 +144,7 @@ build_auth() {
 
 build_auth_fasthttp() {
   ensure_healthcheck
+  compile_go "auth-fasthttp"
   echo "==> Building Auth FastHTTP Microservice (auth-fasthttp-runtime)..."
   docker build \
     -t "${REGISTRY}/auth-fasthttp:${VERSION}" \
@@ -116,6 +155,7 @@ build_auth_fasthttp() {
 
 build_server() {
   ensure_healthcheck
+  compile_go "server"
   echo "==> Building Server Microservice (${SERVER_TARGET})..."
   docker build \
     -t "${REGISTRY}/server:${VERSION}" \
@@ -125,7 +165,9 @@ build_server() {
 }
 
 build_gateway() {
-  echo "==> Building HAProxy Gateway Router..."
+  ensure_healthcheck
+  cp -f "${ROOT_DIR}/healthcheck/dist/healthcheck" "${PROD_DIR}/gateway/healthcheck"
+  echo "==> Building HAProxy Gateway Router (dhi.io/haproxy:3)..."
   docker build \
     -t "${REGISTRY}/gateway:latest" \
     -f "${PROD_DIR}/gateway/Dockerfile" \
@@ -138,6 +180,7 @@ build_gateway() {
 
 build_client() {
   ensure_healthcheck
+  compile_go "client"
   echo "==> Building SPA Go FastHTTP Static Asset Server..."
   echo "    VITE_API_BASE_URL: ${VITE_API_BASE_URL:-${BASE_URL:-(default /)}}"
   docker build \
@@ -166,6 +209,8 @@ case "${SERVICE}" in
     build_gateway
     ;;
   all)
+    ensure_healthcheck
+    compile_go "all"
     build_auth
     build_auth_fasthttp
     build_server

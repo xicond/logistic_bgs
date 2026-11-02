@@ -124,7 +124,7 @@ func extractString(val reflect.Value) (string, bool) {
 	if !val.IsValid() {
 		return "", false
 	}
-	if val.Kind() == reflect.Ptr {
+	if val.Kind() == reflect.Pointer {
 		if val.IsNil() {
 			return "", false
 		}
@@ -153,7 +153,7 @@ func findField(parent reflect.Value, name string) (reflect.Value, bool) {
 	if !parent.IsValid() {
 		return reflect.Value{}, false
 	}
-	if parent.Kind() == reflect.Ptr {
+	if parent.Kind() == reflect.Pointer {
 		parent = parent.Elem()
 	}
 	if parent.Kind() != reflect.Struct {
@@ -345,7 +345,7 @@ func dbExistsValidation(ctx context.Context, fl validator.FieldLevel) bool {
 	}
 
 	// Handle pointer
-	if val.Kind() == reflect.Ptr {
+	if val.Kind() == reflect.Pointer {
 		if val.IsNil() {
 			return true
 		}
@@ -372,7 +372,7 @@ func dbExistsValidation(ctx context.Context, fl validator.FieldLevel) bool {
 		}
 		for i := 0; i < n; i++ {
 			elem := val.Index(i)
-			if elem.Kind() == reflect.Ptr {
+			if elem.Kind() == reflect.Pointer {
 				if elem.IsNil() {
 					continue
 				}

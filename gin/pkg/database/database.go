@@ -640,7 +640,7 @@ func runSchemaMigrations(db *gorm.DB) error {
 
 	// 6. Activities: ensure from_address, to_address exist, awbsmu is text, and prune line_no/period
 	if m.HasTable(&models.Activity{}) {
-		if db.Dialector.Name() == "postgres" {
+		if db.Name() == "postgres" {
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_address text`)
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_address text`)
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_post_code varchar(32)`)
@@ -657,7 +657,7 @@ func runSchemaMigrations(db *gorm.DB) error {
 
 	// 7. QuotationRoutes: ensure origin_post_code and dest_post_code exist
 	if m.HasTable(&models.QuotationRoute{}) {
-		if db.Dialector.Name() == "postgres" {
+		if db.Name() == "postgres" {
 			db.Exec(`ALTER TABLE quotation_routes ADD COLUMN IF NOT EXISTS origin_post_code varchar(32)`)
 			db.Exec(`ALTER TABLE quotation_routes ADD COLUMN IF NOT EXISTS dest_post_code varchar(32)`)
 		}
@@ -665,7 +665,7 @@ func runSchemaMigrations(db *gorm.DB) error {
 
 	// 8. Clients: ensure troyounce_rate exists and migrate tryounce to troyounce
 	if m.HasTable(&models.Client{}) {
-		if db.Dialector.Name() == "postgres" {
+		if db.Name() == "postgres" {
 			db.Exec(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS troyounce_rate numeric(15,4)`)
 			db.Exec(`UPDATE clients SET weight_type = 'troyounce' WHERE weight_type::text = 'tryounce'`)
 			db.Exec(`UPDATE clients SET troyounce_rate = 32.151 WHERE weight_type::text = 'troyounce' AND (troyounce_rate IS NULL OR troyounce_rate <= 0)`)
@@ -673,7 +673,7 @@ func runSchemaMigrations(db *gorm.DB) error {
 	}
 
 	// 10. Install stored functions for quotation route matching if PostgreSQL
-	if db.Dialector.Name() == "postgres" {
+	if db.Name() == "postgres" {
 		if err := initRouteMatchingFunctions(db); err != nil {
 			if isPgProcUniqueConstraintErr(err) {
 				log.Printf("[INFO] [Database] Route matching functions already created concurrently by another replica: %v", err)
@@ -698,7 +698,7 @@ func isPgProcUniqueConstraintErr(err error) bool {
 
 // initRouteMatchingFunctions installs or updates is_city_match and match_quotation_routes_by_activity_ids in PostgreSQL.
 func initRouteMatchingFunctions(db *gorm.DB) error {
-	if db.Dialector.Name() != "postgres" {
+	if db.Name() != "postgres" {
 		return nil
 	}
 
@@ -1382,7 +1382,7 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 // syncDatabaseIndexes ensures all mission-critical performance indexes, partial indexes,
 // and compound indexes are synchronized in PostgreSQL.
 func syncDatabaseIndexes(db *gorm.DB) error {
-	if db.Dialector.Name() != "postgres" {
+	if db.Name() != "postgres" {
 		return nil
 	}
 

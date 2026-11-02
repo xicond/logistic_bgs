@@ -326,7 +326,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}()
 		defer grpcServer.Stop()
 
-		conn, err := grpc.Dial(grpcLis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		conn, err := grpc.NewClient(grpcLis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 		if err != nil {
 			t.Fatalf("Failed to dial test gRPC server: %v", err)
 		}

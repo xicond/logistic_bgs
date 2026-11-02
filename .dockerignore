@@ -5,7 +5,9 @@
 *.log
 coverage.out
 dist
-gin/dist
+# Pre-compiled binaries allowed for build-images.sh
+!gin/dist
+!gin/dist/**
 vue/node_modules
 vue/dev-dist
 python/venv

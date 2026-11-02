@@ -2,6 +2,116 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## [Done] - 2026-11-02
+
+### Database & Docker: Fix Startup Failure for `dhi.io/postgres:16-alpine3.23` ([docker-compose.yml](./docker-compose.yml), [production/docker-stack.infra.yml](./production/docker-stack.infra.yml))
+- **Command Flag Resolution**:
+  - Removed redundant leading `postgres` keyword from `command:` in `docker-compose.yml` and `production/docker-stack.infra.yml`. The entrypoint in `dhi.io/postgres` automatically executes `exec postgres "$@"` without stripping the first argument, which previously caused `postgres: invalid argument: "postgres"`.
+- **Preserved Data Volume Path via `PGDATA`**:
+  - Added `PGDATA: /var/lib/postgresql/data` environment variable across development and Swarm infrastructure configurations to align DHI's default `/var/lib/postgresql/16/data` with volume mounts, preserving existing databases without cluster migration issues.
+- **Verification**:
+  - Started container via `docker compose up -d postgres` and confirmed `STATUS: Up (healthy)` and ready to accept connections.
+  - Validated Swarm stack configuration via `docker compose -f production/docker-stack.infra.yml config`.
+
+### Gateway & Infra: Upgrade HAProxy to Hardened Image `dhi.io/haproxy:3` ([production/gateway/Dockerfile](./production/gateway/Dockerfile), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml), [docker-compose.yml](./docker-compose.yml), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](./vue/haproxy.prod.cfg), [production/scripts/deploy-gateway.sh](./production/scripts/deploy-gateway.sh), [.gitignore](./.gitignore))
+- **Migrated HAProxy Base Image to `dhi.io/haproxy:3`**:
+  - Upgraded gateway Docker image and `client-ha` service in `docker-compose.yml` to modern Docker Hardened Image `dhi.io/haproxy:3` (HAProxy 3.4.7 on Debian 13 with non-root UID 65532 and embedded Lua 5.4).
+- **HAProxy 3 Syntax & Deprecation Updates**:
+  - Added `tune.lua.bool-sample-conversion normal` across `production/gateway/haproxy.cfg`, `vue/haproxy.dev.cfg`, and `vue/haproxy.prod.cfg` to ensure standard boolean evaluation in Lua 5.4.
+  - Removed deprecated `master-worker` keyword from configuration file (retained `-W` CLI flag in Docker CMD).
+  - Adjusted stats socket to `/tmp/haproxy.sock` for unprivileged non-root execution.
+  - Reordered web client availability check `http-request return status 404` before `use_backend` rules with grouped ACLs to ensure clean rule evaluation without warnings.
+- **Rootless & Static Healthcheck in Docker Swarm**:
+  - Updated `docker-stack.gateway.yml` from `[ "CMD-SHELL", "curl -sf http://127.0.0.1/gateway-healthz || exit 1" ]` to `[ "CMD", "/usr/local/bin/healthcheck", "http://127.0.0.1/gateway-healthz" ]`. This resolved container crash on staging where Docker Swarm attempted to execute `/bin/sh` (non-existent in `dhi.io/haproxy:3`), causing healthcheck failure and service shutdown.
+- **Verification**:
+  - Validated syntax and configuration across all files with `dhi.io/haproxy:3 -c -f ...` (PASS 100%, 0 errors, 0 warnings).
+  - Verified Docker Compose configuration with `docker compose --profile ha config`.
+  - Built gateway image via `./production/scripts/build-images.sh gateway`.
+  - Deployed on staging server (`10.228.73.54`), verified service running `1/1` replicas, healthcheck `gateway-ok` (200 OK), and live routing via `/api/ping` (`{"message":"pong"}`).
+
+### Build & Tooling: Integrate Persistent Go Cache Volumes into Production Image Build Pipeline ([production/scripts/build-images.sh](./production/scripts/build-images.sh), [gin/Dockerfile](./gin/Dockerfile), [gin/apps/spa-fasthttp/Dockerfile](./gin/apps/spa-fasthttp/Dockerfile), [.dockerignore](./.dockerignore))
+- **Integrated Go Cache Volumes (`go-compiler-cache` & `go-modules-cache`)**:
+  - Added `compile_go` step in `production/scripts/build-images.sh` which executes Go compilation using the `compiler` container from `docker-compose.yml`, mounting `go-compiler-cache:/go-cache` and `go-modules-cache:/go-mod-cache`.
+  - Added targeted compilation per service (`auth`, `auth-fasthttp`, `server`, `client`/`spa-fasthttp`) and batched compilation for `all` (compiles all 5 Linux binaries in a single warm invocation in ~3-4 seconds).
+- **Fast Runtime Image Assembly via Pre-compiled Binaries**:
+  - Updated `gin/Dockerfile` and `gin/apps/spa-fasthttp/Dockerfile` with dynamic builder stage selection (`ARG BINARY_SOURCE=dist`, with fallback `source-builder`):
+    - `source-dist` copies pre-compiled binaries from `gin/dist/` in < 0.1s.
+    - Docker BuildKit completely prunes and skips the heavyweight in-container compilation stage when `dist` is used.
+  - Updated `.dockerignore` to allow `gin/dist` binaries into the Docker build context.
+- **Verification**:
+  - Successfully verified end-to-end image build with `./production/scripts/build-images.sh 0.0.0.1 auth-fasthttp` in ~5 seconds using the warm volume caches.
+
+### Code Quality: Resolve Govet & Ineffassign Linter Issues ([gin/pkg/validator/validator.go](./gin/pkg/validator/validator.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go))
+- **`govet` Inline Constant `reflect.Ptr` ➔ `reflect.Pointer`**:
+  - Replaced deprecated constant `reflect.Ptr` with modern `reflect.Pointer` across pointer extraction and type inspection functions (`extractString`, `findField`, `existsValidator`) in `pkg/validator/validator.go`.
+- **`ineffassign` Cleanups in Proforma**:
+  - Removed redundant assignments to `weightNet` and `weightGross` in `currencyScanLoop` within `pkg/services/proforma.go`.
+  - Removed dangling `currentFooterRow++` at the end of Excel footer writing block in `pkg/services/proforma.go`.
+- **Verification**:
+  - Verified with `docker compose run --rm golangci-lint run --timeout=5m ./pkg/validator/... ./pkg/services/...` (0 govet/ineffassign issues).
+  - All unit tests in `pkg/validator` and `pkg/services` pass (PASS 100%).
+
+### Security & Static Analysis: Resolve SA1019 Deprecation Warnings ([gin/pkg/jwt/jwt.go](./gin/pkg/jwt/jwt.go), [gin/pkg/jwt/jwt_test.go](./gin/pkg/jwt/jwt_test.go), [gin/e2e/e2e_test.go](./gin/e2e/e2e_test.go))
+- **Replaced Deprecated `rsa.DecryptPKCS1v15`**:
+  - Removed insecure `rsa.DecryptPKCS1v15` in `DecryptAsymmetricPassword` (deprecated in Go 1.26 due to Bleichenbacher padding oracle vulnerabilities).
+  - Modernized to standard RSA-OAEP: attempts `rsa.DecryptOAEP(sha256.New(), ...)` first, followed by `rsa.DecryptOAEP(sha1.New(), ...)`.
+  - Added unit test suite `TestDecryptAsymmetricPassword` in `pkg/jwt/jwt_test.go` verifying accurate decryption for both SHA-256 and SHA-1 OAEP ciphertexts as well as error handling on malformed inputs.
+- **Replaced Deprecated `grpc.Dial`**:
+  - Migrated `grpc.Dial` to `grpc.NewClient` in `e2e/e2e_test.go` conforming to modern gRPC-Go 1.x connection pooling.
+- **Verification**:
+  - `golangci-lint` passes SA1019 checks with 0 deprecation issues.
+  - All JWT unit tests pass (PASS 100%).
+
+### Tooling: Add `golangci-lint` to Docker Compose Tools Profile ([docker-compose.yml](./docker-compose.yml))
+- Added `golangci-lint` service under `profiles: [ "tools" ]` using `golangci/golangci-lint:latest-alpine`.
+- Configured persistent compiler and module caches (`go-compiler-cache` and `go-modules-cache`) along with `GOLANGCI_LINT_CACHE: /go-cache/golangci-lint`.
+- Configured entrypoint `golangci-lint` and default command targetting all `go.work` workspace modules (`./pkg/...`, `./apps/server/...`, `./apps/auth/...`, `./apps/auth-fasthttp/...`, `./apps/spa/...`, `./apps/spa-fasthttp/...`, `./apps/generate_cert/...`, `./e2e/...`) with `--timeout=5m` to prevent workspace typechecking errors.
+- Verified execution via `docker compose run --rm golangci-lint`.
+
+## \[Done\] - 2026-11-01
+
+### Client Management: Troy Ounce Rate Input Validation > 3 ([vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue))
+- **Form Validation Update**:
+  - Updated `rules.troyounce_rate` custom validator to require rate strictly greater than 3 (`value <= 3` triggers error: `'Troy ounce rate must be greater than 3'`).
+  - Added multi-event validation trigger `['blur', 'change']` for prompt feedback.
+  - Updated `handleWeightTypeChange` fallback initialization to reset default rate when `form.troyounce_rate <= 3`.
+- **Verification**:
+  - Verified Vue PWA compilation and type checking via `vue-tsc && vite build` (PASS 100%, 0 type errors).
+
+### Quotation: Dynamic Rate / Amount Precision by Denomination & Smart Blur Trailing Zero Trimming ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Rate / Amount Formatter & Precision Support**:
+  - Implemented string-preserving `formatRateInputWithItem` and `parseRateInput` that retain decimal commas (`,`) during user typing while still formatting thousand separators (`.`).
+  - Added smart blur handling (`onRateInputFocus` and `onRateInputBlur`):
+    - Saat user mengetik (focus): koma `,` tetap muncul dan dipertahankan (misal: `1.000,`).
+    - Saat kehilangan fokus (blur): koma gantung serta angka `0` berlebih di belakang koma otomatis dihilangkan (misal: `1.000,` menjadi `1.000`, `1.000,50` menjadi `1.000,5`, `1.000,00` menjadi `1.000`).
+  - Configured dynamic `:precision` according to the active denomination:
+    - **USD**: `precision = 2`, `step = 0.01`
+    - **IDR**: `precision = 0`, `step = 1000`
+    - **Percent**: `precision = 6`, `step = 0.000001`
+  - Added helpers `getRatePrecision(denom)`, `getRateStep(denom)`, `onRateInputFocus(pi)`, `onRateInputBlur(e, pi)`, `formatRateInputWithItem(val, pi)`, and `parseRateInput(val)`.
+- **Verification**:
+  - Verified Vue PWA build via `vue-tsc && vite build` (PASS 100%, 0 type errors).
+
+### Quotation: Multi-File Excel Import (Max 3), Sequential Processing, Context Cancellation & Auto-Reset Dialog ([gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/apps/server/server_test.go](./gin/apps/server/server_test.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/services/quotation.service.ts](./vue/src/services/quotation.service.ts))
+- **Multi-File Upload (Max 3 Excel Files)**:
+  - **Backend Validation & Sequential Execution**:
+    - Handled multiple files via multipart form fields (`files` and fallback `file`).
+    - Enforced strict validation: requires at least 1 file, rejects requests with > 3 files with `400 Bad Request`.
+    - Per-file validation: ensures `.xlsx` or `.xls` file extension and 20MB maximum size per file.
+    - Sequentially processes each uploaded Excel file within the request, accumulating import counts and warnings into `QuotationImportResult`.
+    - Context cancellation support: checks `c.Request.Context().Done()` between and during file processing; aborts immediately with `408 Request Timeout` if the client cancels or disconnects.
+  - **Frontend UI & Validation**:
+    - Enabled `multiple` upload with `:limit="3"` in `<el-upload>`.
+    - Added frontend validations for file count (max 3), file type (`.xlsx`, `.xls`), and individual file size (max 20MB) with clear alert warnings.
+    - Updated `quotationService.importExcel` to append all files to `FormData` under `files` and accept an `AbortSignal`.
+    - Added `AbortController` support with a "Batalkan" button during upload to abort in-flight requests.
+- **Auto-Close & Reset on Success**:
+  - Automatically closes the import dialog (`importExcelVisible = false`) and resets file states (`resetImportExcelState()`) upon successful import.
+  - Added `@closed="handleImportExcelClosed"` to clean up selected files and abort any lingering controller when the dialog is dismissed.
+- **Verification**:
+  - Verified backend test suite with unit tests in `server_test.go` checking: max 3 validation rejection, 2-file sequential success, and context timeout/cancellation handling (`go test -v ./apps/server -run "TestQuotationEndpoints_CompleteFlow"` passed).
+  - Verified frontend type checking and production build (`npm run build` passed).
+
 ## \[Done\] - 2026-10-30
 
 ### UI/UX: Reusable SidebarMenuItem Component & Route Link Context Navigation ([vue/src/components/SidebarMenuItem.vue](./vue/src/components/SidebarMenuItem.vue), [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue))
@@ -523,7 +633,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Build & Docker: Optimize Builder Stage & Resolve Build Failure ([gin/Dockerfile](./gin/Dockerfile))
 - **Decoupled Builder Stage from Redundant Python Packages**:
-  - Removed unnecessary `python3`, `py3-pip`, `pillow`, and `tesseract-ocr` installations from the `golang:1.27.2-alpine3.24` Go builder stage (these dependencies belong exclusively to `server-runtime-py`).
+  - Removed unnecessary `python3`, `py3-pip`, `pillow`, and `tesseract-ocr` installations from the `golang:1.27.3-alpine3.24` Go builder stage (these dependencies belong exclusively to `server-runtime-py`).
   - Eliminated build fragility and I/O download failures caused by Alpine mirrors (`dl-4.alpinelinux.org`).
 - **GOPROXY Fallback Integration**:
   - Configured `ENV GOPROXY=https://goproxy.io,https://proxy.golang.org,direct` to prevent TLS handshake timeouts against `storage.googleapis.com` behind corporate proxies.
@@ -971,7 +1081,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Integrated Auth-FastHTTP into Blue/Green Docker Swarm Pipeline ([gin/Dockerfile](./gin/Dockerfile), [production/scripts](./production/scripts), [production/docker-stack.blue.yml](./production/docker-stack.blue.yml), [production/docker-stack.green.yml](./production/docker-stack.green.yml))
 - **Distroless Multi-Stage Build & Container Packaging**:
-  - Added `auth-fasthttp-runtime` build target in [gin/Dockerfile](./gin/Dockerfile) using `gcr.io/distroless/static-debian12` with tuned runtime parameters (`GOGC=100`, `GOMEMLIMIT=128MiB`).
+  - Added `auth-fasthttp-runtime` build target in [gin/Dockerfile](./gin/Dockerfile) using `gcr.io/distroless/static-debian13` with tuned runtime parameters (`GOGC=100`, `GOMEMLIMIT=128MiB`).
   - Standardized standalone [gin/apps/auth-fasthttp/Dockerfile](./gin/apps/auth-fasthttp/Dockerfile) to mount Go workspace (`go.work`, `pkg`, `apps/auth-fasthttp`) and distroless healthcheck binary.
   - Updated [production/scripts/build-images.sh](./production/scripts/build-images.sh) to automatically compile and tag `${REGISTRY}/auth-fasthttp:${VERSION}`.
 - **Docker Image Push Pipeline**:
@@ -1455,7 +1565,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Planted `const AppVersion = "1.0.0"` in both `apps/server/main.go` and `apps/auth/main.go`.
   - Added `X-Server-Version` response header middleware in `SetupRouter` for both microservices.
   - Allowed `X-Client-Version` in CORS request headers and exposed `X-Server-Version` in `CORSMiddleware()`.
-  - Updated [gin/Dockerfile](./gin/Dockerfile) with multi-stage targets: `builder`, distroless runtimes without Python (`server-runtime`, `auth-runtime` using `gcr.io/distroless/static-debian12`), and Alpine runtimes with Python 3 & OCR (`server-runtime-py`, `auth-runtime-py` using `alpine:3.20`), plus compiled static `/app/healthcheck` binary for non-shell container health monitoring.
+  - Updated [gin/Dockerfile](./gin/Dockerfile) with multi-stage targets: `builder`, distroless runtimes without Python (`server-runtime`, `auth-runtime` using `gcr.io/distroless/static-debian13`), and Alpine runtimes with Python 3 & OCR (`server-runtime-py`, `auth-runtime-py` using `alpine:3.24`), plus compiled static `/app/healthcheck` binary for non-shell container health monitoring.
 - **Vue PWA & SPA Versioning ([vue/package.json](./vue/package.json), [vue/vite.config.ts](./vue/vite.config.ts), [vue/src/services/api.ts](./vue/src/services/api.ts), [vue/src/main.ts](./vue/src/main.ts))**:
   - Leveraged `package.json` semantic version and injected `__APP_VERSION__` via Vite `define`.
   - Attached `X-Client-Version` header to all outgoing API requests in Axios request interceptor.

@@ -12,8 +12,8 @@
           </template>
         </el-input>
 
-        <el-select v-model="filter.kurs" placeholder="Filter by Kurs" clearable class="kurs-select"
-          tabindex="2" @change="handleSearch">
+        <el-select v-model="filter.kurs" placeholder="Filter by Kurs" clearable class="kurs-select" tabindex="2"
+          @change="handleSearch">
           <el-option label="All Kurs Rates" value="" />
           <el-option label="KMK (Kementerian Keuangan)" value="kmk" />
           <el-option label="JISDOR (Bank Indonesia)" value="jisdor" />
@@ -161,7 +161,8 @@
       :width="isMobile ? '92%' : '540px'" destroy-on-close class="client-modal">
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="client-form">
         <el-form-item label="Company / Client Name" prop="nama">
-          <el-input v-model="form.nama" placeholder="e.g. PT Mitra Logistik Utama" maxlength="255" show-word-limit tabindex="10" />
+          <el-input v-model="form.nama" placeholder="e.g. PT Mitra Logistik Utama" maxlength="255" show-word-limit
+            tabindex="10" />
         </el-form-item>
 
         <el-form-item label="NPWP (Tax Identification)" prop="npwp">
@@ -191,12 +192,13 @@
         </el-form-item>
 
         <el-form-item v-if="form.weight_type === 'troyounce'" label="Troy Ounce Rate (per Kg)" prop="troyounce_rate">
-          <el-input-number v-model="form.troyounce_rate" :precision="3" :step="0.001" :min="0" placeholder="32.151"
-            style="width: 100%" tabindex="15" />
+          <el-input-number v-model="form.troyounce_rate" :precision="3" :step="0.001" :min="32.001" :max="32.700"
+            placeholder="32.151" style="width: 100%" tabindex="15" />
         </el-form-item>
 
         <el-form-item label="Instruction Combine Mode" prop="inst_combine">
-          <el-select v-model="form.inst_combine" placeholder="None (Default)" clearable style="width: 100%" tabindex="16">
+          <el-select v-model="form.inst_combine" placeholder="None (Default)" clearable style="width: 100%"
+            tabindex="16">
             <el-option label="None (Default)" :value="null" />
             <el-option label="Split Flat (split_flat)" value="split_flat" />
             <el-option label="Base + Additional (base_additional)" value="base_additional" />
@@ -313,14 +315,14 @@ const rules: FormRules = {
     {
       validator: (_rule, value, callback) => {
         if (form.weight_type === 'troyounce') {
-          if (value === null || value === undefined || value <= 0) {
-            callback(new Error('Troy ounce rate must be greater than 0'))
+          if (value === null || value === undefined || value <= 3) {
+            callback(new Error('Troy ounce rate must be greater than 3'))
             return
           }
         }
         callback()
       },
-      trigger: 'change',
+      trigger: ['blur', 'change'],
     },
   ],
 }
@@ -352,7 +354,7 @@ function getWeightTagType(w: WeightType): 'primary' | 'success' | 'warning' | 'i
 }
 
 function handleWeightTypeChange(val: WeightType) {
-  if (val === 'troyounce' && (!form.troyounce_rate || form.troyounce_rate <= 0)) {
+  if (val === 'troyounce' && (!form.troyounce_rate || form.troyounce_rate <= 32 || form.troyounce_rate >= 33)) {
     form.troyounce_rate = 32.151
   }
 }

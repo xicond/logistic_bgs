@@ -271,13 +271,8 @@
                 <span v-else-if="row._orNumbers.length <= 3">{{ row._orNumbers.join(', ') }}</span>
                 <span v-else class="or-cell-collapsed">
                   {{ row._orNumbers.slice(0, 3).join(', ') }}
-                  <el-button
-                    type="primary"
-                    link
-                    size="small"
-                    class="or-more-btn font-mono"
-                    @click.stop="openOrNumbersModal(row)"
-                  >
+                  <el-button type="primary" link size="small" class="or-more-btn font-mono"
+                    @click.stop="openOrNumbersModal(row)">
                     +{{ row._orNumbers.length - 3 }} more
                   </el-button>
                 </span>
@@ -318,16 +313,10 @@
                 <td v-else class="text-right font-mono" :class="{ 'vat-novat-bg': isMixedVAT }">
                   <div
                     v-if="col.toLowerCase().includes('insurance') && row.insurance_details && row.insurance_details.length > 0"
-                    class="insurance-cell-wrapper"
-                  >
+                    class="insurance-cell-wrapper">
                     <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}</span>
-                    <el-tag
-                      size="small"
-                      type="warning"
-                      effect="dark"
-                      class="pointer insurance-badge"
-                      @click.stop="openInsuranceModal(row)"
-                    >
+                    <el-tag size="small" type="warning" effect="dark" class="pointer insurance-badge"
+                      @click.stop="openInsuranceModal(row)">
                       Detail
                     </el-tag>
                   </div>
@@ -350,16 +339,10 @@
                 <td v-else class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
                   <div
                     v-if="col.toLowerCase().includes('insurance') && row.insurance_details && row.insurance_details.length > 0"
-                    class="insurance-cell-wrapper"
-                  >
+                    class="insurance-cell-wrapper">
                     <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}</span>
-                    <el-tag
-                      size="small"
-                      type="warning"
-                      effect="dark"
-                      class="pointer insurance-badge"
-                      @click.stop="openInsuranceModal(row)"
-                    >
+                    <el-tag size="small" type="warning" effect="dark" class="pointer insurance-badge"
+                      @click.stop="openInsuranceModal(row)">
                       Detail
                     </el-tag>
                   </div>
@@ -382,16 +365,10 @@
                 <td v-else class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
                   <div
                     v-if="col.toLowerCase().includes('insurance') && row.insurance_details && row.insurance_details.length > 0"
-                    class="insurance-cell-wrapper"
-                  >
+                    class="insurance-cell-wrapper">
                     <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), proformaResult.currency) }}</span>
-                    <el-tag
-                      size="small"
-                      type="warning"
-                      effect="dark"
-                      class="pointer insurance-badge"
-                      @click.stop="openInsuranceModal(row)"
-                    >
+                    <el-tag size="small" type="warning" effect="dark" class="pointer insurance-badge"
+                      @click.stop="openInsuranceModal(row)">
                       Detail
                     </el-tag>
                   </div>
@@ -822,21 +799,16 @@
           </span>
           to
           <span class="font-bold font-mono">
-            {{ tablePageSize === -1 ? proformaResult.rows.length : Math.min(tablePage * tablePageSize, proformaResult.rows.length) }}
+            {{ tablePageSize === -1 ? proformaResult.rows.length : Math.min(tablePage * tablePageSize,
+              proformaResult.rows.length) }}
           </span>
           of
           <span class="font-bold font-mono">{{ proformaResult.rows.length }}</span>
           activities
         </div>
-        <el-pagination
-          v-model:current-page="tablePage"
-          v-model:page-size="tablePageSize"
-          :page-sizes="[25, 50, 100, 200, 500, -1]"
-          layout="total, sizes, prev, pager, next, jumper"
-          :total="proformaResult.rows.length"
-          background
-          size="small"
-        />
+        <el-pagination v-model:current-page="tablePage" v-model:page-size="tablePageSize"
+          :page-sizes="[25, 50, 100, 200, 500, -1]" layout="total, sizes, prev, pager, next, jumper"
+          :total="proformaResult.rows.length" background size="small" />
       </div>
     </div>
 
@@ -857,8 +829,8 @@
     <el-dialog v-model="invoiceDialogVisible" title="Generate & Freeze Invoice" width="540px" destroy-on-close
       class="custom-invoice-dialog">
       <div v-loading="invoiceSubmitting" class="invoice-dialog-content">
-        <div class="invoice-summary-preview glass-panel"
-          style="padding: 12px 16px; margin-bottom: 16px; background: rgba(248, 250, 252, 0.8);">
+        <div class="invoice-summary-preview"
+          style="padding: 12px 16px; margin-bottom: 16px; background: var(--bg-box, rgba(0, 0, 0, 0.04)); border: 1px solid var(--border-color); border-radius: 8px;">
           <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
             <span style="font-size: 12px; color: var(--el-text-color-secondary);">Client:</span>
             <span class="font-bold" style="font-size: 13px;">{{ proformaResult?.client_name }}</span>
@@ -875,7 +847,7 @@
             </el-tag>
           </div>
           <div
-            style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; border-top: 1px dashed rgba(150, 150, 150, 0.2); padding-top: 8px;">
+            style="display: flex; justify-content: space-between; align-items: center; margin-top: 8px; border-top: 1px dashed var(--border-color); padding-top: 8px;">
             <span style="font-size: 12px; font-weight: 600; color: var(--el-text-color-primary);">Estimated Total to
               Freeze:</span>
             <span class="font-mono font-bold text-primary" style="font-size: 15px;">
@@ -912,36 +884,21 @@
     </el-dialog>
 
     <!-- Singleton Modal: OR Numbers List -->
-    <el-dialog
-      v-model="orModalVisible"
-      title="Official Receipt (OR) Numbers"
-      width="440px"
-      destroy-on-close
-      append-to-body
-      class="or-numbers-dialog"
-    >
+    <el-dialog v-model="orModalVisible" title="Official Receipt (OR) Numbers" width="440px" destroy-on-close
+      append-to-body class="or-numbers-dialog">
       <div v-if="activeOrRow" class="or-modal-body">
         <div class="or-modal-header">
           <span class="text-secondary font-mono" style="font-size: 13px;">
             Instruction #{{ activeOrRow.instruction_no }} (Total {{ activeOrRow._orNumbers?.length || 0 }})
           </span>
-          <el-button
-            size="small"
-            plain
-            type="primary"
-            @click="copyToClipboard((activeOrRow._orNumbers || []).join('\n'))"
-          >
+          <el-button size="small" plain type="primary"
+            @click="copyToClipboard((activeOrRow._orNumbers || []).join('\n'))">
             Copy All
           </el-button>
         </div>
         <div class="or-tags-scroll">
-          <span
-            v-for="(orNum, oIdx) in activeOrRow._orNumbers"
-            :key="oIdx"
-            class="or-tag font-mono pointer"
-            title="Click to copy"
-            @click="copyToClipboard(orNum)"
-          >
+          <span v-for="(orNum, oIdx) in activeOrRow._orNumbers" :key="oIdx" class="or-tag font-mono pointer"
+            title="Click to copy" @click="copyToClipboard(orNum)">
             {{ orNum }}
           </span>
         </div>
@@ -954,14 +911,8 @@
     </el-dialog>
 
     <!-- Singleton Modal: Insurance Breakdown -->
-    <el-dialog
-      v-model="insuranceModalVisible"
-      title="Insurance Calculation Breakdown"
-      width="640px"
-      destroy-on-close
-      append-to-body
-      class="insurance-breakdown-dialog"
-    >
+    <el-dialog v-model="insuranceModalVisible" title="Insurance Calculation Breakdown" width="640px" destroy-on-close
+      append-to-body class="insurance-breakdown-dialog">
       <div v-if="activeInsuranceRow" class="insurance-modal-body">
         <div class="insurance-modal-subtitle">
           Activity Instruction: <strong class="font-mono">#{{ activeInsuranceRow.instruction_no }}</strong>
@@ -986,14 +937,17 @@
               <td class="text-right font-mono">{{ formatNumber(ins.exchange_rate, 0) }}</td>
               <td class="text-right font-mono">{{ formatNumber(ins.amount_idr, 0) }}</td>
               <td class="text-center font-mono font-bold">{{ (ins.insurance_rate * 100).toFixed(2) }}%</td>
-              <td class="text-right font-mono font-bold text-amber-600">{{ formatNumber(ins.insurance_amount_idr, 0) }}</td>
+              <td class="text-right font-mono font-bold text-amber-600">{{ formatNumber(ins.insurance_amount_idr, 0) }}
+              </td>
             </tr>
           </tbody>
           <tfoot>
             <tr>
               <td colspan="5" class="font-bold text-right">Total Insurance (IDR):</td>
               <td class="text-right font-mono font-bold text-amber-600">
-                Rp {{ formatNumber(activeInsuranceRow.insurance_details?.reduce((s, d) => s + (d.insurance_amount_idr || 0), 0) || 0, 0) }}
+                Rp {{formatNumber(activeInsuranceRow.insurance_details?.reduce((s, d) => s + (d.insurance_amount_idr ||
+                  0),
+                0) || 0, 0) }}
               </td>
             </tr>
           </tfoot>
@@ -1351,540 +1305,540 @@ async function submitGenerateInvoice() {
 }
 
 // Auto-detect VAT inclusion categorization
-    const weightHeaderLabel = computed(() => {
-      const wType = proformaResult.value?.client?.weight_type || selectedClient.value?.weight_type
-      if (wType === 'troyounce') {
-        return 'Weight (Tr.Oz)'
+const weightHeaderLabel = computed(() => {
+  const wType = proformaResult.value?.client?.weight_type || selectedClient.value?.weight_type
+  if (wType === 'troyounce') {
+    return 'Weight (Tr.Oz)'
+  }
+  return 'Weight (Kg)'
+})
+
+const noVATCols = computed(() => {
+  if (!proformaResult.value) return []
+  return proformaResult.value.no_vat_columns || []
+})
+
+const vat11Cols = computed(() => {
+  if (!proformaResult.value) return []
+  return proformaResult.value.vat_1_1_columns || []
+})
+
+const vatStandardCols = computed(() => {
+  if (!proformaResult.value) return []
+  return proformaResult.value.vat_11_columns || []
+})
+
+const hasVAT1_1 = computed(() => vat11Cols.value.length > 0)
+const hasVAT11 = computed(() => vatStandardCols.value.length > 0)
+const hasAnyVAT = computed(() => hasVAT1_1.value || hasVAT11.value)
+
+const isMixedVAT = computed(() => {
+  let count = 0
+  if (noVATCols.value.length > 0) count++
+  if (vat11Cols.value.length > 0) count++
+  if (vatStandardCols.value.length > 0) count++
+  return count > 1
+})
+
+// Trip column helpers
+function isTripCol(colName: string): boolean {
+  if (!proformaResult.value) return false
+  const found = proformaResult.value.charge_columns?.find((c) => c.charge_name === colName)
+  return Boolean(found?.charge_matrix === 'per_trip' || (found?.sub_columns && found.sub_columns.length > 0))
+}
+
+const hasTripCol = computed(() => {
+  if (!proformaResult.value) return false
+  return (proformaResult.value.charge_columns || []).some(
+    (c) => c.charge_matrix === 'per_trip' || (c.sub_columns && c.sub_columns.length > 0)
+  )
+})
+
+function getVATColsColspan(cols: string[] | undefined): number {
+  if (!cols) return 0
+  let count = 0
+  for (const c of cols) {
+    count += isTripCol(c) ? 2 : 1
+  }
+  return count
+}
+
+function getChargeTripVal(chargeObj: any, subCol: 'Collect' | 'Delivery'): number {
+  if (!chargeObj) return 0
+  if (typeof chargeObj === 'object' && chargeObj !== null) {
+    return Number(chargeObj[subCol]) || 0
+  }
+  return 0
+}
+
+function getScalarChargeVal(chargeObj: any): number {
+  if (!chargeObj) return 0
+  if (typeof chargeObj === 'number') return chargeObj
+  if (typeof chargeObj === 'object' && chargeObj !== null) {
+    return (Number(chargeObj.Collect) || 0) + (Number(chargeObj.Delivery) || 0)
+  }
+  return 0
+}
+
+// Per-column VAT 1.1% and Total helpers for active currency
+function getColVat1_1(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const rawVal = proformaResult.value.summary?.column_totals?.[col]
+  const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round(colVal * 0.011 * 100) / 100
+  }
+  return Math.ceil(colVal * 0.011)
+}
+
+function getColTotal1_1(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const rawVal = proformaResult.value.summary?.column_totals?.[col]
+  const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
+  const vat = getColVat1_1(col, subCol)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round((colVal + vat) * 100) / 100
+  }
+  return colVal + vat
+}
+
+// Per-column VAT 11% and Total helpers for active currency
+function getColVat11(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const rawVal = proformaResult.value.summary?.column_totals?.[col]
+  const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round(colVal * 0.11 * 100) / 100
+  }
+  return Math.ceil(colVal * 0.11)
+}
+
+function getColTotal11(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const rawVal = proformaResult.value.summary?.column_totals?.[col]
+  const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
+  const vat = getColVat11(col, subCol)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round((colVal + vat) * 100) / 100
+  }
+  return colVal + vat
+}
+
+// Subtotal, VAT 1.1%, VAT 11%, and Total calculations for active currency
+const subtotal = computed(() => {
+  if (!proformaResult.value) return 0
+  return proformaResult.value.summary.grand_total
+})
+
+const vat1_1Amount = computed(() => {
+  if (!proformaResult.value || !hasVAT1_1.value) return 0
+  const sum = vat11Cols.value.reduce((s, col) => {
+    if (isTripCol(col)) {
+      return s + getColVat1_1(col, 'Collect') + getColVat1_1(col, 'Delivery')
+    }
+    return s + getColVat1_1(col)
+  }, 0)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round(sum * 100) / 100
+  }
+  return Math.ceil(sum)
+})
+
+const vat11Amount = computed(() => {
+  if (!proformaResult.value || !hasVAT11.value) return 0
+  const sum = vatStandardCols.value.reduce((s, col) => {
+    if (isTripCol(col)) {
+      return s + getColVat11(col, 'Collect') + getColVat11(col, 'Delivery')
+    }
+    return s + getColVat11(col)
+  }, 0)
+  if (proformaResult.value.currency === 'USD') {
+    return Math.round(sum * 100) / 100
+  }
+  return Math.ceil(sum)
+})
+
+const finalTotal = computed(() => {
+  if (!proformaResult.value) return 0
+  if (hasAnyVAT.value) {
+    if (proformaResult.value.currency === 'USD') {
+      return Math.round((subtotal.value + vat1_1Amount.value + vat11Amount.value) * 100) / 100
+    }
+    return subtotal.value + vat1_1Amount.value + vat11Amount.value
+  }
+  return subtotal.value
+})
+
+// Converted IDR helpers (for dual footer when currency === 'USD')
+function getColSubtotalIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const rate = proformaResult.value.exchange_rate || 0
+  const rawVal = proformaResult.value.summary?.column_totals?.[col]
+  let colVal = 0
+  if (subCol) {
+    colVal = getChargeTripVal(rawVal, subCol)
+  } else {
+    colVal = getScalarChargeVal(rawVal)
+  }
+  return Math.round(colVal * rate)
+}
+
+function getColVat1_1IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const subIDR = getColSubtotalIDR(col, subCol)
+  return Math.ceil(subIDR * 0.011)
+}
+
+function getColTotal1_1IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  return getColSubtotalIDR(col, subCol) + getColVat1_1IDR(col, subCol)
+}
+
+function getColVat11IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  const subIDR = getColSubtotalIDR(col, subCol)
+  return Math.ceil(subIDR * 0.11)
+}
+
+function getColTotal11IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
+  if (!proformaResult.value) return 0
+  return getColSubtotalIDR(col, subCol) + getColVat11IDR(col, subCol)
+}
+
+const subtotalIDR = computed(() => {
+  if (!proformaResult.value) return 0
+  if (proformaResult.value.summary.grand_total_idr !== undefined) {
+    return proformaResult.value.summary.grand_total_idr
+  }
+  return Math.round(subtotal.value * (proformaResult.value.exchange_rate || 0))
+})
+
+const vat1_1InIDR = computed(() => {
+  if (!proformaResult.value || !hasVAT1_1.value) return 0
+  return vat11Cols.value.reduce((s, col) => {
+    if (isTripCol(col)) {
+      return s + getColVat1_1IDR(col, 'Collect') + getColVat1_1IDR(col, 'Delivery')
+    }
+    return s + getColVat1_1IDR(col)
+  }, 0)
+})
+
+const vat11InIDR = computed(() => {
+  if (!proformaResult.value || !hasVAT11.value) return 0
+  return vatStandardCols.value.reduce((s, col) => {
+    if (isTripCol(col)) {
+      return s + getColVat11IDR(col, 'Collect') + getColVat11IDR(col, 'Delivery')
+    }
+    return s + getColVat11IDR(col)
+  }, 0)
+})
+
+const finalTotalIDR = computed(() => {
+  if (!proformaResult.value) return 0
+  if (hasAnyVAT.value) {
+    return subtotalIDR.value + vat1_1InIDR.value + vat11InIDR.value
+  }
+  return subtotalIDR.value
+})
+
+let currentAbortController: AbortController | null = null
+let clientLookupAbortController: AbortController | null = null
+
+async function fetchClients(page = 1, search = '') {
+  if (clientLookupAbortController) {
+    clientLookupAbortController.abort()
+  }
+  clientLookupAbortController = new AbortController()
+  const controller = clientLookupAbortController
+
+  clientLoading.value = true
+  try {
+    const res = await clientService.list({ page, limit: 10, search }, controller.signal)
+    if (res.data && res.data.items) {
+      let items = res.data.items
+      clientPage.value = res.data.page || page
+      clientTotal.value = res.data.total || 0
+      clientSearch.value = search
+      if (selectedClient.value && !items.some((c) => c.client_id === selectedClient.value?.client_id)) {
+        items = [selectedClient.value, ...items]
       }
-      return 'Weight (Kg)'
+      clients.value = items
+    }
+  } catch (err) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
+    console.error('Failed to load client options:', err)
+  } finally {
+    if (clientLookupAbortController === controller) {
+      clientLoading.value = false
+    }
+  }
+}
+
+function handleClientSearch(query: string) {
+  fetchClients(1, query)
+}
+
+function handleClientClear() {
+  selectedClient.value = null
+  filter.value.client_id = null
+  filter.value.client_name = ''
+  selectedActivityIds.value = []
+  fetchClients(1, '')
+}
+
+function prevClientPage() {
+  if (clientPage.value > 1) {
+    fetchClients(clientPage.value - 1, clientSearch.value)
+  }
+}
+
+function nextClientPage() {
+  if (clientPage.value < totalClientPages.value) {
+    fetchClients(clientPage.value + 1, clientSearch.value)
+  }
+}
+
+function handleClientChange(clientId: number | null) {
+  selectedActivityIds.value = []
+  if (!clientId) {
+    selectedClient.value = null
+    filter.value.client_name = ''
+    return
+  }
+  const found = clients.value.find((c: Client) => c.client_id === clientId)
+  if (found) {
+    selectedClient.value = found
+    filter.value.client_name = found.nama
+  }
+}
+
+async function handleGenerate() {
+  if (!filter.value.start_date || !filter.value.due_date) {
+    ElMessage.warning('Please select Due Date Range')
+    return
+  }
+  /* if (!filter.value.client_id && !filter.value.client_name) {
+    ElMessage.warning('Please select a Client')
+    return
+  } */
+
+  if (currentAbortController) {
+    currentAbortController.abort()
+  }
+  currentAbortController = new AbortController()
+  const controller = currentAbortController
+
+  loading.value = true
+  try {
+    const res = await proformaService.generate(filter.value, controller.signal, {
+      priority: 'high'
     })
-
-    const noVATCols = computed(() => {
-      if (!proformaResult.value) return []
-      return proformaResult.value.no_vat_columns || []
-    })
-
-    const vat11Cols = computed(() => {
-      if (!proformaResult.value) return []
-      return proformaResult.value.vat_1_1_columns || []
-    })
-
-    const vatStandardCols = computed(() => {
-      if (!proformaResult.value) return []
-      return proformaResult.value.vat_11_columns || []
-    })
-
-    const hasVAT1_1 = computed(() => vat11Cols.value.length > 0)
-    const hasVAT11 = computed(() => vatStandardCols.value.length > 0)
-    const hasAnyVAT = computed(() => hasVAT1_1.value || hasVAT11.value)
-
-    const isMixedVAT = computed(() => {
-      let count = 0
-      if (noVATCols.value.length > 0) count++
-      if (vat11Cols.value.length > 0) count++
-      if (vatStandardCols.value.length > 0) count++
-      return count > 1
-    })
-
-    // Trip column helpers
-    function isTripCol(colName: string): boolean {
-      if (!proformaResult.value) return false
-      const found = proformaResult.value.charge_columns?.find((c) => c.charge_name === colName)
-      return Boolean(found?.charge_matrix === 'per_trip' || (found?.sub_columns && found.sub_columns.length > 0))
-    }
-
-    const hasTripCol = computed(() => {
-      if (!proformaResult.value) return false
-      return (proformaResult.value.charge_columns || []).some(
-        (c) => c.charge_matrix === 'per_trip' || (c.sub_columns && c.sub_columns.length > 0)
-      )
-    })
-
-    function getVATColsColspan(cols: string[] | undefined): number {
-      if (!cols) return 0
-      let count = 0
-      for (const c of cols) {
-        count += isTripCol(c) ? 2 : 1
-      }
-      return count
-    }
-
-    function getChargeTripVal(chargeObj: any, subCol: 'Collect' | 'Delivery'): number {
-      if (!chargeObj) return 0
-      if (typeof chargeObj === 'object' && chargeObj !== null) {
-        return Number(chargeObj[subCol]) || 0
-      }
-      return 0
-    }
-
-    function getScalarChargeVal(chargeObj: any): number {
-      if (!chargeObj) return 0
-      if (typeof chargeObj === 'number') return chargeObj
-      if (typeof chargeObj === 'object' && chargeObj !== null) {
-        return (Number(chargeObj.Collect) || 0) + (Number(chargeObj.Delivery) || 0)
-      }
-      return 0
-    }
-
-    // Per-column VAT 1.1% and Total helpers for active currency
-    function getColVat1_1(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      const rawVal = proformaResult.value.summary?.column_totals?.[col]
-      const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
-      if (proformaResult.value.currency === 'USD') {
-        return Math.round(colVal * 0.011 * 100) / 100
-      }
-      return Math.ceil(colVal * 0.011)
-    }
-
-    function getColTotal1_1(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      const rawVal = proformaResult.value.summary?.column_totals?.[col]
-      const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
-      const vat = getColVat1_1(col, subCol)
-      if (proformaResult.value.currency === 'USD') {
-        return Math.round((colVal + vat) * 100) / 100
-      }
-      return colVal + vat
-    }
-
-    // Per-column VAT 11% and Total helpers for active currency
-    function getColVat11(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      const rawVal = proformaResult.value.summary?.column_totals?.[col]
-      const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
-      if (proformaResult.value.currency === 'USD') {
-        return Math.round(colVal * 0.11 * 100) / 100
-      }
-      return Math.ceil(colVal * 0.11)
-    }
-
-    function getColTotal11(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      const rawVal = proformaResult.value.summary?.column_totals?.[col]
-      const colVal = subCol ? getChargeTripVal(rawVal, subCol) : getScalarChargeVal(rawVal)
-      const vat = getColVat11(col, subCol)
-      if (proformaResult.value.currency === 'USD') {
-        return Math.round((colVal + vat) * 100) / 100
-      }
-      return colVal + vat
-    }
-
-    // Subtotal, VAT 1.1%, VAT 11%, and Total calculations for active currency
-    const subtotal = computed(() => {
-      if (!proformaResult.value) return 0
-      return proformaResult.value.summary.grand_total
-    })
-
-    const vat1_1Amount = computed(() => {
-      if (!proformaResult.value || !hasVAT1_1.value) return 0
-      const sum = vat11Cols.value.reduce((s, col) => {
-        if (isTripCol(col)) {
-          return s + getColVat1_1(col, 'Collect') + getColVat1_1(col, 'Delivery')
-        }
-        return s + getColVat1_1(col)
-      }, 0)
-      if (proformaResult.value.currency === 'USD') {
-        return Math.round(sum * 100) / 100
-      }
-      return Math.ceil(sum)
-    })
-
-    const vat11Amount = computed(() => {
-      if (!proformaResult.value || !hasVAT11.value) return 0
-      const sum = vatStandardCols.value.reduce((s, col) => {
-        if (isTripCol(col)) {
-          return s + getColVat11(col, 'Collect') + getColVat11(col, 'Delivery')
-        }
-        return s + getColVat11(col)
-      }, 0)
-      if (proformaResult.value.currency === 'USD') {
-        return Math.round(sum * 100) / 100
-      }
-      return Math.ceil(sum)
-    })
-
-    const finalTotal = computed(() => {
-      if (!proformaResult.value) return 0
-      if (hasAnyVAT.value) {
-        if (proformaResult.value.currency === 'USD') {
-          return Math.round((subtotal.value + vat1_1Amount.value + vat11Amount.value) * 100) / 100
-        }
-        return subtotal.value + vat1_1Amount.value + vat11Amount.value
-      }
-      return subtotal.value
-    })
-
-    // Converted IDR helpers (for dual footer when currency === 'USD')
-    function getColSubtotalIDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      const rate = proformaResult.value.exchange_rate || 0
-      const rawVal = proformaResult.value.summary?.column_totals?.[col]
-      let colVal = 0
-      if (subCol) {
-        colVal = getChargeTripVal(rawVal, subCol)
-      } else {
-        colVal = getScalarChargeVal(rawVal)
-      }
-      return Math.round(colVal * rate)
-    }
-
-    function getColVat1_1IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      const subIDR = getColSubtotalIDR(col, subCol)
-      return Math.ceil(subIDR * 0.011)
-    }
-
-    function getColTotal1_1IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      return getColSubtotalIDR(col, subCol) + getColVat1_1IDR(col, subCol)
-    }
-
-    function getColVat11IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      const subIDR = getColSubtotalIDR(col, subCol)
-      return Math.ceil(subIDR * 0.11)
-    }
-
-    function getColTotal11IDR(col: string, subCol?: 'Collect' | 'Delivery'): number {
-      if (!proformaResult.value) return 0
-      return getColSubtotalIDR(col, subCol) + getColVat11IDR(col, subCol)
-    }
-
-    const subtotalIDR = computed(() => {
-      if (!proformaResult.value) return 0
-      if (proformaResult.value.summary.grand_total_idr !== undefined) {
-        return proformaResult.value.summary.grand_total_idr
-      }
-      return Math.round(subtotal.value * (proformaResult.value.exchange_rate || 0))
-    })
-
-    const vat1_1InIDR = computed(() => {
-      if (!proformaResult.value || !hasVAT1_1.value) return 0
-      return vat11Cols.value.reduce((s, col) => {
-        if (isTripCol(col)) {
-          return s + getColVat1_1IDR(col, 'Collect') + getColVat1_1IDR(col, 'Delivery')
-        }
-        return s + getColVat1_1IDR(col)
-      }, 0)
-    })
-
-    const vat11InIDR = computed(() => {
-      if (!proformaResult.value || !hasVAT11.value) return 0
-      return vatStandardCols.value.reduce((s, col) => {
-        if (isTripCol(col)) {
-          return s + getColVat11IDR(col, 'Collect') + getColVat11IDR(col, 'Delivery')
-        }
-        return s + getColVat11IDR(col)
-      }, 0)
-    })
-
-    const finalTotalIDR = computed(() => {
-      if (!proformaResult.value) return 0
-      if (hasAnyVAT.value) {
-        return subtotalIDR.value + vat1_1InIDR.value + vat11InIDR.value
-      }
-      return subtotalIDR.value
-    })
-
-    let currentAbortController: AbortController | null = null
-    let clientLookupAbortController: AbortController | null = null
-
-    async function fetchClients(page = 1, search = '') {
-      if (clientLookupAbortController) {
-        clientLookupAbortController.abort()
-      }
-      clientLookupAbortController = new AbortController()
-      const controller = clientLookupAbortController
-
-      clientLoading.value = true
-      try {
-        const res = await clientService.list({ page, limit: 10, search }, controller.signal)
-        if (res.data && res.data.items) {
-          let items = res.data.items
-          clientPage.value = res.data.page || page
-          clientTotal.value = res.data.total || 0
-          clientSearch.value = search
-          if (selectedClient.value && !items.some((c) => c.client_id === selectedClient.value?.client_id)) {
-            items = [selectedClient.value, ...items]
-          }
-          clients.value = items
-        }
-      } catch (err) {
-        if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
-        console.error('Failed to load client options:', err)
-      } finally {
-        if (clientLookupAbortController === controller) {
-          clientLoading.value = false
-        }
-      }
-    }
-
-    function handleClientSearch(query: string) {
-      fetchClients(1, query)
-    }
-
-    function handleClientClear() {
-      selectedClient.value = null
-      filter.value.client_id = null
-      filter.value.client_name = ''
-      selectedActivityIds.value = []
-      fetchClients(1, '')
-    }
-
-    function prevClientPage() {
-      if (clientPage.value > 1) {
-        fetchClients(clientPage.value - 1, clientSearch.value)
-      }
-    }
-
-    function nextClientPage() {
-      if (clientPage.value < totalClientPages.value) {
-        fetchClients(clientPage.value + 1, clientSearch.value)
-      }
-    }
-
-    function handleClientChange(clientId: number | null) {
-      selectedActivityIds.value = []
-      if (!clientId) {
-        selectedClient.value = null
-        filter.value.client_name = ''
-        return
-      }
-      const found = clients.value.find((c: Client) => c.client_id === clientId)
-      if (found) {
-        selectedClient.value = found
-        filter.value.client_name = found.nama
-      }
-    }
-
-    async function handleGenerate() {
-      if (!filter.value.start_date || !filter.value.due_date) {
-        ElMessage.warning('Please select Due Date Range')
-        return
-      }
-      /* if (!filter.value.client_id && !filter.value.client_name) {
-        ElMessage.warning('Please select a Client')
-        return
-      } */
-
-      if (currentAbortController) {
-        currentAbortController.abort()
-      }
-      currentAbortController = new AbortController()
-      const controller = currentAbortController
-
-      loading.value = true
-      try {
-        const res = await proformaService.generate(filter.value, controller.signal, {
-          priority: 'high'
-        })
-        if (res.status && res.data) {
-          // Precompute OR numbers array to avoid regex parsing during template render
-          if (res.data.rows) {
-            for (let i = 0; i < res.data.rows.length; i++) {
-              const r = res.data.rows[i]
-              r._orNumbers = parseOrNumbers(r.or_number)
-            }
-          }
-          tablePage.value = 1
-          proformaResult.value = res.data
-          selectedActivityIds.value = res.data.rows.map((r) => r.activity_id)
-
-          // Switch viewMode based on active currency
-          if (res.data.currency === 'IDR') {
-            viewMode.value = 'idr'
-          } else {
-            viewMode.value = 'usd'
-          }
-
-          ElMessage.success(`Proforma generated with ${res.data.rows.length} activity rows`)
-          syncUrl()
-        } else {
-          ElMessage.error(res.message || 'Failed to generate proforma invoice')
-        }
-      } catch (err: any) {
-        if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
-        const msg = err.response?.data?.message || err.message || 'Error generating proforma'
-        ElMessage.error(msg)
-      } finally {
-        if (currentAbortController === controller) {
-          loading.value = false
+    if (res.status && res.data) {
+      // Precompute OR numbers array to avoid regex parsing during template render
+      if (res.data.rows) {
+        for (let i = 0; i < res.data.rows.length; i++) {
+          const r = res.data.rows[i]
+          r._orNumbers = parseOrNumbers(r.or_number)
         }
       }
-    }
-
-    function resetFilter() {
-      filter.value = {
-        client_id: null,
-        client_name: '',
-        start_date: '',
-        due_date: '',
-        shipment: 'domestic',
-        exchange_rate: 17717,
-      }
-      proformaResult.value = null
       tablePage.value = 1
-      selectedActivityIds.value = []
-      invoiceForm.invoice_number = ''
-      invoiceForm.period = ''
-      viewMode.value = 'both'
-      dateRange.value = null
-      syncUrl()
-    }
+      proformaResult.value = res.data
+      selectedActivityIds.value = res.data.rows.map((r) => r.activity_id)
 
-    function formatDate(d: string | null | undefined): string {
-      if (!d) return '-'
-      return d.substring(0, 10)
-    }
-
-    function formatNumber(num: number | null | undefined, decimals = 0): string {
-      if (num === null || num === undefined || isNaN(num)) return '0'
-      return num.toLocaleString('id-ID', {
-        minimumFractionDigits: decimals,
-        maximumFractionDigits: decimals,
-      })
-    }
-
-    function formatWeight(num: number | null | undefined): string {
-      if (num === null || num === undefined || isNaN(num)) return '0'
-      const isTroy = proformaResult.value?.client?.weight_type === 'troyounce' || selectedClient.value?.weight_type === 'troyounce'
-      const dec = isTroy ? 2 : 3
-      return num.toLocaleString('id-ID', {
-        minimumFractionDigits: dec,
-        maximumFractionDigits: dec,
-      })
-    }
-
-    function formatCellCharge(val: number | undefined, currency: string = 'USD'): string {
-      if (val === undefined || val === null || val === 0) return '-'
-      return formatNumber(val, currency === 'USD' ? 2 : 0)
-    }
-
-    function parseOrNumbers(raw?: string): string[] {
-      if (!raw) return []
-      return raw
-        .split(/[,;\n]+/)
-        .map(s => s.trim())
-        .filter(Boolean)
-    }
-
-    function copyToClipboard(text: string) {
-      if (navigator?.clipboard?.writeText) {
-        navigator.clipboard.writeText(text).then(() => {
-          ElMessage.success('Copied to clipboard')
-        }).catch(() => {
-          ElMessage.info(text)
-        })
+      // Switch viewMode based on active currency
+      if (res.data.currency === 'IDR') {
+        viewMode.value = 'idr'
       } else {
-        ElMessage.info(text)
+        viewMode.value = 'usd'
       }
+
+      ElMessage.success(`Proforma generated with ${res.data.rows.length} activity rows`)
+      syncUrl()
+    } else {
+      ElMessage.error(res.message || 'Failed to generate proforma invoice')
     }
-
-    const downloadingExcel = ref(false)
-
-    async function exportToExcel() {
-      if (!proformaResult.value) return
-
-      downloadingExcel.value = true
-      try {
-        const blob = await proformaService.downloadReport(filter.value)
-        const res = proformaResult.value
-        const clientName = (res.client_name || 'report').replace(/[^a-zA-Z0-9_-]/g, '_')
-        const fileName = `Proforma_Invoice_${clientName}_${res.start_date}_to_${res.due_date}.xlsx`
-
-        const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
-        const link = document.createElement('a')
-        link.href = url
-        link.download = fileName
-        document.body.appendChild(link)
-        link.click()
-        document.body.removeChild(link)
-        window.URL.revokeObjectURL(url)
-
-        ElMessage.success('Excel report downloaded successfully')
-      } catch (err: any) {
-        ElMessage.error(err?.response?.data?.message || err?.message || 'Failed to download Excel report')
-      } finally {
-        downloadingExcel.value = false
-      }
+  } catch (err: any) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
+    const msg = err.response?.data?.message || err.message || 'Error generating proforma'
+    ElMessage.error(msg)
+  } finally {
+    if (currentAbortController === controller) {
+      loading.value = false
     }
+  }
+}
+
+function resetFilter() {
+  filter.value = {
+    client_id: null,
+    client_name: '',
+    start_date: '',
+    due_date: '',
+    shipment: 'domestic',
+    exchange_rate: 17717,
+  }
+  proformaResult.value = null
+  tablePage.value = 1
+  selectedActivityIds.value = []
+  invoiceForm.invoice_number = ''
+  invoiceForm.period = ''
+  viewMode.value = 'both'
+  dateRange.value = null
+  syncUrl()
+}
+
+function formatDate(d: string | null | undefined): string {
+  if (!d) return '-'
+  return d.substring(0, 10)
+}
+
+function formatNumber(num: number | null | undefined, decimals = 0): string {
+  if (num === null || num === undefined || isNaN(num)) return '0'
+  return num.toLocaleString('id-ID', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })
+}
+
+function formatWeight(num: number | null | undefined): string {
+  if (num === null || num === undefined || isNaN(num)) return '0'
+  const isTroy = proformaResult.value?.client?.weight_type === 'troyounce' || selectedClient.value?.weight_type === 'troyounce'
+  const dec = isTroy ? 2 : 3
+  return num.toLocaleString('id-ID', {
+    minimumFractionDigits: dec,
+    maximumFractionDigits: dec,
+  })
+}
+
+function formatCellCharge(val: number | undefined, currency: string = 'USD'): string {
+  if (val === undefined || val === null || val === 0) return '-'
+  return formatNumber(val, currency === 'USD' ? 2 : 0)
+}
+
+function parseOrNumbers(raw?: string): string[] {
+  if (!raw) return []
+  return raw
+    .split(/[,;\n]+/)
+    .map(s => s.trim())
+    .filter(Boolean)
+}
+
+function copyToClipboard(text: string) {
+  if (navigator?.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      ElMessage.success('Copied to clipboard')
+    }).catch(() => {
+      ElMessage.info(text)
+    })
+  } else {
+    ElMessage.info(text)
+  }
+}
+
+const downloadingExcel = ref(false)
+
+async function exportToExcel() {
+  if (!proformaResult.value) return
+
+  downloadingExcel.value = true
+  try {
+    const blob = await proformaService.downloadReport(filter.value)
+    const res = proformaResult.value
+    const clientName = (res.client_name || 'report').replace(/[^a-zA-Z0-9_-]/g, '_')
+    const fileName = `Proforma_Invoice_${clientName}_${res.start_date}_to_${res.due_date}.xlsx`
+
+    const url = window.URL.createObjectURL(new Blob([blob], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = fileName
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    window.URL.revokeObjectURL(url)
+
+    ElMessage.success('Excel report downloaded successfully')
+  } catch (err: any) {
+    ElMessage.error(err?.response?.data?.message || err?.message || 'Failed to download Excel report')
+  } finally {
+    downloadingExcel.value = false
+  }
+}
 
 
-    watch(
-      () => [
-        route.query.client_id,
-        route.query.client_name,
-        route.query.client,
-        route.query.start_date,
-        route.query.start,
-        route.query.due_date,
-        route.query.due,
-        route.query.exchange_rate,
-        route.query.view_mode,
-      ],
-      async () => {
-        const cId = getQueryNumber('client_id') ?? null
-        const cName = getQueryString('client_name') || getQueryString('client') || ''
-        const sDate = getQueryString('start_date') || getQueryString('start') || ''
-        const dDate = getQueryString('due_date') || getQueryString('due') || ''
-        const rate = getQueryNumber('exchange_rate') || 17717
-        const vm = (getQueryString('view_mode') || 'both') as 'both' | 'usd' | 'idr'
+watch(
+  () => [
+    route.query.client_id,
+    route.query.client_name,
+    route.query.client,
+    route.query.start_date,
+    route.query.start,
+    route.query.due_date,
+    route.query.due,
+    route.query.exchange_rate,
+    route.query.view_mode,
+  ],
+  async () => {
+    const cId = getQueryNumber('client_id') ?? null
+    const cName = getQueryString('client_name') || getQueryString('client') || ''
+    const sDate = getQueryString('start_date') || getQueryString('start') || ''
+    const dDate = getQueryString('due_date') || getQueryString('due') || ''
+    const rate = getQueryNumber('exchange_rate') || 17717
+    const vm = (getQueryString('view_mode') || 'both') as 'both' | 'usd' | 'idr'
 
-        if (
-          filter.value.client_id !== cId ||
-          filter.value.start_date !== sDate ||
-          filter.value.due_date !== dDate ||
-          filter.value.exchange_rate !== rate ||
-          viewMode.value !== vm
-        ) {
-          filter.value.client_id = cId
-          filter.value.client_name = cName
-          filter.value.start_date = sDate
-          filter.value.due_date = dDate
-          filter.value.exchange_rate = rate
-          viewMode.value = vm
-          dateRange.value = sDate || dDate ? [sDate, dDate] : null
-          if ((cId || cName) && sDate && dDate) {
-            await handleGenerate()
-          }
-        }
-      }
-    )
-
-    onMounted(async () => {
-      await fetchClients()
-      if (filter.value.client_id && !selectedClient.value) {
-        const found = clients.value.find((c: Client) => c.client_id === filter.value.client_id)
-        if (found) {
-          selectedClient.value = found
-          filter.value.client_name = found.nama
-        } else {
-          try {
-            const cRes = await clientService.get(filter.value.client_id)
-            const clientData = cRes.data
-            if (clientData) {
-              selectedClient.value = clientData
-              filter.value.client_name = clientData.nama
-              if (!clients.value.some((c: Client) => c.client_id === clientData.client_id)) {
-                clients.value = [clientData, ...clients.value]
-              }
-            }
-          } catch {
-            // ignore
-          }
-        }
-      }
-      // Auto-generate if props or URL query were passed
-      if ((filter.value.client_id || filter.value.client_name) && filter.value.start_date && filter.value.due_date) {
+    if (
+      filter.value.client_id !== cId ||
+      filter.value.start_date !== sDate ||
+      filter.value.due_date !== dDate ||
+      filter.value.exchange_rate !== rate ||
+      viewMode.value !== vm
+    ) {
+      filter.value.client_id = cId
+      filter.value.client_name = cName
+      filter.value.start_date = sDate
+      filter.value.due_date = dDate
+      filter.value.exchange_rate = rate
+      viewMode.value = vm
+      dateRange.value = sDate || dDate ? [sDate, dDate] : null
+      if ((cId || cName) && sDate && dDate) {
         await handleGenerate()
       }
-    })
+    }
+  }
+)
 
-    onUnmounted(() => {
-      if (currentAbortController) currentAbortController.abort()
-      if (clientLookupAbortController) clientLookupAbortController.abort()
-    })
+onMounted(async () => {
+  await fetchClients()
+  if (filter.value.client_id && !selectedClient.value) {
+    const found = clients.value.find((c: Client) => c.client_id === filter.value.client_id)
+    if (found) {
+      selectedClient.value = found
+      filter.value.client_name = found.nama
+    } else {
+      try {
+        const cRes = await clientService.get(filter.value.client_id)
+        const clientData = cRes.data
+        if (clientData) {
+          selectedClient.value = clientData
+          filter.value.client_name = clientData.nama
+          if (!clients.value.some((c: Client) => c.client_id === clientData.client_id)) {
+            clients.value = [clientData, ...clients.value]
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  // Auto-generate if props or URL query were passed
+  if ((filter.value.client_id || filter.value.client_name) && filter.value.start_date && filter.value.due_date) {
+    await handleGenerate()
+  }
+})
+
+onUnmounted(() => {
+  if (currentAbortController) currentAbortController.abort()
+  if (clientLookupAbortController) clientLookupAbortController.abort()
+})
 </script>
 
 <style scoped>

@@ -1,14 +1,15 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: dhi.io/postgres:16-alpine3.23
     container_name: logistic_bgs_postgres
     environment:
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
       POSTGRES_DB: ${DB_NAME:-logistic_bgs}
+      PGDATA: /var/lib/postgresql/data
     # Optimized PostgreSQL runtime settings for high throughput, async write, and huge concurrency
     command: >
-      postgres -c synchronous_commit=off -c wal_writer_delay=20ms -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=500 -c shared_buffers=512MB -c effective_cache_size=1536MB -c work_mem=16MB -c maintenance_work_mem=128MB -c min_wal_size=1GB -c max_wal_size=4GB -c wal_buffers=16MB -c default_statistics_target=100 -c random_page_cost=1.1 -c effective_io_concurrency=200 -c max_worker_processes=8 -c max_parallel_workers=8 -c max_parallel_workers_per_gather=2
+      -c synchronous_commit=off -c wal_writer_delay=20ms -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=500 -c shared_buffers=512MB -c effective_cache_size=1536MB -c work_mem=16MB -c maintenance_work_mem=128MB -c min_wal_size=1GB -c max_wal_size=4GB -c wal_buffers=16MB -c default_statistics_target=100 -c random_page_cost=1.1 -c effective_io_concurrency=200 -c max_worker_processes=8 -c max_parallel_workers=8 -c max_parallel_workers_per_gather=2
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
@@ -204,7 +205,7 @@ services:
     restart: unless-stopped
 
   client-ha:
-    image: haproxy:2.8-alpine
+    image: dhi.io/haproxy:3
     container_name: logistic_bgs_client_ha
     profiles: [ "ha", "haproxy" ]
     # depends_on:
@@ -216,6 +217,7 @@ services:
       - ./vue/check_auth.lua:/usr/local/etc/haproxy/check_auth.lua:ro
     ports:
       - "80:80"
+    command: [ "-W", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg" ]
     restart: unless-stopped
 
   # Binary compiler to production tool (manual invoke only: docker compose run --rm compiler)
@@ -340,6 +342,33 @@ services:
              echo '==> Running go test with coverage...' &&
              CGO_ENABLED=0 go test -v -coverprofile=/workspace/coverage.out ./... &&
              echo '==> Tests completed successfully!'"
+
+  # Go Linter tool (manual invoke: docker compose run --rm golangci-lint)
+  golangci-lint:
+    image: golangci/golangci-lint:latest-alpine
+    container_name: logistic_bgs_linter
+    profiles: [ "tools" ]
+    working_dir: /workspace
+    environment:
+      GOCACHE: /go-cache
+      GOMODCACHE: /go-mod-cache
+      GOLANGCI_LINT_CACHE: /go-cache/golangci-lint
+    volumes:
+      - ./gin:/workspace
+      - go-compiler-cache:/go-cache
+      - go-modules-cache:/go-mod-cache
+    entrypoint: [ "golangci-lint" ]
+    command:
+      - run
+      - --timeout=5m
+      - ./pkg/...
+      - ./apps/server/...
+      - ./apps/auth/...
+      - ./apps/auth-fasthttp/...
+      - ./apps/spa/...
+      - ./apps/spa-fasthttp/...
+      - ./apps/generate_cert/...
+      - ./e2e/...
 
 volumes:
   go-compiler-cache:

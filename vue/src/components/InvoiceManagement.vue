@@ -275,7 +275,7 @@
             </div>
             <div class="breakdown-item">
               <span class="b-label">Total VAT:</span>
-              <span class="b-val font-mono font-bold text-amber-600">
+              <span class="b-val font-mono font-bold text-warning">
                 {{ activeInvoice.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(activeInvoice.total_vat, activeInvoice.currency === 'USD' ? 2 : 0) }}
               </span>
             </div>
@@ -522,11 +522,12 @@ onMounted(() => {
 }
 
 .glass-panel {
-  background: var(--bg-surface, rgba(255, 255, 255, 0.85));
-  backdrop-filter: blur(12px);
-  border: 1px solid var(--border-color, rgba(226, 232, 240, 0.8));
-  border-radius: 12px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.04);
+  background: var(--bg-card);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--border-color);
+  border-radius: var(--card-radius, 12px);
+  box-shadow: var(--card-shadow);
 }
 
 .filter-panel {
@@ -545,8 +546,8 @@ onMounted(() => {
 
 .title-icon {
   font-size: 28px;
-  color: var(--el-color-primary, #409eff);
-  background: rgba(64, 158, 255, 0.1);
+  color: var(--accent-primary, var(--el-color-primary));
+  background: var(--bg-pill, rgba(99, 102, 241, 0.1));
   padding: 8px;
   border-radius: 10px;
 }
@@ -555,13 +556,13 @@ onMounted(() => {
   margin: 0;
   font-size: 18px;
   font-weight: 700;
-  color: var(--el-text-color-primary);
+  color: var(--text-primary, var(--el-text-color-primary));
 }
 
 .subtitle {
   margin: 4px 0 0 0;
   font-size: 13px;
-  color: var(--el-text-color-secondary);
+  color: var(--text-secondary, var(--el-text-color-secondary));
 }
 
 .filter-grid {
@@ -580,7 +581,7 @@ onMounted(() => {
 .filter-label {
   font-size: 12px;
   font-weight: 600;
-  color: var(--el-text-color-regular);
+  color: var(--text-secondary, var(--el-text-color-regular));
 }
 
 .filter-actions {
@@ -603,6 +604,7 @@ onMounted(() => {
   font-size: 15px;
   display: flex;
   align-items: center;
+  color: var(--text-primary, var(--el-text-color-primary));
 }
 
 .pagination-wrapper {
@@ -623,17 +625,27 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  background: var(--bg-box, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
 }
 
 .meta-card .label {
   font-size: 11px;
-  color: var(--el-text-color-secondary);
+  color: var(--text-secondary, var(--el-text-color-secondary));
   text-transform: uppercase;
   letter-spacing: 0.5px;
 }
 
 .meta-card .val {
   font-size: 14px;
+  color: var(--text-primary, var(--el-text-color-primary));
+}
+
+.frozen-footer-panel {
+  background: var(--bg-box, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
 }
 
 .breakdown-grid {
@@ -650,11 +662,12 @@ onMounted(() => {
 
 .breakdown-item .b-label {
   font-size: 11px;
-  color: var(--el-text-color-secondary);
+  color: var(--text-secondary, var(--el-text-color-secondary));
 }
 
 .breakdown-item .b-val {
   font-size: 13px;
+  color: var(--text-primary, var(--el-text-color-primary));
 }
 
 .charges-pills {
@@ -664,7 +677,7 @@ onMounted(() => {
 }
 
 .font-mono {
-  font-family: 'SF Mono', Consolas, Monaco, monospace;
+  font-family: var(--font-mono, 'JetBrains Mono', Consolas, Monaco, monospace);
 }
 
 .font-bold {
@@ -672,14 +685,30 @@ onMounted(() => {
 }
 
 .text-primary {
-  color: var(--el-color-primary, #409eff);
+  color: var(--accent-primary, var(--el-color-primary));
 }
 
 .text-success {
-  color: var(--el-color-success, #67c23a);
+  color: var(--success, var(--el-color-success));
+}
+
+.text-warning {
+  color: var(--warning, #f59e0b);
 }
 
 .text-secondary {
-  color: var(--el-text-color-secondary, #94a3b8);
+  color: var(--text-secondary, var(--el-text-color-secondary));
+}
+
+:deep(.invoice-detail-drawer .el-drawer__body) {
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+:deep(.invoice-detail-drawer .el-drawer__header) {
+  margin-bottom: 0;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
 }
 </style>

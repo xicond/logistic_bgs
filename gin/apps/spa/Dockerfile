@@ -31,7 +31,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 GOWORK=off go build -ldflags="-w -s" -o /workspace/bin/spa .
 
 # Stage 3: Ultra-lean Production Runtime
-FROM gcr.io/distroless/static-debian12 AS runtime
+FROM gcr.io/distroless/static-debian13 AS runtime
 
 ENV TZ=Asia/Jakarta \
   PORT=80 \

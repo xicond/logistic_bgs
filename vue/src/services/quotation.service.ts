@@ -145,11 +145,16 @@ export const quotationService = {
   },
 
   /**
-   * Uploads and imports quotations from an Excel workbook (.xlsx or .xls).
+   * Uploads and imports quotations from up to 3 Excel workbooks (.xlsx or .xls).
    */
-  async importExcel(file: File): Promise<ApiResponse<QuotationImportResult>> {
+  async importExcel(files: File | File[], signal?: AbortSignal): Promise<ApiResponse<QuotationImportResult>> {
     const formData = new FormData()
-    formData.append('file', file)
+    if (Array.isArray(files)) {
+      files.forEach((f) => formData.append('files', f))
+    } else {
+      formData.append('files', files)
+      formData.append('file', files)
+    }
 
     const response = await api.put<ApiResponse<QuotationImportResult>>(
       '/api/v1/quotations/xls',
@@ -158,6 +163,7 @@ export const quotationService = {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
+        signal,
       }
     )
     return response.data

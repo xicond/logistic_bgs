@@ -54,10 +54,7 @@ func MatchPermission(pattern, target string) bool {
 	}
 	if strings.HasSuffix(pattern, ":*") {
 		prefix := strings.TrimSuffix(pattern, "*")
-		if strings.HasPrefix(target, prefix) {
-			return true
-		}
-		return false
+		return strings.HasPrefix(target, prefix)
 	}
 
 	// Action mode dependencies:

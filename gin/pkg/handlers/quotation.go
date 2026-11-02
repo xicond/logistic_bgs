@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"os/exec"
@@ -25,7 +26,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"gorm.io/datatypes"
 )
 
 // FlexFloat handles unmarshaling numbers, null, and empty string ("") gracefully into *float64.
@@ -194,7 +194,7 @@ func parseQuotationRoutes(reqRoutes []QuotationRouteRequest) ([]models.Quotation
 					}
 				}
 			}
-			var vatType *models.VatType = pi.IsIncludeVAT
+			var vatType = pi.IsIncludeVAT
 			if vatType != nil && *vatType == "" {
 				vatType = nil
 			}
@@ -252,18 +252,6 @@ func NewQuotationHandler(service services.QuotationService) *QuotationHandler {
 	return &QuotationHandler{
 		service: service,
 	}
-}
-
-// parseJSONToDatatypes converts generic interface values to datatypes.JSON bytes.
-func parseJSONToDatatypes(val any) datatypes.JSON {
-	if val == nil {
-		return nil
-	}
-	bytes, err := json.Marshal(val)
-	if err != nil {
-		return nil
-	}
-	return datatypes.JSON(bytes)
 }
 
 // List handles paginated retrieval of quotations with multiple search/filter parameters.
@@ -1155,7 +1143,8 @@ func (h *QuotationHandler) ExportExcel(c *gin.Context) {
 	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", data)
 }
 
-// ImportExcel handles importing quotations from an uploaded Excel (.xlsx or .xls) file.
+// ImportExcel handles importing quotations from uploaded Excel (.xlsx or .xls) files (max 3 files).
+// Processes files sequentially and supports request context cancellation.
 //
 // Route: PUT /v1/quotations/xls (and POST /v1/quotations/xls)
 func (h *QuotationHandler) ImportExcel(c *gin.Context) {
@@ -1165,52 +1154,119 @@ func (h *QuotationHandler) ImportExcel(c *gin.Context) {
 		return
 	}
 
-	const maxUploadSize = 20 << 20 // 20 MB limit
+	const (
+		maxFileSize   = 20 << 20 // 20 MB limit per file
+		maxFilesCount = 3
+		maxUploadSize = 60 << 20 // 60 MB total limit for up to 3 files
+	)
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadSize)
 
-	file, err := c.FormFile("file")
-	if err != nil {
-		response.ValidationError(c, http.StatusBadRequest, "Missing file parameter or file exceeds size limit (20MB)", map[string][]string{
-			"file": {"excel file is required (multipart field 'file', max 20MB)"},
+	var fileHeaders []*multipart.FileHeader
+	form, err := c.MultipartForm()
+	if err == nil && form != nil {
+		if fList, exists := form.File["files"]; exists {
+			fileHeaders = append(fileHeaders, fList...)
+		}
+		if fList, exists := form.File["file"]; exists {
+			for _, fh := range fList {
+				alreadyExists := false
+				for _, existing := range fileHeaders {
+					if existing == fh {
+						alreadyExists = true
+						break
+					}
+				}
+				if !alreadyExists {
+					fileHeaders = append(fileHeaders, fh)
+				}
+			}
+		}
+	}
+
+	// Fallback to single FormFile if MultipartForm didn't populate files
+	if len(fileHeaders) == 0 {
+		if fh, err := c.FormFile("files"); err == nil && fh != nil {
+			fileHeaders = append(fileHeaders, fh)
+		} else if fh, err := c.FormFile("file"); err == nil && fh != nil {
+			fileHeaders = append(fileHeaders, fh)
+		}
+	}
+
+	if len(fileHeaders) == 0 {
+		response.ValidationError(c, http.StatusBadRequest, "No file provided", map[string][]string{
+			"files": {"at least one Excel file is required (multipart field 'files' or 'file', max 3 files)"},
 		})
 		return
 	}
 
-	if file.Size > maxUploadSize {
-		response.ValidationError(c, http.StatusBadRequest, "File size exceeds limit", map[string][]string{
-			"file": {"file size exceeds maximum allowed limit of 20MB"},
+	if len(fileHeaders) > maxFilesCount {
+		response.ValidationError(c, http.StatusBadRequest, "Too many files", map[string][]string{
+			"files": {"maximum 3 Excel files can be uploaded at once"},
 		})
 		return
 	}
 
-	ext := strings.ToLower(filepath.Ext(file.Filename))
-	if ext != ".xlsx" && ext != ".xls" {
-		response.ValidationError(c, http.StatusBadRequest, "Invalid file format", map[string][]string{
-			"file": {"only .xlsx and .xls Excel files are supported"},
-		})
-		return
+	// Validate format and size of every file before executing imports
+	for _, fh := range fileHeaders {
+		ext := strings.ToLower(filepath.Ext(fh.Filename))
+		if ext != ".xlsx" && ext != ".xls" {
+			response.ValidationError(c, http.StatusBadRequest, "Invalid file format", map[string][]string{
+				"files": {fmt.Sprintf("file '%s' has unsupported format; only .xlsx and .xls Excel files are supported", fh.Filename)},
+			})
+			return
+		}
+		if fh.Size > maxFileSize {
+			response.ValidationError(c, http.StatusBadRequest, "File size exceeds limit", map[string][]string{
+				"files": {fmt.Sprintf("file '%s' exceeds maximum allowed limit of 20MB", fh.Filename)},
+			})
+			return
+		}
 	}
-
-	fileHandle, err := file.Open()
-	if err != nil {
-		response.Error(c, http.StatusInternalServerError, "Failed to open uploaded file", err.Error())
-		return
-	}
-	defer fileHandle.Close()
 
 	username, _ := c.Get(middleware.ContextKeyUsername)
 	usernameStr, _ := username.(string)
 
-	res, err := h.service.ImportExcel(ctx, fileHandle, file.Filename, usernameStr)
-	if err != nil {
-		if errors.Is(err, ctx.Err()) {
+	totalImported := 0
+	var allWarnings []models.QuotationImportWarning
+
+	// Process files sequentially, honoring context cancellation
+	for _, fh := range fileHeaders {
+		select {
+		case <-ctx.Done():
 			c.AbortWithStatus(http.StatusRequestTimeout)
 			return
+		default:
 		}
-		response.Error(c, http.StatusBadRequest, "Failed to process quotation Excel import", err.Error())
-		return
+
+		fileHandle, err := fh.Open()
+		if err != nil {
+			response.Error(c, http.StatusInternalServerError, "Failed to open uploaded file", fmt.Sprintf("failed to open '%s': %v", fh.Filename, err))
+			return
+		}
+
+		res, err := h.service.ImportExcel(ctx, fileHandle, fh.Filename, usernameStr)
+		fileHandle.Close()
+		if err != nil {
+			if errors.Is(err, ctx.Err()) || errors.Is(ctx.Err(), context.Canceled) {
+				c.AbortWithStatus(http.StatusRequestTimeout)
+				return
+			}
+			response.Error(c, http.StatusBadRequest, fmt.Sprintf("Failed to process quotation Excel import for '%s'", fh.Filename), err.Error())
+			return
+		}
+
+		if res != nil {
+			totalImported += res.ImportedCount
+			allWarnings = append(allWarnings, res.Warnings...)
+		}
 	}
 
-	msg := fmt.Sprintf("Quotation import completed: %d imported/updated, %d warnings", res.ImportedCount, res.ErrorCount)
-	response.Success(c, http.StatusOK, msg, res)
+	finalResult := models.QuotationImportResult{
+		ImportedCount: totalImported,
+		ErrorCount:    len(allWarnings),
+		Warnings:      allWarnings,
+	}
+
+	msg := fmt.Sprintf("Quotation import completed: %d imported/updated across %d file(s), %d warnings", totalImported, len(fileHeaders), len(allWarnings))
+	response.Success(c, http.StatusOK, msg, finalResult)
 }

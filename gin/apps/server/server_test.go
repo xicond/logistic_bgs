@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime/multipart"
@@ -907,8 +908,8 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		"quotation_no":       "449/COM-DOM/III2025/AMNT",
 		"shipping_method":    "Air Domestic",
 		"commodity":          "Silver",
-		"quotation_validity": "20th May 2025",
-		"validity_date":      "2025-05-20",
+		"quotation_validity": "20th May 2030",
+		"validity_date":      "2030-05-20",
 		"status":             "Draft",
 		"routes": []map[string]interface{}{
 			{
@@ -1022,11 +1023,11 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		t.Fatalf("Expected 1 route with 5 pricing items, got routes=%d items=%d",
 			len(getRes.Data.Routes), len(getRes.Data.Routes[0].PricingItems))
 	}
-	if getRes.Data.ValidityDate == nil || getRes.Data.ValidityDate.String() != "2025-05-20" {
-		t.Errorf("Expected ValidityDate '2025-05-20', got '%v'", getRes.Data.ValidityDate)
+	if getRes.Data.ValidityDate == nil || getRes.Data.ValidityDate.String() != "2030-05-20" {
+		t.Errorf("Expected ValidityDate '2030-05-20', got '%v'", getRes.Data.ValidityDate)
 	}
-	if !strings.Contains(w.Body.String(), `"validity_date":"2025-05-20"`) {
-		t.Errorf("Expected raw JSON to contain '\"validity_date\":\"2025-05-20\"', got %s", w.Body.String())
+	if !strings.Contains(w.Body.String(), `"validity_date":"2030-05-20"`) {
+		t.Errorf("Expected raw JSON to contain '\"validity_date\":\"2030-05-20\"', got %s", w.Body.String())
 	}
 	if getRes.Data.AcceptedDate != nil {
 		t.Errorf("Expected AcceptedDate nil for Draft quotation, got %v", getRes.Data.AcceptedDate)
@@ -1115,6 +1116,57 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("Expected 200 OK for import quotation xls, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 7c-2. Test max 3 files validation: uploading 4 files must fail with 400 Bad Request
+	fourFilesBody := &bytes.Buffer{}
+	fourWriter := multipart.NewWriter(fourFilesBody)
+	for i := 1; i <= 4; i++ {
+		p, _ := fourWriter.CreateFormFile("files", fmt.Sprintf("quote_%d.xlsx", i))
+		p.Write(exportedBytes)
+	}
+	fourWriter.Close()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/quotations/xls", fourFilesBody)
+	setTestAuth(req, token)
+	req.Header.Set("Content-Type", fourWriter.FormDataContentType())
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("Expected 400 Bad Request when uploading 4 files, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 7c-3. Test multiple files upload (2 files) sequentially
+	twoFilesBody := &bytes.Buffer{}
+	twoWriter := multipart.NewWriter(twoFilesBody)
+	for i := 1; i <= 2; i++ {
+		p, _ := twoWriter.CreateFormFile("files", fmt.Sprintf("quote_multi_%d.xlsx", i))
+		p.Write(exportedBytes)
+	}
+	twoWriter.Close()
+	req, _ = http.NewRequest(http.MethodPut, "/api/v1/quotations/xls", twoFilesBody)
+	setTestAuth(req, token)
+	req.Header.Set("Content-Type", twoWriter.FormDataContentType())
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for uploading 2 Excel files, got %d: %s", w.Code, w.Body.String())
+	}
+
+	// 7c-4. Test cancelled context aborts processing with 408
+	cancelCtx, cancelFn := context.WithCancel(context.Background())
+	cancelFn() // cancel immediately
+	cancelBody := &bytes.Buffer{}
+	cancelWriter := multipart.NewWriter(cancelBody)
+	p, _ := cancelWriter.CreateFormFile("files", "quote_cancel.xlsx")
+	p.Write(exportedBytes)
+	cancelWriter.Close()
+	req, _ = http.NewRequestWithContext(cancelCtx, http.MethodPut, "/api/v1/quotations/xls", cancelBody)
+	setTestAuth(req, token)
+	req.Header.Set("Content-Type", cancelWriter.FormDataContentType())
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusRequestTimeout {
+		t.Fatalf("Expected 408 Request Timeout when context is cancelled, got %d", w.Code)
 	}
 
 	// 7d. Revert to Draft before deletion test (since Accepted quotations are locked from deletion)

@@ -93,12 +93,6 @@
           </el-icon> Import Excel
         </el-button>
 
-        <el-button type="warning" plain class="proforma-btn" @click="goToProforma">
-          <el-icon>
-            <DocumentChecked />
-          </el-icon>&nbsp;Generate Proforma
-        </el-button>
-
         <el-button v-if="canCreate('activity')" type="primary" class="add-btn" @click="openCreateDialog">
           <el-icon>
             <Plus />
@@ -159,7 +153,8 @@
                   <Right />
                 </el-icon>
                 <span class="loc dest">{{ row.to || '-' }}</span>
-                <span v-if="row.from_post_code || row.to_post_code" class="text-xs text-muted font-mono ml-1">({{ row.from_post_code || '-' }} → {{ row.to_post_code || '-' }})</span>
+                <span v-if="row.from_post_code || row.to_post_code" class="text-xs text-muted font-mono ml-1">({{
+                  row.from_post_code || '-' }} → {{ row.to_post_code || '-' }})</span>
               </div>
               <div v-if="row.from_address || row.to_address" class="route-address-details">
                 <el-tooltip v-if="row.from_address" :content="'Origin: ' + row.from_address" placement="top">
@@ -458,12 +453,14 @@
             <el-row :gutter="16">
               <el-col :xs="24" :sm="12">
                 <el-form-item label="From Address (Full Address)" prop="from_address">
-                  <el-input v-model="form.from_address" type="textarea" :rows="2" placeholder="Full street address of origin..." />
+                  <el-input v-model="form.from_address" type="textarea" :rows="2"
+                    placeholder="Full street address of origin..." />
                 </el-form-item>
               </el-col>
               <el-col :xs="24" :sm="12">
                 <el-form-item label="To Address (Full Address)" prop="to_address">
-                  <el-input v-model="form.to_address" type="textarea" :rows="2" placeholder="Full street address of destination..." />
+                  <el-input v-model="form.to_address" type="textarea" :rows="2"
+                    placeholder="Full street address of destination..." />
                 </el-form-item>
               </el-col>
             </el-row>
@@ -555,7 +552,8 @@
               </el-col>
               <el-col :xs="24" :sm="8">
                 <el-form-item label="UoM" prop="uom">
-                  <el-select v-model="form.uom" placeholder="Select UoM" clearable filterable style="width: 100%" tabindex="42">
+                  <el-select v-model="form.uom" placeholder="Select UoM" clearable filterable style="width: 100%"
+                    tabindex="42">
                     <el-option label="Kg" value="Kg" />
                     <el-option label="Gram" value="Gram" />
                   </el-select>
@@ -729,11 +727,16 @@
             <div class="kv-item"><span class="k">Req Form:</span><span class="v font-mono">{{ selectedActivity.req_form
               ||
               '-' }}</span></div>
-            <div class="kv-item"><span class="k">From (City):</span><span class="v">{{ selectedActivity.from || '-' }}</span></div>
-            <div class="kv-item"><span class="k">To (City):</span><span class="v">{{ selectedActivity.to || '-' }}</span></div>
+            <div class="kv-item"><span class="k">From (City):</span><span class="v">{{ selectedActivity.from || '-'
+            }}</span></div>
+            <div class="kv-item"><span class="k">To (City):</span><span class="v">{{ selectedActivity.to || '-'
+            }}</span>
+            </div>
             <div v-if="selectedActivity.from_post_code || selectedActivity.to_post_code" class="kv-item full-width">
               <span class="k">Postal Codes:</span>
-              <span class="v font-mono">{{ selectedActivity.from_post_code || '-' }} → {{ selectedActivity.to_post_code || '-' }}</span>
+              <span class="v font-mono">{{ selectedActivity.from_post_code || '-' }} → {{ selectedActivity.to_post_code
+                ||
+                '-' }}</span>
             </div>
             <div v-if="selectedActivity.from_address" class="kv-item full-width">
               <span class="k">From Address:</span>
@@ -867,7 +870,6 @@ import {
   Location,
   LocationInformation,
   WarningFilled,
-  DocumentChecked,
 } from '@element-plus/icons-vue'
 import { activityService } from '@/services/activity.service'
 import { clientService } from '@/services/client.service'
@@ -886,18 +888,7 @@ import type { Client } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete } = usePermissions()
 const { isMobile, isDesktop } = useResponsive()
-const { router, route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
-
-function goToProforma() {
-  router.push({
-    path: '/proforma',
-    query: {
-      client: filter.client || '',
-      start: filter.start || '',
-      due: filter.due || '',
-    },
-  })
-}
+const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
 const loading = ref(false)
 const submitLoading = ref(false)

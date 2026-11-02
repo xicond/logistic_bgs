@@ -1,5 +1,7 @@
-# Stage 1: Build & Compile
-FROM golang:1.27.3-alpine3.24 AS builder
+ARG BINARY_SOURCE=dist
+
+# Stage 1a: In-container fallback builder (used if BINARY_SOURCE=builder)
+FROM golang:1.27.3-alpine3.24 AS source-builder
 
 WORKDIR /workspace
 
@@ -46,15 +48,26 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/auth-fasthttp .
 
+# Stage 1b: Pre-compiled binaries stage (default: ultra-fast via go-compiler-cache & go-modules-cache)
+FROM scratch AS source-dist
+COPY gin/dist/server /workspace/bin/server
+COPY gin/dist/auth /workspace/bin/auth
+COPY gin/dist/spa /workspace/bin/spa
+COPY gin/dist/spa-fasthttp /workspace/bin/spa-fasthttp
+COPY gin/dist/auth-fasthttp /workspace/bin/auth-fasthttp
+
+# Stage 1: Selected builder stage (dist or builder)
+FROM source-${BINARY_SOURCE} AS builder
+
 
 
 
 # ==============================================================================
-# DISTROLESS RUNTIMES (NO PYTHON3, ULTRA-LEAN & SECURE VIA gcr.io/distroless/static-debian12)
+# DISTROLESS RUNTIMES (NO PYTHON3, ULTRA-LEAN & SECURE VIA gcr.io/distroless/static-debian13)
 # ==============================================================================
 
 # Stage 2: Server Runtime (Distroless Static Debian 12 without Python3)
-FROM gcr.io/distroless/static-debian12 AS server-runtime
+FROM gcr.io/distroless/static-debian13 AS server-runtime
 
 ENV TZ=Asia/Jakarta
 
@@ -70,7 +83,7 @@ EXPOSE 8080
 CMD ["/app/server"]
 
 # Stage 3: Auth Runtime (Distroless Static Debian 12 without Python3)
-FROM gcr.io/distroless/static-debian12 AS auth-runtime
+FROM gcr.io/distroless/static-debian13 AS auth-runtime
 
 ENV TZ=Asia/Jakarta
 
@@ -86,7 +99,7 @@ EXPOSE 8080 50051
 CMD ["/app/auth"]
 
 # Stage 3b: Auth FastHTTP Runtime (Distroless Static Debian 12 without Python3)
-FROM gcr.io/distroless/static-debian12 AS auth-fasthttp-runtime
+FROM gcr.io/distroless/static-debian13 AS auth-fasthttp-runtime
 
 ENV TZ=Asia/Jakarta \
     PORT=8082 \
@@ -107,7 +120,7 @@ EXPOSE 8082
 CMD ["/app/auth-fasthttp"]
 
 # Stage 4: SPA Runtime (Alpine 3.20)
-FROM alpine:3.20 AS spa-runtime
+FROM alpine:3.24 AS spa-runtime
 
 RUN apk add --no-cache ca-certificates tzdata
 
@@ -128,7 +141,7 @@ EXPOSE 80
 CMD ["/app/spa"]
 
 # Stage 5: SPA FastHTTP Runtime (Alpine 3.20)
-FROM alpine:3.20 AS spa-fasthttp-runtime
+FROM alpine:3.24 AS spa-fasthttp-runtime
 
 RUN apk add --no-cache ca-certificates tzdata
 
@@ -149,11 +162,11 @@ EXPOSE 80
 CMD ["/app/spa-fasthttp"]
 
 # ==============================================================================
-# ALPINE RUNTIMES (WITH PYTHON3 & OCR TOOLS VIA alpine:3.20)
+# ALPINE RUNTIMES (WITH PYTHON3 & OCR TOOLS VIA alpine:3.24)
 # ==============================================================================
 
-# Stage 4: Server Runtime with Python3 (Alpine 3.20 + Python3 + Tesseract OCR)
-FROM alpine:3.20 AS server-runtime-py
+# Stage 4: Server Runtime with Python3 (Alpine 3.24 + Python3 + Tesseract OCR)
+FROM alpine:3.24 AS server-runtime-py
 
 RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
     apk add --no-cache ca-certificates tzdata python3 py3-pip py3-pillow py3-cryptography py3-cffi tesseract-ocr tesseract-ocr-data-eng && \
@@ -174,8 +187,8 @@ EXPOSE 8080
 
 CMD ["/app/server"]
 
-# Stage 5: Auth Runtime with Python3 (Alpine 3.20 + Python3)
-FROM alpine:3.20 AS auth-runtime-py
+# Stage 5: Auth Runtime with Python3 (Alpine 3.24 + Python3)
+FROM alpine:3.24 AS auth-runtime-py
 
 RUN apk add --no-cache ca-certificates tzdata python3
 

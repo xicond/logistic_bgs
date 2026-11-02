@@ -4,7 +4,7 @@
 # ==============================================================================
 
 # Stage 1: Build Go FastHTTP Auth Validator Server binary
-FROM golang:1.27.1-alpine3.24 AS go-builder
+FROM golang:1.27.3-alpine3.24 AS go-builder
 
 WORKDIR /workspace
 
@@ -22,7 +22,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 
 # Stage 2: Ultra-lean Production Runtime
-FROM gcr.io/distroless/static-debian12 AS runtime
+FROM gcr.io/distroless/static-debian13 AS runtime
 
 ENV TZ=Asia/Jakarta \
   PORT=8082 \
