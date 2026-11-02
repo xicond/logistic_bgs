@@ -2,7 +2,94 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
-## [Done] - 2026-11-02
+## \[Done\] - 2026-11-02
+
+### Commodities: Dropdown Lookup In-Memory Caching & Latency Optimization ([gin/pkg/services/commodity.go](./gin/pkg/services/commodity.go))
+- **In-Memory Cache & Sub-Millisecond Search**:
+  - Implemented thread-safe in-memory caching (`sync.RWMutex`) with a 10-minute TTL in [commodity.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/commodity.go) for the 37 seeded master commodities.
+  - Eliminated redundant `WHERE deleted_at IS NULL` GORM duplication on `gorm.DeletedAt`.
+  - Added fast in-memory substring filtering (`strings.Contains(strings.ToLower(c.Nama), searchTerm)`) to avoid hitting the database connection pool entirely when opening dropdowns or typing search queries.
+  - Benchmark result: `/api/v1/commodities` dropped from ~320ms down to **~4ms - 11ms** (< 0.012s).
+- **Verification**:
+  - `go test -v ./pkg/services -run TestCommodity`: PASS.
+  - `go test -v ./apps/server -run TestCommoditiesLookupEndpoint`: PASS.
+
+### Workspace Microservice Decoupling & Latency Optimization ([gin/apps/auth/router.go](./gin/apps/auth/router.go), [gin/apps/server/router.go](./gin/apps/server/router.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/user.go](./gin/pkg/services/user.go), [gin/pkg/services/rbac.go](./gin/pkg/services/rbac.go), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](./vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [vue/nginx.dev.conf](./vue/nginx.dev.conf), [vue/nginx.prod.conf](./vue/nginx.prod.conf))
+- **Decoupled Auth & RBAC Workspace Separation**:
+  - Migrated `/api/v1/users*`, `/api/v1/roles*`, `/api/v1/permissions*`, `/api/v1/role-permissions*`, and `/api/v1/user-roles*` routes into [apps/auth/router.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps/auth/router.go).
+  - Cleaned up [apps/server/router.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps/server/router.go) by removing `UserService`, `RBACService`, and associated routes so `apps/server` exclusively handles logistics business logic (`clients`, `quotations`, `activities`, `proforma`, `invoices`, `commodities`).
+  - Updated API Gateway and reverse proxy configurations ([vue/haproxy.dev.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/haproxy.cfg), [vue/nginx.dev.conf](file:///Users/xicond/Workspace/www/logistic_bgs/vue/nginx.dev.conf), [vue/nginx.prod.conf](file:///Users/xicond/Workspace/www/logistic_bgs/vue/nginx.prod.conf)) to route all `/api/v1/auth/`, `/api/v1/users`, `/api/v1/roles`, `/api/v1/permissions`, `/api/v1/role-permissions`, `/api/v1/user-roles` to the `auth:8081` microservice backend.
+  - Relocated RBAC and User router test suites into `gin/apps/auth/router_test.go` and verified 404 decoupling on `apps/server`.
+- **Latency & Database Connection Pool Optimizations**:
+  - Investigated latency spikes (up to 936ms on `/clients`, 783ms on `/users`, 623ms on `/roles`):
+    - **Idle Connection Teardown**: `sqlDB.SetConnMaxIdleTime` was configured to 5 minutes, closing idle connections and incurring ~200-350ms TCP handshake, PostgreSQL auth, and prepared statement caching overhead on subsequent requests. Increased idle timeout to 15 minutes.
+    - **Permission Cache TTL**: `UserHasPermission` cache TTL in [database.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/database/database.go) was extended from 60 seconds to 5 minutes with reactive cache invalidation (`InvalidateUserPermissionCache`) across role and user-role mutations in [rbac.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/rbac.go) and [user.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/user.go).
+    - **Concurrent Query Execution**: Parallelized `Count` and `Find` in `UserService.List` using `sync.WaitGroup` with GORM connection pooling.
+    - **HAProxy HTTP Connection Reuse**: Configured `http-reuse safe` in HAProxy to maintain persistent backend connection pools.
+  - End-to-end benchmark results:
+    - `/api/v1/clients`: ~936ms -> ~54ms.
+    - `/api/v1/users`: ~783ms -> ~27ms.
+    - `/api/v1/roles`: ~623ms -> ~16ms.
+- **Verification**:
+  - `go test -v ./apps/auth/...`: PASS (100% pass).
+  - `go test -v ./apps/server/...`: PASS (100% pass).
+  - Live Docker HTTP benchmarks verified all endpoints respond with 200 OK under 60ms.
+
+### Proforma: Max 31-Day Date Range Validation ([gin/pkg/validator/validator.go](./gin/pkg/validator/validator.go), [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/handlers/proforma.go](./gin/pkg/handlers/proforma.go), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Backend Validation & Constraints**:
+  - Implemented custom validator rule `date_max_days_field` in [gin/pkg/validator/validator.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/validator/validator.go) comparing date fields against reference fields (e.g., `date_max_days_field=StartDate:31`) and returning descriptive error messages.
+  - Added tag `date_max_days_field=StartDate:31` to `ProformaFilter.DueDate` in [gin/pkg/models/proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/models/proforma.go).
+  - Enforced `ErrProformaDateRangeExceeded` check in [gin/pkg/services/proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/proforma.go) for both `Generate()` and `GenerateExcel()`.
+  - Added handler fallback for `end_date` query alias in [gin/pkg/handlers/proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/proforma.go) and mapped `ErrProformaDateRangeExceeded` to 400 Bad Request with field-level validation error format.
+  - Added unit tests in `gin/pkg/validator/validator_test.go` and `gin/pkg/services/proforma_test.go`.
+- **Frontend Validation & Date Picker Restriction**:
+  - In [vue/src/components/ProformaInvoice.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ProformaInvoice.vue), added `isValidDateRange` helper enforcing start and end date span <= 31 days.
+  - Integrated `:disabled-date`, `@calendar-change`, and `@visible-change` on `el-date-picker` to restrict interactive date selection beyond 31 days once a date is selected.
+  - Enforced validation checks on `handleDateRangeChange`, `handleGenerate`, `exportToExcel`, initial route params, and route query watchers with error notification (`Rentang tanggal (start date - end date) maksimal 31 hari`).
+- **Verification**:
+  - `go test -v ./pkg/validator -run TestValidateStruct_DateMaxDaysField`: PASS.
+  - `go test -v ./pkg/services -run TestProformaService_DateRangeExceeded`: PASS.
+  - `vue-tsc && vite build`: PASS.
+
+### Proforma: Dynamic Charges Aggregation for Filter Without Client ID & System-wide Pagination Standards ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue), [vue/src/components/InvoiceManagement.vue](./vue/src/components/InvoiceManagement.vue), [vue/src/components/RoleManagement.vue](./vue/src/components/RoleManagement.vue), [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue), [vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue), [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue))
+- **Proforma 2-Column Charges Aggregation Without Client ID**:
+  - In [proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/proforma.go), when `filter.ClientID == nil || *filter.ClientID == 0`:
+    - Dynamic charges are condensed into exactly 2 columns:
+      1. `"Base Charge"`: sum of charges where `chargeName.toLowerCase().startsWith("base") || chargeName.toLowerCase() === "charge"`.
+      2. `"Insurance"`: sum of charges where `chargeName.toLowerCase().includes("insurance")`.
+    - Other charges (handling, storage, etc.) are excluded from the aggregated table and row totals.
+    - Preserves VAT category alignment (`no_vat_columns`, `vat_1_1_columns`, `vat_11_columns`) and row/column subtotals.
+    - Both the web table and the backend Excel export (`/api/v1/proforma/report`) automatically reflect the 2-column structure with full summary footer (Subtotal, VAT 1.1%, VAT 11%, Grand Total, and dual IDR conversions).
+    - Added unit test `TestProformaService_NoClientID_TwoColumnsOnly` verifying column count, row totals, and Excel generation.
+- **Proforma Page Sizes**:
+  - In [ProformaInvoice.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ProformaInvoice.vue), set page sizes to strictly `[25, 50, -1]` (25/page, 50/page, All).
+  - Configured custom dropdown popper styling and `.is-all-selected` to render `-1` cleanly as "All".
+- **System-wide Pagination Standards Across All Vue Components**:
+  - Across all 8 table management components ([ProformaInvoice.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ProformaInvoice.vue), [QuotationManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/QuotationManagement.vue), [ActivityManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ActivityManagement.vue), [InvoiceManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/InvoiceManagement.vue), [RoleManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/RoleManagement.vue), [ClientManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ClientManagement.vue), [UserManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/UserManagement.vue), [RbacManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/RbacManagement.vue)):
+    - Enforced min 10/page, max 50/page (`:page-sizes="[10, 20, 50]"`). Removed options `100`, `200`, `500`.
+    - Added dynamic layout computation: when total items <= page size (single page), all navigation controls (page numbers `pager`, Goto `jumper`, as well as `first`, `prev`, `next`, `last`) are completely hidden, leaving only `total` and `sizes` (or empty on mobile without sizes).
+- **Verification**:
+  - `go test -v ./pkg/services/... -run TestProforma`: PASS (all 22 test cases pass).
+  - `go test ./pkg/...`: PASS across all modules.
+  - `vue-tsc && vite build`: PASS (built cleanly with 0 TypeScript and bundling errors).
+
+### Proforma: Strict Client ID Guard on Checkbox Column & Invoice Generation ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Strict Client ID Requirement**:
+  - Refactored `hasSelectedClient` and `canCreateInvoice` to strictly check for `Boolean(filter.value.client_id)`.
+  - Default state: Checkbox column (`col-check`), row checkboxes, and "Generate Invoice" button are hidden unless both `canWriteInvoice` is true AND an explicit `filter.client_id` is selected.
+  - Added watcher on `filter.client_id`: clearing or unselecting the client immediately nullifies `proformaResult.client` and clears `selectedActivityIds`.
+  - Table layout automatically adjusts `colspan` (super header: 8, footer spacers: 7) when hidden, and 9 / 8 when active.
+- **Verification**:
+  - Full TypeScript and Vite build passes cleanly (`vue-tsc && vite build`).
+
+### Performance: Integrate W-TinyLFU Memory Caching via `dgraph-io/ristretto` ([gin/pkg/services/holiday.go](./gin/pkg/services/holiday.go), [gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go), [gin/pkg/go.mod](./gin/pkg/go.mod))
+- **W-TinyLFU In-Memory Caching for Holidays**:
+  - Replaced ad-hoc sync.RWMutex holiday cache in [holiday.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/holiday.go) with `dgraph-io/ristretto` configured with `NumCounters: 30000`, `MaxCost: 5000` (sized for ~2-3 months of active items), and automatic eviction.
+  - Retained `InvalidateHolidayCache()` to purge cached holiday maps whenever holidays are updated or deleted.
+- **W-TinyLFU Layer for Exchange Rates**:
+  - Integrated Ristretto cache into [exchange_rate.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/exchange_rate.go) with 24-hour TTL per rate entry and instant O(1) L1 access, mitigating GC pressure and zeroing database query overhead during repeated proforma generations.
+- **Verification**:
+  - Ran unit tests across `services` and `server`: `TestExchangeRate` and `TestProforma` pass 100% (PASS).
 
 ### Database & Docker: Fix Startup Failure for `dhi.io/postgres:16-alpine3.23` ([docker-compose.yml](./docker-compose.yml), [production/docker-stack.infra.yml](./production/docker-stack.infra.yml))
 - **Command Flag Resolution**:

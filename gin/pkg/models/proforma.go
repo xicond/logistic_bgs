@@ -9,7 +9,7 @@ type ProformaFilter struct {
 	ClientID     *uint   `form:"client_id" json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
 	ClientName   string  `form:"client_name" json:"client_name" validate:"omitempty,max=255"`
 	StartDate    string  `form:"start_date" json:"start_date" validate:"required,date"`
-	DueDate      string  `form:"due_date" json:"due_date" validate:"required,date,date_gte_field=StartDate"`
+	DueDate      string  `form:"due_date" json:"due_date" validate:"required,date,date_gte_field=StartDate,date_max_days_field=StartDate:31"`
 	Shipment     string  `form:"shipment" json:"shipment" validate:"omitempty,oneof=domestic import export Domestic Import Export"`
 	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate" validate:"omitempty,gte=0"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
 	ActivityIDs  []uint  `form:"activity_ids" json:"activity_ids" validate:"omitempty"`

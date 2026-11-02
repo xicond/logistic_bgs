@@ -118,7 +118,7 @@
         <span class="total-text">Showing {{ pagedRoles.length }} of {{ filteredRoles.length }} roles</span>
         <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit"
           :page-sizes="[10, 20, 50]" :total="filteredRoles.length"
-          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :layout="paginationLayout"
           :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
           @current-change="handlePageChange" />
       </div>
@@ -401,6 +401,14 @@ const fetchRolesAndPermissions = async () => {
     }
   }
 }
+
+const paginationLayout = computed(() => {
+  const isSingle = filteredRoles.value.length <= pagination.limit
+  if (isSingle) {
+    return isMobile.value ? '' : 'sizes'
+  }
+  return isMobile.value ? 'prev, pager, next' : (isDesktop.value ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')
+})
 
 const handleFilter = () => {
   pagination.page = 1

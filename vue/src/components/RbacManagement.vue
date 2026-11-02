@@ -143,7 +143,7 @@
             v-model:page-size="rolePermPagination.limit"
             :page-sizes="[10, 20, 50]"
             :total="rolePermissions.length"
-            :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+            :layout="paginationLayout"
             :small="!isDesktop"
             :pager-count="isDesktop ? 7 : 5"
             background
@@ -446,6 +446,14 @@ const handleRoleFilterChange = () => {
   syncUrl()
   fetchRolePermissions()
 }
+
+const paginationLayout = computed(() => {
+  const isSingle = rolePermissions.value.length <= rolePermPagination.limit
+  if (isSingle) {
+    return isMobile.value ? '' : 'sizes'
+  }
+  return isMobile.value ? 'prev, pager, next' : (isDesktop.value ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')
+})
 
 const handlePermPageChange = (newPage: number) => {
   rolePermPagination.page = newPage

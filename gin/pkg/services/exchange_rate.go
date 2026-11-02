@@ -21,6 +21,7 @@ import (
 	"logistic_bgs/pkg/models"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/dgraph-io/ristretto"
 )
 
 // ExchangeRateService defines operations for querying, scraping, and managing currency exchange rates.
@@ -45,6 +46,7 @@ type exchangeRateServiceImpl struct {
 	inFlightScrapes sync.Map
 
 	cacheMu sync.RWMutex
+	cache   *ristretto.Cache
 	rates   map[string]float64
 	history map[string][]dateRate
 }
@@ -63,9 +65,18 @@ func NewExchangeRateService(dbInstance *database.DBInstance) ExchangeRateService
 		Transport: tr,
 		Timeout:   25 * time.Second,
 	}
+
+	// Limit 2 bulan: NumCounters 30.000, MaxCost 5.000 (W-TinyLFU)
+	rCache, _ := ristretto.NewCache(&ristretto.Config{
+		NumCounters: 30000,
+		MaxCost:     5000,
+		BufferItems: 64,
+	})
+
 	return &exchangeRateServiceImpl{
 		dbInstance: dbInstance,
 		httpClient: client,
+		cache:      rCache,
 		rates:      make(map[string]float64, 64),
 		history:    make(map[string][]dateRate, 16),
 	}
@@ -94,12 +105,15 @@ func (s *exchangeRateServiceImpl) PreloadBatch(ctx context.Context, kurs models.
 
 	for _, r := range loadedRates {
 		curr := strings.ToUpper(strings.TrimSpace(r.CurrencyCode))
-		if curr == "CNH" {
+		if curr == "CNH" || curr == "CHY" {
 			curr = "CNY"
 		}
 		dateStr := r.DateValidity.Format("2006-01-02")
 		key := fmt.Sprintf("%s:%s:%s", kursClean, curr, dateStr)
 		s.rates[key] = r.Rate
+		if s.cache != nil {
+			s.cache.SetWithTTL(key, r.Rate, 1, 48*time.Hour)
+		}
 
 		s.history[curr] = append(s.history[curr], dateRate{
 			date: r.DateValidity,
@@ -127,7 +141,7 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 
 	kursClean := models.KursType(strings.ToLower(strings.TrimSpace(string(kursType))))
 	currClean := strings.ToUpper(strings.TrimSpace(currencyCode))
-	if currClean == "CNH" {
+	if currClean == "CNH" || currClean == "CHY" {
 		currClean = "CNY"
 	}
 	dateStr := targetDate.Format("2006-01-02")
@@ -140,7 +154,21 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 		return rate
 	}
 
-	// 1. Direct match in memoized cache
+	// 1. Direct match in Ristretto (W-TinyLFU) cache or memoized map
+	if s.cache != nil {
+		if cVal, found := s.cache.Get(key); found && cVal != nil {
+			if rateVal, isFloat := cVal.(float64); isFloat && rateVal > 0 {
+				normVal := normalizeRate(rateVal)
+				return &models.ExchangeRate{
+					KursType:     kursType,
+					CurrencyCode: currClean,
+					Rate:         normVal,
+					DateValidity: *targetDate,
+				}, nil
+			}
+		}
+	}
+
 	s.cacheMu.RLock()
 	val, ok := s.rates[key]
 	s.cacheMu.RUnlock()
@@ -154,6 +182,9 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 			s.cacheMu.Lock()
 			s.rates[key] = normVal
 			s.cacheMu.Unlock()
+		}
+		if s.cache != nil {
+			s.cache.SetWithTTL(key, normVal, 1, 48*time.Hour)
 		}
 		return &models.ExchangeRate{
 			KursType:     kursType,
@@ -219,6 +250,9 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 		s.cacheMu.Lock()
 		s.rates[key] = exRate.Rate
 		s.cacheMu.Unlock()
+		if s.cache != nil {
+			s.cache.SetWithTTL(key, exRate.Rate, 1, 48*time.Hour)
+		}
 		return &exRate, nil
 	}
 
@@ -228,6 +262,9 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 			s.cacheMu.Lock()
 			s.rates[key] = biRate.Rate
 			s.cacheMu.Unlock()
+			if s.cache != nil {
+				s.cache.SetWithTTL(key, biRate.Rate, 1, 48*time.Hour)
+			}
 			return &models.ExchangeRate{
 				KursType:     kursType,
 				CurrencyCode: currClean,
@@ -248,6 +285,9 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 			s.cacheMu.Lock()
 			s.rates[key] = derivedRate
 			s.cacheMu.Unlock()
+			if s.cache != nil {
+				s.cache.SetWithTTL(key, derivedRate, 1, 48*time.Hour)
+			}
 			return &models.ExchangeRate{
 				KursType:     kursType,
 				CurrencyCode: currClean,
@@ -788,6 +828,9 @@ func (s *exchangeRateServiceImpl) SaveRates(ctx context.Context, rates []models.
 			rate: rate.Rate,
 		})
 		s.cacheMu.Unlock()
+		if s.cache != nil {
+			s.cache.SetWithTTL(key, rate.Rate, 1, 48*time.Hour)
+		}
 	}
 	return nil
 }

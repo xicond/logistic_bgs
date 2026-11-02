@@ -38,12 +38,6 @@ func SetupRouter(
 	clientService := services.NewClientService(dbInstance)
 	clientHandler := handlers.NewClientHandler(clientService)
 
-	rbacService := services.NewRBACService(dbInstance)
-	rbacHandler := handlers.NewRBACHandler(rbacService)
-
-	userService := services.NewUserService(dbInstance)
-	userHandler := handlers.NewUserHandler(userService)
-
 	activityService := services.NewActivityService(dbInstance)
 	activityHandler := handlers.NewActivityHandler(activityService)
 
@@ -69,7 +63,7 @@ func SetupRouter(
 	baseGroup.GET("/ping", handlers.Ping)
 
 	apiV1 := baseGroup.Group("/v1")
-	registerV1Routes(apiV1, dbInstance, authClient, clientHandler, rbacHandler, userHandler, activityHandler, quotationHandler, proformaHandler, invoiceHandler, commodityHandler)
+	registerV1Routes(apiV1, dbInstance, authClient, clientHandler, activityHandler, quotationHandler, proformaHandler, invoiceHandler, commodityHandler)
 
 	// Development profiling with go tool pprof
 	if cfg != nil && cfg.AppEnv != "production" {
@@ -85,8 +79,6 @@ func registerV1Routes(
 	dbInstance *database.DBInstance,
 	authClient v1.AuthServiceClient,
 	clientHandler *handlers.ClientHandler,
-	rbacHandler *handlers.RBACHandler,
-	userHandler *handlers.UserHandler,
 	activityHandler *handlers.ActivityHandler,
 	quotationHandler *handlers.QuotationHandler,
 	proformaHandler *handlers.ProformaHandler,
@@ -165,50 +157,6 @@ func registerV1Routes(
 		invoiceGroup.GET("/:id", middleware.RequirePermission(dbInstance, models.PermInvoiceRead), invoiceHandler.Get)
 		invoiceGroup.POST("", middleware.RequirePermission(dbInstance, models.PermInvoiceWrite), invoiceHandler.Create)
 		invoiceGroup.DELETE("/:id", middleware.RequirePermission(dbInstance, models.PermInvoiceDelete), invoiceHandler.Delete)
-	}
-
-	// Protected User CRUD endpoints
-	userGroup := apiV1.Group("/users")
-	userGroup.Use(middleware.AuthMiddleware(authClient))
-	{
-		userGroup.GET("", userHandler.List)
-		userGroup.GET("/:id", userHandler.Get)
-		userGroup.POST("", userHandler.Create)
-		userGroup.PATCH("/:id", userHandler.Update)
-		userGroup.PUT("/:id", userHandler.Update)
-		userGroup.DELETE("/:id", userHandler.Delete)
-		userGroup.POST("/:id/roles", userHandler.AssignRoles)
-	}
-
-	// Protected RBAC: Role Permissions CRUD
-	rolePermGroup := apiV1.Group("/role-permissions")
-	rolePermGroup.Use(middleware.AuthMiddleware(authClient))
-	{
-		rolePermGroup.GET("", rbacHandler.ListRolePermissions)
-		rolePermGroup.POST("", rbacHandler.AssignRolePermission)
-		rolePermGroup.POST("/sync", rbacHandler.SyncRolePermissions)
-		rolePermGroup.DELETE("/:role_id/:permission_id", rbacHandler.DeleteRolePermission)
-	}
-
-	// Protected RBAC: User Roles CRUD
-	userRoleGroup := apiV1.Group("/user-roles")
-	userRoleGroup.Use(middleware.AuthMiddleware(authClient))
-	{
-		userRoleGroup.GET("", rbacHandler.ListUserRoles)
-		userRoleGroup.POST("", rbacHandler.AssignUserRole)
-		userRoleGroup.POST("/sync", rbacHandler.SyncUserRoles)
-		userRoleGroup.DELETE("/:user_id/:role_id", rbacHandler.DeleteUserRole)
-	}
-
-	// Protected RBAC: Roles and Permissions endpoints
-	rbacLookup := apiV1.Group("")
-	rbacLookup.Use(middleware.AuthMiddleware(authClient))
-	{
-		rbacLookup.GET("/roles", rbacHandler.ListRoles)
-		rbacLookup.POST("/roles", rbacHandler.CreateRole)
-		rbacLookup.PUT("/roles/:id", rbacHandler.UpdateRole)
-		rbacLookup.DELETE("/roles/:id", rbacHandler.DeleteRole)
-		rbacLookup.GET("/permissions", rbacHandler.ListPermissions)
 	}
 }
 

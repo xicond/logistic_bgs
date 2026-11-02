@@ -282,3 +282,38 @@ func TestFormatBindError_NestedUnmarshalTypeError(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateStruct_DateMaxDaysField(t *testing.T) {
+	type DateRange struct {
+		StartDate string `json:"start_date" validate:"required,date"`
+		DueDate   string `json:"due_date" validate:"required,date,date_gte_field=StartDate,date_max_days_field=StartDate:31"`
+	}
+
+	t.Run("valid 31 days range", func(t *testing.T) {
+		dr := DateRange{
+			StartDate: "2026-05-01",
+			DueDate:   "2026-06-01", // exactly 31 days
+		}
+		errs := ValidateStruct(context.Background(), dr)
+		assert.Empty(t, errs)
+	})
+
+	t.Run("valid 10 days range", func(t *testing.T) {
+		dr := DateRange{
+			StartDate: "2026-05-01",
+			DueDate:   "2026-05-11",
+		}
+		errs := ValidateStruct(context.Background(), dr)
+		assert.Empty(t, errs)
+	})
+
+	t.Run("invalid 32 days range", func(t *testing.T) {
+		dr := DateRange{
+			StartDate: "2026-05-01",
+			DueDate:   "2026-06-02", // 32 days
+		}
+		errs := ValidateStruct(context.Background(), dr)
+		assert.NotEmpty(t, errs)
+		assert.Contains(t, errs["due_date"][0], "cannot exceed 31 days")
+	})
+}

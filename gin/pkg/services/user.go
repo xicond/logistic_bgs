@@ -3,7 +3,9 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"logistic_bgs/pkg/database"
@@ -140,25 +142,52 @@ func (s *userServiceImpl) List(ctx context.Context, filter UserFilter) (*UserPag
 	}
 	offset := (page - 1) * limit
 
-	query := s.dbInstance.DB.WithContext(ctx).Model(&models.User{})
-
-	if filter.Search != "" {
-		searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.Search)) + "%"
-		query = query.Where("LOWER(username) LIKE ? OR LOWER(full_name) LIKE ?", searchTerm, searchTerm)
+	buildQuery := func(db *gorm.DB) *gorm.DB {
+		q := db.Model(&models.User{})
+		if filter.Search != "" {
+			searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.Search)) + "%"
+			q = q.Where("LOWER(username) LIKE ? OR LOWER(full_name) LIKE ?", searchTerm, searchTerm)
+		}
+		if filter.Role != "" {
+			q = q.Where("role = ?", strings.TrimSpace(filter.Role))
+		}
+		return q
 	}
 
-	if filter.Role != "" {
-		query = query.Where("role = ?", strings.TrimSpace(filter.Role))
-	}
+	var (
+		wg       sync.WaitGroup
+		total    int64
+		countErr error
+		users    = make([]models.User, 0, limit)
+		findErr  error
+	)
 
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, err
-	}
+	wg.Add(2)
+	// Concurrent count query
+	go func() {
+		defer wg.Done()
+		countQuery := buildQuery(s.dbInstance.DB.WithContext(ctx))
+		if err := countQuery.Count(&total).Error; err != nil {
+			countErr = fmt.Errorf("failed to count users: %w", err)
+		}
+	}()
 
-	var users []models.User
-	if err := query.Preload("Roles").Order("id ASC").Limit(limit).Offset(offset).Find(&users).Error; err != nil {
-		return nil, err
+	// Concurrent find query
+	go func() {
+		defer wg.Done()
+		findQuery := buildQuery(s.dbInstance.DB.WithContext(ctx))
+		if err := findQuery.Preload("Roles").Order("id ASC").Limit(limit).Offset(offset).Find(&users).Error; err != nil {
+			findErr = fmt.Errorf("failed to find users: %w", err)
+		}
+	}()
+
+	wg.Wait()
+
+	if countErr != nil {
+		return nil, countErr
+	}
+	if findErr != nil {
+		return nil, findErr
 	}
 
 	items := make([]UserResponse, 0, len(users))
@@ -262,6 +291,8 @@ func (s *userServiceImpl) Create(ctx context.Context, dto CreateUserDTO) (*UserR
 		return nil, err
 	}
 
+	database.InvalidateUserPermissionCache(user.ID)
+
 	return s.GetByID(ctx, user.ID)
 }
 
@@ -336,6 +367,8 @@ func (s *userServiceImpl) Update(ctx context.Context, id uint, dto UpdateUserDTO
 	if err != nil {
 		return nil, err
 	}
+
+	database.InvalidateUserPermissionCache(user.ID)
 
 	return s.GetByID(ctx, user.ID)
 }
@@ -413,6 +446,8 @@ func (s *userServiceImpl) AssignRoles(ctx context.Context, id uint, roleIDs []ui
 	if err != nil {
 		return nil, err
 	}
+
+	database.InvalidateUserPermissionCache(user.ID)
 
 	return s.GetByID(ctx, user.ID)
 }

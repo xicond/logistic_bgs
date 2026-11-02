@@ -23,6 +23,8 @@ var (
 	ErrProformaClientRequired = errors.New("client_id or client_name is required")
 	// ErrProformaDateRequired indicates start_date and due_date are required.
 	ErrProformaDateRequired = errors.New("start_date and due_date are required")
+	// ErrProformaDateRangeExceeded indicates date range exceeds 31 days.
+	ErrProformaDateRangeExceeded = errors.New("start_date and due_date range cannot exceed 31 days")
 	// ErrProformaNoActivities indicates no activities matched the query filter.
 	ErrProformaNoActivities = errors.New("no cargo activities found for the specified filter")
 )
@@ -75,6 +77,15 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		return nil, ErrProformaDateRequired
 	}
 
+	startParsed, errStart := time.Parse("2006-01-02", trimmedStart)
+	dueParsed, errDue := time.Parse("2006-01-02", trimmedDue)
+	if errStart != nil || errDue != nil {
+		return nil, ErrProformaDateRequired
+	}
+	if dueParsed.After(startParsed.AddDate(0, 0, 31)) {
+		return nil, ErrProformaDateRangeExceeded
+	}
+
 	// 1. Resolve Client and Activities
 	client, activities, err := s.resolveClientAndActivities(ctx, filter)
 	if err != nil {
@@ -108,6 +119,91 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	rows, chargeColumnOrder, chargeColumnMap, warnings, err := s.buildActivityRows(ctx, client, preCalcs, groupMap, activeCurrency, holidayMap, warnings)
 	if err != nil {
 		return nil, err
+	}
+
+	// When no client ID is specified, condense all charges into exactly two columns:
+	// 1. "Base Charge" (sum of chargeName like 'base%' or chargeName == 'charge')
+	// 2. "Insurance" (sum of chargeName like '%insurance%')
+	if filter.ClientID == nil || *filter.ClientID == 0 {
+		isBaseCharge := func(name string) bool {
+			lower := strings.ToLower(strings.TrimSpace(name))
+			return strings.HasPrefix(lower, "base") || lower == "charge"
+		}
+		isInsuranceCharge := func(name string) bool {
+			lower := strings.ToLower(strings.TrimSpace(name))
+			return strings.Contains(lower, "insurance")
+		}
+
+		var baseVAT *string
+		for _, cName := range chargeColumnOrder {
+			if isBaseCharge(cName) {
+				if col, exists := chargeColumnMap[cName]; exists && col.IsIncludeVAT != nil {
+					baseVAT = col.IsIncludeVAT
+					break
+				}
+			}
+		}
+		if baseVAT == nil {
+			v := string(models.VatType1_1)
+			baseVAT = &v
+		}
+
+		var foundInsuranceCol bool
+		var insuranceVAT *string
+		for _, cName := range chargeColumnOrder {
+			if isInsuranceCharge(cName) {
+				foundInsuranceCol = true
+				if col, exists := chargeColumnMap[cName]; exists && col.IsIncludeVAT != nil {
+					insuranceVAT = col.IsIncludeVAT
+					break
+				}
+			}
+		}
+		if !foundInsuranceCol {
+			v := string(models.VatType1_1)
+			insuranceVAT = &v
+		}
+
+		for i := range rows {
+			var baseTotal, insuranceTotal float64
+			for cName, v := range rows[i].Charges {
+				tot, _, _, _ := extractChargeValues(v)
+				if isBaseCharge(cName) {
+					baseTotal += tot
+				} else if isInsuranceCharge(cName) {
+					insuranceTotal += tot
+				}
+			}
+			if activeCurrency == "IDR" {
+				baseTotal = math.Round(baseTotal)
+				insuranceTotal = math.Round(insuranceTotal)
+			} else {
+				baseTotal = math.Round(baseTotal*100.0) / 100.0
+				insuranceTotal = math.Round(insuranceTotal*100.0) / 100.0
+			}
+			rows[i].Charges = map[string]any{
+				"Base Charge": baseTotal,
+				"Insurance":   insuranceTotal,
+			}
+		}
+
+		chargeColumnOrder = []string{"Base Charge", "Insurance"}
+		chargeColumnMap = map[string]models.ProformaChargeColumn{
+			"Base Charge": {
+				ChargeName:   "Base Charge",
+				ChargeDenom:  activeCurrency,
+				ChargeMatrix: string(models.ChargeMatrixPerShipment),
+				IsIncludeVAT: baseVAT,
+				SortOrder:    1,
+			},
+			"Insurance": {
+				ChargeName:   "Insurance",
+				ChargeDenom:  activeCurrency,
+				ChargeMatrix: string(models.ChargeMatrixPerValue),
+				IsIncludeVAT: insuranceVAT,
+				SortOrder:    2,
+			},
+		}
 	}
 
 	// 5. Partition columns and compute subtotals, column totals, and grand totals
@@ -1385,6 +1481,34 @@ func (s *proformaServiceImpl) buildActivityRows(
 	return rows, chargeColumnOrder, chargeColumnMap, warnings, nil
 }
 
+// extractChargeValues extracts scalar and split per-trip values from any charge field.
+func extractChargeValues(v any) (total float64, collect float64, delivery float64, isTrip bool) {
+	if v == nil {
+		return 0, 0, 0, false
+	}
+	switch val := v.(type) {
+	case float64:
+		return val, 0, 0, false
+	case int:
+		return float64(val), 0, 0, false
+	case map[string]float64:
+		c := val["Collect"]
+		d := val["Delivery"]
+		return c + d, c, d, true
+	case map[string]any:
+		var c, d float64
+		if cv, ok := val["Collect"].(float64); ok {
+			c = cv
+		}
+		if dv, ok := val["Delivery"].(float64); ok {
+			d = dv
+		}
+		return c + d, c, d, true
+	default:
+		return 0, 0, 0, false
+	}
+}
+
 // calculateProformaSummary computes column totals, row subtotals, VAT partitions, and aggregated grand totals.
 func calculateProformaSummary(
 	rows []models.ProformaActivityRow,
@@ -1428,38 +1552,11 @@ func calculateProformaSummary(
 	tripTotals := make(map[string]map[string]float64)
 	var grandTotalNoVAT, grandTotal1_1, grandTotal11 float64
 
-	getChargeValues := func(v any) (total float64, collect float64, delivery float64, isTrip bool) {
-		if v == nil {
-			return 0, 0, 0, false
-		}
-		switch val := v.(type) {
-		case float64:
-			return val, 0, 0, false
-		case int:
-			return float64(val), 0, 0, false
-		case map[string]float64:
-			c := val["Collect"]
-			d := val["Delivery"]
-			return c + d, c, d, true
-		case map[string]any:
-			var c, d float64
-			if cv, ok := val["Collect"].(float64); ok {
-				c = cv
-			}
-			if dv, ok := val["Delivery"].(float64); ok {
-				d = dv
-			}
-			return c + d, c, d, true
-		default:
-			return 0, 0, 0, false
-		}
-	}
-
 	for i := range rows {
 		var subNoVAT, sub1_1, sub11 float64
 
 		for _, col := range noVATCols {
-			tot, c, d, isTrip := getChargeValues(rows[i].Charges[col])
+			tot, c, d, isTrip := extractChargeValues(rows[i].Charges[col])
 			subNoVAT += tot
 
 			if isTrip {
@@ -1474,7 +1571,7 @@ func calculateProformaSummary(
 		}
 
 		for _, col := range vat1_1Cols {
-			tot, c, d, isTrip := getChargeValues(rows[i].Charges[col])
+			tot, c, d, isTrip := extractChargeValues(rows[i].Charges[col])
 			sub1_1 += tot
 
 			if isTrip {
@@ -1489,7 +1586,7 @@ func calculateProformaSummary(
 		}
 
 		for _, col := range vat11Cols {
-			tot, c, d, isTrip := getChargeValues(rows[i].Charges[col])
+			tot, c, d, isTrip := extractChargeValues(rows[i].Charges[col])
 			sub11 += tot
 
 			if isTrip {
@@ -2082,6 +2179,9 @@ func parseCurAmountLines(curAmountStr string) []CurrencyAmountLine {
 		fields := strings.Fields(trimmed)
 		if len(fields) >= 2 {
 			code := strings.ToUpper(strings.Trim(fields[0], " :\t"))
+			if code == "CNH" || code == "CHY" {
+				code = "CNY"
+			}
 			rawNum := strings.Join(fields[1:], "")
 			rawNum = strings.ReplaceAll(rawNum, ",", "")
 			rawNum = strings.ReplaceAll(rawNum, " ", "")

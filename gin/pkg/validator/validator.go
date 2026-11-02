@@ -8,6 +8,7 @@ import (
 	"io"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -89,6 +90,9 @@ func GetValidator() *validator.Validate {
 
 		// Custom rule: "date_gte_field" (date >= another field on parent struct)
 		_ = globalValidate.RegisterValidation("date_gte_field", dateGteFieldValidation)
+
+		// Custom rule: "date_max_days_field" (date range from target field <= max days, e.g. "StartDate:31")
+		_ = globalValidate.RegisterValidation("date_max_days_field", dateMaxDaysFieldValidation)
 
 		// Custom rule: "date_gt_field" (date > another field on parent struct)
 		_ = globalValidate.RegisterValidation("date_gt_field", dateGtFieldValidation)
@@ -215,6 +219,42 @@ func dateGteFieldValidation(fl validator.FieldLevel) bool {
 	}
 
 	return !currTime.Before(targetTime)
+}
+
+// dateMaxDaysFieldValidation checks if date range from target field does not exceed max days (e.g. "StartDate:31").
+func dateMaxDaysFieldValidation(fl validator.FieldLevel) bool {
+	currStr, ok := extractString(fl.Field())
+	if !ok || currStr == "" {
+		return true
+	}
+	currTime, err := time.Parse("2006-01-02", currStr)
+	if err != nil {
+		return true
+	}
+
+	parts := strings.Split(fl.Param(), ":")
+	targetFieldName := parts[0]
+	maxDays := 31
+	if len(parts) > 1 {
+		if d, err := strconv.Atoi(parts[1]); err == nil && d > 0 {
+			maxDays = d
+		}
+	}
+
+	targetField, found := findField(fl.Parent(), targetFieldName)
+	if !found {
+		return true
+	}
+	targetStr, ok := extractString(targetField)
+	if !ok || targetStr == "" {
+		return true
+	}
+	targetTime, err := time.Parse("2006-01-02", targetStr)
+	if err != nil {
+		return true
+	}
+
+	return !currTime.After(targetTime.AddDate(0, 0, maxDays))
 }
 
 // dateGtFieldValidation checks if date is strictly after another field.
@@ -459,6 +499,14 @@ func FormatValidationErrors(err error) map[string][]string {
 				msg = fieldName + " must be a valid date formatted as YYYY-MM-DD"
 			case "date_gte_field":
 				msg = fieldName + " must be on or after " + v.Param()
+			case "date_max_days_field":
+				parts := strings.Split(v.Param(), ":")
+				fieldRef := parts[0]
+				days := "31"
+				if len(parts) > 1 {
+					days = parts[1]
+				}
+				msg = fieldName + " range from " + fieldRef + " cannot exceed " + days + " days"
 			case "date_gt_field":
 				msg = fieldName + " must be after " + v.Param()
 			case "date_lte_field":

@@ -7,23 +7,38 @@ import (
 
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/models"
+
+	"github.com/dgraph-io/ristretto"
 )
 
-type holidayCacheEntry struct {
-	sync.RWMutex
-	dates     map[int]struct{}
-	expiresAt time.Time
-}
+const holidayCacheKey = "holidays:active_map"
 
-var globalHolidayCache holidayCacheEntry
+var (
+	holidayRistrettoOnce  sync.Once
+	holidayRistrettoCache *ristretto.Cache
+)
+
+func getHolidayRistrettoCache() *ristretto.Cache {
+	holidayRistrettoOnce.Do(func() {
+		// Limit untuk 2 bulan: NumCounters 30.000, MaxCost 5.000 (W-TinyLFU)
+		c, err := ristretto.NewCache(&ristretto.Config{
+			NumCounters: 30000, // 10x dari estimasi ~3.000 item
+			MaxCost:     5000,  // Cost buffer
+			BufferItems: 64,
+		})
+		if err == nil {
+			holidayRistrettoCache = c
+		}
+	})
+	return holidayRistrettoCache
+}
 
 // InvalidateHolidayCache flushes the in-memory holiday date cache.
 // Call this whenever holidays are created, updated, or soft-deleted.
 func InvalidateHolidayCache() {
-	globalHolidayCache.Lock()
-	defer globalHolidayCache.Unlock()
-	globalHolidayCache.dates = nil
-	globalHolidayCache.expiresAt = time.Time{}
+	if c := getHolidayRistrettoCache(); c != nil {
+		c.Del(holidayCacheKey)
+	}
 }
 
 // GetHolidayDateMap returns a set of integer dates (YYYYMMDD) for all active holidays.
@@ -42,21 +57,13 @@ func GetHolidayDateMap(ctx context.Context, dbInstance *database.DBInstance) (ma
 		return make(map[int]struct{}), nil
 	}
 
-	now := time.Now()
-	globalHolidayCache.RLock()
-	if globalHolidayCache.dates != nil && now.Before(globalHolidayCache.expiresAt) {
-		res := globalHolidayCache.dates
-		globalHolidayCache.RUnlock()
-		return res, nil
-	}
-	globalHolidayCache.RUnlock()
-
-	globalHolidayCache.Lock()
-	defer globalHolidayCache.Unlock()
-
-	// Double-check after acquiring write lock
-	if globalHolidayCache.dates != nil && now.Before(globalHolidayCache.expiresAt) {
-		return globalHolidayCache.dates, nil
+	c := getHolidayRistrettoCache()
+	if c != nil {
+		if val, found := c.Get(holidayCacheKey); found && val != nil {
+			if res, ok := val.(map[int]struct{}); ok {
+				return res, nil
+			}
+		}
 	}
 
 	var dates []time.Time
@@ -71,8 +78,9 @@ func GetHolidayDateMap(ctx context.Context, dbInstance *database.DBInstance) (ma
 		dateMap[models.TimeToDateInt(d)] = struct{}{}
 	}
 
-	globalHolidayCache.dates = dateMap
-	globalHolidayCache.expiresAt = now.Add(5 * time.Minute)
+	if c != nil {
+		c.SetWithTTL(holidayCacheKey, dateMap, 1, 24*time.Hour)
+	}
 	return dateMap, nil
 }
 

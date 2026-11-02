@@ -150,7 +150,7 @@
         <span class="total-text">Showing {{ clients.length }} of {{ total }} clients</span>
         <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit" :page-sizes="[10, 20, 50]"
           :total="total"
-          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :layout="paginationLayout"
           :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
           @current-change="handlePageChange" />
       </div>
@@ -224,7 +224,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, watch, onUnmounted, nextTick } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -419,6 +419,14 @@ function resetFilter() {
   syncUrl()
   loadClients()
 }
+
+const paginationLayout = computed(() => {
+  const isSingle = total.value <= (filter.limit || 10)
+  if (isSingle) {
+    return isMobile.value ? '' : 'sizes'
+  }
+  return isMobile.value ? 'prev, pager, next' : (isDesktop.value ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')
+})
 
 function handlePageChange(newPage: number) {
   filter.page = newPage

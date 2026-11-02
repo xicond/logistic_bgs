@@ -549,7 +549,7 @@ func (d *DBInstance) UserHasPermission(ctx context.Context, userID uint, slug st
 	userPermCacheMutex.Lock()
 	userPermCache[userID] = permCacheItem{
 		slugs:     slugMap,
-		expiresAt: now.Add(60 * time.Second),
+		expiresAt: now.Add(5 * 60 * time.Second),
 	}
 	userPermCacheMutex.Unlock()
 

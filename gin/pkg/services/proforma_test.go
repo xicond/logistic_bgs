@@ -3271,3 +3271,132 @@ func TestProformaService_MultipleQuotationsDateRangeFiltering(t *testing.T) {
 	assert.Equal(t, "Route Later", rowMap["ACT-LATE"].MatchedRouteName)
 	assert.Equal(t, 2500.0, rowMap["ACT-LATE"].Charges["Base Charge"])
 }
+
+func TestProformaService_NoClientID_TwoColumnsOnly(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama:       "No Client Test " + time.Now().Format("150405"),
+		WeightType: models.WeightGross,
+		Kurs:       models.KursKMK,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	accDate := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	validDate, _ := models.ParseDateOnly("2026-10-31")
+	quot := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "BGS/QUO/2026/10/NOCLIENT",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "General",
+		Status:         models.QuotationStatusAccepted,
+		AcceptedDate:   &accDate,
+		ValidityDate:   validDate,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta -> Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(1200.0),
+						IsIncludeVAT: vatPtr(models.VatType1_1),
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Marine Insurance",
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPerValue,
+						RateAmount:   floatPtr(1.0), // 1%
+						IsIncludeVAT: vatPtr(models.VatType1_1),
+						SortOrder:    2,
+					},
+					{
+						ChargeName:   "Handling",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(300.0),
+						IsIncludeVAT: vatPtr(models.VatType1_1),
+						SortOrder:    3,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quot).Error)
+
+	actDate := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
+	act := models.Activity{
+		ClientID:      &client.ClientID,
+		InstructionNo: "ACT-NOCLIENT",
+		Client:        client.Nama,
+		Category:      "General",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &actDate,
+		DueDate:       &actDate,
+		WeightGross:   100.0,
+		ValueUSD:      10000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	// Filter with ClientID = nil
+	filter := models.ProformaFilter{
+		ClientID:     nil,
+		StartDate:    "2026-10-01",
+		DueDate:      "2026-10-31",
+		ExchangeRate: 16000.0,
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.NotNil(t, res)
+	require.Len(t, res.Rows, 1)
+
+	// Exactly 2 columns: "Base Charge" and "Insurance"
+	require.Len(t, res.ChargeColumns, 2)
+	assert.Equal(t, "Base Charge", res.ChargeColumns[0].ChargeName)
+	assert.Equal(t, "Insurance", res.ChargeColumns[1].ChargeName)
+
+	// Row charges must only contain "Base Charge" and "Insurance"
+	row := res.Rows[0]
+	assert.Len(t, row.Charges, 2)
+	assert.Equal(t, 1200.0, row.Charges["Base Charge"])
+	assert.Equal(t, 100.0, row.Charges["Insurance"]) // 1% of 10000 = 100
+	// Handling ($300) should NOT be in row charges because it is neither base nor insurance
+	assert.Nil(t, row.Charges["Handling"])
+
+	// Row Total = 1200 + 100 = 1300
+	assert.Equal(t, 1300.0, row.Total)
+
+	// Excel generation check
+	excelBytes, filename, err := svc.GenerateExcel(ctx, filter)
+	require.NoError(t, err)
+	assert.NotEmpty(t, excelBytes)
+	assert.Contains(t, filename, ".xlsx")
+}
+
+func TestProformaService_DateRangeExceeded(t *testing.T) {
+	db := setupTestDB(t)
+	svc := services.NewProformaService(db)
+	ctx := context.Background()
+
+	filter := models.ProformaFilter{
+		StartDate: "2026-05-01",
+		DueDate:   "2026-06-02", // 32 days
+	}
+
+	_, err := svc.Generate(ctx, filter)
+	assert.ErrorIs(t, err, services.ErrProformaDateRangeExceeded)
+
+	_, _, err = svc.GenerateExcel(ctx, filter)
+	assert.ErrorIs(t, err, services.ErrProformaDateRangeExceeded)
+}

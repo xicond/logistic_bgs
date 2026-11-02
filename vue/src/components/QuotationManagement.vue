@@ -262,8 +262,8 @@
       <div class="pagination-footer">
         <span class="total-text font-mono text-xs">Total: {{ totalItems }} quotations</span>
         <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit"
-          :page-sizes="[10, 20, 50, 100]" :total="totalItems"
-          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :page-sizes="[10, 20, 50]" :total="totalItems"
+          :layout="paginationLayout"
           :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
           @current-change="handlePageChange" />
       </div>
@@ -1675,6 +1675,14 @@ function resetFilter() {
   syncUrl()
   loadQuotations()
 }
+
+const paginationLayout = computed(() => {
+  const isSingle = totalItems.value <= (filter.limit || 10)
+  if (isSingle) {
+    return isMobile.value ? '' : 'sizes'
+  }
+  return isMobile.value ? 'prev, pager, next' : (isDesktop.value ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')
+})
 
 function handlePageChange(newPage: number) {
   filter.page = newPage

@@ -151,7 +151,7 @@
         <span class="total-text">Showing {{ users.length }} of {{ pagination.total }} users</span>
         <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit"
           :page-sizes="[10, 20, 50]" :total="pagination.total"
-          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :layout="paginationLayout"
           :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
           @current-change="handlePageChange" />
       </div>
@@ -292,7 +292,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
   User,
@@ -480,6 +480,14 @@ const resetFilter = () => {
   syncUrl()
   fetchUsers()
 }
+
+const paginationLayout = computed(() => {
+  const isSingle = pagination.total <= pagination.limit
+  if (isSingle) {
+    return isMobile.value ? '' : 'sizes'
+  }
+  return isMobile.value ? 'prev, pager, next' : (isDesktop.value ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')
+})
 
 const handlePageChange = (newPage: number) => {
   pagination.page = newPage

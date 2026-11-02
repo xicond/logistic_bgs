@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/valyala/fasthttp"
+
 	"logistic_bgs/pkg/database"
 )
 

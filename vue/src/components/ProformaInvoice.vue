@@ -52,7 +52,8 @@
           <el-date-picker v-model="dateRange" type="daterange" :unlink-panels="true" :single-panel="isMobile"
             range-separator="to" start-placeholder="Start due date" end-placeholder="End due date"
             value-format="YYYY-MM-DD" format="YYYY-MM-DD" :shortcuts="isMobile ? [] : dateShortcuts" style="width: 100%"
-            tabindex="2" @change="handleDateRangeChange" />
+            tabindex="2" :disabled-date="disabledDate" @calendar-change="onCalendarChange"
+            @visible-change="onPickerVisibleChange" @change="handleDateRangeChange" />
         </div>
 
         <div class="filter-item">
@@ -806,9 +807,9 @@
           <span class="font-bold font-mono">{{ proformaResult.rows.length }}</span>
           activities
         </div>
-        <el-pagination v-model:current-page="tablePage" v-model:page-size="tablePageSize"
-          :page-sizes="[25, 50, 100, 200, 500, -1]" layout="total, sizes, prev, pager, next, jumper"
-          :total="proformaResult.rows.length" background size="small" />
+        <el-pagination v-model:current-page="tablePage" v-model:page-size="tablePageSize" :page-sizes="[25, 50, -1]"
+          :layout="paginationLayout" :total="proformaResult.rows.length" background size="small"
+          popper-class="proforma-sizes-popper" :class="{ 'is-all-selected': tablePageSize === -1 }" />
       </div>
     </div>
 
@@ -947,7 +948,7 @@
               <td class="text-right font-mono font-bold text-amber-600">
                 Rp {{formatNumber(activeInsuranceRow.insurance_details?.reduce((s, d) => s + (d.insurance_amount_idr ||
                   0),
-                0) || 0, 0) }}
+                  0) || 0, 0)}}
               </td>
             </tr>
           </tfoot>
@@ -1022,7 +1023,20 @@ const proformaResult = ref<ProformaResult | null>(null)
 
 // Client-side pagination state for high-volume rendering (>1,000 rows)
 const tablePage = ref(1)
-const tablePageSize = ref(50)
+const tablePageSize = ref(25)
+
+const isSinglePage = computed(() => {
+  if (!proformaResult.value?.rows) return true
+  if (tablePageSize.value === -1) return true
+  return proformaResult.value.rows.length <= tablePageSize.value
+})
+
+const paginationLayout = computed(() => {
+  if (isSinglePage.value) {
+    return 'total, sizes'
+  }
+  return 'total, sizes, prev, pager, next, jumper'
+})
 
 const pagedRows = computed(() => {
   if (!proformaResult.value?.rows) return []
@@ -1096,14 +1110,30 @@ function toggleActivitySelect(activityId: number, val: any) {
   selectedActivityIds.value = Array.from(currentSet)
 }
 
+function isValidDateRange(startDateStr?: string, dueDateStr?: string): boolean {
+  if (!startDateStr || !dueDateStr) return true
+  const start = new Date(`${startDateStr}T00:00:00Z`)
+  const due = new Date(`${dueDateStr}T00:00:00Z`)
+  if (isNaN(start.getTime()) || isNaN(due.getTime())) return false
+  const diffTime = due.getTime() - start.getTime()
+  const diffDays = Math.round(diffTime / (1000 * 3600 * 24))
+  return diffDays >= 0 && diffDays <= 31
+}
+
 const initialClientId =
   props.initialClientId ?? getQueryNumber('client_id') ?? null
 const initialClientName =
   props.initialClientName || getQueryString('client_name') || getQueryString('client') || ''
-const initialStart =
+const initialStartRaw =
   props.initialStart || getQueryString('start_date') || getQueryString('start') || ''
-const initialDue =
+const initialDueRaw =
   props.initialDue || getQueryString('due_date') || getQueryString('due') || ''
+const isInitialRangeValid = isValidDateRange(initialStartRaw, initialDueRaw)
+if (initialStartRaw && initialDueRaw && !isInitialRangeValid) {
+  ElMessage.error('Rentang tanggal (start date - end date) maksimal 31 hari')
+}
+const initialStart = isInitialRangeValid ? initialStartRaw : ''
+const initialDue = isInitialRangeValid ? initialDueRaw : ''
 const initialRate =
   getQueryNumber('exchange_rate') || getQueryNumber('rate') || 17717
 const initialShipment =
@@ -1127,6 +1157,30 @@ const filter = ref<ProformaFilter>({
 const dateRange = ref<[string, string] | null>(
   initialStart || initialDue ? [initialStart || '', initialDue || ''] : null
 )
+
+const pickedDate = ref<Date | null>(null)
+
+const onCalendarChange = (dates: [Date, Date | null]) => {
+  if (dates && dates[0] && !dates[1]) {
+    pickedDate.value = dates[0]
+  } else {
+    pickedDate.value = null
+  }
+}
+
+const onPickerVisibleChange = (visible: boolean) => {
+  if (!visible) {
+    pickedDate.value = null
+  }
+}
+
+const disabledDate = (time: Date) => {
+  if (!pickedDate.value) return false
+  const pickedTime = new Date(pickedDate.value.getFullYear(), pickedDate.value.getMonth(), pickedDate.value.getDate()).getTime()
+  const curTime = new Date(time.getFullYear(), time.getMonth(), time.getDate()).getTime()
+  const diffDays = Math.abs(Math.round((curTime - pickedTime) / (1000 * 3600 * 24)))
+  return diffDays > 31
+}
 
 const dateShortcuts = [
   {
@@ -1168,7 +1222,16 @@ const dateShortcuts = [
 ]
 
 const handleDateRangeChange = (val: [string, string] | null) => {
+  pickedDate.value = null
   if (val && val.length === 2) {
+    if (!isValidDateRange(val[0], val[1])) {
+      ElMessage.error('Rentang tanggal (start date - end date) maksimal 31 hari')
+      dateRange.value = null
+      filter.value.start_date = ''
+      filter.value.due_date = ''
+      syncUrl()
+      return
+    }
     filter.value.start_date = val[0]
     filter.value.due_date = val[1]
   } else {
@@ -1210,16 +1273,24 @@ watch(viewMode, () => {
 
 // Client selection & Invoice Generation permissions
 const hasSelectedClient = computed(() => {
-  return Boolean(
-    filter.value.client_id ||
-    selectedClient.value?.client_id ||
-    proformaResult.value?.client?.client_id
-  )
+  return Boolean(filter.value.client_id)
 })
 
 const canCreateInvoice = computed(() => {
   return Boolean(canWriteInvoice.value && hasSelectedClient.value)
 })
+
+watch(
+  () => filter.value.client_id,
+  (cId) => {
+    if (!cId) {
+      if (proformaResult.value) {
+        proformaResult.value.client = undefined
+      }
+      selectedActivityIds.value = []
+    }
+  }
+)
 
 watch(canCreateInvoice, (allowed) => {
   if (!allowed) {
@@ -1617,6 +1688,10 @@ async function handleGenerate() {
     ElMessage.warning('Please select Due Date Range')
     return
   }
+  if (!isValidDateRange(filter.value.start_date, filter.value.due_date)) {
+    ElMessage.error('Rentang tanggal (start date - end date) maksimal 31 hari')
+    return
+  }
   /* if (!filter.value.client_id && !filter.value.client_name) {
     ElMessage.warning('Please select a Client')
     return
@@ -1643,7 +1718,7 @@ async function handleGenerate() {
       }
       tablePage.value = 1
       proformaResult.value = res.data
-      selectedActivityIds.value = res.data.rows.map((r) => r.activity_id)
+      selectedActivityIds.value = canCreateInvoice.value ? res.data.rows.map((r) => r.activity_id) : []
 
       // Switch viewMode based on active currency
       if (res.data.currency === 'IDR') {
@@ -1739,6 +1814,10 @@ const downloadingExcel = ref(false)
 
 async function exportToExcel() {
   if (!proformaResult.value) return
+  if (!isValidDateRange(filter.value.start_date, filter.value.due_date)) {
+    ElMessage.error('Rentang tanggal (start date - end date) maksimal 31 hari')
+    return
+  }
 
   downloadingExcel.value = true
   try {
@@ -1794,12 +1873,21 @@ watch(
     ) {
       filter.value.client_id = cId
       filter.value.client_name = cName
-      filter.value.start_date = sDate
-      filter.value.due_date = dDate
       filter.value.exchange_rate = rate
       viewMode.value = vm
-      dateRange.value = sDate || dDate ? [sDate, dDate] : null
-      if ((cId || cName) && sDate && dDate) {
+
+      if (sDate && dDate && !isValidDateRange(sDate, dDate)) {
+        ElMessage.error('Rentang tanggal (start date - end date) maksimal 31 hari')
+        filter.value.start_date = ''
+        filter.value.due_date = ''
+        dateRange.value = null
+      } else {
+        filter.value.start_date = sDate
+        filter.value.due_date = dDate
+        dateRange.value = sDate || dDate ? [sDate, dDate] : null
+      }
+
+      if ((cId || cName) && filter.value.start_date && filter.value.due_date) {
         await handleGenerate()
       }
     }
@@ -1831,7 +1919,14 @@ onMounted(async () => {
   }
   // Auto-generate if props or URL query were passed
   if ((filter.value.client_id || filter.value.client_name) && filter.value.start_date && filter.value.due_date) {
-    await handleGenerate()
+    if (isValidDateRange(filter.value.start_date, filter.value.due_date)) {
+      await handleGenerate()
+    } else {
+      ElMessage.error('Rentang tanggal (start date - end date) maksimal 31 hari')
+      filter.value.start_date = ''
+      filter.value.due_date = ''
+      dateRange.value = null
+    }
   }
 })
 
@@ -2598,5 +2693,28 @@ html.dark .insurance-modal-table td {
 
 .valas-badge {
   font-size: 11px;
+}
+
+/* Display All instead of -1 for Proforma page sizes */
+:deep(.is-all-selected .el-select__selected-item span),
+:deep(.is-all-selected .el-select__placeholder span) {
+  font-size: 0;
+}
+
+:deep(.is-all-selected .el-select__selected-item span::after),
+:deep(.is-all-selected .el-select__placeholder span::after) {
+  content: 'All';
+  font-size: 12px;
+}
+</style>
+
+<style>
+.proforma-sizes-popper .el-select-dropdown__item:last-child span {
+  font-size: 0;
+}
+
+.proforma-sizes-popper .el-select-dropdown__item:last-child span::after {
+  content: 'All';
+  font-size: 13px;
 }
 </style>

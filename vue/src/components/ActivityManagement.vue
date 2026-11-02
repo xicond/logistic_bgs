@@ -248,8 +248,8 @@
       <div class="pagination-container">
         <span class="total-text">Showing {{ activities.length }} of {{ total }} activities</span>
         <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit" :total="total"
-          :page-sizes="[10, 20, 50, 100]"
-          :layout="isMobile ? 'prev, pager, next' : (isDesktop ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')"
+          :page-sizes="[10, 20, 50]"
+          :layout="paginationLayout"
           :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
           @current-change="handleCurrentChange" />
       </div>
@@ -849,7 +849,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules, UploadFile, UploadFiles } from 'element-plus'
@@ -1121,6 +1121,14 @@ const handleSearch = () => {
   syncUrl()
   fetchActivities()
 }
+
+const paginationLayout = computed(() => {
+  const isSingle = total.value <= (filter.limit || 10)
+  if (isSingle) {
+    return isMobile.value ? '' : 'sizes'
+  }
+  return isMobile.value ? 'prev, pager, next' : (isDesktop.value ? 'sizes, prev, pager, next, jumper' : 'sizes, prev, pager, next')
+})
 
 const handleSizeChange = (val: number) => {
   filter.limit = val

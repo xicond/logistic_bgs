@@ -64,6 +64,9 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 		filter.ClientName = c.Query("client_name")
 		filter.StartDate = c.Query("start_date")
 		filter.DueDate = c.Query("due_date")
+		if filter.DueDate == "" {
+			filter.DueDate = c.Query("end_date")
+		}
 		filter.Shipment = c.Query("shipment")
 		if rateStr := c.Query("exchange_rate"); rateStr != "" {
 			if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
@@ -88,6 +91,12 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 		}
 		if errors.Is(err, services.ErrProformaDateRequired) {
 			response.Error(c, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+		if errors.Is(err, services.ErrProformaDateRangeExceeded) {
+			response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+				"due_date": {"due_date range from start_date cannot exceed 31 days"},
+			})
 			return
 		}
 		response.Error(c, http.StatusInternalServerError, "Failed to generate proforma: "+err.Error(), nil)
@@ -122,6 +131,9 @@ func (h *ProformaHandler) Report(c *gin.Context) {
 	filter.ClientName = c.Query("client_name")
 	filter.StartDate = strings.TrimSpace(c.Query("start_date"))
 	filter.DueDate = strings.TrimSpace(c.Query("due_date"))
+	if filter.DueDate == "" {
+		filter.DueDate = strings.TrimSpace(c.Query("end_date"))
+	}
 	filter.Shipment = strings.TrimSpace(c.Query("shipment"))
 	if rateStr := c.Query("exchange_rate"); rateStr != "" {
 		if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
@@ -142,6 +154,12 @@ func (h *ProformaHandler) Report(c *gin.Context) {
 		}
 		if errors.Is(err, services.ErrProformaDateRequired) {
 			response.Error(c, http.StatusBadRequest, err.Error(), nil)
+			return
+		}
+		if errors.Is(err, services.ErrProformaDateRangeExceeded) {
+			response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+				"due_date": {"due_date range from start_date cannot exceed 31 days"},
+			})
 			return
 		}
 		response.Error(c, http.StatusInternalServerError, "Failed to generate proforma excel report: "+err.Error(), nil)

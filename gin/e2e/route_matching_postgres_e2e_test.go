@@ -157,10 +157,10 @@ func TestPostgreSql_MatchQuotationRoutesByActivityIDs(t *testing.T) {
 				},
 			},
 			{
-				RouteName:      "R3: OriginName(Jabodetabek) to DestPostCode (60111)",
-				RouteType:      models.RouteDomestic,
-				OriginName:     "Jakarta/Bogor",
-				DestPostCode:   "60111",
+				RouteName:    "R3: OriginName(Jabodetabek) to DestPostCode (60111)",
+				RouteType:    models.RouteDomestic,
+				OriginName:   "Jakarta/Bogor",
+				DestPostCode: "60111",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Base Freight",
@@ -322,4 +322,3 @@ func TestPostgreSql_FreeportInsurance(t *testing.T) {
 			r.InstructionNo, r.Category, r.MatchedRouteName, r.ValueUSD, r.CurAmount, r.Charges)
 	}
 }
-

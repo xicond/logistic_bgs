@@ -172,6 +172,7 @@ func (s *rbacServiceImpl) AssignRolePermission(ctx context.Context, roleID, perm
 		return nil, fmt.Errorf("failed to create role permission: %w", err)
 	}
 
+	database.InvalidateUserPermissionCache(0)
 	rp.Role = &role
 	rp.Permission = &perm
 	return &rp, nil
@@ -236,6 +237,7 @@ func (s *rbacServiceImpl) SyncRolePermissions(ctx context.Context, roleID uint, 
 		return nil, fmt.Errorf("failed to sync role permissions: %w", err)
 	}
 
+	database.InvalidateUserPermissionCache(0)
 	return s.ListRolePermissions(ctx, roleID, 0)
 }
 
@@ -281,6 +283,7 @@ func (s *rbacServiceImpl) DeleteRolePermission(ctx context.Context, roleID, perm
 		return ErrRolePermissionNotFound
 	}
 
+	database.InvalidateUserPermissionCache(0)
 	return nil
 }
 
@@ -369,6 +372,7 @@ func (s *rbacServiceImpl) AssignUserRole(ctx context.Context, userID, roleID uin
 		return nil, fmt.Errorf("failed to create user role: %w", err)
 	}
 
+	database.InvalidateUserPermissionCache(userID)
 	ur.Role = &role
 	user.PasswordHash = ""
 	ur.User = &user
@@ -426,6 +430,7 @@ func (s *rbacServiceImpl) SyncUserRoles(ctx context.Context, userID uint, roleID
 		return nil, fmt.Errorf("failed to sync user roles: %w", err)
 	}
 
+	database.InvalidateUserPermissionCache(userID)
 	return s.ListUserRoles(ctx, userID, 0)
 }
 
@@ -455,6 +460,7 @@ func (s *rbacServiceImpl) DeleteUserRole(ctx context.Context, userID, roleID uin
 		return ErrUserRoleNotFound
 	}
 
+	database.InvalidateUserPermissionCache(userID)
 	return nil
 }
 
@@ -664,7 +670,7 @@ func (s *rbacServiceImpl) DeleteRole(ctx context.Context, roleID uint) error {
 		return ErrAdminRoleProtected
 	}
 
-	return s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("role_id = ?", roleID).Delete(&models.RolePermission{}).Error; err != nil {
 			return err
 		}
@@ -676,6 +682,10 @@ func (s *rbacServiceImpl) DeleteRole(ctx context.Context, roleID uint) error {
 		}
 		return nil
 	})
+	if err == nil {
+		database.InvalidateUserPermissionCache(0)
+	}
+	return err
 }
 
 // ListPermissions retrieves all available granular permissions.

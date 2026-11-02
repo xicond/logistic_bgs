@@ -199,9 +199,9 @@
         <el-pagination
           v-model:current-page="filter.page"
           v-model:page-size="filter.limit"
-          :page-sizes="[10, 20, 50, 100]"
+          :page-sizes="[10, 20, 50]"
           :total="totalInvoices"
-          layout="total, sizes, prev, pager, next, jumper"
+          :layout="paginationLayout"
           @size-change="loadInvoices"
           @current-change="loadInvoices"
         />
@@ -372,7 +372,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Tickets,
@@ -401,6 +401,14 @@ const filter = reactive<InvoiceFilter>({
   period: '',
   sort_by: 'id',
   sort_order: 'desc',
+})
+
+const paginationLayout = computed(() => {
+  const isSingle = totalInvoices.value <= (filter.limit || 10)
+  if (isSingle) {
+    return 'total, sizes'
+  }
+  return 'total, sizes, prev, pager, next, jumper'
 })
 
 const detailDrawerVisible = ref(false)
