@@ -14,7 +14,6 @@
     "axios": "^1.21.0",
     "element-plus": "^2.14.7",
     "pinia": "^4.1.0",
-    "ui-ux-pro-max-cli": "^2.15.0",
     "vue": "^3.5.44",
     "vue-router": "^5.4.0"
   },
@@ -30,6 +29,7 @@
     "workbox-window": "^7.4.1"
   },
   "overrides": {
+    "glob": "14.0.3",
     "minimatch": "11.0.1"
   }
 }
