@@ -2,7 +2,76 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## \[Done\] - 2026-11-03
+
+### Caching Architecture: GORM Caches Plugin (`caches/v4`) & Redis Integration ([gin/pkg/services/cache.go](./gin/pkg/services/cache.go), [gin/pkg/services/cache_test.go](./gin/pkg/services/cache_test.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/client.go](./gin/pkg/services/client.go))
+- **GORM Caches (`github.com/go-gorm/caches/v4`) Integration**:
+  - Implemented `RedisCacher` struct satisfying `caches.Cacher` interface (`Get`, `Store`, `Invalidate`).
+  - Added request reduction (Easer) to prevent dogpile / thundering herd effects across concurrent identical queries.
+  - Provided `NewGormCachesPlugin` and `RegisterGormCaches` for automatic, thread-safe idempotent registration on GORM handles.
+  - Automatically hooked `RegisterGormCaches` into `NewActivityService` and `NewClientService`.
+- **Multi-Tiered Redis + L1 In-Memory Caching Architecture**:
+  - Migrated `activityCountCache` to utilize Redis L2 with fast in-memory L1 fallback and 90s TTL.
+  - Migrated `cachedClients` to utilize Redis L2 with fast in-memory L1 fallback, populating `models.Client` maps with automatic serialization/deserialization.
+  - Added circuit-breaker / fast-failure backoff (`isRedisAvailable` with probe interval) to eliminate connection dial latency when Redis is unreachable or during local tests.
+  - Implemented prefix-based cache invalidation across mutations (`Create`, `Update`, `Delete`, `Seed/Import`).
+- **Unit Testing**:
+  - Added [cache_test.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/cache_test.go) verifying `RedisCacher` nil-safety, `RegisterGormCaches` idempotency, activity count cache, client cache with invalidation, and `NewGormCachesPlugin` initialization.
+  - All tests passing with fast execution.
+
+
+### Activities & Gateway: High-Concurrency Latency Optimization ([gin/pkg/services/cache.go](./gin/pkg/services/cache.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/client.go](./gin/pkg/services/client.go), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](./vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [docker-compose.yml](./docker-compose.yml))
+- **Activities Total Count & Client In-Memory Caching (90s TTL & Invalidation)**:
+  - Created thread-safe in-memory cache in [cache.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/cache.go) for activities total count with 90s TTL.
+  - Eliminated repetitive `SELECT count(*)` execution across paginated requests (page 1..131) and concurrent users.
+  - Implemented 90s in-memory cache for all 137 client records, populating `act.ClientDetail` without querying the database via `Preload("ClientDetail")`.
+  - Added cache invalidation triggers on `Create`, `Update`, `Delete`, and `ImportExcel` / `SeedClientsFromExcel` in [activity.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/activity.go) and [client.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/client.go).
+- **Deferred Join Query for Ultra-Fast Pagination**:
+  - Replaced standard offset pagination with SQL Deferred Join (`JOIN (SELECT id FROM activities ... LIMIT 50 OFFSET X) AS sub ON activities.id = sub.id`).
+  - Reduced deep pagination database execution time on offset 6,000 from **181.5 ms down to 3.1 ms (60x faster)**.
+- **HAProxy Gateway Connection Pool & Compression Tuning**:
+  - Increased HAProxy `maxconn` and set `http-reuse aggressive` in [haproxy.dev.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/vue/haproxy.dev.cfg), [haproxy.prod.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/vue/haproxy.prod.cfg), and [production/gateway/haproxy.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/haproxy.cfg).
+  - Configured backend servers with `pool-max-conn` and connection pooling (`maxconn 2000 pool-max-conn 1000 pool-purge-delay 5s` for API / Auth FastHTTP, and `maxconn 1000 pool-max-conn 500` for Auth).
+  - Enabled Gzip compression (`compression algo gzip`) for JSON payloads across all environments.
+  - Tuned `DB_MAX_OPEN_CONNS: 350`, `DB_MAX_IDLE_CONNS: 100`, and `GIN_MODE: release` in [docker-compose.yml](file:///Users/xicond/Workspace/www/logistic_bgs/docker-compose.yml).
+- **Benchmark & Load Test Results**:
+  - `GET /api/v1/activities?page=1&limit=50`: isolated request latency dropped to **16 ms** (down from 70-100 ms).
+  - Page 100 deep offset request latency dropped to **34 ms** (down from 200+ ms).
+  - 100 VUs load test: average response time dropped to **730 ms** with **0.00% error rate** (p(95) = 1.5s).
+  - 500 VUs full pentest throughput increased by ~4x (from 30 req/s to 114 req/s) with 0 errors on page 1.
+
 ## \[Done\] - 2026-11-02
+
+### Quotation: Struct-Level MinValueTier <= MaxValueTier Validation ([gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/validator/validator.go](./gin/pkg/validator/validator.go), [gin/pkg/handlers/quotation_validation_test.go](./gin/pkg/handlers/quotation_validation_test.go))
+- **Struct-Level Validation**:
+  - Implemented `quotationPricingItemValidation(sl validator.StructLevel)` in [quotation.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/quotation.go) to validate `MinValueTier <= MaxValueTier` whenever both tiers are provided (non-null).
+  - Exempted `progressive_val_per_base` matrix where `min_value_tier` represents base limit threshold and `max_value_tier` represents block interval.
+  - Implemented `RegisterCustomValidators(v *validator.Validate)` and registered with singleton validator during `init()`.
+  - Re-exported `Validate` and `StructLevel` type aliases in [validator.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/validator/validator.go) and added support for `gtefield` and `ltefield` error messages with dual key mapping (`max_value_tier` and `MaxValueTier`).
+- **Verification**:
+  - Added [quotation_validation_test.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/quotation_validation_test.go) testing tier validity, inversion rejection, single/both null handling, progressive matrix allowance, and nested `QuotationRequest` validation.
+  - `go test -v ./pkg/handlers -run TestQuotationPricingItemValidation`: PASS.
+  - `go test ./apps/server/...`: PASS.
+  - `go test ./e2e/...`: PASS.
+
+
+### Security & Financial Integrity: Negative Quantity, Billable Weight & GrandTotal Validation Hardening ([gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/invoice.go](./gin/pkg/services/invoice.go), [gin/pkg/handlers/invoice.go](./gin/pkg/handlers/invoice.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go))
+- **Parser & Input Boundary Clamping**:
+  - Hardened `parseFloat` in [activity.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/activity.go) and [quotation_excel.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/quotation_excel.go) to strictly reject or clamp negative numbers (`if v < 0 { return 0.0 }`).
+  - Added non-negative bounding using `math.Max(0.0, ...)` for `WeightNetto`, `WeightGross`, `Box`, and `ValueUSD` in `ActivityService.Create` and `ActivityService.Update`.
+  - Clamped `minTier`, `maxTier`, and `rate` in quotation Excel import routes.
+  - Clamped `FlexFloat` custom JSON deserializer in [quotation.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/quotation.go) so negative numeric inputs default cleanly to 0.0.
+- **Chargeable Weight & GrandTotal Assertions**:
+  - Hardened `computeChargeableWeight` in [proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/proforma.go) to ensure all calculated billable weights are strictly `>= 0.0`.
+  - Added `ErrInvoiceNegativeGrandTotal = errors.New("invoice grand total must be strictly non-negative")` in [invoice.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/invoice.go).
+  - Enforced assertion in `InvoiceService.GenerateFromProforma` and `CreateInvoice` requiring `grandTotal >= 0` and `grandTotalIDR >= 0`.
+  - Mapped `ErrInvoiceNegativeGrandTotal` to HTTP 400 Bad Request in [invoice.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/invoice.go).
+- **Unit & E2E Verification**:
+  - Added [non_negative_validation_test.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/non_negative_validation_test.go) verifying `parseFloat` negative clamping, `computeChargeableWeight` non-negative assertions, and negative invoice rejection.
+  - `go test ./pkg/services/...`: PASS (100% pass across all unit tests).
+  - `go test ./apps/server/...`: PASS (100% pass across all HTTP endpoints).
+  - `go test ./e2e/...`: PASS (100% pass across all end-to-end flows).
+
 
 ### Commodities: Dropdown Lookup In-Memory Caching & Latency Optimization ([gin/pkg/services/commodity.go](./gin/pkg/services/commodity.go))
 - **In-Memory Cache & Sub-Millisecond Search**:

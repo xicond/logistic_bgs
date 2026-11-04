@@ -78,13 +78,62 @@ func (f FlexFloat) FloatPtr() *float64 {
 type QuotationPricingItemRequest struct {
 	ItemID       *uint               `json:"item_id"`
 	ChargeName   string              `json:"charge_name" validate:"required,min=1,max=255"`
-	MinValueTier FlexFloat           `json:"min_value_tier"`
-	MaxValueTier FlexFloat           `json:"max_value_tier"`
+	MinValueTier *FlexFloat          `json:"min_value_tier" validate:"omitempty,gte=0"`
+	MaxValueTier *FlexFloat          `json:"max_value_tier" validate:"omitempty,gte=0"`
 	RateAmount   *float64            `json:"rate_amount" validate:"omitempty,gte=0"`
 	ChargeDenom  models.ChargeDenom  `json:"charge_denom" validate:"required,oneof=USD IDR Percent"`
 	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg progressive_val_per_base per_base per_vaulting per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
 	IsIncludeVAT *models.VatType     `json:"is_include_vat" validate:"omitempty,oneof=1_1 11"`
 	SortOrder    int                 `json:"sort_order"`
+}
+
+// quotationPricingItemValidation enforces that MinValueTier <= MaxValueTier when both tiers are provided (non-null).
+func quotationPricingItemValidation(sl validator.StructLevel) {
+	var req QuotationPricingItemRequest
+	switch val := sl.Current().Interface().(type) {
+	case QuotationPricingItemRequest:
+		req = val
+	case *QuotationPricingItemRequest:
+		if val == nil {
+			return
+		}
+		req = *val
+	default:
+		return
+	}
+
+	// For progressive_val_per_base, min_value_tier is base threshold and max_value_tier is block interval,
+	// so min_value_tier can validly be greater than max_value_tier.
+	if req.ChargeMatrix == models.ChargeMatrixProgressiveValPerBase {
+		return
+	}
+
+	// Validasi hanya dijalankan jika KEDUA field terisi (tidak nil)
+	minPtr := req.MinValueTier.FloatPtr()
+	maxPtr := req.MaxValueTier.FloatPtr()
+	if minPtr != nil && maxPtr != nil {
+		minVal := *minPtr
+		maxVal := *maxPtr
+
+		if maxVal < minVal {
+			sl.ReportError(
+				req.MaxValueTier,
+				"MaxValueTier",
+				"max_value_tier",
+				"gtefield",
+				"min_value_tier",
+			)
+		}
+	}
+}
+
+// RegisterCustomValidators registers struct-level validation for quotation requests.
+func RegisterCustomValidators(v *validator.Validate) {
+	v.RegisterStructValidation(quotationPricingItemValidation, QuotationPricingItemRequest{})
+}
+
+func init() {
+	RegisterCustomValidators(validator.GetValidator())
 }
 
 // QuotationRouteRequest defines payload for a single flight/transit route on quotation.
@@ -190,6 +239,7 @@ func parseQuotationRoutes(reqRoutes []QuotationRouteRequest) ([]models.Quotation
 			} else {
 				if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
 					return nil, map[string][]string{
+						"max_value_tier": {"max_value_tier must be greater than or equal to min_value_tier"},
 						"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
 					}
 				}

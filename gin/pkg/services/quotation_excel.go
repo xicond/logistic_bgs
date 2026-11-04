@@ -1390,16 +1390,25 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 				var minTier *float64
 				if item.minTier != "" {
 					val := parseFloat(item.minTier)
+					if val < 0 {
+						val = 0.0
+					}
 					minTier = &val
 				}
 
 				var maxTier *float64
 				if item.maxTier != "" {
 					val := parseFloat(item.maxTier)
+					if val < 0 {
+						val = 0.0
+					}
 					maxTier = &val
 				}
 
 				rate := parseFloat(item.rateAmount)
+				if rate < 0 {
+					rate = 0.0
+				}
 				denom := normalizeQuotationDenom(item.chargeDenom)
 				matrix := normalizeQuotationMatrix(item.chargeMatrix)
 				isVAT := parseQuotationVAT(item.includeVAT)

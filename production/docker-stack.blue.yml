@@ -204,7 +204,7 @@ services:
       driver: "loki"
       #driver: "local"
       options:
-        loki-url: "http://loki:3100/loki/api/v1/push"
+        loki-url: "http://127.0.0.1:3100/loki/api/v1/push"
         mode: "non-blocking"        # KUNCI: App tetap jalan normal meskipun Loki mati
         max-buffer-size: "4m"
     stop_grace_period: 7s

@@ -107,11 +107,11 @@ services:
 
   loki:
     image: grafana/loki:latest
-    # ports:
-    #   - target: 3100
-    #     published: ${LOKI_PORT:-3100}
-    #     protocol: tcp
-    #     mode: ingress
+    ports:
+      - target: 3100
+        published: ${LOKI_PORT:-3100}
+        protocol: tcp
+        mode: host
     command: -config.file=/etc/loki/loki-config.yaml
     stop_grace_period: 30s # Allows Loki to complete flush_on_shutdown to disk before SIGKILL
     volumes:

@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"logistic_bgs/pkg/database"
@@ -211,6 +210,9 @@ func ExtractCityAndAddress(val string) (city string, address string) {
 // Returns:
 //   - ActivityService: initialized service instance.
 func NewActivityService(dbInstance *database.DBInstance) ActivityService {
+	if dbInstance != nil && dbInstance.DB != nil {
+		RegisterGormCaches(dbInstance.DB)
+	}
 	return &activityServiceImpl{
 		dbInstance: dbInstance,
 	}
@@ -230,6 +232,25 @@ func normalizeCompanyName(name string) string {
 func (s *activityServiceImpl) matchClient(ctx context.Context, clientName string) (*models.Client, error) {
 	trimmed := strings.TrimSpace(clientName)
 	if trimmed == "" {
+		return nil, nil
+	}
+
+	if clientMap, err := getCachedClients(ctx, s.dbInstance.DB); err == nil && clientMap != nil {
+		lowerTrimmed := strings.ToLower(trimmed)
+		for _, c := range clientMap {
+			if strings.ToLower(strings.TrimSpace(c.Nama)) == lowerTrimmed {
+				return c, nil
+			}
+		}
+
+		normTarget := normalizeCompanyName(trimmed)
+		if normTarget != "" {
+			for _, c := range clientMap {
+				if normalizeCompanyName(c.Nama) == normTarget {
+					return c, nil
+				}
+			}
+		}
 		return nil, nil
 	}
 
@@ -400,39 +421,50 @@ func (s *activityServiceImpl) List(ctx context.Context, filter models.ActivityFi
 		sortOrder = "ASC"
 	}
 
-	countQuery := query.Session(&gorm.Session{})
-	findQuery := query.Session(&gorm.Session{})
-
-	var (
-		total    int64
-		items    = make([]models.Activity, 0, limit)
-		countErr error
-		findErr  error
-		wg       sync.WaitGroup
-	)
-
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		countErr = countQuery.Count(&total).Error
-	}()
-	go func() {
-		defer wg.Done()
-		findErr = findQuery.Order(fmt.Sprintf("%s %s", sortBy, sortOrder)).
-			Offset(offset).
-			Limit(limit).
-			Preload("ClientDetail").
-			Find(&items).Error
-	}()
-	wg.Wait()
-
-	if countErr != nil {
-		log.Printf("[ERROR] failed to count activities: %v", countErr)
-		return nil, fmt.Errorf("failed to count activities: %w", countErr)
+	// 1. Resolve Total Count: Check in-memory count cache first (TTL 90s)
+	var total int64
+	cacheKey := buildActivityCountCacheKey(filter)
+	if cachedTotal, found := getCachedActivityCount(cacheKey); found {
+		total = cachedTotal
+	} else {
+		countQuery := query.Session(&gorm.Session{})
+		if err := countQuery.Count(&total).Error; err != nil {
+			log.Printf("[ERROR] failed to count activities: %v", err)
+			return nil, fmt.Errorf("failed to count activities: %w", err)
+		}
+		setCachedActivityCount(cacheKey, total)
 	}
-	if findErr != nil {
-		log.Printf("[ERROR] failed to query activities: %v", findErr)
-		return nil, fmt.Errorf("failed to query activities: %w", findErr)
+
+	// 2. Fetch items using Deferred Join for ultra-fast deep pagination
+	items := make([]models.Activity, 0, limit)
+	if total > 0 && offset < int(total) {
+		subQuery := query.Session(&gorm.Session{}).
+			Select("id").
+			Order(fmt.Sprintf("%s %s", sortBy, sortOrder)).
+			Offset(offset).
+			Limit(limit)
+
+		findErr := s.dbInstance.DB.WithContext(ctx).
+			Table("activities").
+			Joins("JOIN (?) AS sub ON activities.id = sub.id", subQuery).
+			Order(fmt.Sprintf("activities.%s %s", sortBy, sortOrder)).
+			Find(&items).Error
+
+		if findErr != nil {
+			log.Printf("[ERROR] failed to query activities with deferred join: %v", findErr)
+			return nil, fmt.Errorf("failed to query activities: %w", findErr)
+		}
+
+		// 3. Populate ClientDetail from in-memory Client cache (137 rows, zero DB queries)
+		if clientMap, cErr := getCachedClients(ctx, s.dbInstance.DB); cErr == nil && clientMap != nil {
+			for i := range items {
+				if items[i].ClientID != nil {
+					if c, ok := clientMap[*items[i].ClientID]; ok {
+						items[i].ClientDetail = c
+					}
+				}
+			}
+		}
 	}
 
 	return &models.ActivityPagination{
@@ -585,16 +617,16 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.ActivityRe
 	}
 
 	if req.WeightNetto != nil {
-		act.WeightNetto = *req.WeightNetto
+		act.WeightNetto = math.Max(0.0, *req.WeightNetto)
 	}
 	if req.WeightGross != nil {
-		act.WeightGross = *req.WeightGross
+		act.WeightGross = math.Max(0.0, *req.WeightGross)
 	}
 	if req.Box != nil {
-		act.Box = *req.Box
+		act.Box = math.Max(0.0, *req.Box)
 	}
 	if req.ValueUSD != nil {
-		act.ValueUSD = *req.ValueUSD
+		act.ValueUSD = math.Max(0.0, *req.ValueUSD)
 	}
 
 	if err := s.dbInstance.DB.WithContext(ctx).Create(&act).Error; err != nil {
@@ -602,6 +634,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.ActivityRe
 		return nil, fmt.Errorf("failed to create activity: %w", err)
 	}
 
+	InvalidateActivityCountCache()
 	return s.GetByID(ctx, act.ID)
 }
 
@@ -759,19 +792,19 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.A
 		updates["crews_incoming"] = *req.CrewsIncoming
 	}
 	if req.WeightNetto != nil {
-		updates["weight_netto"] = *req.WeightNetto
+		updates["weight_netto"] = math.Max(0.0, *req.WeightNetto)
 	}
 	if req.WeightGross != nil {
-		updates["weight_gross"] = *req.WeightGross
+		updates["weight_gross"] = math.Max(0.0, *req.WeightGross)
 	}
 	if req.Box != nil {
-		updates["box"] = *req.Box
+		updates["box"] = math.Max(0.0, *req.Box)
 	}
 	if req.CurAmount != nil {
 		updates["cur_amount"] = *req.CurAmount
 	}
 	if req.ValueUSD != nil {
-		updates["value_usd"] = *req.ValueUSD
+		updates["value_usd"] = math.Max(0.0, *req.ValueUSD)
 	}
 	if req.MetalType != nil {
 		updates["metal_type"] = *req.MetalType
@@ -831,6 +864,7 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.A
 		return nil, fmt.Errorf("failed to update activity: %w", err)
 	}
 
+	InvalidateActivityCountCache()
 	return s.GetByID(ctx, id)
 }
 
@@ -858,6 +892,7 @@ func (s *activityServiceImpl) Delete(ctx context.Context, id uint, deletedBy str
 		return fmt.Errorf("failed to soft delete activity: %w", err)
 	}
 
+	InvalidateActivityCountCache()
 	return nil
 }
 
@@ -893,10 +928,13 @@ func getCell(row []string, col int) string {
 	return ""
 }
 
-// parseFloat safely converts string to float64.
+// parseFloat safely converts string to float64, clamping negative values to 0.0 to prevent negative quantities/weights/rates.
 func parseFloat(s string) float64 {
 	clean := strings.ReplaceAll(strings.TrimSpace(s), ",", "")
 	if v, err := strconv.ParseFloat(clean, 64); err == nil {
+		if v < 0 {
+			return 0.0
+		}
 		return v
 	}
 	return 0.0
@@ -1190,6 +1228,10 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 				importedCount += len(chunk)
 			}
 		}
+	}
+
+	if importedCount > 0 {
+		InvalidateActivityCountCache()
 	}
 
 	return &models.ActivityImportResult{

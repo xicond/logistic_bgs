@@ -48,16 +48,35 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/auth-fasthttp .
 
-# Stage 1b: Pre-compiled binaries stage (default: ultra-fast via go-compiler-cache & go-modules-cache)
-FROM scratch AS source-dist
+# Stage 1b: Pre-compiled binaries per-service (ultra-fast via go-compiler-cache & go-modules-cache)
+FROM scratch AS source-dist-server
 COPY gin/dist/server /workspace/bin/server
+
+FROM scratch AS source-dist-auth
 COPY gin/dist/auth /workspace/bin/auth
-COPY gin/dist/spa /workspace/bin/spa
-COPY gin/dist/spa-fasthttp /workspace/bin/spa-fasthttp
+
+FROM scratch AS source-dist-auth-fasthttp
 COPY gin/dist/auth-fasthttp /workspace/bin/auth-fasthttp
 
-# Stage 1: Selected builder stage (dist or builder)
-FROM source-${BINARY_SOURCE} AS builder
+FROM scratch AS source-dist-spa
+COPY gin/dist/spa /workspace/bin/spa
+
+FROM scratch AS source-dist-spa-fasthttp
+COPY gin/dist/spa-fasthttp /workspace/bin/spa-fasthttp
+
+# In-container builders per-service for BINARY_SOURCE=builder
+FROM source-builder AS source-builder-server
+FROM source-builder AS source-builder-auth
+FROM source-builder AS source-builder-auth-fasthttp
+FROM source-builder AS source-builder-spa
+FROM source-builder AS source-builder-spa-fasthttp
+
+# Server Runtime builder selection
+FROM source-${BINARY_SOURCE}-server AS builder-server
+FROM source-${BINARY_SOURCE}-auth AS builder-auth
+FROM source-${BINARY_SOURCE}-auth-fasthttp AS builder-auth-fasthttp
+FROM source-${BINARY_SOURCE}-spa AS builder-spa
+FROM source-${BINARY_SOURCE}-spa-fasthttp AS builder-spa-fasthttp
 
 
 
@@ -74,7 +93,7 @@ ENV TZ=Asia/Jakarta
 WORKDIR /app
 USER nonroot:nonroot
 
-COPY --from=builder /workspace/bin/server /app/server
+COPY --from=builder-server /workspace/bin/server /app/server
 COPY healthcheck/dist/healthcheck /app/healthcheck
 COPY --chown=nonroot:nonroot gin/certs /app/certs
 
@@ -90,7 +109,7 @@ ENV TZ=Asia/Jakarta
 WORKDIR /app
 USER nonroot:nonroot
 
-COPY --from=builder /workspace/bin/auth /app/auth
+COPY --from=builder-auth /workspace/bin/auth /app/auth
 COPY healthcheck/dist/healthcheck /app/healthcheck
 COPY --chown=nonroot:nonroot gin/certs /app/certs
 
@@ -111,7 +130,7 @@ WORKDIR /app
 
 USER nonroot:nonroot
 
-COPY --from=builder /workspace/bin/auth-fasthttp /app/auth-fasthttp
+COPY --from=builder-auth-fasthttp /workspace/bin/auth-fasthttp /app/auth-fasthttp
 COPY healthcheck/dist/healthcheck /app/healthcheck
 COPY --chown=nonroot:nonroot gin/certs /app/certs
 
@@ -134,7 +153,7 @@ USER nonroot:nonroot
 
 USER nonroot:nonroot
 
-COPY --from=builder /workspace/bin/spa /app/spa
+COPY --from=builder-spa /workspace/bin/spa /app/spa
 
 EXPOSE 80
 
@@ -155,7 +174,7 @@ USER nonroot:nonroot
 
 USER nonroot:nonroot
 
-COPY --from=builder /workspace/bin/spa-fasthttp /app/spa-fasthttp
+COPY --from=builder-spa-fasthttp /workspace/bin/spa-fasthttp /app/spa-fasthttp
 
 EXPOSE 80
 
@@ -178,7 +197,7 @@ WORKDIR /app
 USER nonroot:nonroot
 
 # Copy binary, certs and python scripts from builder
-COPY --from=builder /workspace/bin/server /app/server
+COPY --from=builder-server /workspace/bin/server /app/server
 COPY healthcheck/dist/healthcheck /app/healthcheck
 COPY --chown=nonroot:nonroot gin/certs /app/certs
 COPY python /app/python
@@ -198,7 +217,7 @@ WORKDIR /app
 USER nonroot:nonroot
 
 # Copy binary and certs from builder
-COPY --from=builder /workspace/bin/auth /app/auth
+COPY --from=builder-auth /workspace/bin/auth /app/auth
 COPY healthcheck/dist/healthcheck /app/healthcheck
 COPY --chown=nonroot:nonroot gin/certs /app/certs
 

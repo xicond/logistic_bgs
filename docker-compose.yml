@@ -370,6 +370,27 @@ services:
       - ./apps/generate_cert/...
       - ./e2e/...
 
+  # k6 Pentest / Load & Stress Testing tool (manual invoke: docker compose run --rm pentest)
+  pentest:
+    image: grafana/k6:latest
+    container_name: logistic_bgs_pentest
+    profiles: [ "test", "tools", "pentest" ]
+    environment:
+      BASE_URL: ${BASE_URL:-http://client-ha:80}
+      TEST_USERNAME: ${TEST_USERNAME:-admin}
+      TEST_PASSWORD: ${TEST_PASSWORD:-password}
+      ACTIVITIES_VUS: ${ACTIVITIES_VUS:-500}
+      QUOTATIONS_VUS: ${QUOTATIONS_VUS:-500}
+      PROFORMA_VUS: ${PROFORMA_VUS:-20}
+      TEST_DURATION: ${TEST_DURATION:-30s}
+      SCENARIO: ${SCENARIO:-all}
+      RUN_PARALLEL: ${RUN_PARALLEL:-false}
+      EXPORT_EXCEL_PER_VU: ${EXPORT_EXCEL_PER_VU:-false}
+      EXCLUDE_EXCEL: ${EXCLUDE_EXCEL:-true}
+    volumes:
+      - ./vue:/vue:ro
+    command: [ "run", "/vue/pentest.js" ]
+
 volumes:
   go-compiler-cache:
   go-modules-cache:

@@ -1818,6 +1818,14 @@ func roundUpDecimals(val float64, decimals int) float64 {
 // - TroyOunce: 2 decimal places rounded up (ceil)
 // - Kg (Net/Gross/default): 3 decimal places rounded up (ceil)
 func computeChargeableWeight(client *models.Client, weightNet, weightGross float64) float64 {
+	// Assert non-negative inputs
+	if weightNet < 0 {
+		weightNet = 0.0
+	}
+	if weightGross < 0 {
+		weightGross = 0.0
+	}
+
 	isTroy := client != nil && client.WeightType == models.WeightTroyounce
 	var rawWeight float64
 
@@ -1841,10 +1849,12 @@ func computeChargeableWeight(client *models.Client, weightNet, weightGross float
 	if rawWeight <= 0 {
 		if weightGross > 0 {
 			rawWeight = weightGross
-		} else {
+		} else if weightNet > 0 {
 			rawWeight = weightNet
+		} else {
+			rawWeight = 0.0
 		}
-		if isTroy {
+		if isTroy && rawWeight > 0 {
 			rate := 32.151
 			if client != nil && client.TroyounceRate != nil && *client.TroyounceRate > 0 {
 				rate = *client.TroyounceRate
@@ -1853,10 +1863,20 @@ func computeChargeableWeight(client *models.Client, weightNet, weightGross float
 		}
 	}
 
-	if isTroy {
-		return roundUpDecimals(rawWeight, 2)
+	if rawWeight < 0 {
+		rawWeight = 0.0
 	}
-	return roundUpDecimals(rawWeight, 3)
+
+	var res float64
+	if isTroy {
+		res = roundUpDecimals(rawWeight, 2)
+	} else {
+		res = roundUpDecimals(rawWeight, 3)
+	}
+	if res < 0 {
+		return 0.0
+	}
+	return res
 }
 
 // getChargeFamily normalizes charge names so that related tiered items share the same family key.

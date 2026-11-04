@@ -74,7 +74,7 @@ func (h *InvoiceHandler) Create(c *gin.Context) {
 			})
 			return
 		}
-		if errors.Is(err, services.ErrInvoiceNoActivities) {
+		if errors.Is(err, services.ErrInvoiceNoActivities) || errors.Is(err, services.ErrInvoiceNegativeGrandTotal) {
 			response.Error(c, http.StatusBadRequest, err.Error(), nil)
 			return
 		}

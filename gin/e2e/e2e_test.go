@@ -1292,8 +1292,8 @@ func TestRBACE2EFlow(t *testing.T) {
 			"quotation_no":       "447/COM-EX/III2025/AMNT",
 			"shipping_method":    "Air International",
 			"commodity":          "Silver",
-			"quotation_validity": "20th May 2025",
-			"validity_date":      "2025-05-20",
+			"quotation_validity": "20th May 2099",
+			"validity_date":      "2099-12-31",
 			"remark":             "E2E Note Reference #001",
 			"status":             "Draft",
 			"routes": []map[string]interface{}{

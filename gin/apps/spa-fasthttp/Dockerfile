@@ -1,3 +1,5 @@
+ARG BINARY_SOURCE=dist
+
 # ==============================================================================
 # SPA Go FastHTTP - High-Throughput Zero-Copy Static Asset & SPA Server
 # Multi-stage Dockerfile: Builds Vue Vite assets & Go FastHTTP SPA into lean runtime
@@ -20,8 +22,6 @@ ENV VITE_APP_VERSION=$APP_VERSION
 ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
-ARG BINARY_SOURCE=dist
-
 # Stage 2a: In-container fallback builder (used when BINARY_SOURCE=builder)
 FROM golang:1.27.3-alpine3.24 AS go-source-builder
 
@@ -39,6 +39,7 @@ FROM scratch AS go-source-dist
 COPY gin/dist/spa-fasthttp /workspace/bin/spa-fasthttp
 
 # Stage 2: Selected builder stage
+ARG BINARY_SOURCE=dist
 FROM go-source-${BINARY_SOURCE} AS go-builder
 
 

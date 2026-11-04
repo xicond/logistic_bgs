@@ -24,6 +24,8 @@ var (
 	ErrInvoiceNotFound = errors.New("invoice not found")
 	// ErrInvoiceNoActivities indicates no valid activities selected for invoice.
 	ErrInvoiceNoActivities = errors.New("at least one cargo activity must be selected for the invoice")
+	// ErrInvoiceNegativeGrandTotal indicates invoice grand total evaluates to a negative number.
+	ErrInvoiceNegativeGrandTotal = errors.New("invoice grand total must be strictly non-negative")
 )
 
 // InvoiceService defines operations for creating, listing, viewing, and deleting frozen invoices.
@@ -176,6 +178,12 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 		subtotalVAT1_1IDR = proformaResult.Summary.TotalVAT1_1
 		subtotalVAT11IDR = proformaResult.Summary.TotalVAT11
 		grandTotalIDR = grandTotal
+	}
+
+	// Assert that GrandTotal and GrandTotalIDR are strictly >= 0
+	if grandTotal < 0 || grandTotalIDR < 0 {
+		log.Printf("[ERROR] cannot generate invoice: grand total must be strictly >= 0 (grandTotal=%f, grandTotalIDR=%f)", grandTotal, grandTotalIDR)
+		return nil, ErrInvoiceNegativeGrandTotal
 	}
 
 	// Serialize footer charges payload

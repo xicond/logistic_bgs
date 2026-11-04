@@ -207,3 +207,7 @@ func TestInvoiceService_ValidationFailures(t *testing.T) {
 	}, "user")
 	assert.ErrorIs(t, err, services.ErrInvoiceNoActivities)
 }
+
+func TestInvoiceService_ErrInvoiceNegativeGrandTotal(t *testing.T) {
+	assert.Equal(t, "invoice grand total must be strictly non-negative", services.ErrInvoiceNegativeGrandTotal.Error())
+}

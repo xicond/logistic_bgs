@@ -22,6 +22,10 @@ import (
 
 type contextKey string
 
+// Re-export common validator types for package consumers.
+type Validate = validator.Validate
+type StructLevel = validator.StructLevel
+
 const dbContextKey contextKey = "validator_gorm_db"
 
 var (
@@ -435,6 +439,9 @@ func FormatValidationErrors(err error) map[string][]string {
 	if errors.As(err, &valErrors) {
 		for _, v := range valErrors {
 			fieldName := v.Field()
+			if strings.EqualFold(fieldName, "maxvaluetier") {
+				fieldName = "max_value_tier"
+			}
 			var msg string
 			switch v.Tag() {
 			case "required":
@@ -520,6 +527,10 @@ func FormatValidationErrors(err error) map[string][]string {
 				msg = fieldName + " with ID " + valStr + " does not exist in " + v.Param()
 			case "eqfield":
 				msg = fieldName + " must match " + v.Param()
+			case "gtefield":
+				msg = fieldName + " must be greater than or equal to " + v.Param()
+			case "ltefield":
+				msg = fieldName + " must be less than or equal to " + v.Param()
 			case "numeric", "number":
 				msg = fieldName + " must be numeric"
 			case "email":
@@ -528,6 +539,9 @@ func FormatValidationErrors(err error) map[string][]string {
 				msg = fieldName + " failed validation on " + v.Tag()
 			}
 			errMap[fieldName] = append(errMap[fieldName], msg)
+			if fieldName == "max_value_tier" {
+				errMap["MaxValueTier"] = append(errMap["MaxValueTier"], msg)
+			}
 		}
 		return errMap
 	}

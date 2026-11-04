@@ -105,10 +105,18 @@ case "${CMD}" in
       blue)
         echo "==> Removing Blue stack (${STACK_BLUE})..."
         docker stack rm "${STACK_BLUE}"
+        echo "==> Waiting for stack ${STACK_BLUE} to completely terminate..."
+        while docker stack services "${STACK_BLUE}" >/dev/null 2>&1; do
+          sleep 1
+        done
         ;;
       green)
         echo "==> Removing Green stack (${STACK_GREEN})..."
         docker stack rm "${STACK_GREEN}"
+        echo "==> Waiting for stack ${STACK_GREEN} to completely terminate..."
+        while docker stack services "${STACK_GREEN}" >/dev/null 2>&1; do
+          sleep 1
+        done
         ;;
       gateway)
         echo "==> Removing Gateway stack (${STACK_GATEWAY})..."

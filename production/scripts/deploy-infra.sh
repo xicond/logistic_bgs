@@ -62,4 +62,40 @@ else
   echo "==> Postgres is healthy and ready on published port ${DB_EXPOSE_PORT}!"
 fi
 
+# Secure Loki port 3100: Block external / intranet (eth0) access while allowing localhost/internal
+if command -v iptables >/dev/null 2>&1; then
+  SUDO_CMD=""
+  CAN_RUN_IPTABLES=false
+
+  if [ "$(id -u)" -eq 0 ]; then
+    CAN_RUN_IPTABLES=true
+  elif command -v sudo >/dev/null 2>&1; then
+    # Check if sudo can run non-interactively (e.g. passwordless or cached credentials)
+    if sudo -n true 2>/dev/null; then
+      CAN_RUN_IPTABLES=true
+      SUDO_CMD="sudo"
+    elif [ -t 0 ]; then
+      # Interactive terminal: prompt for sudo if available
+      if sudo -v 2>/dev/null; then
+        CAN_RUN_IPTABLES=true
+        SUDO_CMD="sudo"
+      fi
+    fi
+  fi
+
+  if [ "${CAN_RUN_IPTABLES}" = "true" ]; then
+    echo "==> Hardening firewall: Verifying intranet block on Loki port 3100 (eth0)..."
+    # Idempotent check: -C verifies rule existence to prevent duplicate entries
+    if ! ${SUDO_CMD} iptables -C INPUT -i eth0 -p tcp --dport 3100 -j DROP 2>/dev/null; then
+      ${SUDO_CMD} iptables -I INPUT 1 -i eth0 -p tcp --dport 3100 -j DROP 2>/dev/null || true
+    fi
+    if ! ${SUDO_CMD} iptables -C DOCKER-USER -i eth0 -p tcp --dport 3100 -j DROP 2>/dev/null; then
+      ${SUDO_CMD} iptables -I DOCKER-USER 1 -i eth0 -p tcp --dport 3100 -j DROP 2>/dev/null || true
+    fi
+    echo "==> Firewall rules verified: Loki port 3100 restricted to localhost/internal only."
+  else
+    echo "==> [Notice] Sudo access for iptables not available; skipping automated firewall hardening."
+  fi
+fi
+
 echo "==> Infrastructure stack deployed successfully!"

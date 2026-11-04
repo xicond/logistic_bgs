@@ -56,6 +56,9 @@ type clientServiceImpl struct {
 // Returns:
 //   - ClientService: initialized service instance.
 func NewClientService(dbInstance *database.DBInstance) ClientService {
+	if dbInstance != nil && dbInstance.DB != nil {
+		RegisterGormCaches(dbInstance.DB)
+	}
 	return &clientServiceImpl{
 		dbInstance: dbInstance,
 	}
@@ -212,6 +215,7 @@ func (s *clientServiceImpl) Create(ctx context.Context, client *models.Client) e
 		return fmt.Errorf("failed to create client: %w", err)
 	}
 
+	InvalidateClientCache()
 	return nil
 }
 
@@ -346,6 +350,7 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 		return nil, fmt.Errorf("failed to reload updated client: %w", err)
 	}
 
+	InvalidateClientCache()
 	return &client, nil
 }
 
@@ -383,6 +388,7 @@ func (s *clientServiceImpl) Delete(ctx context.Context, id uint, deletedBy strin
 		return fmt.Errorf("failed to soft delete client: %w", err)
 	}
 
+	InvalidateClientCache()
 	return nil
 }
 
@@ -584,6 +590,10 @@ func (s *clientServiceImpl) SeedClientsFromExcel(ctx context.Context, buf []byte
 			existingNorm[norm] = true
 		}
 		seededCount++
+	}
+
+	if seededCount > 0 {
+		InvalidateClientCache()
 	}
 
 	return seededCount, nil
