@@ -2,6 +2,17 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## [Done] - 2026-11-04
+
+### Build & Containerization: Independent Multi-Stage Builds per Microservice ([gin/Dockerfile](./gin/Dockerfile), [gin/apps/spa-fasthttp/Dockerfile](./gin/apps/spa-fasthttp/Dockerfile))
+- **Decoupled Pre-compiled Binary Stages (`source-dist-*`) in `gin/Dockerfile`**:
+  - Replaced the single monolithic `source-dist` stage that previously required all microservice binaries (`server`, `auth`, `spa`, `spa-fasthttp`, `auth-fasthttp`) to exist simultaneously in `gin/dist/`.
+  - Added dedicated per-service stages: `source-dist-server`, `source-dist-auth`, `source-dist-auth-fasthttp`, `source-dist-spa`, and `source-dist-spa-fasthttp`.
+  - Configured each runtime target to depend only on its corresponding builder (`builder-server`, `builder-auth`, `builder-auth-fasthttp`, etc.), enabling targeted and fast single-service builds (e.g. `./deploy.sh build <ver> auth-fasthttp`).
+- **Dockerfile BuildKit Scope Fix in `gin/apps/spa-fasthttp/Dockerfile`**:
+  - Moved `ARG BINARY_SOURCE=dist` before the `go-builder` stage and declared at top-level to resolve `failed to parse stage name "go-source-": invalid reference format`.
+  - Verified successful compilation and packaging for `auth-fasthttp`, `server`, and `spa-fasthttp` (client).
+
 ## \[Done\] - 2026-11-03
 
 ### Caching Architecture: GORM Caches Plugin (`caches/v4`) & Redis Integration ([gin/pkg/services/cache.go](./gin/pkg/services/cache.go), [gin/pkg/services/cache_test.go](./gin/pkg/services/cache_test.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/client.go](./gin/pkg/services/client.go))
