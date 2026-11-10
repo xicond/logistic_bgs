@@ -14,6 +14,7 @@ import (
 	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/middleware"
 	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/redis"
 	"logistic_bgs/pkg/response"
 	appValidator "logistic_bgs/pkg/validator"
 
@@ -315,8 +316,8 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	// Generate RS256 Token Pair
-	tokenPair, err := h.jwtService.GenerateTokenPair(&user)
+	// Generate RS256 Token Pair (automatically caches access token in Redis)
+	tokenPair, err := h.jwtService.GenerateTokenPair(&user, ctx)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, "Failed to generate tokens", err.Error())
 		return
@@ -410,8 +411,8 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	// Generate new token pair
-	newTokenPair, err := h.jwtService.GenerateTokenPair(&user)
+	// Generate new token pair (automatically caches access token in Redis)
+	newTokenPair, err := h.jwtService.GenerateTokenPair(&user, ctx)
 	if err != nil {
 		response.Error(c, http.StatusInternalServerError, "Failed to generate tokens", err.Error())
 		return
@@ -511,6 +512,18 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		Update("revoked", true).Error; err != nil {
 		response.Error(c, http.StatusInternalServerError, "Failed to revoke sessions", err.Error())
 		return
+	}
+
+	// Remove access token from Redis cache
+	tokenStr := strings.TrimSpace(c.GetHeader("Authorization"))
+	if strings.HasPrefix(strings.ToLower(tokenStr), "bearer ") {
+		tokenStr = strings.TrimSpace(tokenStr[7:])
+	}
+	if tokenStr == "" {
+		tokenStr = strings.TrimSpace(c.GetHeader("X-Token"))
+	}
+	if tokenStr != "" {
+		_ = redis.DeleteCachedJWT(ctx, tokenStr)
 	}
 
 	response.Success(c, http.StatusOK, "Logged out successfully", nil)

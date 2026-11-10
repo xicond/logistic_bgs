@@ -22,6 +22,7 @@ import (
 var (
 	redisHealthy    atomic.Bool
 	lastHealthCheck atomic.Int64
+	probingHealth   atomic.Bool
 )
 
 func init() {
@@ -29,32 +30,38 @@ func init() {
 }
 
 // isRedisAvailable checks if the Redis client is alive with a fast failure backoff
-// to prevent latency spikes during Redis outages or local unit tests.
+// and single-flight probing to prevent latency spikes during Redis outages or rolling updates.
 func isRedisAvailable(rdb *redis.Client) bool {
 	if rdb == nil {
 		return false
 	}
-	now := time.Now().Unix()
-	if !redisHealthy.Load() {
-		if now-lastHealthCheck.Load() < 5 {
-			return false
-		}
+	if redisHealthy.Load() {
+		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	if err := rdb.Ping(ctx).Err(); err != nil {
-		redisHealthy.Store(false)
-		lastHealthCheck.Store(now)
+	now := time.Now().Unix()
+	if now-lastHealthCheck.Load() < 3 {
 		return false
 	}
-	redisHealthy.Store(true)
-	lastHealthCheck.Store(now)
-	return true
+	if probingHealth.CompareAndSwap(false, true) {
+		go func() {
+			defer probingHealth.Store(false)
+			ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+			defer cancel()
+			if err := rdb.Ping(ctx).Err(); err == nil {
+				redisHealthy.Store(true)
+			} else {
+				redisHealthy.Store(false)
+			}
+			lastHealthCheck.Store(time.Now().Unix())
+		}()
+	}
+	return false
 }
 
 func markRedisDown() {
 	redisHealthy.Store(false)
 	lastHealthCheck.Store(time.Now().Unix())
+	pkgRedis.MarkUnavailable()
 }
 
 // RedisCacher implements github.com/go-gorm/caches/v4 Cacher interface using Redis.
@@ -89,6 +96,8 @@ func NewRedisCacher(rdb *redis.Client, ttl time.Duration) *RedisCacher {
 
 // Get checks if the specified query identifier exists in Redis and unmarshals its
 // value into the provided caches.Query container.
+// Strictly non-blocking and fail-open: any Redis timeout or deserialization error
+// transparently falls back to the database.
 //
 // Params:
 //   - ctx: context.Context supporting cancellation and timeout.
@@ -96,15 +105,18 @@ func NewRedisCacher(rdb *redis.Client, ttl time.Duration) *RedisCacher {
 //   - q: *caches.Query[any] target container to unmarshal cached data into.
 //
 // Returns:
-//   - *caches.Query[any]: populated query result or nil on cache miss.
-//   - error: any unmarshaling error encountered.
+//   - *caches.Query[any]: populated query result or nil on cache miss / fallback.
+//   - error: nil always so GORM seamlessly falls back to PostgreSQL.
 func (c *RedisCacher) Get(ctx context.Context, key string, q *caches.Query[any]) (*caches.Query[any], error) {
 	if !isRedisAvailable(c.rdb) {
 		return nil, nil
 	}
 
-	res, err := c.rdb.Get(ctx, key).Bytes()
-	if err == redis.Nil {
+	getCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+
+	res, err := c.rdb.Get(getCtx, key).Bytes()
+	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
 	if err != nil {
@@ -114,14 +126,15 @@ func (c *RedisCacher) Get(ctx context.Context, key string, q *caches.Query[any])
 	}
 
 	if err := q.Unmarshal(res); err != nil {
-		log.Printf("[WARN] [Caches] Failed to unmarshal cache key %s: %v", key, err)
-		return nil, err
+		log.Printf("[WARN] [Caches] Failed to unmarshal cache key %s: %v. Falling back to DB.", key, err)
+		return nil, nil
 	}
 
 	return q, nil
 }
 
 // Store marshals and saves the query response into Redis with the configured TTL.
+// Strictly non-blocking and fail-open: storage errors never fail database operations.
 //
 // Params:
 //   - ctx: context.Context supporting cancellation and timeout.
@@ -129,7 +142,7 @@ func (c *RedisCacher) Get(ctx context.Context, key string, q *caches.Query[any])
 //   - val: *caches.Query[any] query result containing destination and rows affected.
 //
 // Returns:
-//   - error: any marshaling or storage error.
+//   - error: nil always so GORM execution proceeds without failure.
 func (c *RedisCacher) Store(ctx context.Context, key string, val *caches.Query[any]) error {
 	if !isRedisAvailable(c.rdb) {
 		return nil
@@ -138,10 +151,13 @@ func (c *RedisCacher) Store(ctx context.Context, key string, val *caches.Query[a
 	res, err := val.Marshal()
 	if err != nil {
 		log.Printf("[WARN] [Caches] Failed to marshal query result for key %s: %v", key, err)
-		return err
+		return nil
 	}
 
-	if err := c.rdb.Set(ctx, key, res, c.ttl).Err(); err != nil {
+	storeCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+
+	if err := c.rdb.Set(storeCtx, key, res, c.ttl).Err(); err != nil {
 		markRedisDown()
 		log.Printf("[WARN] [Caches] Redis SET %s failed: %v", key, err)
 		return nil
@@ -151,20 +167,24 @@ func (c *RedisCacher) Store(ctx context.Context, key string, val *caches.Query[a
 }
 
 // Invalidate purges all query cache entries in Redis matching the gorm-caches identifier prefix.
+// Bounded with 500ms timeout and fail-open.
 //
 // Params:
 //   - ctx: context.Context supporting cancellation and timeout.
 //
 // Returns:
-//   - error: any Redis deletion error.
+//   - error: nil always.
 func (c *RedisCacher) Invalidate(ctx context.Context) error {
 	if !isRedisAvailable(c.rdb) {
 		return nil
 	}
 
+	invCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+
 	var cursor uint64
 	for {
-		keys, nextCursor, err := c.rdb.Scan(ctx, cursor, fmt.Sprintf("%s*", caches.IdentifierPrefix), 100).Result()
+		keys, nextCursor, err := c.rdb.Scan(invCtx, cursor, fmt.Sprintf("%s*", caches.IdentifierPrefix), 100).Result()
 		if err != nil {
 			markRedisDown()
 			log.Printf("[WARN] [Caches] Redis SCAN during invalidation failed: %v", err)
@@ -172,7 +192,7 @@ func (c *RedisCacher) Invalidate(ctx context.Context) error {
 		}
 
 		if len(keys) > 0 {
-			if err := c.rdb.Del(ctx, keys...).Err(); err != nil {
+			if err := c.rdb.Del(invCtx, keys...).Err(); err != nil {
 				markRedisDown()
 				log.Printf("[WARN] [Caches] Redis DEL during invalidation failed: %v", err)
 				return nil
@@ -290,7 +310,7 @@ func buildActivityCountCacheKey(filter models.ActivityFilter) string {
 func getCachedActivityCount(key string) (int64, bool) {
 	rdb := pkgRedis.GetClient()
 	if isRedisAvailable(rdb) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 		defer cancel()
 		val, err := rdb.Get(ctx, activityCountPrefix+key).Int64()
 		if err == nil {
@@ -315,7 +335,7 @@ func getCachedActivityCount(key string) (int64, bool) {
 func setCachedActivityCount(key string, count int64) {
 	rdb := pkgRedis.GetClient()
 	if isRedisAvailable(rdb) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		defer cancel()
 		_ = rdb.Set(ctx, activityCountPrefix+key, count, 90*time.Second).Err()
 	}
@@ -332,7 +352,7 @@ func setCachedActivityCount(key string, count int64) {
 func InvalidateActivityCountCache() {
 	rdb := pkgRedis.GetClient()
 	if isRedisAvailable(rdb) {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
 		var cursor uint64
 		for {
@@ -413,7 +433,9 @@ func getCachedClients(ctx context.Context, db *gorm.DB) (map[uint]*models.Client
 
 	// Check Redis L2 cache
 	if isRedisAvailable(rdb) {
-		val, err := rdb.Get(ctx, clientsCacheKey).Bytes()
+		getCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+		val, err := rdb.Get(getCtx, clientsCacheKey).Bytes()
+		cancel()
 		if err == nil {
 			var list []models.Client
 			if err := json.Unmarshal(val, &list); err == nil && len(list) > 0 {
@@ -445,7 +467,9 @@ func getCachedClients(ctx context.Context, db *gorm.DB) (map[uint]*models.Client
 	// Update Redis L2
 	if isRedisAvailable(rdb) && len(list) > 0 {
 		if data, err := json.Marshal(list); err == nil {
-			_ = rdb.Set(ctx, clientsCacheKey, data, 90*time.Second).Err()
+			setCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+			_ = rdb.Set(setCtx, clientsCacheKey, data, 90*time.Second).Err()
+			cancel()
 		}
 	}
 
@@ -462,7 +486,7 @@ func getCachedClients(ctx context.Context, db *gorm.DB) (map[uint]*models.Client
 func InvalidateClientCache() {
 	rdb := pkgRedis.GetClient()
 	if isRedisAvailable(rdb) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
 		_ = rdb.Del(ctx, clientsCacheKey).Err()
 

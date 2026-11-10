@@ -17,6 +17,7 @@ import (
 	"github.com/valyala/fasthttp"
 
 	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/redis"
 )
 
 // main initializes runtime garbage collection parameters, loads OpenSSL RSA public key,
@@ -45,6 +46,12 @@ func main() {
 			dbInstance = db
 			log.Println("[Auth-FastHTTP] Connected to database with RBAC permission cache enabled")
 		}
+	}
+
+	// Initialize Redis Singleton for JWT and RBAC caching
+	if cfg.PkgConfig != nil {
+		_ = redis.GetRedisClient(cfg.PkgConfig)
+		log.Println("[Auth-FastHTTP] Initialized Redis singleton for JWT and RBAC caching")
 	}
 
 	authServer := NewAuthFastHTTPServer(cfg, dbInstance)
@@ -125,6 +132,8 @@ func main() {
 	} else {
 		log.Println("[Auth-FastHTTP] Database connection pool closed cleanly.")
 	}
+
+	redis.CloseGracefully()
 
 	log.Println("[Auth-FastHTTP] Server exited cleanly.")
 }

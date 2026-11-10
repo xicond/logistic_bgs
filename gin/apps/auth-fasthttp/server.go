@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rsa"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -11,11 +12,16 @@ import (
 	"time"
 
 	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/redis"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/valyala/bytebufferpool"
 	"github.com/valyala/fasthttp"
 )
+
+// ErrDBUnavailable signals that the database connection is not ready for authorization.
+var ErrDBUnavailable = errors.New("database connection not ready for authorization")
 
 // CustomClaims represents the standard token claims structure expected by Logistic BGS.
 type CustomClaims struct {
@@ -104,9 +110,9 @@ func (s *AuthFastHTTPServer) HandleRequest(ctx *fasthttp.RequestCtx) {
 	}
 }
 
-// handleValidateToken handles Nginx auth_request subrequests by parsing the Bearer token,
-// validating RS256 signature against the in-memory RSA public key, and returning
-// upstream authentication headers (X-User-Id, X-User-Role, X-User-Name) on 200 OK.
+// handleValidateToken handles Nginx/HAProxy auth_request subrequests by parsing the Bearer token,
+// checking Redis cache to bypass DB queries and RSA decode, validating RS256 signature on cache miss,
+// verifying active status every 30m, checking role permissions via Redis, and returning upstream headers on 200 OK.
 //
 // Params:
 //   - ctx: *fasthttp.RequestCtx fasthttp context.
@@ -147,32 +153,119 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	// 3. Cryptographically parse and validate RS256 token against the public key
-	var claims CustomClaims
-	token, err := s.parser.ParseWithClaims(tokenStr, &claims, func(t *jwt.Token) (interface{}, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
-			log.Printf("[ERROR] unexpected signing method: %v", t.Header["alg"])
-			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+	var (
+		userID   uint
+		username string
+		role     string
+	)
+
+	reqCtx, reqCancel := context.WithTimeout(context.Background(), 1*time.Second)
+	defer reqCancel()
+
+	// 3. Check Redis cache first to bypass DB queries and RSA signature decode
+	cached, cacheErr := redis.GetCachedJWT(reqCtx, tokenStr)
+	if cacheErr == nil && cached != nil {
+		now := time.Now()
+		// Only check expiry if cache hit
+		if !now.Before(cached.ExpiresAt) {
+			_ = redis.DeleteCachedJWT(reqCtx, tokenStr)
+			ctx.SetStatusCode(fasthttp.StatusForbidden)
+			ctx.SetContentType("application/json; charset=utf-8")
+			ctx.SetBodyString(`{"status":false,"message":"Invalid or expired access token"}`)
+			return
 		}
-		return s.publicKey, nil
-	})
 
-	// 4. Validate signature, expiration and token type
-	if err != nil || token == nil || !token.Valid {
-		ctx.SetStatusCode(fasthttp.StatusForbidden)
-		ctx.SetContentType("application/json; charset=utf-8")
-		ctx.SetBodyString(`{"status":false,"message":"Invalid or expired access token"}`)
-		return
+		// Active or deleted user status check: only validate to DB using fast count/exists query every 30m from jwt created
+		if now.Sub(cached.IssuedAt) >= 30*time.Minute && now.Sub(cached.LastValidatedAt) >= 30*time.Minute {
+			if s.dbInstance != nil {
+				isActive, err := s.dbInstance.CheckUserActiveAndNotDeleted(reqCtx, cached.UserID)
+				if err != nil {
+					log.Printf("[WARN] [Auth-FastHTTP] User status check error: %v", err)
+				} else if !isActive {
+					_ = redis.DeleteCachedJWT(reqCtx, tokenStr)
+					ctx.SetStatusCode(fasthttp.StatusForbidden)
+					ctx.SetContentType("application/json; charset=utf-8")
+					ctx.SetBodyString(`{"status":false,"message":"Account deactivated or deleted"}`)
+					return
+				} else {
+					cached.LastValidatedAt = now
+					_ = redis.UpdateCachedJWTValidation(reqCtx, tokenStr, cached)
+				}
+			}
+		}
+
+		userID = cached.UserID
+		username = cached.Username
+		role = cached.Role
+	} else {
+		// Cache Miss: Cryptographically parse and validate RS256 token against the public key
+		var claims CustomClaims
+		token, err := s.parser.ParseWithClaims(tokenStr, &claims, func(t *jwt.Token) (interface{}, error) {
+			if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
+				log.Printf("[ERROR] unexpected signing method: %v", t.Header["alg"])
+				return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+			}
+			return s.publicKey, nil
+		})
+
+		if err != nil || token == nil || !token.Valid {
+			ctx.SetStatusCode(fasthttp.StatusForbidden)
+			ctx.SetContentType("application/json; charset=utf-8")
+			ctx.SetBodyString(`{"status":false,"message":"Invalid or expired access token"}`)
+			return
+		}
+
+		if claims.TokenType != "access" {
+			ctx.SetStatusCode(fasthttp.StatusForbidden)
+			ctx.SetContentType("application/json; charset=utf-8")
+			ctx.SetBodyString(`{"status":false,"message":"Invalid token type: access token required"}`)
+			return
+		}
+
+		// Validate user active and not deleted
+		if s.dbInstance != nil {
+			isActive, err := s.dbInstance.CheckUserActiveAndNotDeleted(reqCtx, claims.UserID)
+			if err == nil && !isActive {
+				ctx.SetStatusCode(fasthttp.StatusForbidden)
+				ctx.SetContentType("application/json; charset=utf-8")
+				ctx.SetBodyString(`{"status":false,"message":"Account deactivated or deleted"}`)
+				return
+			}
+		}
+
+		// Self-heal: add valid JWT back to Redis
+		var remainingTTL time.Duration
+		if claims.ExpiresAt != nil {
+			remainingTTL = time.Until(claims.ExpiresAt.Time)
+		}
+		if remainingTTL <= 0 {
+			remainingTTL = 15 * time.Minute
+		}
+
+		now := time.Now()
+		var issuedAt time.Time
+		if claims.IssuedAt != nil {
+			issuedAt = claims.IssuedAt.Time
+		} else {
+			issuedAt = now
+		}
+
+		newCached := &redis.CachedJWT{
+			UserID:          claims.UserID,
+			Username:        claims.Username,
+			Role:            claims.Role,
+			IssuedAt:        issuedAt,
+			ExpiresAt:       now.Add(remainingTTL),
+			LastValidatedAt: now,
+		}
+		_ = redis.CacheJWT(reqCtx, tokenStr, newCached, remainingTTL)
+
+		userID = claims.UserID
+		username = claims.Username
+		role = claims.Role
 	}
 
-	if claims.TokenType != "access" {
-		ctx.SetStatusCode(fasthttp.StatusForbidden)
-		ctx.SetContentType("application/json; charset=utf-8")
-		ctx.SetBodyString(`{"status":false,"message":"Invalid token type: access token required"}`)
-		return
-	}
-
-	// 5. Evaluate Method and URI Permissions (sent by Nginx via X-Original-Method and X-Original-URI)
+	// 4. Evaluate Method and URI Permissions (sent by Nginx/HAProxy via X-Original-Method and X-Original-URI)
 	origMethod := string(ctx.Request.Header.Peek("X-Original-Method"))
 	if origMethod == "" {
 		origMethod = string(ctx.QueryArgs().Peek("method"))
@@ -185,22 +278,26 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 	if origMethod != "" && origURI != "" {
 		requiredSlug := ResolveRequiredPermission(origMethod, origURI)
 		if requiredSlug != "" {
-			if s.dbInstance == nil {
-				ctx.SetStatusCode(fasthttp.StatusServiceUnavailable)
-				ctx.SetContentType("application/json; charset=utf-8")
-				ctx.SetBodyString(`{"status":false,"message":"Service Unavailable: Database connection not ready for authorization"}`)
-				return
-			}
-			reqCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			hasPerm, err := s.dbInstance.UserHasPermission(reqCtx, claims.UserID, requiredSlug)
-			cancel()
+			hasPerm, err := s.checkPermission(reqCtx, userID, role, requiredSlug)
 			if err != nil {
+				if errors.Is(err, ErrDBUnavailable) {
+					log.Printf("[WARN] [Auth-FastHTTP] Authorization DB unavailable for user=%d (username=%q, role=%q), method=%s uri=%s required_perm=%s: %v",
+						userID, username, role, origMethod, origURI, requiredSlug, err)
+					ctx.SetStatusCode(fasthttp.StatusServiceUnavailable)
+					ctx.SetContentType("application/json; charset=utf-8")
+					ctx.SetBodyString(`{"status":false,"message":"Service Unavailable: Database connection not ready for authorization"}`)
+					return
+				}
+				log.Printf("[ERROR] [Auth-FastHTTP] Error verifying permission for user=%d (username=%q, role=%q), method=%s uri=%s required_perm=%s: %v",
+					userID, username, role, origMethod, origURI, requiredSlug, err)
 				ctx.SetStatusCode(fasthttp.StatusInternalServerError)
 				ctx.SetContentType("application/json; charset=utf-8")
 				ctx.SetBodyString(`{"status":false,"message":"Internal server error verifying user permissions"}`)
 				return
 			}
 			if !hasPerm {
+				log.Printf("[WARN] [Auth-FastHTTP] Access denied: user=%d (username=%q, role=%q) failed permission check for %s %s (required: %s)",
+					userID, username, role, origMethod, origURI, requiredSlug)
 				ctx.SetStatusCode(fasthttp.StatusForbidden)
 				ctx.SetContentType("application/json; charset=utf-8")
 				buf := bytebufferpool.Get()
@@ -214,16 +311,15 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 		}
 	}
 
-	// 6. Populate Upstream Headers for Nginx auth_request capture
-	// Nginx config captures these via $upstream_http_x_user_id, $upstream_http_x_user_role, etc.
-	userIdStr := strconv.FormatUint(uint64(claims.UserID), 10)
+	// 5. Populate Upstream Headers for Nginx / HAProxy auth_request capture
+	userIdStr := strconv.FormatUint(uint64(userID), 10)
 	ctx.Response.Header.Set("X-User-Id", userIdStr)
-	ctx.Response.Header.Set("X-User-Role", claims.Role)
-	if claims.Username != "" {
-		ctx.Response.Header.Set("X-User-Name", claims.Username)
+	ctx.Response.Header.Set("X-User-Role", role)
+	if username != "" {
+		ctx.Response.Header.Set("X-User-Name", username)
 	}
 
-	// 7. Return 200 OK
+	// 6. Return 200 OK
 	ctx.SetStatusCode(fasthttp.StatusOK)
 	ctx.SetContentType("application/json; charset=utf-8")
 
@@ -234,12 +330,52 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 	buf.WriteString(`{"status":true,"message":"Token is valid","user_id":`)
 	buf.WriteString(userIdStr)
 	buf.WriteString(`,"role":"`)
-	buf.WriteString(claims.Role)
+	buf.WriteString(role)
 	buf.WriteString(`","username":"`)
-	buf.WriteString(claims.Username)
+	buf.WriteString(username)
 	buf.WriteString(`"}`)
 
 	ctx.SetBody(buf.Bytes())
+}
+
+// checkPermission checks if the authenticated user has the required permission slug,
+// utilizing Redis role permission caching and hierarchical candidate matching,
+// falling back to DB query only if the cache misses.
+func (s *AuthFastHTTPServer) checkPermission(ctx context.Context, userID uint, role, requiredSlug string) (bool, error) {
+	if strings.EqualFold(role, "admin") {
+		return true, nil
+	}
+
+	candidates := models.GetHierarchicalPermissionCandidates(requiredSlug)
+	candMap := make(map[string]struct{}, len(candidates))
+	for _, c := range candidates {
+		candMap[c] = struct{}{}
+	}
+
+	// 1. Check primary role permissions in Redis first
+	if role != "" {
+		perms, _ := redis.GetRolePermissions(ctx, role)
+		if perms == nil && s.dbInstance != nil {
+			dbPerms, err := s.dbInstance.GetRolePermissions(ctx, role)
+			if err == nil {
+				_ = redis.SetRolePermissions(ctx, role, dbPerms, 24*time.Hour)
+				perms = dbPerms
+			}
+		}
+
+		for _, p := range perms {
+			if _, ok := candMap[p]; ok {
+				return true, nil
+			}
+		}
+	}
+
+	// 2. Fallback to full DB UserHasPermission if user has multiple roles or primary role didn't match
+	if s.dbInstance != nil {
+		return s.dbInstance.UserHasPermission(ctx, userID, requiredSlug)
+	}
+
+	return false, ErrDBUnavailable
 }
 
 // handlePing handles health check and liveness probes.

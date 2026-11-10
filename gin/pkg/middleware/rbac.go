@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"log"
 	"net/http"
 
 	"logistic_bgs/pkg/database"
@@ -54,6 +55,8 @@ func RequirePermission(dbInstance *database.DBInstance, slug string) gin.Handler
 						return
 					}
 				}
+				log.Printf("[WARN] [RBAC] Access denied (memory cache): user=%d (role=%v) lacks required permission %q for %s %s",
+					userID, c.MustGet(ContextKeyRole), slug, c.Request.Method, c.Request.URL.Path)
 				response.Error(c, http.StatusForbidden, "Forbidden", map[string][]string{
 					"permission": {"Permission denied: requires " + slug},
 				})
@@ -64,12 +67,15 @@ func RequirePermission(dbInstance *database.DBInstance, slug string) gin.Handler
 
 		hasPerm, err := dbInstance.UserHasPermission(c.Request.Context(), userID, slug)
 		if err != nil {
+			log.Printf("[ERROR] [RBAC] Permission check failure: user=%d, perm=%q, error: %v", userID, slug, err)
 			response.Error(c, http.StatusInternalServerError, "Permission check failure", err.Error())
 			c.Abort()
 			return
 		}
 
 		if !hasPerm {
+			log.Printf("[WARN] [RBAC] Access denied (DB/Redis): user=%d (role=%v) lacks required permission %q for %s %s",
+				userID, c.MustGet(ContextKeyRole), slug, c.Request.Method, c.Request.URL.Path)
 			response.Error(c, http.StatusForbidden, "Forbidden", map[string][]string{
 				"permission": {"Permission denied: requires " + slug},
 			})
@@ -127,6 +133,8 @@ func RequireAnyPermission(dbInstance *database.DBInstance, slugs ...string) gin.
 						}
 					}
 				}
+				log.Printf("[WARN] [RBAC] Access denied (memory cache): user=%d (role=%v) lacks required permissions %v for %s %s",
+					userID, c.MustGet(ContextKeyRole), slugs, c.Request.Method, c.Request.URL.Path)
 				response.Error(c, http.StatusForbidden, "Forbidden", map[string][]string{
 					"permission": {"Permission denied: requires one of granted permissions"},
 				})
@@ -143,6 +151,8 @@ func RequireAnyPermission(dbInstance *database.DBInstance, slugs ...string) gin.
 			}
 		}
 
+		log.Printf("[WARN] [RBAC] Access denied (DB/Redis): user=%d (role=%v) lacks required permissions %v for %s %s",
+			userID, c.MustGet(ContextKeyRole), slugs, c.Request.Method, c.Request.URL.Path)
 		response.Error(c, http.StatusForbidden, "Forbidden", map[string][]string{
 			"permission": {"Permission denied: requires one of granted permissions"},
 		})

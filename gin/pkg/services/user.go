@@ -291,8 +291,6 @@ func (s *userServiceImpl) Create(ctx context.Context, dto CreateUserDTO) (*UserR
 		return nil, err
 	}
 
-	database.InvalidateUserPermissionCache(user.ID)
-
 	return s.GetByID(ctx, user.ID)
 }
 
@@ -367,8 +365,6 @@ func (s *userServiceImpl) Update(ctx context.Context, id uint, dto UpdateUserDTO
 	if err != nil {
 		return nil, err
 	}
-
-	database.InvalidateUserPermissionCache(user.ID)
 
 	return s.GetByID(ctx, user.ID)
 }
@@ -446,8 +442,6 @@ func (s *userServiceImpl) AssignRoles(ctx context.Context, id uint, roleIDs []ui
 	if err != nil {
 		return nil, err
 	}
-
-	database.InvalidateUserPermissionCache(user.ID)
 
 	return s.GetByID(ctx, user.ID)
 }

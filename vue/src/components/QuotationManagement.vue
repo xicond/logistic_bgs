@@ -232,11 +232,13 @@
               </el-tooltip>
 
               <el-tooltip v-if="canUpdate('quotation')"
-                :content="row.status === 'Expired' ? 'Quotation dengan status Expired tidak dapat dirubah (hanya dapat diarsipkan)' : (isArchivedStatus(row.status) ? 'Quotation dengan status Archived terkunci sepenuhnya' : 'Edit Quotation')"
+                :content="!isQuotationAdmin && row.status === 'Rejected' ? 'Quotation dengan status Rejected terkunci' : (!isQuotationAdmin && row.status === 'Expired' ? 'Quotation dengan status Expired tidak dapat dirubah (hanya dapat diarsipkan)' : (!isQuotationAdmin && isArchivedStatus(row.status) ? 'Quotation dengan status Archived terkunci sepenuhnya' : 'Edit Quotation'))"
                 placement="top">
                 <el-button size="small"
-                  :type="row.status === 'Expired' || isArchivedStatus(row.status) ? 'info' : 'warning'" plain circle
-                  :disabled="row.status === 'Expired' || isArchivedStatus(row.status)" @click="openEditDialog(row)">
+                  :type="!isQuotationAdmin && (row.status === 'Expired' || row.status === 'Rejected' || isArchivedStatus(row.status)) ? 'info' : 'warning'"
+                  plain circle
+                  :disabled="!isQuotationAdmin && (row.status === 'Expired' || row.status === 'Rejected' || isArchivedStatus(row.status))"
+                  @click="openEditDialog(row)">
                   <el-icon>
                     <Edit />
                   </el-icon>
@@ -244,9 +246,9 @@
               </el-tooltip>
 
               <el-tooltip v-if="canDelete('quotation')"
-                :content="isStatusLocked(row.status) ? 'Quotation terkunci tidak dapat dihapus' : 'Delete Quotation'"
+                :content="!isQuotationAdmin && !canDeleteStatus(row.status) ? 'Hanya quotation berstatus Draft yang dapat dihapus' : 'Delete Quotation'"
                 placement="top">
-                <el-button size="small" type="danger" plain circle :disabled="isStatusLocked(row.status)"
+                <el-button size="small" type="danger" plain circle :disabled="!isQuotationAdmin && !canDeleteStatus(row.status)"
                   @click="confirmDelete(row)">
                   <el-icon>
                     <Delete />
@@ -261,11 +263,9 @@
       <!-- Pagination -->
       <div class="pagination-footer">
         <span class="total-text font-mono text-xs">Total: {{ totalItems }} quotations</span>
-        <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit"
-          :page-sizes="[10, 20, 50]" :total="totalItems"
-          :layout="paginationLayout"
-          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
-          @current-change="handlePageChange" />
+        <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit" :page-sizes="[10, 20, 50]"
+          :total="totalItems" :layout="paginationLayout" :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background
+          @size-change="handleSizeChange" @current-change="handlePageChange" />
       </div>
     </div>
 
@@ -379,7 +379,7 @@
                       VICE VERSA
                     </el-tag>
                     <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                      }}</span>
+                    }}</span>
                   </div>
 
                   <table class="doc-price-table">
@@ -469,7 +469,7 @@
     <el-dialog v-if="editDialogMounted" v-model="editDialogVisible"
       :title="isEditing ? 'Edit Quotation' : 'Create New Quotation'" :width="'min(980px, 95vw)'"
       class="quotation-form-dialog" @closed="handleEditDialogClosed">
-      <el-alert v-if="isEditing && isExpired"
+      <el-alert v-if="isEditing && isExpired && !isQuotationAdmin"
         title="Quotation ini berstatus Expired. Data terkunci dan hanya dapat diarsipkan (Archived)." type="warning"
         :closable="false" show-icon style="margin-bottom: 16px;">
         <template #default>
@@ -483,11 +483,14 @@
           </div>
         </template>
       </el-alert>
-      <el-alert v-else-if="isEditing && isArchived"
+      <el-alert v-else-if="isEditing && isArchived && !isQuotationAdmin"
         title="Quotation ini berstatus Archived. Semua data dan status terkunci permanen." type="info" :closable="false"
         show-icon style="margin-bottom: 16px;" />
+      <el-alert v-else-if="isEditing && isQuotationAdmin && (isExpired || isArchived)"
+        title="Mode Administrator: Anda memiliki izin quotation:admin untuk mengubah data dan status tanpa batasan." type="info" :closable="false"
+        show-icon style="margin-bottom: 16px;" />
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top" class="quotation-form"
-        v-loading="editDialogLoading" :disabled="isEditing && (isExpired || isArchived)">
+        v-loading="editDialogLoading" :disabled="!isQuotationAdmin && isEditing && (isExpired || isArchived)">
         <!-- Header Info Group -->
         <div class="form-section-title">
           <el-icon>
@@ -552,13 +555,8 @@
           </el-form-item>
 
           <el-form-item label="Status" prop="status">
-            <el-select v-model="form.status" style="width: 100%">
-              <el-option label="Draft" value="Draft" />
-              <el-option label="Issued" value="Issued" />
-              <el-option label="Accepted" value="Accepted" />
-              <el-option label="Rejected" value="Rejected" />
-              <el-option label="Expired" value="Expired" />
-              <el-option label="Archived" value="Archived" :disabled="form.status !== 'Expired'" />
+            <el-select v-model="form.status" style="width: 100%" @change="handleStatusChange">
+              <el-option v-for="opt in availableStatusOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
             </el-select>
           </el-form-item>
         </div>
@@ -793,7 +791,7 @@
                       class="pi-unit-select" :disabled="isLocked || isPercentOnlyMatrix(pi.charge_matrix)">
                       <el-option label="USD" value="USD" v-if="!isPercentOnlyMatrix(pi.charge_matrix)" />
                       <el-option label="IDR" value="IDR" v-if="!isPercentOnlyMatrix(pi.charge_matrix)" />
-                      <el-option label="Percent (%)" value="Percent" />
+                      <el-option label="Percent (%)" value="Percent" v-if="pi.charge_matrix !== 'per_excess_weight'" />
                     </el-select>
                   </div>
 
@@ -802,10 +800,8 @@
                     <div class="pi-col-label">Rate / Amount</div>
                     <div class="pi-rate-inputs">
                       <el-input-number v-model="pi.rate_amount"
-                        :formatter="(val: number | string) => formatRateInputWithItem(val, pi)"
-                        :parser="parseRateInput"
-                        @focus="onRateInputFocus(pi)"
-                        @blur="(e: FocusEvent) => onRateInputBlur(e, pi)"
+                        :formatter="(val: number | string) => formatRateInputWithItem(val, pi)" :parser="parseRateInput"
+                        @focus="onRateInputFocus(pi)" @blur="(e: FocusEvent) => onRateInputBlur(e, pi)"
                         :placeholder="pi.charge_denom === 'Percent' ? 'Rate %' : 'Amount'"
                         :precision="getRatePrecision(pi.charge_denom)" :step="getRateStep(pi.charge_denom)" :min="0"
                         :max="pi.charge_denom === 'Percent' ? 100 : undefined" size="small" controls-position="right"
@@ -821,6 +817,7 @@
                       <el-option label="per shipment" value="per_shipment" />
                       <el-option label="per kg" value="per_kg" />
                       <el-option label="per additional kg" value="per_additional_kg" />
+                      <el-option label="per excess weight" value="per_excess_weight" />
                       <el-option label="per base" value="per_base" />
                       <el-option label="per vaulting" value="per_vaulting" />
                       <el-option label="per night" value="per_night" />
@@ -898,7 +895,7 @@
           </el-icon> Archive
         </el-button>
         <el-button type="primary" :loading="submitLoading"
-          :disabled="editDialogLoading || (isEditing && (isExpired || isArchived))" @click="submitForm">
+          :disabled="editDialogLoading || (!isQuotationAdmin && isEditing && (isExpired || isArchived))" @click="submitForm">
           <el-icon>
             <Check />
           </el-icon> {{ isEditing ? 'Save Changes' : 'Create Quotation' }}
@@ -1143,12 +1140,15 @@ import { commodityService } from '@/services/commodity.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
+import { useAuthStore } from '@/stores/auth'
 import type { Quotation, QuotationFilter, QuotationRoute, ImportJobStatus, QuotationImportResult } from '@/types/quotation'
 import type { Client } from '@/types/client'
 
-const { canCreate, canUpdate, canDelete, canImportQuotation } = usePermissions()
+const { canCreate, canUpdate, canDelete, canImportQuotation, hasPermission, isAdmin } = usePermissions()
+const isQuotationAdmin = computed(() => isAdmin.value || hasPermission('quotation:admin'))
 const { isMobile, isTabletOrMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+const authStore = useAuthStore()
 
 
 const commodityOptions = ref<string[]>([])
@@ -1284,6 +1284,12 @@ const pendingJobsCount = computed(() =>
 let eventSource: EventSource | null = null
 let jobsEventSource: EventSource | null = null
 
+function resolveApiUrl(path: string): string {
+  if (path.startsWith('http://') || path.startsWith('https://')) return path
+  const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/api\/?$/, '')
+  return `${base}${path.startsWith('/') ? path : '/' + path}`
+}
+
 function scheduleIdle(cb: () => void, timeout = 1500) {
   if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
     return (window as any).requestIdleCallback(cb, { timeout })
@@ -1359,9 +1365,9 @@ function listenJobsSSE() {
     jobsEventSource.close()
     jobsEventSource = null
   }
-  const token = localStorage.getItem('access_token') || localStorage.getItem('token') || ''
+  const token = authStore.accessToken || ''
   if (!token) return
-  const url = `/api/v1/quotations/import-jobs?stream=true&token=${encodeURIComponent(token)}`
+  const url = resolveApiUrl(`/api/v1/quotations/import-jobs?stream=true&token=${encodeURIComponent(token)}`)
   try {
     jobsEventSource = new EventSource(url)
 
@@ -1405,6 +1411,12 @@ watch(canImportQuotation, (canImport) => {
   }
 })
 
+watch(() => authStore.accessToken, (newToken, oldToken) => {
+  if (newToken && oldToken && newToken !== oldToken && jobsEventSource) {
+    listenJobsSSE()
+  }
+})
+
 const form = reactive({
   client_id: null as number | null,
   client_name: '',
@@ -1418,12 +1430,18 @@ const form = reactive({
   routes: [] as QuotationRoute[],
 })
 
+const originalStatus = ref('Draft')
+
 const isDraft = computed(() => !form.status || form.status === 'Draft')
 const isIssued = computed(() => form.status === 'Issued')
 const isLocked = computed(() => ['Accepted', 'Rejected', 'Expired', 'Archived', 'Archieved'].includes(form.status))
 const isExpired = computed(() => form.status === 'Expired')
 const isArchived = computed(() => form.status === 'Archived' || form.status === 'Archieved')
 const canAddDeleteRouteAndPricing = computed(() => isDraft.value && !isExpired.value && !isArchived.value)
+
+function canDeleteStatus(status?: string): boolean {
+  return !status || status === 'Draft'
+}
 
 function isStatusLocked(status?: string): boolean {
   if (!status) return false
@@ -1433,6 +1451,66 @@ function isStatusLocked(status?: string): boolean {
 function isArchivedStatus(status?: string): boolean {
   if (!status) return false
   return ['Archived', 'Archieved'].includes(status)
+}
+
+const availableStatusOptions = computed(() => {
+  if (isQuotationAdmin.value) {
+    return [
+      { label: 'Draft', value: 'Draft' },
+      { label: 'Issued', value: 'Issued' },
+      { label: 'Accepted', value: 'Accepted' },
+      { label: 'Rejected', value: 'Rejected' },
+      { label: 'Expired', value: 'Expired' },
+      { label: 'Archived', value: 'Archived' },
+    ]
+  }
+  if (!isEditing.value) {
+    return [
+      { label: 'Draft', value: 'Draft' },
+      { label: 'Issued', value: 'Issued' },
+    ]
+  }
+  const current = originalStatus.value || 'Draft'
+  if (current === 'Draft') {
+    return [
+      { label: 'Draft', value: 'Draft' },
+      { label: 'Issued', value: 'Issued' },
+    ]
+  }
+  if (current === 'Issued') {
+    return [
+      { label: 'Issued', value: 'Issued' },
+      { label: 'Accepted', value: 'Accepted' },
+      { label: 'Rejected', value: 'Rejected' },
+    ]
+  }
+  if (current === 'Accepted') {
+    return [
+      { label: 'Accepted', value: 'Accepted' },
+      { label: 'Expired', value: 'Expired' },
+    ]
+  }
+  if (current === 'Expired') {
+    return [
+      { label: 'Expired', value: 'Expired' },
+      { label: 'Archived', value: 'Archived' },
+    ]
+  }
+  if (current === 'Rejected') {
+    return [{ label: 'Rejected', value: 'Rejected' }]
+  }
+  return [{ label: current, value: current }]
+})
+
+function handleStatusChange(newStatus: string) {
+  const todayStr = new Date().toISOString().substring(0, 10)
+  if (originalStatus.value === 'Accepted' && (newStatus === 'Draft' || newStatus === 'Issued')) {
+    ElMessage.warning('Status diturunkan dari Accepted: Tanggal accepted (accepted_date) akan direset menjadi null.')
+  }
+  if (newStatus === 'Expired' || newStatus === 'Archived') {
+    form.validity_date = todayStr
+    ElMessage.info(`Validity date automatically set to today (${todayStr}) upon ${newStatus.toLowerCase()}`)
+  }
 }
 
 const filteredRoutes = computed(() => {
@@ -2106,8 +2184,8 @@ function listenSSEProgress(url: string, jobId: string) {
   }
   activeJobId.value = jobId
   isImporting.value = true
-  const token = localStorage.getItem('access_token') || ''
-  const fullUrl = `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+  const token = authStore.accessToken || ''
+  const fullUrl = resolveApiUrl(`${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`)
   eventSource = new EventSource(fullUrl)
 
   eventSource.addEventListener('progress', (e: MessageEvent) => {
@@ -2283,6 +2361,7 @@ function openCreateDialog() {
   form.validity_date = null
   form.remark = ''
   form.status = 'Draft'
+  originalStatus.value = 'Draft'
   visibleRouteCount.value = 15
   routeSearchQuery.value = ''
 
@@ -2395,6 +2474,7 @@ async function openEditDialog(row: Quotation) {
   form.validity_date = row.validity_date ? row.validity_date.substring(0, 10) : null
   form.remark = row.remark || ''
   form.status = row.status || 'Draft'
+  originalStatus.value = row.status || 'Draft'
   form.routes = []
   visibleRouteCount.value = 15
   routeSearchQuery.value = ''
@@ -2434,6 +2514,7 @@ async function openEditDialog(row: Quotation) {
         form.validity_date = detail.validity_date ? detail.validity_date.substring(0, 10) : null
         form.remark = detail.remark || ''
         form.status = detail.status || 'Draft'
+        originalStatus.value = detail.status || 'Draft'
         if (detail.routes && detail.routes.length > 0) {
           const autoCollapse = detail.routes.length > 3
           const loadedRoutes = detail.routes.map((r, idx) => ({
@@ -2835,6 +2916,13 @@ function onChargeMatrixChange(pi: any) {
   if (isPercentOnlyMatrix(pi.charge_matrix)) {
     pi.charge_denom = 'Percent'
   }
+  if (pi.charge_matrix === 'per_excess_weight') {
+    if (pi.charge_denom === 'Percent') {
+      pi.charge_denom = 'USD'
+    }
+    pi.min_value_tier = null
+    pi.max_value_tier = null
+  }
   if (pi.charge_matrix === 'per_additional_kg') {
     pi.max_value_tier = null
   } else if (!isTieringMatrix(pi.charge_matrix)) {
@@ -2844,7 +2932,7 @@ function onChargeMatrixChange(pi: any) {
 }
 
 async function submitForm() {
-  if (isEditing.value && (form.status === 'Expired' || isArchived.value)) {
+  if (isEditing.value && !isQuotationAdmin.value && (originalStatus.value === 'Expired' || originalStatus.value === 'Archived' || originalStatus.value === 'Archieved')) {
     ElMessage.warning('Quotation dengan status Expired atau Archived terkunci dan tidak dapat diubah melalui form.')
     return
   }
@@ -3080,8 +3168,8 @@ async function submitForm() {
 }
 
 function confirmDelete(row: Quotation) {
-  if (isStatusLocked(row.status)) {
-    ElMessage.warning(`Quotation dengan status '${row.status}' terkunci dan tidak dapat dihapus.`)
+  if (!isQuotationAdmin.value && !canDeleteStatus(row.status)) {
+    ElMessage.warning(`Hanya quotation berstatus Draft yang dapat dihapus. Status '${row.status}' tidak dapat dihapus.`)
     return
   }
   ElMessageBox.confirm(

@@ -366,11 +366,11 @@ A comprehensive Postman test suite with pre-script authentication and assertion 
 
 ## Specification & Architecture Rules
 
-All development must adhere strictly to the project rules defined in [SPECIFICATION.md](file:///Users/xicond/Workspace/www/logistic_bgs/SPECIFICATION.md):
+All development must adhere strictly to the project rules defined in [SPECIFICATION.md](file://./SPECIFICATION.md):
 - **GC & Memory Optimization**: Leverage `sync.Pool`, slice pre-allocation (`make([]T, 0, cap)`), runtime tuning via `GOGC` and `GOMEMLIMIT`.
 - **Asynchronous Execution**: Utilize goroutines (`wg.Go`) for independent I/O and scrapers; detect request timeouts with `r.Context()`.
 - **Error Consistency**: Standard error envelope `{status: false, errors: {field: ["message"]}}`.
-- **Documentation**: Record completed tasks in [CHANGELOG.md](file:///Users/xicond/Workspace/www/logistic_bgs/CHANGELOG.md).
+- **Documentation**: Record completed tasks in [CHANGELOG.md](file://./CHANGELOG.md).
 
 ---
 
@@ -382,4 +382,4 @@ This project is governed by a **Custom Proprietary Software License & Intellectu
 - Re-development permitted with contributor attribution preserved.
 - Neither party may reassign or deploy this software to any third-party client.
 
-See [LICENSE.md](file:///Users/xicond/Workspace/www/logistic_bgs/LICENSE.md) for full terms and conditions.
+See [LICENSE.md](file://./LICENSE.md) for full terms and conditions.

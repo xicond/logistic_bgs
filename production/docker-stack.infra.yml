@@ -13,20 +13,31 @@ services:
       -c wal_writer_delay=20ms
       -c checkpoint_timeout=15min
       -c checkpoint_completion_target=0.9
-      -c max_connections=500
-      -c shared_buffers=512MB
-      -c effective_cache_size=1536MB
-      -c work_mem=16MB
+      -c max_connections=1500
+      -c shared_buffers=768MB
+      -c effective_cache_size=2048MB
+      -c work_mem=8MB
       -c maintenance_work_mem=128MB
-      -c min_wal_size=1GB
-      -c max_wal_size=4GB
+      -c min_wal_size=512MB
+      -c max_wal_size=2GB
       -c wal_buffers=16MB
       -c default_statistics_target=100
       -c random_page_cost=1.1
       -c effective_io_concurrency=200
-      -c max_worker_processes=8
-      -c max_parallel_workers=8
-      -c max_parallel_workers_per_gather=2
+      -c max_worker_processes=4
+      -c max_parallel_workers=2
+      -c max_parallel_workers_per_gather=1
+      -c max_parallel_maintenance_workers=1
+      -c autovacuum_vacuum_scale_factor=0.05
+      -c autovacuum_analyze_scale_factor=0.02
+      -c autovacuum_max_workers=2
+      -c autovacuum_vacuum_cost_limit=500
+      -c autovacuum_vacuum_cost_delay=2ms
+      -c idle_in_transaction_session_timeout=60000
+      -c statement_timeout=120000
+      -c shared_preload_libraries=pg_stat_statements
+      -c pg_stat_statements.track=top
+      -c track_io_timing=on
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
@@ -46,9 +57,18 @@ services:
       - net.ipv4.tcp_rmem=4096 87380 4194304
       - net.ipv4.tcp_tw_reuse=1
       - net.ipv4.tcp_fin_timeout=5
+    stop_grace_period: 30s
     deploy:
       mode: replicated
       replicas: 1
+      update_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
       placement:
         constraints:
           - node.role == manager
@@ -66,13 +86,13 @@ services:
           memory: 256M
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-bgs_admin} -d ${DB_NAME:-logistic_bgs_prod}" ]
-      interval: 10s
+      interval: 15s
       timeout: 5s
       retries: 5
       start_period: 20s
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     command: redis-server --save 60 1 --loglevel warning --maxmemory 256mb --maxmemory-policy allkeys-lru
     volumes:
       - redis_data:/data
@@ -82,7 +102,17 @@ services:
           - redis
     deploy:
       mode: replicated
+      endpoint_mode: vip
       replicas: 1
+      update_config:
+        parallelism: 1
+        delay: 2s
+        order: stop-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 2s
+        order: stop-first
       placement:
         constraints:
           - node.role == manager
@@ -105,6 +135,62 @@ services:
       retries: 5
       start_period: 10s
 
+  worker:
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/worker:${IMAGE_TAG:-latest}
+    environment:
+      APP_ENV: production
+      DB_DRIVER: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-bgs_admin}
+      DB_PASSWORD: ${DB_PASSWORD:-SuperSecretSecureDBPassword2026!}
+      DB_NAME: ${DB_NAME:-logistic_bgs_prod}
+      DB_SSLMODE: disable
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      REDIS_DB: 0
+      ASYNCQMON_PORT: ${ASYNCQMON_PORT:-8088}
+    ports:
+      - target: 8088
+        published: ${ASYNCQMON_EXPOSE_PORT:-8088}
+        protocol: tcp
+        mode: ingress
+    networks:
+      bgs-net:
+        aliases:
+          - worker
+    deploy:
+      mode: replicated
+      replicas: ${REPLICAS_WORKER:-1}
+      update_config:
+        parallelism: 1
+        delay: 5s
+        order: start-first
+        failure_action: rollback
+      rollback_config:
+        parallelism: 1
+        delay: 5s
+        order: stop-first
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+        max_attempts: 5
+        window: 60s
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 384M
+        reservations:
+          cpus: "0.05"
+          memory: "3.95M"
+    healthcheck:
+      test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8088/healthz" ]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
   loki:
     image: grafana/loki:latest
     ports:
@@ -125,7 +211,7 @@ services:
           - loki
     deploy:
       mode: replicated
-      replicas: ${REPLICAS_LOKI:-1}
+      replicas: ${REPLICAS_LOKI:-0}
       placement:
         constraints:
           - node.role == manager # Ensures Loki always runs on the same node hosting log-data volume
@@ -146,7 +232,17 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-SuperSecretGrafanaAdmin2026!}
       GF_USERS_ALLOW_SIGN_UP: "false"
-      # GF_SERVER_ENFORCE_DOMAIN: "false"
+      # Lean Memory & Background Plugin Optimization
+      GOMEMLIMIT: "150MiB"
+      GOGC: "60"
+      GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"
+      GF_PLUGINS_DISABLE_PLUGINS: "cloudwatch,elasticsearch,grafana-postgresql-datasource,grafana-pyroscope-datasource,influxdb,jaeger,mssql,mysql,opentsdb,prometheus,stackdriver,tempo,zipkin,grafana-advisor-app,grafana-exploretraces-app,grafana-metricsdrilldown-app,grafana-pyroscope-app"
+      GF_ALERTING_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_LIVE_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
     # ports:
     #   - target: 3000
     #     published: ${GRAFANA_PORT:-3000}
@@ -166,12 +262,19 @@ services:
           - grafana
     deploy:
       mode: replicated
-      replicas: ${REPLICAS_GRAFANA:-1}
+      replicas: ${REPLICAS_GRAFANA:-0}
       restart_policy:
         condition: on-failure
         delay: 10s
         max_attempts: 5
         window: 70s
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 350M
+        reservations:
+          cpus: "0.05"
+          memory: 64M
 
 configs:
   loki_config_v2:

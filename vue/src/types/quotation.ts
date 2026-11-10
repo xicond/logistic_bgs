@@ -20,6 +20,7 @@ export type ChargeMatrix =
   | 'per_month'
   | 'per_othour'
   | 'per_day_per_delivery'
+  | 'per_excess_weight'
 
 export interface QuotationPricingItem {
   _uid?: string

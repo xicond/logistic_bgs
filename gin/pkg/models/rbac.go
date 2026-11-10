@@ -27,6 +27,7 @@ const (
 	PermQuotationWrite   = "quotation:write"
 	PermQuotationDelete  = "quotation:delete"
 	PermQuotationImport  = "quotation:import"
+	PermQuotationAdmin   = "quotation:admin"
 	PermQuotationAll     = "quotation:*"
 	PermProformaRead     = "proforma:read"
 	PermProformaGenerate = "proforma:generate"

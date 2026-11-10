@@ -34,6 +34,28 @@ var (
 	ErrQuotationStatusTransition = errors.New("invalid quotation status transition")
 )
 
+type quotationContextKey string
+
+const (
+	// ContextKeyQuotationAdmin is the context key for the quotation:admin permission flag.
+	ContextKeyQuotationAdmin quotationContextKey = "is_quotation_admin"
+)
+
+// WithQuotationAdmin attaches the quotation:admin permission flag to context.
+func WithQuotationAdmin(ctx context.Context, isAdmin bool) context.Context {
+	return context.WithValue(ctx, ContextKeyQuotationAdmin, isAdmin)
+}
+
+// IsQuotationAdminFromContext checks if the context has quotation:admin permission.
+func IsQuotationAdminFromContext(ctx context.Context) bool {
+	if val := ctx.Value(ContextKeyQuotationAdmin); val != nil {
+		if b, ok := val.(bool); ok {
+			return b
+		}
+	}
+	return false
+}
+
 // QuotationService defines contract operations for managing quotation headers, routes, and pricing items.
 type QuotationService interface {
 	AutoExpire(ctx context.Context) (int64, error)
@@ -50,6 +72,7 @@ type QuotationService interface {
 	GenerateExcelTemplate() ([]byte, string, error)
 	ExportExcel(ctx context.Context, id uint) ([]byte, string, error)
 	ImportExcel(ctx context.Context, r io.Reader, filename string, importedBy string) (*models.QuotationImportResult, error)
+	UserHasQuotationAdmin(ctx context.Context, userID uint) bool
 }
 
 // quotationServiceImpl implements QuotationService using GORM.
@@ -68,6 +91,15 @@ func NewQuotationService(dbInstance *database.DBInstance) QuotationService {
 	return &quotationServiceImpl{
 		dbInstance: dbInstance,
 	}
+}
+
+// UserHasQuotationAdmin checks if a user has the quotation:admin permission in database.
+func (s *quotationServiceImpl) UserHasQuotationAdmin(ctx context.Context, userID uint) bool {
+	if s.dbInstance == nil || userID == 0 {
+		return false
+	}
+	hasPerm, err := s.dbInstance.UserHasPermission(ctx, userID, models.PermQuotationAdmin)
+	return err == nil && hasPerm
 }
 
 // AutoExpireQuotations executes a lightweight on-query / lazy database sweep that marks quotations
@@ -404,6 +436,12 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 					return fmt.Errorf("%w: charge matrix '%s' requires charge_denom to be 'Percent'", ErrInvalidQuotationData, item.ChargeMatrix)
 				}
 			}
+			if item.ChargeMatrix == models.ChargeMatrixPerExcessWeight {
+				if item.ChargeDenom != models.ChargeDenomUSD && item.ChargeDenom != models.ChargeDenomIDR {
+					log.Printf("[ERROR] %v: charge matrix 'per_excess_weight' requires charge_denom to be 'USD' or 'IDR'", ErrInvalidQuotationData)
+					return fmt.Errorf("%w: charge matrix 'per_excess_weight' requires charge_denom to be 'USD' or 'IDR'", ErrInvalidQuotationData)
+				}
+			}
 			if item.ChargeDenom != "" && !models.IsValidChargeDenom(item.ChargeDenom) {
 				log.Printf("[ERROR] %v: invalid charge_denom '%s'", ErrInvalidQuotationData, item.ChargeDenom)
 				return fmt.Errorf("%w: invalid charge_denom '%s'", ErrInvalidQuotationData, item.ChargeDenom)
@@ -659,33 +697,101 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 			}
 		}
 
-		// 1. When quotation status is Archived, it is completely immutable
-		if models.IsArchivedQuotationStatus(existingStatus) {
-			log.Printf("[ERROR] %v: quotation with status 'Archived' is totally locked and cannot be modified or have its status changed", ErrQuotationLocked)
-			return fmt.Errorf("%w: quotation with status 'Archived' is totally locked and cannot be modified or have its status changed", ErrQuotationLocked)
-		}
+		isQuoAdmin := IsQuotationAdminFromContext(ctx)
 
-		// 2. When quotation status is Expired, it is completely immutable except transitioning to Archived
-		if models.IsExpiredQuotationStatus(existingStatus) {
-			if models.IsArchivedQuotationStatus(targetStatus) {
-				existing.Status = models.QuotationStatusArchived
-				if q.ModifiedBy != "" {
-					existing.ModifiedBy = q.ModifiedBy
-				}
-				if err := tx.Model(&existing).Select("status", "modified_by", "updated_at").Updates(&existing).Error; err != nil {
-					return err
-				}
-				updated = existing
-				return nil
+		if isQuoAdmin {
+			// quotation:admin can change any status without restrictions
+			// 1. kalau accepted turun status jadi draft atau issued: accepted_date nya jadi null
+			if strings.EqualFold(existingStatus, models.QuotationStatusAccepted) && (models.IsDraftQuotationStatus(targetStatus) || models.IsIssuedQuotationStatus(targetStatus)) {
+				existing.AcceptedDate = nil
+				q.AcceptedDate = nil
+				_ = tx.Model(&existing).Update("accepted_date", nil).Error
 			}
-			log.Printf("[ERROR] %v: quotation with status 'Expired' is totally locked and cannot be modified or have its status changed except to 'Archived'", ErrQuotationLocked)
-			return fmt.Errorf("%w: quotation with status 'Expired' is totally locked and cannot be modified or have its status changed except to 'Archived'", ErrQuotationLocked)
-		}
 
-		// 3. For any other status, transitioning to Archived is not allowed (only from Expired)
-		if models.IsArchivedQuotationStatus(targetStatus) {
-			log.Printf("[ERROR] %v: quotation can only be archived from 'Expired' status (current status: '%s')", ErrQuotationStatusTransition, existingStatus)
-			return fmt.Errorf("%w: quotation can only be archived from 'Expired' status (current status: '%s')", ErrQuotationStatusTransition, existingStatus)
+			// 2. kalau jadi expired / archived: expired_date nya di update jadi saat itu
+			if models.IsExpiredQuotationStatus(targetStatus) || models.IsArchivedQuotationStatus(targetStatus) {
+				today := models.DateOnlyPtr(time.Now())
+				existing.ValidityDate = today
+				q.ValidityDate = today
+			}
+
+			// 3. kalau targetStatus jadi Accepted dan accepted_date nil: set saat itu
+			if strings.EqualFold(targetStatus, models.QuotationStatusAccepted) && existing.AcceptedDate == nil {
+				now := time.Now()
+				existing.AcceptedDate = &now
+			}
+
+			existing.Status = targetStatus
+		} else {
+			// Normal users: strict lifecycle state machine validations
+			// 1. When quotation status is Archived or Rejected, it is completely immutable
+			if models.IsArchivedQuotationStatus(existingStatus) {
+				log.Printf("[ERROR] %v: quotation with status 'Archived' is totally locked and cannot be modified or have its status changed", ErrQuotationLocked)
+				return fmt.Errorf("%w: quotation with status 'Archived' is totally locked and cannot be modified or have its status changed", ErrQuotationLocked)
+			}
+			if strings.EqualFold(existingStatus, models.QuotationStatusRejected) {
+				log.Printf("[ERROR] %v: quotation with status 'Rejected' is totally locked and cannot be modified or have its status changed", ErrQuotationLocked)
+				return fmt.Errorf("%w: quotation with status 'Rejected' is totally locked and cannot be modified or have its status changed", ErrQuotationLocked)
+			}
+
+			// 2. Draft status: can only remain Draft or transition to Issued
+			if models.IsDraftQuotationStatus(existingStatus) {
+				if !models.IsDraftQuotationStatus(targetStatus) && !models.IsIssuedQuotationStatus(targetStatus) {
+					log.Printf("[ERROR] %v: quotation in 'Draft' status can only transition to 'Issued' (got '%s')", ErrQuotationStatusTransition, targetStatus)
+					return fmt.Errorf("%w: quotation in 'Draft' status can only transition to 'Issued' (got '%s')", ErrQuotationStatusTransition, targetStatus)
+				}
+			}
+
+			// 3. Issued status: can only remain Issued or transition to Accepted or Rejected
+			if models.IsIssuedQuotationStatus(existingStatus) {
+				if !models.IsIssuedQuotationStatus(targetStatus) &&
+					!strings.EqualFold(targetStatus, models.QuotationStatusAccepted) &&
+					!strings.EqualFold(targetStatus, models.QuotationStatusRejected) {
+					log.Printf("[ERROR] %v: quotation in 'Issued' status can only transition to 'Accepted' or 'Rejected' (got '%s')", ErrQuotationStatusTransition, targetStatus)
+					return fmt.Errorf("%w: quotation in 'Issued' status can only transition to 'Accepted' or 'Rejected' (got '%s')", ErrQuotationStatusTransition, targetStatus)
+				}
+			}
+
+			// 4. Accepted status: can only remain Accepted or transition to Expired
+			if strings.EqualFold(existingStatus, models.QuotationStatusAccepted) {
+				if !strings.EqualFold(targetStatus, models.QuotationStatusAccepted) && !models.IsExpiredQuotationStatus(targetStatus) {
+					log.Printf("[ERROR] %v: quotation in 'Accepted' status can only transition to 'Expired' (got '%s')", ErrQuotationStatusTransition, targetStatus)
+					return fmt.Errorf("%w: quotation in 'Accepted' status can only transition to 'Expired' (got '%s')", ErrQuotationStatusTransition, targetStatus)
+				}
+				// When manually expired, validity_date is forced to today
+				if models.IsExpiredQuotationStatus(targetStatus) {
+					today := models.DateOnlyPtr(time.Now())
+					existing.ValidityDate = today
+					q.ValidityDate = today
+				}
+			}
+
+			// 5. When quotation status is Expired, it is completely immutable except transitioning to Archived
+			if models.IsExpiredQuotationStatus(existingStatus) {
+				if models.IsArchivedQuotationStatus(targetStatus) {
+					existing.Status = models.QuotationStatusArchived
+					if q.ModifiedBy != "" {
+						existing.ModifiedBy = q.ModifiedBy
+					}
+					today := models.DateOnlyPtr(time.Now())
+					existing.ValidityDate = today
+					if err := tx.Model(&existing).Select("status", "validity_date", "modified_by", "updated_at").Updates(&existing).Error; err != nil {
+						return err
+					}
+					updated = existing
+					return nil
+				}
+				log.Printf("[ERROR] %v: quotation with status 'Expired' is totally locked and cannot be modified or have its status changed except to 'Archived'", ErrQuotationLocked)
+				return fmt.Errorf("%w: quotation with status 'Expired' is totally locked and cannot be modified or have its status changed except to 'Archived'", ErrQuotationLocked)
+			}
+
+			// 6. For any other status, transitioning to Archived is not allowed (only from Expired)
+			if models.IsArchivedQuotationStatus(targetStatus) {
+				log.Printf("[ERROR] %v: quotation can only be archived from 'Expired' status (current status: '%s')", ErrQuotationStatusTransition, existingStatus)
+				return fmt.Errorf("%w: quotation can only be archived from 'Expired' status (current status: '%s')", ErrQuotationStatusTransition, existingStatus)
+			}
+
+			existing.Status = targetStatus
 		}
 
 		// Check uniqueness if quotation_no or client_id changed
@@ -757,16 +863,22 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 		if q.Commodity != "" {
 			existing.Commodity = strings.TrimSpace(q.Commodity)
 		}
-		if q.QuotationValidity != "" {
+		if q.ClearValidityText {
+			existing.QuotationValidity = ""
+		} else if q.QuotationValidity != "" {
 			existing.QuotationValidity = strings.TrimSpace(q.QuotationValidity)
 		}
-		if q.ValidityDate != nil {
+
+		if q.ClearValidityDate {
+			existing.ValidityDate = nil
+		} else if q.ValidityDate != nil {
 			if q.ValidityDate.IsZero() {
 				existing.ValidityDate = nil
 			} else {
 				existing.ValidityDate = q.ValidityDate
 			}
 		}
+
 		if q.AcceptedDate != nil {
 			existing.AcceptedDate = q.AcceptedDate
 		}
@@ -780,7 +892,13 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 			}
 			existing.Status = newStatus
 		}
-		if q.Remark != "" {
+		if isQuoAdmin && (models.IsDraftQuotationStatus(targetStatus) || models.IsIssuedQuotationStatus(targetStatus)) && strings.EqualFold(existingStatus, models.QuotationStatusAccepted) {
+			existing.AcceptedDate = nil
+			_ = tx.Model(&existing).Update("accepted_date", nil).Error
+		}
+		if q.ClearRemark {
+			existing.Remark = ""
+		} else if q.Remark != "" {
 			existing.Remark = strings.TrimSpace(q.Remark)
 		}
 		existing.ModifiedBy = modifiedBy
@@ -980,10 +1098,11 @@ func (s *quotationServiceImpl) Delete(ctx context.Context, id uint, deletedBy st
 			return err
 		}
 
-		// Status Accepted, Rejected, Expired are totally locked and cannot be deleted
-		if models.IsLockedQuotationStatus(q.Status) {
-			log.Printf("[ERROR] %v: quotation with status '%s' is totally locked and cannot be deleted", ErrQuotationLocked, q.Status)
-			return fmt.Errorf("%w: quotation with status '%s' is totally locked and cannot be deleted", ErrQuotationLocked, q.Status)
+		// Only Draft status can be deleted unless caller is quotation:admin
+		isQuoAdmin := IsQuotationAdminFromContext(ctx)
+		if !isQuoAdmin && !models.IsDraftQuotationStatus(q.Status) {
+			log.Printf("[ERROR] %v: quotation can only be deleted when in 'Draft' status (current status: '%s')", ErrQuotationLocked, q.Status)
+			return fmt.Errorf("%w: quotation can only be deleted when in 'Draft' status (current status: '%s')", ErrQuotationLocked, q.Status)
 		}
 
 		// Audit tracker

@@ -38,7 +38,8 @@ This directory contains the production-grade deployment infrastructure for **Log
                      │  (Docker Swarm: bgs_infra)   │
                      ├──────────────────────────────┤
                      │ • postgres (16-alpine)       │
-                     │ • redis    (7-alpine)        │
+                     │ • redis    (8-alpine)        │
+                     │ • worker   (asynq & crawler) │
                      │ • overlay: bgs-net           │
                      └──────────────────────────────┘
 ```
@@ -48,7 +49,7 @@ This directory contains the production-grade deployment infrastructure for **Log
 2. **Server Service (`server`)**: Core Go Gin microservice handling quotations, proformas, clients, and role-based access control (RBAC).
 3. **Client Service (`client`)**: Vue 3 TypeScript PWA & SPA served with Brotli/Gzip, offline Service Worker handling, and client-version state preservation.
 4. **Gateway Router (`gateway`)**: High-performance HAProxy 2.8 LTS reverse proxy on **Port 80 only** supporting **h2c** (cleartext HTTP/2) and automatic fallback to **HTTP/1.1** when fronted by another reverse proxy (Cloudflare, Traefik, AWS ALB, Nginx).
-5. **Shared Infra (`infra`)**: High-throughput PostgreSQL with write-ahead log optimizations and Redis caching singleton.
+5. **Shared Infra (`infra`)**: High-throughput PostgreSQL with write-ahead log optimizations, Redis caching singleton, and Asynq background task worker (`worker` with Asynqmon Web UI on port `:8088`).
 
 ---
 
@@ -124,6 +125,8 @@ cp .env.example .env
 ### Step 3: Deploy Shared Infrastructure
 ```bash
 ./deploy.sh infra
+# Atau deploy/update langsung via Docker Stack (sertakan --with-registry-auth untuk private registry worker):
+docker stack deploy --with-registry-auth -c docker-stack.infra.yml bgs_infra
 ```
 
 ### Step 4: Deploy Blue Stack (v1.0.0)
@@ -307,6 +310,8 @@ failed to connect to `user=... host=postgres`: lookup postgres on 127.0.0.11:53:
    Pastikan stack infrastruktur sudah aktif:
    ```bash
    ./deploy.sh infra
+   # Atau deploy/update langsung via Docker Stack:
+   docker stack deploy --with-registry-auth -c docker-stack.infra.yml bgs_infra
    docker service ls --filter "name=postgres"
    ```
 
@@ -343,14 +348,22 @@ docker exec -it <CONTAINER_ID> sh
 
 ---
 
-### Masalah 5: Changing or Update yml
+### Masalah 5: Changing or Update yml / Scaling Service Mengikuti .env
+
+Jika Anda memperbarui konfigurasi di file `.env` (misalnya replika `REPLICAS_LOKI=1`) atau mengubah spec pada file compose stack:
 
 ```bash
-# 1. must execute first
+# 1. Update/scale stack infrastruktur (Postgres, Redis, Loki, Grafana) mengikuti nilai .env:
+# Catatan: 'docker stack deploy' bawaan Docker Swarm TIDAK membaca file .env secara otomatis.
+# Gunakan pipe compose config atau source .env agar variabel (seperti REPLICAS_GRAFANA=0) terbaca:
+docker compose -f docker-stack.infra.yml config | docker stack deploy -c - bgs_infra
+# Atau: set -a && source .env && set +a && docker stack deploy --with-registry-auth -c docker-stack.infra.yml bgs_infra
+# Atau gunakan: ./deploy.sh infra
+
+# 2. Update stack microservice (Blue):
 ./deploy.sh blue 0.0.1
 
-# 2. Command ini hanya eksekusi docker service update --image ...
+# 3. Command ini hanya eksekusi docker service update --image ...
 ./deploy.sh blue 0.0.1 auth
-
 ```
 

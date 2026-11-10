@@ -1,5 +1,6 @@
-import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios'
-import type { ApiResponse, LoginResponseData, User } from '@/types/auth'
+import axios, { AxiosError, AxiosResponse, InternalAxiosRequestConfig } from 'axios'
+import type { ApiResponse, LoginResponseData } from '@/types/auth'
+import { authStorage } from './authStorage'
 
 const baseURL = import.meta.env.VITE_API_BASE_URL || ''
 
@@ -17,7 +18,7 @@ export const api = axios.create({
 // Request interceptor: attach access token, client version, and normalize base path
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    const accessToken = localStorage.getItem('access_token')
+    const accessToken = authStorage.getAccessToken()
     if (config.headers) {
       config.headers['X-Client-Version'] = APP_VERSION
       if (accessToken) {
@@ -39,9 +40,7 @@ api.interceptors.request.use(
 )
 
 export const clearSessionAndLogout = () => {
-  localStorage.removeItem('access_token')
-  localStorage.removeItem('refresh_token')
-  localStorage.removeItem('user')
+  authStorage.clear()
   if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
     window.location.href = '/login'
   }
@@ -69,32 +68,51 @@ export const notifySessionUpdated = (data: LoginResponseData) => {
 }
 
 export const applyRefreshedSession = (resp: LoginResponseData) => {
-  if (resp.access_token) {
-    localStorage.setItem('access_token', resp.access_token)
-  }
-  if (resp.refresh_token) {
-    localStorage.setItem('refresh_token', resp.refresh_token)
-  }
-
-  // Merge user, roles, permissions, menus
-  const existingUserStr = localStorage.getItem('user')
-  const existingUser: Partial<User> = existingUserStr ? JSON.parse(existingUserStr) : {}
-
-  const mergedUser: User = {
-    id: resp.user?.id ?? existingUser.id ?? 0,
-    username: resp.user?.username ?? existingUser.username ?? '',
-    full_name: resp.user?.full_name ?? existingUser.full_name ?? '',
-    role: resp.user?.role ?? existingUser.role ?? '',
-    roles: resp.user?.roles ?? resp.roles ?? existingUser.roles ?? (existingUser.role ? [existingUser.role] : []),
-    permissions: resp.user?.permissions ?? resp.permissions ?? existingUser.permissions ?? [],
-    menus: resp.user?.menus ?? resp.menus ?? existingUser.menus ?? [],
-  }
-
-  localStorage.setItem('user', JSON.stringify(mergedUser))
+  const mergedUser = authStorage.saveSession(resp)
   notifySessionUpdated({
     ...resp,
     user: mergedUser,
   })
+}
+
+// Single-flight refresh mutex to prevent duplicate concurrent refresh requests
+let activeRefreshPromise: Promise<string | null> | null = null
+
+export async function requestRefreshToken(): Promise<string | null> {
+  if (activeRefreshPromise) {
+    return activeRefreshPromise
+  }
+
+  const refreshToken = authStorage.getRefreshToken()
+  if (!refreshToken) {
+    return null
+  }
+
+  activeRefreshPromise = (async () => {
+    try {
+      const b = baseURL.replace(/\/+$/, '')
+      const refreshEndpoint = b.endsWith('/api')
+        ? `${b}/v1/auth/refresh`
+        : `${baseURL}/api/v1/auth/refresh`
+
+      const { data } = await axios.post<ApiResponse<LoginResponseData>>(
+        refreshEndpoint,
+        { refresh_token: refreshToken }
+      )
+
+      if (data.success && data.data?.access_token) {
+        applyRefreshedSession(data.data)
+        return data.data.access_token
+      }
+      return null
+    } catch (err) {
+      return null
+    } finally {
+      activeRefreshPromise = null
+    }
+  })()
+
+  return activeRefreshPromise
 }
 
 // Response interceptor: handle token refresh or logout on 401 / 403
@@ -125,10 +143,17 @@ api.interceptors.response.use(
     if (status === 401 || status === 403) {
       const isLoginRequest = originalRequest?.url?.includes('/auth/login')
       const isRefreshRequest = originalRequest?.url?.includes('/auth/refresh')
+      const isLogoutRequest = originalRequest?.url?.includes('/auth/logout')
 
       // If login request fails with 401/403, reject so the login form displays the validation error
       if (isLoginRequest) {
         return Promise.reject(error)
+      }
+
+      // If logout request fails with 401/403, do NOT refresh; clear session and resolve immediately
+      if (isLogoutRequest) {
+        clearSessionAndLogout()
+        return Promise.resolve({ data: { success: true, message: 'Logged out successfully', data: null } } as AxiosResponse)
       }
 
       // If refresh request fails or request has already been retried, force logout immediately
@@ -139,6 +164,23 @@ api.interceptors.response.use(
 
       // If this is a normal request and hasn't been retried yet, attempt token refresh
       if (originalRequest && !originalRequest._retry) {
+        originalRequest._retry = true
+
+        // 1. Race condition check: Did another request or another tab ALREADY refresh the token?
+        const requestAuthHeader = originalRequest.headers?.Authorization as string | undefined
+        const requestToken = requestAuthHeader ? requestAuthHeader.replace(/^Bearer\s+/, '') : ''
+        const latestToken = authStorage.getAccessToken()
+
+        if (latestToken && requestToken && latestToken !== requestToken) {
+          // Token in storage has already been refreshed by another concurrent request or tab!
+          // Retry immediately with the new token without sending a duplicate /refresh request.
+          if (originalRequest.headers) {
+            originalRequest.headers.Authorization = `Bearer ${latestToken}`
+          }
+          return api(originalRequest)
+        }
+
+        // 2. Token has not been refreshed yet. Queue concurrent requests while refresh is in progress.
         if (isRefreshing) {
           return new Promise((resolve, reject) => {
             failedQueue.push({ resolve, reject })
@@ -152,40 +194,25 @@ api.interceptors.response.use(
             .catch((err) => Promise.reject(err))
         }
 
-        originalRequest._retry = true
         isRefreshing = true
 
-        const refreshToken = localStorage.getItem('refresh_token')
-        if (!refreshToken) {
+        const currentRefreshToken = authStorage.getRefreshToken()
+        if (!currentRefreshToken) {
           clearSessionAndLogout()
           return Promise.reject(error)
         }
 
         try {
-          const b = baseURL.replace(/\/+$/, '')
-          const refreshEndpoint = b.endsWith('/api')
-            ? `${b}/v1/auth/refresh`
-            : `${baseURL}/api/v1/auth/refresh`
+          const newAccessToken = await requestRefreshToken()
 
-          const { data } = await axios.post<ApiResponse<LoginResponseData>>(
-            refreshEndpoint,
-            { refresh_token: refreshToken }
-          )
-
-          if (data.success && data.data) {
-            const resp = data.data
-            const newAccessToken = resp.access_token
-
-            applyRefreshedSession(resp)
-
+          if (newAccessToken) {
             if (originalRequest.headers) {
               originalRequest.headers.Authorization = `Bearer ${newAccessToken}`
             }
-
             processQueue(null, newAccessToken)
             return api(originalRequest)
           } else {
-            throw new Error('Refresh failed')
+            throw new Error('Refresh failed: invalid response')
           }
         } catch (refreshErr) {
           processQueue(refreshErr, null)

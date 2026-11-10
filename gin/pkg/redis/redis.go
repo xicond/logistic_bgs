@@ -2,9 +2,14 @@ package redis
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"logistic_bgs/pkg/config"
@@ -12,33 +17,93 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-var (
-	once     sync.Once
-	instance *redis.Client
+const (
+	// RolePermissionsPrefix is the Redis key prefix for cached role permission slugs
+	RolePermissionsPrefix = "role:perms:"
+	// JWTAccessCachePrefix is the Redis key prefix for cached access token metadata
+	JWTAccessCachePrefix = "jwt:access:"
 )
+
+// CachedJWT stores verified JWT claims, issue timestamp, and validation status in Redis.
+type CachedJWT struct {
+	UserID          uint      `json:"user_id"`
+	Username        string    `json:"username"`
+	Role            string    `json:"role"`
+	IssuedAt        time.Time `json:"issued_at"`
+	ExpiresAt       time.Time `json:"expires_at"`
+	LastValidatedAt time.Time `json:"last_validated_at"`
+}
+
+var (
+	once         sync.Once
+	instance     *redis.Client
+	isConnected  atomic.Bool
+	lastCheck    atomic.Int64
+	probingPing  atomic.Bool
+)
+
+// MarkUnavailable flags Redis as temporarily down with a timestamp to trigger fast fail-open.
+func MarkUnavailable() {
+	isConnected.Store(false)
+	lastCheck.Store(time.Now().Unix())
+}
+
+// IsAvailable returns true if the singleton Redis connection is currently marked healthy.
+// If currently unhealthy, it triggers a single-flight background ping probe every 3 seconds.
+func IsAvailable() bool {
+	if instance == nil {
+		return false
+	}
+	if isConnected.Load() {
+		return true
+	}
+	now := time.Now().Unix()
+	if now-lastCheck.Load() < 3 {
+		return false
+	}
+	if probingPing.CompareAndSwap(false, true) {
+		go func() {
+			defer probingPing.Store(false)
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			if err := instance.Ping(ctx).Err(); err == nil {
+				isConnected.Store(true)
+			}
+			lastCheck.Store(time.Now().Unix())
+		}()
+	}
+	return false
+}
 
 // GetRedisClient returns the singleton Redis client instance
 func GetRedisClient(cfg *config.Config) *redis.Client {
 	once.Do(func() {
 		addr := fmt.Sprintf("%s:%s", cfg.RedisHost, cfg.RedisPort)
 		rdb := redis.NewClient(&redis.Options{
-			Addr:         addr,
-			Password:     cfg.RedisPassword,
-			DB:           cfg.RedisDB,
-			DialTimeout:  2 * time.Second,
-			ReadTimeout:  2 * time.Second,
-			WriteTimeout: 2 * time.Second,
-			PoolSize:     20,
-			MinIdleConns: 5,
+			Addr:            addr,
+			Password:        cfg.RedisPassword,
+			DB:              cfg.RedisDB,
+			DialTimeout:     300 * time.Millisecond,
+			ReadTimeout:     150 * time.Millisecond,
+			WriteTimeout:    150 * time.Millisecond,
+			PoolTimeout:     500 * time.Millisecond, // Bounded pool acquisition timeout
+			ConnMaxIdleTime: 30 * time.Second,       // Recycle idle TCP sockets
+			ConnMaxLifetime: 5 * time.Minute,        // Periodic connection refresh for VIP/DNS changes
+			MaxRetries:      1,
+			PoolSize:        20,
+			MinIdleConns:    5,
 		})
 
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		defer cancel()
 
 		if err := rdb.Ping(ctx).Err(); err != nil {
 			log.Printf("[WARN] [Redis] Singleton connection failed to %s: %v. Rate limiter will fallback gracefully.", addr, err)
+			MarkUnavailable()
 		} else {
 			log.Printf("[INFO] [Redis] Singleton connection established at %s", addr)
+			isConnected.Store(true)
+			lastCheck.Store(time.Now().Unix())
 		}
 
 		instance = rdb
@@ -60,6 +125,182 @@ func GetClient() *redis.Client {
 func CloseGracefully() error {
 	if instance != nil {
 		return instance.Close()
+	}
+	return nil
+}
+
+// CacheJWTKey computes a deterministic 64-character SHA-256 hex Redis key for any raw JWT token string.
+func CacheJWTKey(tokenStr string) string {
+	hash := sha256.Sum256([]byte(tokenStr))
+	return JWTAccessCachePrefix + hex.EncodeToString(hash[:])
+}
+
+// CacheJWT stores token metadata in Redis with the token's remaining TTL.
+func CacheJWT(ctx context.Context, tokenStr string, data *CachedJWT, ttl time.Duration) error {
+	rdb := GetClient()
+	if rdb == nil || ttl <= 0 || data == nil {
+		return nil
+	}
+	key := CacheJWTKey(tokenStr)
+	bytes, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	tCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if err := rdb.Set(tCtx, key, bytes, ttl).Err(); err != nil {
+		MarkUnavailable()
+		return err
+	}
+	return nil
+}
+
+// GetCachedJWT retrieves cached JWT metadata from Redis. Returns nil, nil on cache miss.
+func GetCachedJWT(ctx context.Context, tokenStr string) (*CachedJWT, error) {
+	rdb := GetClient()
+	if rdb == nil || tokenStr == "" {
+		return nil, nil
+	}
+	key := CacheJWTKey(tokenStr)
+	tCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	val, err := rdb.Get(tCtx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return nil, nil
+	}
+	if err != nil {
+		MarkUnavailable()
+		return nil, err
+	}
+	var data CachedJWT
+	if err := json.Unmarshal([]byte(val), &data); err != nil {
+		return nil, err
+	}
+	return &data, nil
+}
+
+// DeleteCachedJWT removes a JWT token entry from Redis on logout.
+func DeleteCachedJWT(ctx context.Context, tokenStr string) error {
+	rdb := GetClient()
+	if rdb == nil || tokenStr == "" {
+		return nil
+	}
+	key := CacheJWTKey(tokenStr)
+	tCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if err := rdb.Del(tCtx, key).Err(); err != nil {
+		MarkUnavailable()
+		return err
+	}
+	return nil
+}
+
+// UpdateCachedJWTValidation updates the LastValidatedAt timestamp for a cached JWT without changing its remaining TTL.
+func UpdateCachedJWTValidation(ctx context.Context, tokenStr string, data *CachedJWT) error {
+	rdb := GetClient()
+	if rdb == nil || tokenStr == "" || data == nil {
+		return nil
+	}
+	key := CacheJWTKey(tokenStr)
+	tCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	ttl, err := rdb.TTL(tCtx, key).Result()
+	if err != nil || ttl <= 0 {
+		MarkUnavailable()
+		return err
+	}
+	bytes, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	if err := rdb.Set(tCtx, key, bytes, ttl).Err(); err != nil {
+		MarkUnavailable()
+		return err
+	}
+	return nil
+}
+
+// GetRolePermissions retrieves cached permission slugs for a role from Redis.
+// Returns nil, nil on cache miss.
+func GetRolePermissions(ctx context.Context, roleName string) ([]string, error) {
+	rdb := GetClient()
+	if rdb == nil || roleName == "" {
+		return nil, nil
+	}
+	key := RolePermissionsPrefix + roleName
+	tCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
+	defer cancel()
+	val, err := rdb.Get(tCtx, key).Result()
+	if errors.Is(err, redis.Nil) {
+		return nil, nil
+	}
+	if err != nil {
+		MarkUnavailable()
+		return nil, err
+	}
+	var slugs []string
+	if err := json.Unmarshal([]byte(val), &slugs); err != nil {
+		return nil, err
+	}
+	return slugs, nil
+}
+
+// SetRolePermissions stores permission slugs for a role into Redis with a specified TTL.
+func SetRolePermissions(ctx context.Context, roleName string, slugs []string, ttl time.Duration) error {
+	rdb := GetClient()
+	if rdb == nil || roleName == "" {
+		return nil
+	}
+	if ttl <= 0 {
+		ttl = 24 * time.Hour
+	}
+	key := RolePermissionsPrefix + roleName
+	data, err := json.Marshal(slugs)
+	if err != nil {
+		return err
+	}
+	tCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if err := rdb.Set(tCtx, key, data, ttl).Err(); err != nil {
+		MarkUnavailable()
+		return err
+	}
+	return nil
+}
+
+// InvalidateRolePermissions clears cached permissions for one or more roles (or all if none specified).
+func InvalidateRolePermissions(ctx context.Context, roleNames ...string) error {
+	rdb := GetClient()
+	if rdb == nil {
+		return nil
+	}
+	tCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	if len(roleNames) == 0 {
+		var cursor uint64
+		for {
+			keys, nextCursor, err := rdb.Scan(tCtx, cursor, RolePermissionsPrefix+"*", 100).Result()
+			if err != nil {
+				MarkUnavailable()
+				return err
+			}
+			if len(keys) > 0 {
+				_ = rdb.Del(tCtx, keys...).Err()
+			}
+			cursor = nextCursor
+			if cursor == 0 {
+				break
+			}
+		}
+		return nil
+	}
+	keys := make([]string, len(roleNames))
+	for i, r := range roleNames {
+		keys[i] = RolePermissionsPrefix + r
+	}
+	if err := rdb.Del(tCtx, keys...).Err(); err != nil {
+		MarkUnavailable()
+		return err
 	}
 	return nil
 }

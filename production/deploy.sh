@@ -13,9 +13,9 @@ Usage:
 
 Commands:
   init                                 Initialize Docker Swarm node & overlay network (bgs-net)
-  build <version> [service] [repo]     Build Docker image(s) (services: auth, auth-fasthttp, server, client, gateway, all)
-  push <version> [service] [repo]      Push Docker image(s) to registry (services: auth, auth-fasthttp, server, client, gateway, all)
-  infra                                Deploy shared persistent infrastructure (Postgres + Redis)
+  build <version> [service] [repo]     Build Docker image(s) (services: auth, auth-fasthttp, server, client, worker, gateway, all)
+  push <version> [service] [repo]      Push Docker image(s) to registry (services: auth, auth-fasthttp, server, client, worker, gateway, all)
+  infra [service|port] [registry|ver]  Deploy shared persistent infrastructure (Postgres, Redis, Worker)
   gateway                              Deploy HAProxy Gateway reverse proxy
   blue [version] [service] [repo]      Deploy Blue stack or specific microservice
   green [version] [service] [repo]     Deploy Green stack or specific microservice

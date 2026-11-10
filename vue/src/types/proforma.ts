@@ -7,6 +7,7 @@ export interface ProformaFilter {
   due_date: string
   shipment?: 'domestic' | 'import' | 'export' | string
   exchange_rate?: number
+  view_mode?: 'both' | 'usd' | 'idr' | string
 }
 
 export type ProformaChargeValue = number | { Collect: number; Delivery: number }
@@ -46,6 +47,8 @@ export interface ProformaActivityRow {
   value_usd: number
   cur_amount?: string
   matched_route_name: string
+  is_expired_route?: boolean
+  expired_warning?: string
   currency: string
   charges: Record<string, any>
   subtotal_no_vat?: number
@@ -96,8 +99,10 @@ export interface ProformaResult {
   start_date: string
   due_date: string
   exchange_rate: number
+  currency_rate?: number
   kurs_type: string
   currency: string
+  view_mode?: string
   charge_columns: ProformaChargeColumn[]
   no_vat_columns?: string[]
   vat_1_1_columns?: string[]

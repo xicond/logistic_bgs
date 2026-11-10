@@ -26,6 +26,9 @@ type Config struct {
 	DBMaxOpenConns             int
 	DBMaxIdleConns             int
 	DBConnMaxLifetimeMinutes   int
+	DBReplicaHosts             string
+	DBReplicaDSNs              string
+	DBReplicationLagWindowSec  int
 	JWTAccessPrivateKeyPath    string
 	JWTAccessPublicKeyPath     string
 	JWTRefreshPrivateKeyPath   string
@@ -108,6 +111,9 @@ func LoadConfigWithEnvFile(envFile string) *Config {
 		DBMaxOpenConns:             getEnvAsInt("DB_MAX_OPEN_CONNS", 25),
 		DBMaxIdleConns:             getEnvAsInt("DB_MAX_IDLE_CONNS", 10),
 		DBConnMaxLifetimeMinutes:   getEnvAsInt("DB_CONN_MAX_LIFETIME_MINUTES", 30),
+		DBReplicaHosts:             getEnv("DB_REPLICA_HOSTS", ""),
+		DBReplicaDSNs:              getEnv("DB_REPLICA_DSNS", ""),
+		DBReplicationLagWindowSec:  getEnvAsInt("DB_REPLICATION_LAG_WINDOW_SECONDS", 5),
 		JWTAccessPrivateKeyPath:    resolveFilePath(getSecretPemPath("JWT_SECRET", "JWT_ACCESS_PRIVATE_KEY_PATH", "certs/jwt_access_private.pem")),
 		JWTAccessPublicKeyPath:     resolveFilePath(getEnv("JWT_ACCESS_PUBLIC_KEY_PATH", "certs/jwt_access_public.pem")),
 		JWTRefreshPrivateKeyPath:   resolveFilePath(getSecretPemPath("REFRESH_SECRET", "JWT_REFRESH_PRIVATE_KEY_PATH", "certs/jwt_refresh_private.pem")),

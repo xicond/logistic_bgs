@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ARG_PORT="${1:-}"
+ARG1="${1:-}"
+ARG2="${2:-}"
+ARG3="${3:-}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -22,17 +24,76 @@ elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   set +a
 fi
 
+STACK_NAME="${STACK_NAME_INFRA:-bgs_infra}"
+
+SERVICE="all"
+ARG_PORT=""
+TARGET_VERSION="latest"
+TARGET_REGISTRY="${IMAGE_REGISTRY:-logistic_bgs}"
+
+is_registry_string() {
+  [[ "$1" =~ [/:] ]] || [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ]]
+}
+
+if [[ "${ARG1}" =~ ^[0-9]+$ ]]; then
+  ARG_PORT="${ARG1}"
+elif [[ "${ARG1}" == "worker" || "${ARG1}" == "postgres" || "${ARG1}" == "redis" || "${ARG1}" == "loki" || "${ARG1}" == "grafana" ]]; then
+  SERVICE="${ARG1}"
+  if is_registry_string "${ARG2}"; then
+    TARGET_REGISTRY="${ARG2}"
+    if [[ -n "${ARG3}" ]]; then TARGET_VERSION="${ARG3}"; fi
+  elif [[ -n "${ARG2}" ]]; then
+    TARGET_VERSION="${ARG2}"
+    if [[ -n "${ARG3}" ]]; then TARGET_REGISTRY="${ARG3}"; fi
+  fi
+fi
+
 if [[ -n "${ARG_PORT}" ]]; then
   export DB_EXPOSE_PORT="${ARG_PORT}"
 else
   export DB_EXPOSE_PORT="${DB_EXPOSE_PORT:-5432}"
 fi
 
-STACK_NAME="${STACK_NAME_INFRA:-bgs_infra}"
+export IMAGE_REGISTRY="${TARGET_REGISTRY}"
+export IMAGE_TAG="${TARGET_VERSION}"
+
+# If deploying single worker service and it already exists in swarm, update it directly
+if [[ "${SERVICE}" == "worker" ]]; then
+  TARGET_IMAGE="${TARGET_REGISTRY}/worker:${TARGET_VERSION}"
+  SWARM_SVC="${STACK_NAME}_worker"
+
+  echo "=========================================================="
+  echo "Deploying Single Infra Service [worker]"
+  echo "Stack Name:     ${STACK_NAME}"
+  echo "Swarm Service:  ${SWARM_SVC}"
+  echo "Target Image:   ${TARGET_IMAGE}"
+  echo "=========================================================="
+
+  if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
+    echo "==> Updating ${SWARM_SVC} with image ${TARGET_IMAGE}..."
+    docker service update \
+      --with-registry-auth \
+      --force \
+      --image "${TARGET_IMAGE}" \
+      "${SWARM_SVC}"
+
+    echo "==> Waiting for ${SWARM_SVC} to report ready..."
+    RETRY=0
+    until docker service ls --filter "name=${SWARM_SVC}" --format "{{.Replicas}}" | grep -E -q "([1-9][0-9]*)/\1" || [ $RETRY -ge 15 ]; do
+      sleep 2
+      RETRY=$((RETRY+1))
+    done
+    echo "==> Worker service successfully updated to ${TARGET_IMAGE}!"
+    exit 0
+  else
+    echo "==> ${SWARM_SVC} not found in swarm. Deploying full ${STACK_NAME} stack..."
+  fi
+fi
 
 echo "=========================================================="
 echo "Deploying Infrastructure Stack (${STACK_NAME})..."
 echo "Postgres Port:  ${DB_EXPOSE_PORT} (Published: ${DB_EXPOSE_PORT}->5432)"
+echo "Worker Image:   ${TARGET_REGISTRY}/worker:${TARGET_VERSION}"
 echo "=========================================================="
 
 # Check if postgres service already has a different published port
@@ -46,6 +107,7 @@ fi
 
 docker stack deploy \
   --compose-file "${PROD_DIR}/docker-stack.infra.yml" \
+  --with-registry-auth \
   "${STACK_NAME}"
 
 echo "==> Waiting for postgres and redis services to become ready..."
@@ -60,6 +122,20 @@ if [ $RETRY -ge $MAX_RETRIES ]; then
   echo "==> Warning: Postgres service took longer than expected to report 1/1."
 else
   echo "==> Postgres is healthy and ready on published port ${DB_EXPOSE_PORT}!"
+fi
+
+if [[ "${REPLICAS_WORKER:-1}" -gt 0 ]]; then
+  echo "==> Waiting for worker service to become ready..."
+  RETRY=0
+  until docker service ls --filter "name=${STACK_NAME}_worker" --format "{{.Replicas}}" | grep -E -q "([1-9][0-9]*)/\1" || [ $RETRY -ge 15 ]; do
+    sleep 2
+    RETRY=$((RETRY+1))
+  done
+  if docker service ls --filter "name=${STACK_NAME}_worker" --format "{{.Replicas}}" | grep -E -q "([1-9][0-9]*)/\1"; then
+    echo "==> Worker service is running with Asynqmon on port ${ASYNCQMON_EXPOSE_PORT:-8088}!"
+  else
+    echo "==> [Notice] Worker service is starting in background."
+  fi
 fi
 
 # Secure Loki port 3100: Block external / intranet (eth0) access while allowing localhost/internal

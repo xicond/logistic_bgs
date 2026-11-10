@@ -16,12 +16,12 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
 
 ## Langkah 1: Buat Microservice di Golang Workspace
 
-1. **Buat folder module baru di [`gin/apps/<service_name>`](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps):**
+1. **Buat folder module baru di [`gin/apps/<service_name>`](file://./gin/apps):**
    ```bash
    mkdir -p gin/apps/billing
    ```
 
-2. **Daftarkan module ke [gin/go.work](file:///Users/xicond/Workspace/www/logistic_bgs/gin/go.work):**
+2. **Daftarkan module ke [gin/go.work](file://./gin/go.work):**
    ```go
    go 1.26.8
 
@@ -40,7 +40,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    go mod init logistic_bgs/apps/billing
    ```
 
-4. **Tanam `AppVersion` di [`gin/apps/billing/main.go`](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps/billing/main.go):**
+4. **Tanam `AppVersion` di [`gin/apps/billing/main.go`](file://./gin/apps/billing/main.go):**
    Setiap microservice **wajib** menanam konstanta versi:
    ```go
    package main
@@ -78,7 +78,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    }
    ```
 
-5. **Pasang header version middleware di [`gin/apps/billing/router.go`](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps/billing/router.go):**
+5. **Pasang header version middleware di [`gin/apps/billing/router.go`](file://./gin/apps/billing/router.go):**
    ```go
    package main
 
@@ -117,7 +117,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
 
 ## Langkah 2: Daftarkan Target Build di Dockerfile & Script
 
-1. **Update [`gin/Dockerfile`](file:///Users/xicond/Workspace/www/logistic_bgs/gin/Dockerfile):**
+1. **Update [`gin/Dockerfile`](file://./gin/Dockerfile):**
    Tambahkan kompilasi binary di stage `builder` dan runtime stage baru:
 
    ```dockerfile
@@ -150,7 +150,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    CMD ["/app/billing"]
    ```
 
-2. **Daftarkan image baru di [`production/scripts/build-images.sh`](file:///Users/xicond/Workspace/www/logistic_bgs/production/scripts/build-images.sh):**
+2. **Daftarkan image baru di [`production/scripts/build-images.sh`](file://./production/scripts/build-images.sh):**
    ```bash
    echo "==> Building Billing Microservice (${AUTH_TARGET:-billing-runtime})..."
    docker build \
@@ -166,7 +166,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
 
 Tambahkan definisi service ke kedua file stack:
 
-### A. [`production/docker-stack.blue.yml`](file:///Users/xicond/Workspace/www/logistic_bgs/production/docker-stack.blue.yml)
+### A. [`production/docker-stack.blue.yml`](file://./production/docker-stack.blue.yml)
 ```yaml
   # Blue Billing Microservice
   billing:
@@ -212,7 +212,7 @@ Tambahkan definisi service ke kedua file stack:
       retries: 3
 ```
 
-### B. [`production/docker-stack.green.yml`](file:///Users/xicond/Workspace/www/logistic_bgs/production/docker-stack.green.yml)
+### B. [`production/docker-stack.green.yml`](file://./production/docker-stack.green.yml)
 Salin konfigurasi yang sama, ubah versi dan alias network:
 ```yaml
   billing:
@@ -228,7 +228,7 @@ Salin konfigurasi yang sama, ubah versi dan alias network:
 
 ## Langkah 4: Daftarkan Routing di HAProxy Gateway
 
-1. **Tambahkan routing & backend di [`production/gateway/haproxy.cfg`](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/haproxy.cfg):**
+1. **Tambahkan routing & backend di [`production/gateway/haproxy.cfg`](file://./production/gateway/haproxy.cfg):**
 
    Pada section `frontend gateway_http`:
    ```haproxy

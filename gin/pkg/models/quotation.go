@@ -32,6 +32,11 @@ type Quotation struct {
 	UpdatedAt         time.Time      `json:"updated_at"`
 	DeletedAt         gorm.DeletedAt `gorm:"index:idx_quotations_deleted" json:"-"`
 
+	// Clear flags for partial update semantics
+	ClearValidityText bool `gorm:"-" json:"-"`
+	ClearValidityDate bool `gorm:"-" json:"-"`
+	ClearRemark       bool `gorm:"-" json:"-"`
+
 	// Relations
 	Client *Client          `gorm:"foreignKey:ClientID;references:ClientID;constraint:-" json:"client,omitempty"`
 	Routes []QuotationRoute `gorm:"foreignKey:QuotationID;references:QuotationID;constraint:OnDelete:CASCADE" json:"routes,omitempty"`
@@ -127,6 +132,7 @@ const (
 	ChargeMatrixPerMonth              ChargeMatrix = "per_month"
 	ChargeMatrixPerOThour             ChargeMatrix = "per_othour"
 	ChargeMatrixPerDayPerDelivery     ChargeMatrix = "per_day_per_delivery"
+	ChargeMatrixPerExcessWeight       ChargeMatrix = "per_excess_weight"
 )
 
 // AllChargeMatrices lists all valid ChargeMatrix values for enum migrations and schema definitions.
@@ -147,13 +153,14 @@ var AllChargeMatrices = []ChargeMatrix{
 	ChargeMatrixPerMonth,
 	ChargeMatrixPerOThour,
 	ChargeMatrixPerDayPerDelivery,
+	ChargeMatrixPerExcessWeight,
 }
 
 // IsValidChargeMatrix validates whether a given ChargeMatrix matches supported enum values.
 func IsValidChargeMatrix(m ChargeMatrix) bool {
 	switch m {
 	case ChargeMatrixPerShipment, ChargeMatrixPerKg, ChargeMatrixPerAdditionalKg, ChargeMatrixProgressiveValPerBase, ChargeMatrixPercentageBase, ChargeMatrixPerVaulting, ChargeMatrixPerValue,
-		ChargeMatrixPerDay, ChargeMatrixPerHoliday, ChargeMatrixPerHolidayBase, ChargeMatrixPerNight, ChargeMatrixPerNightD2, ChargeMatrixPerTrip, ChargeMatrixPerMonth, ChargeMatrixPerOThour, ChargeMatrixPerDayPerDelivery:
+		ChargeMatrixPerDay, ChargeMatrixPerHoliday, ChargeMatrixPerHolidayBase, ChargeMatrixPerNight, ChargeMatrixPerNightD2, ChargeMatrixPerTrip, ChargeMatrixPerMonth, ChargeMatrixPerOThour, ChargeMatrixPerDayPerDelivery, ChargeMatrixPerExcessWeight:
 		return true
 	default:
 		return false

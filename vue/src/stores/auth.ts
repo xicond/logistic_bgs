@@ -1,16 +1,15 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authService } from '@/services'
-import { onSessionUpdated } from '@/services/api'
+import { authStorage } from '@/services/authStorage'
+import { onSessionUpdated, requestRefreshToken } from '@/services/api'
 import axios from 'axios'
 import type { User, LoginResponseData } from '@/types/auth'
 
 export const useAuthStore = defineStore('auth', () => {
-  const user = ref<User | null>(
-    JSON.parse(localStorage.getItem('user') || 'null')
-  )
-  const accessToken = ref<string | null>(localStorage.getItem('access_token'))
-  const refreshToken = ref<string | null>(localStorage.getItem('refresh_token'))
+  const user = ref<User | null>(authStorage.getUser())
+  const accessToken = ref<string | null>(authStorage.getAccessToken())
+  const refreshToken = ref<string | null>(authStorage.getRefreshToken())
   const loading = ref<boolean>(false)
   const error = ref<string | null>(null)
 
@@ -28,33 +27,49 @@ export const useAuthStore = defineStore('auth', () => {
   function updateSession(data: LoginResponseData) {
     if (data.access_token) {
       accessToken.value = data.access_token
-      localStorage.setItem('access_token', data.access_token)
     }
     if (data.refresh_token) {
       refreshToken.value = data.refresh_token
-      localStorage.setItem('refresh_token', data.refresh_token)
     }
-    if (data.user) {
-      const u: User = { ...data.user }
-      if (data.roles && data.roles.length > 0) {
-        u.roles = data.roles
-      } else if (!u.roles && u.role) {
-        u.roles = [u.role]
+    const mergedUser = authStorage.saveSession(data)
+    user.value = mergedUser
+  }
+
+  function syncFromStorage() {
+    accessToken.value = authStorage.getAccessToken()
+    refreshToken.value = authStorage.getRefreshToken()
+    user.value = authStorage.getUser()
+  }
+
+  // Multi-tab synchronization: reactive state automatically stays in sync when another tab modifies tokens/session
+  if (typeof window !== 'undefined') {
+    authStorage.onStorageChange((e) => {
+      if (
+        e.key === 'access_token' ||
+        e.key === 'refresh_token' ||
+        e.key === 'user' ||
+        e.key === null
+      ) {
+        syncFromStorage()
+        // If logged out from another tab and we are on a protected route, redirect to /login
+        if (!accessToken.value && window.location.pathname !== '/login') {
+          window.location.href = '/login'
+        }
       }
-      if (data.permissions && data.permissions.length > 0) {
-        u.permissions = data.permissions
-      }
-      if (data.menus && data.menus.length > 0) {
-        u.menus = data.menus
-      }
-      user.value = u
-      localStorage.setItem('user', JSON.stringify(u))
-    }
+    })
   }
 
   // Subscribe to token refresh events emitted by api.ts interceptor
   onSessionUpdated((data) => {
-    updateSession(data)
+    if (data.access_token) {
+      accessToken.value = data.access_token
+    }
+    if (data.refresh_token) {
+      refreshToken.value = data.refresh_token
+    }
+    if (data.user) {
+      user.value = data.user
+    }
   })
 
   async function login(username: string, password: string): Promise<boolean> {
@@ -89,17 +104,18 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function refreshSession(): Promise<boolean> {
-    if (!refreshToken.value) return false
-    try {
-      const response = await authService.refreshToken(refreshToken.value)
-      if (response.success && response.data) {
-        updateSession(response.data)
-        return true
-      }
-      return false
-    } catch {
-      return false
+    const currentRefreshToken = refreshToken.value || authStorage.getRefreshToken()
+    if (!currentRefreshToken) return false
+
+    // Single-flight refresh mutex shared between interceptors and store actions
+    const newAccessToken = await requestRefreshToken()
+    if (newAccessToken) {
+      accessToken.value = newAccessToken
+      refreshToken.value = authStorage.getRefreshToken()
+      user.value = authStorage.getUser()
+      return true
     }
+    return false
   }
 
   let profileAbortController: AbortController | null = null
@@ -116,7 +132,7 @@ export const useAuthStore = defineStore('auth', () => {
       const response = await authService.getProfile(profileAbortController.signal)
       if (response.success && response.data) {
         user.value = response.data
-        localStorage.setItem('user', JSON.stringify(response.data))
+        authStorage.setUser(response.data)
       }
     } catch (err) {
       if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
@@ -125,19 +141,17 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function logout(): Promise<void> {
-    try {
-      if (accessToken.value) {
-        await authService.logout()
-      }
-    } catch (err) {
-      console.error('Logout error on backend:', err)
-    } finally {
-      user.value = null
-      accessToken.value = null
-      refreshToken.value = null
-      localStorage.removeItem('access_token')
-      localStorage.removeItem('refresh_token')
-      localStorage.removeItem('user')
+    const token = accessToken.value
+
+    // 1. Immediately wipe local credentials & reactive state synchronously
+    user.value = null
+    accessToken.value = null
+    refreshToken.value = null
+    authStorage.clear()
+
+    // 2. Notify backend in background (fire-and-forget, non-blocking)
+    if (token) {
+      authService.logout().catch(() => { })
     }
   }
 
@@ -154,6 +168,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     updateSession,
     refreshSession,
+    syncFromStorage,
     fetchProfile,
     logout,
   }

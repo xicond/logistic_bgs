@@ -92,13 +92,41 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		return nil, err
 	}
 
+	kursType := models.KursKMK
+	if client != nil && client.Kurs != "" {
+		kursType = client.Kurs
+	}
+	kursClean := strings.ToLower(strings.TrimSpace(string(kursType)))
+	isKmkOrJisdor := kursClean == "kmk" || kursClean == "jisdor"
+
 	fallbackExchangeRate := filter.ExchangeRate
+	if isKmkOrJisdor {
+		// Force fetch current_date (max end of period) from table/related KMK or JISDOR
+		targetRateDate := dueParsed
+		now := time.Now().UTC()
+		nowDate := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		if nowDate.Before(targetRateDate) {
+			targetRateDate = nowDate
+		}
+
+		exRate, errRate := s.exchangeRateService.GetRate(ctx, kursType, "USD", &targetRateDate)
+		if errRate == nil && exRate != nil && exRate.Rate > 0 {
+			fallbackExchangeRate = exRate.Rate
+		} else {
+			_ = s.exchangeRateService.PrefetchRates(ctx, kursType, []time.Time{targetRateDate})
+			exRate, _ = s.exchangeRateService.GetRate(ctx, kursType, "USD", &targetRateDate)
+			if exRate != nil && exRate.Rate > 0 {
+				fallbackExchangeRate = exRate.Rate
+			}
+		}
+	}
+
 	if fallbackExchangeRate <= 0 {
 		fallbackExchangeRate = 16500.0
 	}
 
 	// 2. Load Quotations, determine active currency, pre-match routes via DB stored procedure, and prefetch exchange rates
-	matchedRouteMap, activeCurrency, needExchangeRate, err := s.resolveQuotationsAndCurrency(ctx, client, activities)
+	matchedRouteMap, expiredRouteMap, activeCurrency, needExchangeRate, expiredWarnings, err := s.resolveQuotationsAndCurrency(ctx, client, activities)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +141,8 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	holidayMap, _ := GetHolidayDateMap(ctx, s.dbInstance)
 
 	// 3. Pre-calculate metrics and consolidate virtual base charge groups
-	preCalcs, groupMap, warnings := s.calculateVirtualBaseGroups(ctx, client, activities, matchedRouteMap, activeCurrency, needExchangeRate, fallbackExchangeRate, holidayMap)
+	preCalcs, groupMap, warnings := s.calculateVirtualBaseGroups(ctx, client, activities, matchedRouteMap, expiredRouteMap, activeCurrency, needExchangeRate, fallbackExchangeRate, holidayMap)
+	warnings = append(warnings, expiredWarnings...)
 
 	// 4. Generate activity rows with dynamic quotation charges
 	rows, chargeColumnOrder, chargeColumnMap, warnings, err := s.buildActivityRows(ctx, client, preCalcs, groupMap, activeCurrency, holidayMap, warnings)
@@ -220,10 +249,8 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	}
 
 	clientName := filter.ClientName
-	var kursType = models.KursKMK
 	if client != nil {
 		clientName = client.Nama
-		kursType = client.Kurs
 	}
 
 	return &models.ProformaResult{
@@ -232,8 +259,10 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		StartDate:          trimmedStart,
 		DueDate:            trimmedDue,
 		ExchangeRate:       fallbackExchangeRate,
+		CurrencyRate:       fallbackExchangeRate,
 		KursType:           kursType,
 		Currency:           activeCurrency,
+		ViewMode:           filter.ViewMode,
 		ChargeColumns:      chargeColumns,
 		NoVATColumns:       noVATCols,
 		VAT11Columns:       vat1_1Cols,
@@ -345,14 +374,14 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 
 // resolveQuotationsAndCurrency retrieves client quotation routes, pre-matches routes via database stored procedure,
 // identifies the dominant active currency, and prefetches required exchange rates.
-func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, client *models.Client, activities []models.Activity) (map[uint]*models.QuotationRoute, string, bool, error) {
+func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, client *models.Client, activities []models.Activity) (map[uint]*models.QuotationRoute, map[uint]*expiredRouteMeta, string, bool, []string, error) {
 	// Lazy / On-query quotation auto-expiration
 	_, _ = AutoExpireQuotations(ctx, s.dbInstance.DB)
 
 	var quotations []models.Quotation
 	qQuery := s.dbInstance.DB.WithContext(ctx).
 		Preload("Routes.PricingItems").
-		Where("status NOT IN ('Rejected', 'Archived', 'Archieved')")
+		Where("LOWER(status) IN ('accepted', 'expired', 'archived', 'archieved')")
 
 	var clientIDs []uint
 	var clientNames []string
@@ -403,14 +432,14 @@ func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, 
 	}
 
 	if len(clientIDs) > 0 || len(clientNames) > 0 {
-		if err := qQuery.Order("CASE WHEN status = 'Accepted' THEN 1 ELSE 2 END, accepted_date DESC NULLS LAST, quotation_id DESC").Find(&quotations).Error; err != nil {
+		if err := qQuery.Order("accepted_date DESC NULLS LAST, quotation_id DESC").Find(&quotations).Error; err != nil {
 			log.Printf("[ERROR] failed to fetch quotations: %v", err)
-			return nil, "", false, fmt.Errorf("failed to fetch quotations: %w", err)
+			return nil, nil, "", false, nil, fmt.Errorf("failed to fetch quotations: %w", err)
 		}
 	}
 
 	// Single Source of Truth: resolve routes using PostgreSQL stored function or in-memory fallback
-	matchedRouteMap := s.matchActivitiesWithQuotationRoutes(ctx, quotations, activities, client)
+	matchedRouteMap, expiredRouteMap, expiredWarnings := s.matchActivitiesWithQuotationRoutes(ctx, quotations, activities, client)
 
 	hasIDR := false
 	hasUSD := false
@@ -419,9 +448,6 @@ currencyScanLoop:
 	for _, act := range activities {
 		categoryNormalized := strings.ToLower(strings.TrimSpace(act.Category))
 		isBankNotes := categoryNormalized == "bank notes" || strings.Contains(categoryNormalized, "bank note")
-		if isBankNotes {
-			hasIDR = true
-		}
 
 		weightNet := act.WeightNetto
 		weightGross := act.WeightGross
@@ -446,6 +472,10 @@ currencyScanLoop:
 				} else if item.ChargeDenom == models.ChargeDenomUSD {
 					hasUSD = true
 				}
+				// Bank Notes is forced to IDR only if there is a charge name containing "insurance"
+				if isBankNotes && strings.Contains(strings.ToLower(item.ChargeName), "insurance") {
+					hasIDR = true
+				}
 				if hasIDR && hasUSD {
 					break currencyScanLoop
 				}
@@ -465,9 +495,20 @@ currencyScanLoop:
 	if !needExchangeRate {
 		for _, act := range activities {
 			catNorm := strings.ToLower(strings.TrimSpace(act.Category))
-			if catNorm == "bank notes" || strings.Contains(catNorm, "bank note") {
-				needExchangeRate = true
-				break
+			isActBankNotes := catNorm == "bank notes" || strings.Contains(catNorm, "bank note")
+			if isActBankNotes {
+				matchedRoute := matchedRouteMap[act.ID]
+				if matchedRoute != nil {
+					for _, item := range matchedRoute.PricingItems {
+						if strings.Contains(strings.ToLower(item.ChargeName), "insurance") {
+							needExchangeRate = true
+							break
+						}
+					}
+				}
+				if needExchangeRate {
+					break
+				}
 			}
 		}
 	}
@@ -519,7 +560,16 @@ currencyScanLoop:
 		}
 	}
 
-	return matchedRouteMap, activeCurrency, needExchangeRate, nil
+	return matchedRouteMap, expiredRouteMap, activeCurrency, needExchangeRate, expiredWarnings, nil
+}
+
+// expiredRouteMeta stores metadata for activities that matched an expired quotation route.
+type expiredRouteMeta struct {
+	RouteID     uint
+	QuotationID uint
+	QuotationNo string
+	ValidityStr string
+	Warning     string
 }
 
 var testRouteMatcherHook func(
@@ -528,7 +578,7 @@ var testRouteMatcherHook func(
 	activities []models.Activity,
 	client *models.Client,
 	routesByID map[uint]*models.QuotationRoute,
-) map[uint]*models.QuotationRoute
+) (map[uint]*models.QuotationRoute, map[uint]*expiredRouteMeta, []string)
 
 type routeMatchRow struct {
 	ActivityID     uint  `gorm:"column:activity_id"`
@@ -537,7 +587,12 @@ type routeMatchRow struct {
 
 // isActivityWithinQuotationDateRange checks if an activity's start date (fallback due date)
 // falls within the quotation's accepted_date ~ validity_date window.
+// If status is 'Accepted' and validity_date is null, accepted_date is not binding.
 func isActivityWithinQuotationDateRange(act models.Activity, q models.Quotation) bool {
+	if strings.EqualFold(q.Status, models.QuotationStatusAccepted) && (q.ValidityDate == nil || q.ValidityDate.IsZero()) {
+		return true
+	}
+
 	actDate := act.StartDate
 	if actDate == nil {
 		actDate = act.DueDate
@@ -567,8 +622,8 @@ func isActivityWithinQuotationDateRange(act models.Activity, q models.Quotation)
 	return true
 }
 
-// sortQuotationsByAcceptedDateDesc sorts quotations prioritizing status='Accepted' first,
-// followed by latest accepted_date (DESC NULLS LAST), and highest quotation_id as tie-breaker.
+// sortQuotationsByAcceptedDateDesc sorts quotations prioritizing latest accepted_date (DESC NULLS LAST),
+// and highest quotation_id as tie-breaker.
 func sortQuotationsByAcceptedDateDesc(quotations []models.Quotation) []models.Quotation {
 	if len(quotations) <= 1 {
 		return quotations
@@ -578,11 +633,6 @@ func sortQuotationsByAcceptedDateDesc(quotations []models.Quotation) []models.Qu
 	sort.SliceStable(sorted, func(i, j int) bool {
 		q1 := &sorted[i]
 		q2 := &sorted[j]
-		isAcc1 := strings.EqualFold(q1.Status, models.QuotationStatusAccepted)
-		isAcc2 := strings.EqualFold(q2.Status, models.QuotationStatusAccepted)
-		if isAcc1 != isAcc2 {
-			return isAcc1 // Accepted comes first
-		}
 
 		var t1, t2 time.Time
 		if q1.AcceptedDate != nil {
@@ -609,23 +659,27 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 	quotations []models.Quotation,
 	activities []models.Activity,
 	client *models.Client,
-) map[uint]*models.QuotationRoute {
+) (map[uint]*models.QuotationRoute, map[uint]*expiredRouteMeta, []string) {
 	matchedMap := make(map[uint]*models.QuotationRoute, len(activities))
+	expiredMap := make(map[uint]*expiredRouteMeta)
+	var warnings []string
 	if len(activities) == 0 || len(quotations) == 0 {
-		return matchedMap
+		return matchedMap, expiredMap, warnings
 	}
 
 	quotations = sortQuotationsByAcceptedDateDesc(quotations)
 
 	routesByID := make(map[uint]*models.QuotationRoute)
+	quotationByRouteID := make(map[uint]*models.Quotation)
 	for i := range quotations {
 		for j := range quotations[i].Routes {
 			r := &quotations[i].Routes[j]
 			routesByID[r.RouteID] = r
+			quotationByRouteID[r.RouteID] = &quotations[i]
 		}
 	}
 	if len(routesByID) == 0 {
-		return matchedMap
+		return matchedMap, expiredMap, warnings
 	}
 
 	// In SQLite unit tests (proforma_sqlite_matcher_test.go), allow test mock matcher
@@ -633,6 +687,7 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 		return testRouteMatcherHook(ctx, quotations, activities, client, routesByID)
 	}
 
+	// Phase 1: Normal route matching strictly within accepted_date ~ validity_date window
 	for _, q := range quotations {
 		if q.QuotationID == 0 {
 			continue
@@ -651,7 +706,7 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 
 		var rows []routeMatchRow
 		if err := s.dbInstance.DB.WithContext(ctx).Raw(
-			"SELECT activity_id, matched_route_id FROM match_quotation_routes_by_activity_ids(?, ?::BIGINT[])",
+			"SELECT activity_id, matched_route_id FROM match_quotation_routes_by_activity_ids(?, ?::BIGINT[], FALSE)",
 			q.QuotationID, actIDsStr,
 		).Scan(&rows).Error; err == nil {
 			for _, r := range rows {
@@ -664,7 +719,66 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 		}
 	}
 
-	return matchedMap
+	// Phase 2: For activities that did not match any active date quotation, search for matching From - To route in expired quotations
+	var unmatchedActIDs []int64
+	unmatchedActMap := make(map[uint]models.Activity)
+	for _, act := range activities {
+		if matchedMap[act.ID] == nil {
+			unmatchedActIDs = append(unmatchedActIDs, int64(act.ID))
+			unmatchedActMap[act.ID] = act
+		}
+	}
+
+	if len(unmatchedActIDs) > 0 {
+		for _, q := range quotations {
+			if q.QuotationID == 0 {
+				continue
+			}
+			var candidateActIDs []int64
+			for _, actID := range unmatchedActIDs {
+				if matchedMap[uint(actID)] == nil {
+					act := unmatchedActMap[uint(actID)]
+					if isCommodityMatch(q.Commodity, act.Category) {
+						candidateActIDs = append(candidateActIDs, actID)
+					}
+				}
+			}
+			if len(candidateActIDs) == 0 {
+				continue
+			}
+			candIDsStr := formatBigintArray(candidateActIDs)
+
+			var rows []routeMatchRow
+			if err := s.dbInstance.DB.WithContext(ctx).Raw(
+				"SELECT activity_id, matched_route_id FROM match_quotation_routes_by_activity_ids(?, ?::BIGINT[], TRUE)",
+				q.QuotationID, candIDsStr,
+			).Scan(&rows).Error; err == nil {
+				for _, r := range rows {
+					if r.MatchedRouteID != nil && matchedMap[r.ActivityID] == nil {
+						if matchedR, ok := routesByID[*r.MatchedRouteID]; ok {
+							matchedMap[r.ActivityID] = matchedR
+							act := unmatchedActMap[r.ActivityID]
+							validityStr := "no validity date"
+							if q.ValidityDate != nil && !q.ValidityDate.IsZero() {
+								validityStr = q.ValidityDate.String()
+							}
+							warnMsg := fmt.Sprintf("Activity %s (%s -> %s): Quotation %s has expired (Validity: %s). Pricing is displayed for reference only; cannot be selected for invoice.", act.InstructionNo, act.FromLocation, act.ToLocation, q.QuotationNo, validityStr)
+							expiredMap[r.ActivityID] = &expiredRouteMeta{
+								RouteID:     matchedR.RouteID,
+								QuotationID: q.QuotationID,
+								QuotationNo: q.QuotationNo,
+								ValidityStr: validityStr,
+								Warning:     warnMsg,
+							}
+							warnings = append(warnings, warnMsg)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	return matchedMap, expiredMap, warnings
 }
 
 // isCommodityMatch checks if quotation commodity matches the activity category.
@@ -750,6 +864,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 	client *models.Client,
 	activities []models.Activity,
 	matchedRouteMap map[uint]*models.QuotationRoute,
+	expiredRouteMap map[uint]*expiredRouteMeta,
 	activeCurrency string,
 	needExchangeRate bool,
 	defaultFallbackExchangeRate float64,
@@ -795,17 +910,22 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 		categoryNormalized := strings.ToLower(strings.TrimSpace(act.Category))
 		isBankNotes := categoryNormalized == "bank notes" || strings.Contains(categoryNormalized, "bank note")
 
+		clientKurs := models.KursKMK
+		if client != nil && client.Kurs != "" {
+			clientKurs = client.Kurs
+		}
+
 		var value float64
 		if activeCurrency == "USD" {
-			value = act.ValueUSD
+			if isBankNotes && act.ValueUSD == 0 && act.CurAmount != "" {
+				value = s.getActivityValueUSD(ctx, &act, isBankNotes, exchangeRate, clientKurs, actRateDate)
+			} else {
+				value = act.ValueUSD
+			}
 		} else {
 			if isBankNotes {
 				curLines := parseCurAmountLines(act.CurAmount)
 				var totalValIDR float64
-				clientKurs := models.KursKMK
-				if client != nil && client.Kurs != "" {
-					clientKurs = client.Kurs
-				}
 				for _, cl := range curLines {
 					if strings.EqualFold(cl.CurrencyCode, "IDR") {
 						totalValIDR += cl.Amount
@@ -891,6 +1011,13 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			grp.activityIndices = append(grp.activityIndices, i)
 		}
 
+		var isExp bool
+		var expWarn string
+		if exp, ok := expiredRouteMap[act.ID]; ok && exp != nil {
+			isExp = true
+			expWarn = exp.Warning
+		}
+
 		preCalcs[i] = activityPreCalc{
 			activity:         act,
 			exchangeRate:     exchangeRate,
@@ -903,6 +1030,8 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			matchedRoute:     matchedRoute,
 			canGroup:         canGroup,
 			groupKey:         groupKey,
+			isExpiredRoute:   isExp,
+			expiredWarning:   expWarn,
 		}
 	}
 
@@ -1176,36 +1305,41 @@ func (s *proformaServiceImpl) buildActivityRows(
 			}
 
 			if !isGroupedBase {
+				var maxBaseCharge float64
 				for _, item := range matchedRoute.PricingItems {
 					cNameLower := strings.ToLower(strings.TrimSpace(item.ChargeName))
 					if strings.Contains(cNameLower, "base") || cNameLower == "charge" {
 						matches, bRate := calculatePricingItem(item, chargeableWeight, value, 0, 0, act.StartDate, act.DueDate, holidayMap, matchedRoute.PricingItems)
 						if matches {
+							var bCharge float64
 							if item.IsPercentage() {
 								if activeCurrency == "USD" {
-									baseCharge = math.Round(bRate*100.0) / 100.0
+									bCharge = math.Round(bRate*100.0) / 100.0
 								} else {
-									baseCharge = math.Round(bRate)
+									bCharge = math.Round(bRate)
 								}
 							} else {
 								if activeCurrency == "IDR" {
 									if item.ChargeDenom == models.ChargeDenomUSD {
-										baseCharge = math.Round(bRate * exchangeRate)
+										bCharge = math.Round(bRate * exchangeRate)
 									} else {
-										baseCharge = math.Round(bRate)
+										bCharge = math.Round(bRate)
 									}
 								} else {
 									if item.ChargeDenom == models.ChargeDenomIDR && exchangeRate > 0 {
-										baseCharge = math.Round((bRate/exchangeRate)*100.0) / 100.0
+										bCharge = math.Round((bRate/exchangeRate)*100.0) / 100.0
 									} else {
-										baseCharge = math.Round(bRate*100.0) / 100.0
+										bCharge = math.Round(bRate*100.0) / 100.0
 									}
 								}
 							}
-							break
+							if bCharge > maxBaseCharge {
+								maxBaseCharge = bCharge
+							}
 						}
 					}
 				}
+				baseCharge = maxBaseCharge
 			}
 
 			var vaultingCharge float64
@@ -1251,6 +1385,7 @@ func (s *proformaServiceImpl) buildActivityRows(
 
 				cNameLower := strings.ToLower(chargeName)
 				isBaseItem := strings.Contains(cNameLower, "base") || cNameLower == "charge"
+				isInsuranceItem := strings.Contains(cNameLower, "insurance") || strings.Contains(cNameLower, "asuransi")
 
 				if isGroupedBase && isBaseItem {
 					if idx == grp.matchedPricingIdx {
@@ -1258,6 +1393,8 @@ func (s *proformaServiceImpl) buildActivityRows(
 					} else {
 						finalVal = 0.0
 					}
+				} else if !isGroupedBase && isBaseItem {
+					finalVal = baseCharge
 				} else if isGroupedBase && pre.isGroupedBaseAdditional && matrix == models.ChargeMatrixPerAdditionalKg {
 					rate := 0.0
 					if item.RateAmount != nil {
@@ -1283,7 +1420,7 @@ func (s *proformaServiceImpl) buildActivityRows(
 							finalVal = rawCharge
 						}
 					}
-				} else if isBankNotes && (matrix == models.ChargeMatrixPercentageBase || matrix == models.ChargeMatrixPerValue) && item.IsPercentage() {
+				} else if isInsuranceItem && isBankNotes && (matrix == models.ChargeMatrixPercentageBase || matrix == models.ChargeMatrixPerValue) && item.IsPercentage() {
 					curLines := parseCurAmountLines(act.CurAmount)
 					clientKurs := models.KursKMK
 					if client != nil && client.Kurs != "" {
@@ -1417,8 +1554,14 @@ func (s *proformaServiceImpl) buildActivityRows(
 				if matrix == models.ChargeMatrixPerTrip {
 					charges[chargeName] = map[string]float64{"Collect": finalVal, "Delivery": finalVal}
 				} else {
-					if finalVal > 0 || charges[chargeName] == nil {
-						charges[chargeName] = finalVal
+					if isBaseItem {
+						charges[chargeName] = baseCharge
+					} else if existingVal, ok := charges[chargeName].(float64); ok && existingVal > 0 {
+						charges[chargeName] = existingVal + finalVal
+					} else {
+						if finalVal > 0 || charges[chargeName] == nil {
+							charges[chargeName] = finalVal
+						}
 					}
 				}
 
@@ -1470,6 +1613,8 @@ func (s *proformaServiceImpl) buildActivityRows(
 			ValueUSD:         act.ValueUSD,
 			CurAmount:        act.CurAmount,
 			MatchedRouteName: matchedRouteName,
+			IsExpiredRoute:   pre.isExpiredRoute,
+			ExpiredWarning:   pre.expiredWarning,
 			Currency:         activeCurrency,
 			Charges:          charges,
 			InsuranceDetails: insuranceDetails,
@@ -1760,6 +1905,8 @@ type activityPreCalc struct {
 	allocatedBaseCharge     float64
 	billableAdditionalKg    float64
 	isGroupedBaseAdditional bool
+	isExpiredRoute          bool
+	expiredWarning          string
 }
 
 // CalculateProgressiveValTiers calculates Q (multiplier for 50% tier) and S (multiplier for 10% tier)
@@ -1967,6 +2114,14 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, value, baseC
 		if item.MinValueTier != nil && *item.MinValueTier > 0 {
 			billableWeight = math.Max(0.0, weight-*item.MinValueTier)
 		}
+		return true, billableWeight * rate
+
+	case models.ChargeMatrixPerExcessWeight:
+		allowance := 0.0
+		if value > 0 {
+			allowance = (value * 14.0) / 1000000.0
+		}
+		billableWeight := math.Max(0.0, weight-allowance)
 		return true, billableWeight * rate
 
 	case models.ChargeMatrixProgressiveValPerBase:

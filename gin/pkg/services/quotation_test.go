@@ -169,13 +169,28 @@ func TestQuotationService_CRUD(t *testing.T) {
 		t.Errorf("Expected 1 result searching by remark, got %d", searchRemarkRes.Total)
 	}
 
-	// 7. Delete Quotation (soft delete)
-	if err := svc.Delete(ctx, q1.QuotationID, "admin"); err != nil {
-		t.Fatalf("Delete failed: %v", err)
+	// 7. Deleting Quotation in Issued status must be rejected
+	if err := svc.Delete(ctx, q1.QuotationID, "admin"); !errors.Is(err, services.ErrQuotationLocked) {
+		t.Fatalf("Expected ErrQuotationLocked on deleting Issued quotation, got: %v", err)
+	}
+
+	// 7b. Deleting Quotation in Draft status must succeed
+	qDraftTest := models.Quotation{
+		ClientID:       &client.ClientID,
+		QuotationNo:    "BGS/QUO/TEST/DRAFT-DEL",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Silver",
+		Status:         "Draft",
+	}
+	if err := svc.Create(ctx, &qDraftTest); err != nil {
+		t.Fatalf("Failed to create draft quotation: %v", err)
+	}
+	if err := svc.Delete(ctx, qDraftTest.QuotationID, "admin"); err != nil {
+		t.Fatalf("Delete draft failed: %v", err)
 	}
 
 	// Verify not found after delete
-	_, err = svc.GetByID(ctx, q1.QuotationID)
+	_, err = svc.GetByID(ctx, qDraftTest.QuotationID)
 	if !errors.Is(err, services.ErrQuotationNotFound) {
 		t.Errorf("Expected ErrQuotationNotFound after delete, got: %v", err)
 	}
@@ -2254,3 +2269,264 @@ func TestQuotationService_ArchivedStatusRules(t *testing.T) {
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
 }
+
+func TestQuotationService_LifecycleAndStatusTransitions(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{Nama: "PT Lifecycle Test Client"}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// --- 1. DRAFT LIFECYCLE ---
+	qDraft := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusDraft,
+	}
+	require.NoError(t, svc.Create(ctx, &qDraft))
+
+	// Draft cannot transition directly to Accepted, Rejected, Expired, or Archived
+	for _, invalidTarget := range []string{models.QuotationStatusAccepted, models.QuotationStatusRejected, models.QuotationStatusExpired, models.QuotationStatusArchived} {
+		_, err := svc.Update(ctx, qDraft.QuotationID, &models.Quotation{Status: invalidTarget}, "tester")
+		require.Error(t, err, "Draft should not transition directly to %s", invalidTarget)
+		assert.True(t, errors.Is(err, services.ErrQuotationStatusTransition))
+	}
+
+	// Draft can be deleted
+	qDraftToDelete := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusDraft,
+	}
+	require.NoError(t, svc.Create(ctx, &qDraftToDelete))
+	require.NoError(t, svc.Delete(ctx, qDraftToDelete.QuotationID, "tester"))
+
+	// Draft can transition to Issued
+	qIssued, err := svc.Update(ctx, qDraft.QuotationID, &models.Quotation{Status: models.QuotationStatusIssued}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusIssued, qIssued.Status)
+
+	// --- 2. ISSUED LIFECYCLE ---
+	// Issued CANNOT be deleted
+	err = svc.Delete(ctx, qIssued.QuotationID, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+
+	// Issued cannot transition back to Draft, or jump to Expired/Archived
+	for _, invalidTarget := range []string{models.QuotationStatusDraft, models.QuotationStatusExpired, models.QuotationStatusArchived} {
+		_, err := svc.Update(ctx, qIssued.QuotationID, &models.Quotation{Status: invalidTarget}, "tester")
+		require.Error(t, err, "Issued should not transition to %s", invalidTarget)
+		assert.True(t, errors.Is(err, services.ErrQuotationStatusTransition))
+	}
+
+	// Issued can transition to Rejected
+	qIssuedToReject := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusDraft,
+	}
+	require.NoError(t, svc.Create(ctx, &qIssuedToReject))
+	_, err = svc.Update(ctx, qIssuedToReject.QuotationID, &models.Quotation{Status: models.QuotationStatusIssued}, "tester")
+	require.NoError(t, err)
+	qRejected, err := svc.Update(ctx, qIssuedToReject.QuotationID, &models.Quotation{Status: models.QuotationStatusRejected}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusRejected, qRejected.Status)
+
+	// Rejected cannot be deleted and cannot transition to anything
+	err = svc.Delete(ctx, qRejected.QuotationID, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+	_, err = svc.Update(ctx, qRejected.QuotationID, &models.Quotation{Status: models.QuotationStatusDraft}, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+
+	// Issued can transition to Accepted
+	qAccepted, err := svc.Update(ctx, qIssued.QuotationID, &models.Quotation{Status: models.QuotationStatusAccepted}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusAccepted, qAccepted.Status)
+	assert.NotNil(t, qAccepted.AcceptedDate)
+
+	// --- 3. ACCEPTED LIFECYCLE ---
+	// Accepted CANNOT be deleted
+	err = svc.Delete(ctx, qAccepted.QuotationID, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+
+	// Accepted cannot transition to Draft, Issued, Rejected, Archived
+	for _, invalidTarget := range []string{models.QuotationStatusDraft, models.QuotationStatusIssued, models.QuotationStatusRejected, models.QuotationStatusArchived} {
+		_, err := svc.Update(ctx, qAccepted.QuotationID, &models.Quotation{Status: invalidTarget}, "tester")
+		require.Error(t, err, "Accepted should not transition to %s", invalidTarget)
+		assert.True(t, errors.Is(err, services.ErrQuotationStatusTransition))
+	}
+
+	// Accepted can transition to Expired, and validity_date is forced to today!
+	initialValidityDate := time.Now().AddDate(0, 6, 0)
+	_, err = svc.Update(ctx, qAccepted.QuotationID, &models.Quotation{
+		ValidityDate: models.DateOnlyPtr(initialValidityDate),
+	}, "tester")
+	require.NoError(t, err)
+
+	qExpired, err := svc.Update(ctx, qAccepted.QuotationID, &models.Quotation{
+		Status: models.QuotationStatusExpired,
+	}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusExpired, qExpired.Status)
+	require.NotNil(t, qExpired.ValidityDate)
+	todayStr := time.Now().Format("2006-01-02")
+	assert.Equal(t, todayStr, qExpired.ValidityDate.String(), "validity_date must be forced to today upon manual expiration")
+
+	// --- 4. EXPIRED LIFECYCLE ---
+	// Expired CANNOT be deleted
+	err = svc.Delete(ctx, qExpired.QuotationID, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+
+	// Expired can only transition to Archived
+	for _, invalidTarget := range []string{models.QuotationStatusDraft, models.QuotationStatusIssued, models.QuotationStatusAccepted, models.QuotationStatusRejected} {
+		_, err := svc.Update(ctx, qExpired.QuotationID, &models.Quotation{Status: invalidTarget}, "tester")
+		require.Error(t, err, "Expired should not transition to %s", invalidTarget)
+	}
+
+	qArchived, err := svc.Update(ctx, qExpired.QuotationID, &models.Quotation{Status: models.QuotationStatusArchived}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusArchived, qArchived.Status)
+
+	// --- 5. ARCHIVED LIFECYCLE ---
+	// Archived CANNOT be deleted
+	err = svc.Delete(ctx, qArchived.QuotationID, "tester")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+}
+
+func TestQuotationService_AdminPermissionOverride(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+	adminCtx := services.WithQuotationAdmin(ctx, true)
+
+	client := models.Client{Nama: "PT Admin Override Client"}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// 1. Create a quotation in Accepted status
+	initialAcceptedDate := time.Now().AddDate(0, 0, -5)
+	qAccepted := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Electronics",
+		Status:         models.QuotationStatusAccepted,
+		AcceptedDate:   &initialAcceptedDate,
+	}
+	require.NoError(t, svc.Create(ctx, &qAccepted))
+	assert.NotNil(t, qAccepted.AcceptedDate)
+
+	// 2. Normal user cannot downgrade Accepted to Draft or Issued
+	_, err := svc.Update(ctx, qAccepted.QuotationID, &models.Quotation{Status: models.QuotationStatusDraft}, "user")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationStatusTransition))
+
+	// 3. quotation:admin downgrades Accepted to Draft -> accepted_date becomes NULL
+	qDraft, err := svc.Update(adminCtx, qAccepted.QuotationID, &models.Quotation{Status: models.QuotationStatusDraft}, "admin")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusDraft, qDraft.Status)
+	assert.Nil(t, qDraft.AcceptedDate, "AcceptedDate must be cleared to nil upon downgrade to Draft")
+
+	// Re-fetch from DB to verify persistence of NULL accepted_date
+	reloaded, err := svc.GetByID(ctx, qAccepted.QuotationID)
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusDraft, reloaded.Status)
+	assert.Nil(t, reloaded.AcceptedDate, "AcceptedDate in DB must be NULL")
+
+	// 4. Admin transitions to Accepted -> accepted_date is stamped
+	qAccepted2, err := svc.Update(adminCtx, qAccepted.QuotationID, &models.Quotation{Status: models.QuotationStatusAccepted}, "admin")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusAccepted, qAccepted2.Status)
+	assert.NotNil(t, qAccepted2.AcceptedDate)
+
+	// 5. Admin downgrades Accepted to Issued -> accepted_date becomes NULL again
+	qIssued, err := svc.Update(adminCtx, qAccepted.QuotationID, &models.Quotation{Status: models.QuotationStatusIssued}, "admin")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusIssued, qIssued.Status)
+	assert.Nil(t, qIssued.AcceptedDate, "AcceptedDate must be cleared to nil upon downgrade to Issued")
+
+	reloaded2, err := svc.GetByID(ctx, qAccepted.QuotationID)
+	require.NoError(t, err)
+	assert.Nil(t, reloaded2.AcceptedDate)
+
+	// 6. Admin transitions to Expired -> validity_date is stamped to today
+	qExpired, err := svc.Update(adminCtx, qAccepted.QuotationID, &models.Quotation{Status: models.QuotationStatusExpired}, "admin")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusExpired, qExpired.Status)
+	require.NotNil(t, qExpired.ValidityDate)
+	todayStr := time.Now().Format("2006-01-02")
+	assert.Equal(t, todayStr, qExpired.ValidityDate.String(), "validity_date must be set to today when admin sets Expired")
+
+	// 7. Admin transitions to Archived -> validity_date stamped to today
+	qArchived, err := svc.Update(adminCtx, qAccepted.QuotationID, &models.Quotation{Status: models.QuotationStatusArchived}, "admin")
+	require.NoError(t, err)
+	assert.Equal(t, models.QuotationStatusArchived, qArchived.Status)
+	require.NotNil(t, qArchived.ValidityDate)
+	assert.Equal(t, todayStr, qArchived.ValidityDate.String(), "validity_date must be set to today when admin sets Archived")
+
+	// 8. Admin can delete non-draft quotation (normal user cannot)
+	err = svc.Delete(ctx, qArchived.QuotationID, "user")
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationLocked))
+
+	err = svc.Delete(adminCtx, qArchived.QuotationID, "admin")
+	require.NoError(t, err, "Admin with quotation:admin permission must be able to delete non-draft quotation")
+
+	_, err = svc.GetByID(ctx, qArchived.QuotationID)
+	require.Error(t, err)
+	assert.True(t, errors.Is(err, services.ErrQuotationNotFound))
+}
+
+func TestQuotationService_ClearValidityAndRemark(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	validDate := models.NewDateOnly(time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC))
+	initial := models.Quotation{
+		QuotationNo:       "QUO-CLEAR-TEST-001",
+		ClientName:        "Test Client Clear",
+		ShippingMethod:    "Air Domestic",
+		Commodity:         "General Cargo",
+		Status:            models.QuotationStatusDraft,
+		QuotationValidity: "31st December 2026",
+		ValidityDate:      &validDate,
+		Remark:            "Initial remark note",
+	}
+	err := svc.Create(ctx, &initial)
+	require.NoError(t, err)
+	assert.Equal(t, "31st December 2026", initial.QuotationValidity)
+	require.NotNil(t, initial.ValidityDate)
+	assert.Equal(t, "2026-12-31", initial.ValidityDate.String())
+	assert.Equal(t, "Initial remark note", initial.Remark)
+
+	// Update with ClearValidityText, ClearValidityDate, and ClearRemark
+	cleared, err := svc.Update(ctx, initial.QuotationID, &models.Quotation{
+		ClearValidityText: true,
+		ClearValidityDate: true,
+		ClearRemark:       true,
+	}, "tester")
+	require.NoError(t, err)
+	assert.Equal(t, "", cleared.QuotationValidity)
+	assert.Nil(t, cleared.ValidityDate)
+	assert.Equal(t, "", cleared.Remark)
+
+	// Verify persistence in DB
+	reloaded, err := svc.GetByID(ctx, initial.QuotationID)
+	require.NoError(t, err)
+	assert.Equal(t, "", reloaded.QuotationValidity)
+	assert.Nil(t, reloaded.ValidityDate)
+	assert.Equal(t, "", reloaded.Remark)
+}
+

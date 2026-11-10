@@ -143,3 +143,36 @@ func TestQuotationPricingItemValidation_FullQuotationRequest(t *testing.T) {
 	require.NotNil(t, errs, "Expected validation errors on nested QuotationRequest")
 }
 
+func TestParseQuotationRoutes_NilTiers(t *testing.T) {
+	reqJSON := `{
+		"routes": [
+			{
+				"route_name": "Denpasar",
+				"origin_name": "CGK",
+				"destination_name": "Denpasar",
+				"pricing_items": [
+					{
+						"charge_name": "Handling Fee",
+						"charge_denom": "USD",
+						"charge_matrix": "per_shipment",
+						"min_value_tier": null,
+						"max_value_tier": null
+					}
+				]
+			}
+		]
+	}`
+
+	var req QuotationRequest
+	err := json.Unmarshal([]byte(reqJSON), &req)
+	require.NoError(t, err)
+
+	routes, valErrs := parseQuotationRoutes(req.Routes)
+	assert.Nil(t, valErrs)
+	require.Len(t, routes, 1)
+	require.Len(t, routes[0].PricingItems, 1)
+	assert.Nil(t, routes[0].PricingItems[0].MinValueTier)
+	assert.Nil(t, routes[0].PricingItems[0].MaxValueTier)
+}
+
+

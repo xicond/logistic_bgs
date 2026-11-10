@@ -12,6 +12,7 @@ type ProformaFilter struct {
 	DueDate      string  `form:"due_date" json:"due_date" validate:"required,date,date_gte_field=StartDate,date_max_days_field=StartDate:31"`
 	Shipment     string  `form:"shipment" json:"shipment" validate:"omitempty,oneof=domestic import export Domestic Import Export"`
 	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate" validate:"omitempty,gte=0"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
+	ViewMode     string  `form:"view_mode" json:"view_mode" validate:"omitempty"`
 	ActivityIDs  []uint  `form:"activity_ids" json:"activity_ids" validate:"omitempty"`
 }
 
@@ -51,6 +52,8 @@ type ProformaActivityRow struct {
 	ValueUSD              float64                   `json:"value_usd"`
 	CurAmount             string                    `json:"cur_amount,omitempty"`
 	MatchedRouteName      string                    `json:"matched_route_name"`
+	IsExpiredRoute        bool                      `json:"is_expired_route,omitempty"`
+	ExpiredWarning        string                    `json:"expired_warning,omitempty"`
 	Currency              string                    `json:"currency"` // Active currency: "IDR" or "USD"
 	Charges               map[string]any            `json:"charges"`  // Map containing currency, value, and calculated charges
 	SubtotalNoVAT         float64                   `json:"subtotal_no_vat"`
@@ -103,8 +106,10 @@ type ProformaResult struct {
 	StartDate          string                 `json:"start_date"`
 	DueDate            string                 `json:"due_date"`
 	ExchangeRate       float64                `json:"exchange_rate"`
+	CurrencyRate       float64                `json:"currency_rate,omitempty"`
 	KursType           KursType               `json:"kurs_type"`
 	Currency           string                 `json:"currency"`
+	ViewMode           string                 `json:"view_mode,omitempty"`
 	ChargeColumns      []ProformaChargeColumn `json:"charge_columns"`
 	NoVATColumns       []string               `json:"no_vat_columns"`
 	VAT11Columns       []string               `json:"vat_1_1_columns"`

@@ -68,6 +68,10 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 			filter.DueDate = c.Query("end_date")
 		}
 		filter.Shipment = c.Query("shipment")
+		filter.ViewMode = c.Query("view_mode")
+		if filter.ViewMode == "" {
+			filter.ViewMode = c.Query("view")
+		}
 		if rateStr := c.Query("exchange_rate"); rateStr != "" {
 			if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
 				filter.ExchangeRate = rate
@@ -135,6 +139,10 @@ func (h *ProformaHandler) Report(c *gin.Context) {
 		filter.DueDate = strings.TrimSpace(c.Query("end_date"))
 	}
 	filter.Shipment = strings.TrimSpace(c.Query("shipment"))
+	filter.ViewMode = strings.TrimSpace(c.Query("view_mode"))
+	if filter.ViewMode == "" {
+		filter.ViewMode = strings.TrimSpace(c.Query("view"))
+	}
 	if rateStr := c.Query("exchange_rate"); rateStr != "" {
 		if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
 			filter.ExchangeRate = rate

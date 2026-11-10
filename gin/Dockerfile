@@ -48,6 +48,12 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/auth-fasthttp .
 
+# Build Worker binary
+WORKDIR /workspace/apps/worker
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/worker .
+
 # Stage 1b: Pre-compiled binaries per-service (ultra-fast via go-compiler-cache & go-modules-cache)
 FROM scratch AS source-dist-server
 COPY gin/dist/server /workspace/bin/server
@@ -64,12 +70,16 @@ COPY gin/dist/spa /workspace/bin/spa
 FROM scratch AS source-dist-spa-fasthttp
 COPY gin/dist/spa-fasthttp /workspace/bin/spa-fasthttp
 
+FROM scratch AS source-dist-worker
+COPY gin/dist/worker /workspace/bin/worker
+
 # In-container builders per-service for BINARY_SOURCE=builder
 FROM source-builder AS source-builder-server
 FROM source-builder AS source-builder-auth
 FROM source-builder AS source-builder-auth-fasthttp
 FROM source-builder AS source-builder-spa
 FROM source-builder AS source-builder-spa-fasthttp
+FROM source-builder AS source-builder-worker
 
 # Server Runtime builder selection
 FROM source-${BINARY_SOURCE}-server AS builder-server
@@ -77,6 +87,7 @@ FROM source-${BINARY_SOURCE}-auth AS builder-auth
 FROM source-${BINARY_SOURCE}-auth-fasthttp AS builder-auth-fasthttp
 FROM source-${BINARY_SOURCE}-spa AS builder-spa
 FROM source-${BINARY_SOURCE}-spa-fasthttp AS builder-spa-fasthttp
+FROM source-${BINARY_SOURCE}-worker AS builder-worker
 
 
 
@@ -137,6 +148,22 @@ COPY --chown=nonroot:nonroot gin/certs /app/certs
 EXPOSE 8082
 
 CMD ["/app/auth-fasthttp"]
+
+# Stage 3c: Worker Runtime (Distroless Static Debian 13)
+FROM gcr.io/distroless/static-debian13 AS worker-runtime
+
+ENV TZ=Asia/Jakarta \
+    ASYNCQMON_PORT=8088
+
+WORKDIR /app
+USER nonroot:nonroot
+
+COPY --from=builder-worker /workspace/bin/worker /app/worker
+COPY healthcheck/dist/healthcheck /app/healthcheck
+
+EXPOSE 8088
+
+CMD ["/app/worker"]
 
 # Stage 4: SPA Runtime (Alpine 3.20)
 FROM alpine:3.24 AS spa-runtime

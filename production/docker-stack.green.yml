@@ -57,8 +57,16 @@ services:
       bgs-net:
         aliases:
           - bgs_auth_green
+    logging:
+      driver: "loki"
+      options:
+        loki-url: "http://127.0.0.1:3100/loki/api/v1/push"
+        mode: "non-blocking"
+        max-buffer-size: "4m"
+        loki-external-labels: "container_name={{.Name}}"
     deploy:
       mode: replicated
+      endpoint_mode: dnsrr
       replicas: ${REPLICAS_AUTH:-2}
       update_config:
         parallelism: 1
@@ -83,14 +91,14 @@ services:
           memory: 56M
     healthcheck:
       test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8080/api/ping" ]
-      interval: 10s
+      interval: 20s
       timeout: 3s
       retries: 3
       start_period: 10s
 
   # Green Auth FastHTTP Microservice (Ultra-fast Zero-Copy Token Validation)
   auth-fasthttp:
-    image: ${IMAGE_REGISTRY:-logistic_bgs}/auth-fasthttp:${VERSION_AUTH_FAST:-2.0.0}
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/auth-fasthttp:${VERSION_GREEN:-0.0.0.1}
     environment:
       PORT: 8080
       APP_ENV: ${APP_ENV:-production}
@@ -102,14 +110,14 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-SuperSecretSecureDBPassword2026!}
       DB_NAME: ${DB_NAME:-logistic_bgs_prod}
       DB_SSLMODE: ${DB_SSLMODE:-disable}
-      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS:-300}
-      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS:-100}
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS_AUTH_FAST:-100}
+      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS_AUTH_FAST:-15}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}
       REDIS_DB: ${REDIS_DB:-0}
-      GOGC: ${GOGC:-100}
-      GOMEMLIMIT: ${GOMEMLIMIT:-128MiB}
+      GOGC: ${GOGC_AUTH_FAST:-60}
+      GOMEMLIMIT: ${GOMEMLIMIT_AUTH_FAST:-64MiB}
     sysctls:
       - net.core.somaxconn=65535
       - net.ipv4.ip_local_port_range=1024 65535
@@ -128,8 +136,16 @@ services:
       bgs-net:
         aliases:
           - bgs_auth_fast_green
+    logging:
+      driver: "loki"
+      options:
+        loki-url: "http://127.0.0.1:3100/loki/api/v1/push"
+        mode: "non-blocking"
+        max-buffer-size: "4m"
+        loki-external-labels: "container_name={{.Name}}"
     deploy:
       mode: replicated
+      endpoint_mode: dnsrr
       replicas: ${REPLICAS_AUTH_FAST:-2}
       update_config:
         parallelism: 1
@@ -148,10 +164,10 @@ services:
       resources:
         limits:
           cpus: "1.0"
-          memory: 256M
+          memory: 128M
         reservations:
           cpus: "0.05"
-          memory: 32M
+          memory: 24M
     healthcheck:
       test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8080/ping" ]
       interval: 10s
@@ -161,7 +177,7 @@ services:
 
   # Green Server Microservice (Business Logic, Quotations, Proformas, Clients, RBAC)
   server:
-    image: ${IMAGE_REGISTRY:-logistic_bgs}/server:${VERSION_SERVER:-2.0.0}
+    image: ${IMAGE_REGISTRY:-logistic_bgs}/server:${VERSION_GREEN:-0.0.0.1}
     extra_hosts:
       - "www.bi.go.id:103.243.178.111"
       - "bi.go.id:103.243.178.111"
@@ -207,6 +223,7 @@ services:
         loki-url: "http://127.0.0.1:3100/loki/api/v1/push"
         mode: "non-blocking"        # KUNCI: App tetap jalan normal meskipun Loki mati
         max-buffer-size: "4m"
+        loki-external-labels: "container_name={{.Name}}"
     stop_grace_period: 7s
     stop_signal: SIGTERM
     networks:
@@ -215,6 +232,7 @@ services:
           - bgs_server_green
     deploy:
       mode: replicated
+      endpoint_mode: dnsrr
       replicas: ${REPLICAS_SERVER:-3}
       update_config:
         parallelism: 1
@@ -239,7 +257,7 @@ services:
           memory: 128M
     healthcheck:
       test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8080/api/ping" ]
-      interval: 10s
+      interval: 12s
       timeout: 3s
       retries: 3
       start_period: 10s

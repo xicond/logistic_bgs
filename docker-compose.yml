@@ -9,27 +9,27 @@ services:
       PGDATA: /var/lib/postgresql/data
     # Optimized PostgreSQL runtime settings for high throughput, async write, and huge concurrency
     command: >
-      -c synchronous_commit=off -c wal_writer_delay=20ms -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=500 -c shared_buffers=512MB -c effective_cache_size=1536MB -c work_mem=16MB -c maintenance_work_mem=128MB -c min_wal_size=1GB -c max_wal_size=4GB -c wal_buffers=16MB -c default_statistics_target=100 -c random_page_cost=1.1 -c effective_io_concurrency=200 -c max_worker_processes=8 -c max_parallel_workers=8 -c max_parallel_workers_per_gather=2
+      -c synchronous_commit=off -c wal_writer_delay=20ms -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=1500 -c shared_buffers=512MB -c effective_cache_size=1536MB -c work_mem=16MB -c maintenance_work_mem=128MB -c min_wal_size=1GB -c max_wal_size=4GB -c wal_buffers=16MB -c default_statistics_target=100 -c random_page_cost=1.1 -c effective_io_concurrency=200 -c max_worker_processes=8 -c max_parallel_workers=8 -c max_parallel_workers_per_gather=2
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-logistic_bgs}" ]
-      interval: 5s
+      interval: 12s
       timeout: 5s
       retries: 5
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: logistic_bgs_redis
-    # ports:
-    #   - "${REDIS_PORT:-6379}:6379"
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
     volumes:
       - redisdata:/data
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
-      interval: 5s
+      interval: 20s
       timeout: 3s
       retries: 5
 
@@ -82,6 +82,41 @@ services:
       - "www.bi.go.id:103.243.178.111"
       - "bi.go.id:103.243.178.111"
       - "fiskal.kemenkeu.go.id:103.196.166.55"
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: gin/Dockerfile.runner
+    image: logistic_bgs-runner:latest
+    container_name: logistic_bgs_worker
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_ENV: development
+      DB_DRIVER: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-logistic_bgs}
+      DB_SSLMODE: disable
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      REDIS_DB: 0
+      ASYNCQMON_PORT: 8088
+    ports:
+      - "8088:8088"
+    volumes:
+      - ./gin:/workspace
+      - go-compiler-cache:/go-cache
+      - go-modules-cache:/go-mod-cache
+    working_dir: /workspace/apps/worker
+    command: [ "go", "run", "." ]
     restart: unless-stopped
 
   auth:
@@ -142,6 +177,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       PORT: 8082
       APP_ENV: development
@@ -155,6 +192,10 @@ services:
       DB_MAX_OPEN_CONNS: 100
       DB_MAX_IDLE_CONNS: 25
       DB_CONN_MAX_LIFETIME_MINUTES: 30
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: ""
+      REDIS_DB: 0
       JWT_ACCESS_PUBLIC_KEY_PATH: certs/jwt_access_public.pem
       GOGC: 100
       GOMEMLIMIT: 128MiB
@@ -212,6 +253,13 @@ services:
     #   - vite
     #   - api
     #   - auth
+    sysctls:
+      - net.core.somaxconn=65535
+      - net.ipv4.ip_local_port_range=1024 65535
+      - net.ipv4.tcp_wmem=4096 16384 4194304
+      - net.ipv4.tcp_rmem=4096 87380 4194304
+      - net.ipv4.tcp_tw_reuse=1
+      - net.ipv4.tcp_fin_timeout=5
     volumes:
       - ./vue/haproxy.dev.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
       - ./vue/check_auth.lua:/usr/local/etc/haproxy/check_auth.lua:ro
@@ -242,6 +290,7 @@ services:
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa ./apps/spa &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa-fasthttp ./apps/spa-fasthttp &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth-fasthttp ./apps/auth-fasthttp &&
+             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/worker ./apps/worker &&
              echo '==> Binaries generated in ./gin/dist'"
 
   # Windows cert generator compiler (manual invoke: docker compose run --rm compile_cert_generator)
@@ -375,6 +424,14 @@ services:
     image: grafana/k6:latest
     container_name: logistic_bgs_pentest
     profiles: [ "test", "tools", "pentest" ]
+    sysctls:
+      - net.core.somaxconn=65535
+      - net.ipv4.ip_local_port_range=1024 65535
+      # - net.core.netdev_max_backlog=65535
+      - net.ipv4.tcp_wmem=4096 16384 4194304
+      - net.ipv4.tcp_rmem=4096 87380 4194304
+      - net.ipv4.tcp_tw_reuse=1
+      - net.ipv4.tcp_fin_timeout=5
     environment:
       BASE_URL: ${BASE_URL:-http://client-ha:80}
       TEST_USERNAME: ${TEST_USERNAME:-admin}

@@ -2,7 +2,395 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## \[Done\] - 2026-11-10
+
+### Quotation Header Validity & Pricing Item Cleanup ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go))
+- **Clear Quotation Validity & Remark to Null / Empty**:
+  - Identified and fixed bug where `Quotation Validity Text` (`quotation_validity`), `Validity Date` (`validity_date`), and `Note Reference` (`remark`) could not be cleared or nulled when editing quotations.
+  - Added update clear-intent detection in [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go) via raw JSON payload inspection (`ClearValidityText`, `ClearValidityDate`, `ClearRemark`).
+  - Added `ClearValidityText`, `ClearValidityDate`, and `ClearRemark` flags in [gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go) and [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go) allowing explicit clearing to empty string `""` / `NULL` while safely preserving existing values during partial updates.
+  - Added unit test `TestQuotationService_ClearValidityAndRemark` in [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go) (PASS).
+- **Cleanup Zero Insurance Pricing Items in BRI Quotation**:
+  - Removed 85 redundant pricing items `Insurance 0.0115%` with `rate_amount = 0` from category routes of quotation `B.4300006822.P-PLO/IGP/PTS/02/2026`.
+  - Resolves frontend percentage validation constraint (`Rate Amount harus > 0 dan <= 100 ketika Denomination adalah Percent`) while maintaining standard all-in CIT insurance coverage in Base Charge.
+
+- **Fix Inisialisasi Stored Procedure PostgreSQL `match_quotation_routes_by_activity_ids`**:
+  - Memisahkan perintah `DROP FUNCTION IF EXISTS match_quotation_routes_by_activity_ids(BIGINT, BIGINT[])` dan `CREATE OR REPLACE FUNCTION ...` menjadi eksekusi `tx.Exec` terpisah pada [gin/pkg/database/database.go](./gin/pkg/database/database.go).
+  - Menghilangkan error prepared statement PostgreSQL (`SQLSTATE 42601: cannot insert multiple commands into a prepared statement`) yang sebelumnya menyebabkan pembuatan fungsi 3-parameter gagal, sehingga route matching dan perhitungan charge pada Proforma untuk rute accepted tanpa validity_date (seperti Bank of America dan Bank Rakyat Indonesia) kini berjalan sukses 100%.
+
+### Quotation Admin Permission Override & Open-Ended Accepted Route Matching ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/models/rbac.go](./gin/pkg/models/rbac.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Permission `quotation:admin`**:
+  - Didaftarkan pada RBAC (`models.PermQuotationAdmin = "quotation:admin"`) dan di-seed otomatis pada sistem RBAC database.
+  - Memberikan wewenang kepada admin/pemilik permission `quotation:admin` untuk mengubah quotation status tanpa batasan state machine standar.
+  - **Aturan Reset `accepted_date`**: Jika status diturunkan dari `Accepted` ke `Draft` atau `Issued`, nilai `accepted_date` direset menjadi `NULL`.
+  - **Aturan Stamping `validity_date`**: Jika status diubah menjadi `Expired` atau `Archived`, nilai `validity_date` diperbarui menjadi hari ini (`time.Now()`).
+  - **Bypass Delete Restriction**: Pemilik permission `quotation:admin` dapat menghapus quotation meskipun statusnya bukan `Draft`.
+- **Proforma Open-Ended Accepted Route Matching**:
+  - Pada [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go) dan fungsi PostgreSQL `match_quotation_routes_by_activity_ids`: jika status quotation adalah `Accepted` dan `validity_date` bernilai `NULL`, tanggal aktivitas tidak wajib berada di dalam rentang `accepted_date - expired_date`.
+  - `accepted_date` hanya digunakan untuk penentuan prioritas (ordering quotation `accepted_date DESC`), dan jika ada 1 quotation aktif tanpa batas akhir masa berlaku, quotation tersebut mencocokkan rute aktivitas untuk tanggal manapun.
+- **Frontend Quotation Management**:
+  - Pada [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), pengguna dengan permission `quotation:admin` atau role Admin mendapatkan akses penuh untuk mengedit semua status quotation (`Draft`, `Issued`, `Accepted`, `Rejected`, `Expired`, `Archived`).
+  - Alert dan feedback otomatis saat status `Accepted` diturunkan (pemberitahuan bahwa `accepted_date` akan direset) atau saat diubah menjadi `Expired`/`Archived` (otomatis mengisi `validity_date` hari ini).
+  - Tombol aksi Edit dan Delete pada tabel dibuka untuk pemegang hak `quotation:admin`.
+- **Pengujian**:
+  - Unit tests `TestQuotationService_AdminPermissionOverride` dan `TestProformaService_AcceptedWithoutValidityDate_MatchesAnyActivityDate` (PASS).
+  - Kompilasi TypeScript dan build frontend Vite `npm run build` (PASS, 0 error).
+
+### Quotation Status Transitions & Proforma Expired Route Handling ([gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Quotation Status Lifecycle & Transition Rules**:
+  - **Draft**: Dapat dihapus (Delete) atau ditransisikan ke `Issued`. Tidak dapat langsung ke `Accepted`, `Rejected`, `Expired`, atau `Archived`.
+  - **Issued**: Hanya dapat ditransisikan ke `Accepted` atau `Rejected`. Tidak dapat dihapus dan tidak dapat kembali ke `Draft` atau lompat ke `Expired`/`Archived`.
+  - **Accepted**: Hanya dapat ditransisikan ke `Expired`. Tidak dapat dihapus. Ketika ditransisikan manual ke `Expired`, tanggal `validity_date` secara otomatis dipaksa dirubah ke tanggal saat diexpirasikan (hari ini).
+  - **Expired**: Hanya dapat ditransisikan ke `Archived`. Tidak dapat dihapus.
+  - **Rejected & Archived**: Terkunci sepenuhnya, tidak dapat diubah statusnya dan tidak dapat dihapus.
+- **Proforma Route Matching & Expired Route Handling**:
+  - Filter quotation yang diambil pada `resolveQuotationsAndCurrency` hanya yang berstatus `Accepted`, `Expired`, `Archived` (atau `Archieved`).
+  - Prioritas quotation diurutkan berdasarkan `accepted_date DESC NULLS LAST, quotation_id DESC`.
+  - Stored procedure PostgreSQL `match_quotation_routes_by_activity_ids` ditambahkan parameter `p_ignore_dates BOOLEAN DEFAULT FALSE`.
+  - **Phase 1 (Active Matching)**: Mencocokkan rute yang tanggal mulai aktivitasnya berada dalam rentang `accepted_date` - `validity_date`.
+  - **Phase 2 (Expired Fallback Matching)**: Jika aktivitas belum menemukan quotation aktif yang cocok, sistem mencari rute From - To pada quotation expired/archived (`p_ignore_dates = TRUE`).
+  - **Warning & Invoice Blocking**:
+    - Aktivitas yang mencocokkan rute expired ditandai dengan `is_expired_route = true` dan pesan `expired_warning`.
+    - Menampilkan warning notice pada banner Proforma dan tag peringatan pada kolom Route di [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue).
+    - Checkbox seleksi pada [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) disembunyikan (`v-if="isRowSelectable(row)"`) dan `isRowSelectable` mengembalikan `false` jika `row.is_expired_route` bernilai `true`, sehingga tidak dapat dipilih untuk masuk ke invoice.
+    - Validasi backend di [gin/pkg/services/invoice.go](./gin/pkg/services/invoice.go) memblokir pembuatan invoice jika ada baris aktivitas yang rutenya berasal dari quotation expired.
+- **Pengujian**:
+  - Unit tests `TestQuotationService_LifecycleAndStatusTransitions` dan `TestProforma_ExpiredQuotationRouteWarningAndBlockInvoice` (PASS).
+  - Kompilasi TypeScript dan build frontend Vite `npm run build` (PASS, 0 error).
+
+### Proforma & Invoice: Insurance Badge & Valas Display Rule Optimization ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [vue/src/components/InvoiceManagement.vue](./vue/src/components/InvoiceManagement.vue))
+- **Insurance Badge (`Detail`) Conditional Display**:
+  - Menyembunyikan tag/badge `Detail` asuransi jika nilai kolom asuransi adalah `"-"` (nilai `<= 0` atau kosong) atau jika baris aktivitas bukan berkategori **Bank Notes** (`isBankNotes(row) == false`).
+  - Menambahkan helper `shouldShowInsuranceBadge(row, col)` dan `isBankNotes(row)` pada kedua komponen matrix ([ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) dan [InvoiceManagement.vue](./vue/src/components/InvoiceManagement.vue)) untuk memeriksa `isInsuranceCol(col)`, status kategori Bank Notes/Valas, keberadaan array `insurance_details`, dan nilai charge `> 0`.
+- **Word-Boundary Regex pada Deteksi Kolom Insurance**:
+  - Mengganti pencarian substring biasa dengan regex word boundary `/(?:\b|_)(?:insurance|asuransi)(?:\b|_)/i` pada `isInsuranceCol` dan `shouldShowValasBadge`.
+  - Mengoptimalkan pembacaan nominal charge via `getScalarChargeVal(row.charges[k])` agar aman terhadap tipe data object (`Collect`/`Delivery`) maupun scalar saat evaluasi badge Valas.
+- **Verifikasi**:
+  - Menjalankan `npx vue-tsc --noEmit` di container Vite (PASS, 0 error).
+
+## [Done] - 2026-11-09
+
+### Database & RBAC: Fix Subquery Reflection Panic with `go-gorm/caches/v4` ([gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/models/refresh_token.go](./gin/pkg/models/refresh_token.go), [gin/pkg/database/rbac_query_test.go](./gin/pkg/database/rbac_query_test.go))
+- **Penyebab Panic 500 (`reflect.Value.Elem on zero Value`)**:
+  - Pada query `UserHasActiveRole`, `GetUserPermissions`, dan `GetUserRoles` di `database.go`, penggunaan subquery GORM (`*gorm.DB`) di dalam `Where("EXISTS (?)", d.DB.Table(...))` memicu pipeline callback `callbacks.Query().Execute(subdb)`.
+  - Plugin `github.com/go-gorm/caches/v4` meng-intercept subquery tersebut. Pada request berikutnya (cache hit), plugin mencoba mengisi destination via `SetPointedValue(db.Statement.Dest, q.Dest)`.
+  - Karena subquery di klausa WHERE tidak memiliki variabel penampung (`Statement.Dest == nil`), `reflect.ValueOf(nil).Elem()` melempar fatal panic di Gin recovery (`500 Internal Server Error`).
+- **Perbaikan**:
+  - Mengubah subquery relasi RBAC di `database.go` (`UserHasActiveRole`, `GetUserPermissions`, `GetUserRoles`) dan scope `WhereHasActiveRefreshToken` di [gin/pkg/models/refresh_token.go](./gin/pkg/models/refresh_token.go) menjadi string raw SQL `EXISTS (SELECT 1 ...)`. Format raw SQL murni ini mempertahankan klausa `EXISTS` persis seperti kebutuhan bisnis namun terbebas dari subquery GORM callback interception yang memicu bug refleksi `caches/v4`.
+  - Menambahkan regression unit test `TestDBInstance_RBACQueriesRepeated` di [gin/pkg/database/rbac_query_test.go](./gin/pkg/database/rbac_query_test.go) yang memvalidasi eksekusi berulang kali (PASS).
+
+### Quotation: Fix Nil Pointer Dereference on Update Route with Null Tiers ([gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/models/flex_float.go](./gin/pkg/models/flex_float.go), [gin/pkg/handlers/quotation_validation_test.go](./gin/pkg/handlers/quotation_validation_test.go))
+- **Penyebab Error 500 saat Edit Quotation (BGS/QUO/2026/01/0011)**:
+  - Pada handler `parseQuotationRoutes`, pemanggilan `minTier := pi.MinValueTier.FloatPtr()` dan `maxTier := pi.MaxValueTier.FloatPtr()` mengalami `sigpanic: panicmem()` (nil pointer dereference) ketika salah satu pricing item pada route tidak memiliki tier (`min_value_tier: null` atau ditiadakan).
+  - Selain itu, method `FloatPtr()` di `models.FlexFloat` sebelumnya didefinisikan dengan value receiver `func (f FlexFloat) FloatPtr() *float64`, sehingga pemanggilan pada pointer nil memicu dereference sebelum masuk method body.
+- **Perbaikan**:
+  - Mengubah receiver `FloatPtr()` di [gin/pkg/models/flex_float.go](./gin/pkg/models/flex_float.go) menjadi pointer receiver `func (f *FlexFloat) FloatPtr() *float64` dengan guard `if f == nil { return nil }`.
+  - Menambahkan pengecekan nil eksplisit `if pi.MinValueTier != nil` dan `if pi.MaxValueTier != nil` pada [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go) di dalam `parseQuotationRoutes`.
+  - Menambahkan unit test `TestParseQuotationRoutes_NilTiers` di [gin/pkg/handlers/quotation_validation_test.go](./gin/pkg/handlers/quotation_validation_test.go) yang memverifikasi rute dengan `min_value_tier: null` berhasil diparsing tanpa error/panic.
+  - Me-restart container `logistic_bgs_api` dan memvalidasi unit test PASS (`ok logistic_bgs/pkg/handlers`).
+
+
+### Infrastructure: Perbaikan Autentikasi Registry Service `bgs_infra_worker` ([production/scripts/deploy-infra.sh](./production/scripts/deploy-infra.sh), [production/README.md](./production/README.md))
+- **Investigasi Kegagalan Start `bgs_infra_worker` di Staging**:
+  - Ditemukan error Swarm task: `Head "http://10.228.72.4:5000/v2/brinks/worker/manifests/latest": no basic auth credentials` (Task Rejected).
+  - Penyebab: Image `worker` disimpan di private registry `10.228.72.4:5000` yang membutuhkan basic auth. Ketika stack infrastruktur di-deploy (`docker stack deploy`), flag `--with-registry-auth` terlewat sehingga Swarm worker node tidak menerima kredensial otentikasi registry dari daemon lokal.
+- **Perbaikan Deployment Script & Dokumentasi**:
+  - Menambahkan flag `--with-registry-auth` pada pemanggilan `docker stack deploy` di [production/scripts/deploy-infra.sh](./production/scripts/deploy-infra.sh).
+  - Menyelaraskan panduan perintah deployment stack infra pada [production/README.md](./production/README.md) agar menyertakan `--with-registry-auth`.
+  - Menjalankan `docker service update --with-registry-auth bgs_infra_worker` pada staging host (`10.228.73.54`).
+- **Verifikasi Operasional Staging**:
+  - Service `bgs_infra_worker` berstatus `Running (1/1)` dan konvergen.
+  - Log worker mengonfirmasi startup sukses: database dbresolver terhubung, koneksi Redis singleton aktif, pool 5 goroutine coroutine worker berjalan, asynqmon monitoring dashboard aktif pada port 8088 (`http://localhost:8088/monitoring`), dan worker aktif memproses antrean `cargo_track` & `default`.
+
+### Proforma: KMK / JISDOR Auto Currency Rate & Dynamic IDR Converted Footer ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/handlers/proforma.go](./gin/pkg/handlers/proforma.go), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Auto Currency Rate for KMK & JISDOR**:
+  - Di [ProformaInvoice.vue](file://./vue/src/components/ProformaInvoice.vue), input field *Exchange Rate (USD to IDR)* disembunyikan (`v-if="!isClientKmkOrJisdor"`) jika client memiliki `kursType` `KMK` atau `JISDOR` (case-insensitive).
+  - Di [gin/pkg/services/proforma.go](file://./gin/pkg/services/proforma.go), jika client menggunakan kurs KMK atau JISDOR, sistem secara otomatis mengambil kurs valas USD->IDR dari tabel exchange rate dengan tanggal target `min(current_date, end_of_period)` (`targetRateDate := dueParsed; if nowDate.Before(targetRateDate) { targetRateDate = nowDate }`).
+  - Menambahkan field `ViewMode` ke `ProformaFilter` dan `CurrencyRate` serta `ViewMode` ke `ProformaResult` ([gin/pkg/models/proforma.go](file://./gin/pkg/models/proforma.go)) agar jika `view_mode == "usd"` (atau USD invoice), response selalu menyertakan `currency_rate` aktif.
+- **Auto-Calculated IDR Footer & Exporting Support**:
+  - Pada footer tabel proforma, Excel export, dan invoice preview/PDF, kalkulasi konversi IDR otomatis menggunakan `currency_rate` / `exchange_rate` dari backend.
+  - Memperbarui `exportToExcel` dan sinkronisasi filter agar menyertakan nilai rate dari backend secara transparan tanpa perlu input manual user saat client KMK/JISDOR.
+- **Unit Test Coverage & Verifikasi**:
+  - Menambahkan pengujian `TestProformaService_ClientKMK_ForcesExchangeRateFromTable` di [gin/pkg/services/proforma_test.go](file://./gin/pkg/services/proforma_test.go) (24/24 PASS).
+  - `npm run build` (Vue): PASS (0 bundling/type errors).
+
+### Proforma: Restrict Bank Notes IDR Currency Forcing to Routes with Insurance Charges ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Selective Currency Coercion for Bank Notes**:
+  - Mengubah logika penentuan mata uang di [gin/pkg/services/proforma.go](file://./gin/pkg/services/proforma.go) (`currencyScanLoop`): Kategori `Bank Notes` tidak lagi otomatis memaksakan proforma invoice menjadi `IDR`.
+  - Mata uang proforma kini **hanya dipaksa menjadi `IDR`** jika kargo bertipe `Bank Notes` **DAN** memiliki pricing item dengan nama charge yang mengandung `"insurance"` (case-insensitive).
+  - Jika kargo `Bank Notes` tidak memiliki charge asuransi (hanya Base Charge / Handling dalam denom USD), maka mata uang proforma tetap menggunakan mata uang aslinya (`USD`).
+  - Menyelaraskan evaluasi `needExchangeRate` agar hanya mengambil kurs valas ketika kargo Bank Notes memiliki item asuransi atau jika invoice bertipe USD.
+  - Memperbarui perhitungan nilai activity (`value`) di baris 811 agar menghitung nilai USD (`getActivityValueUSD`) dari `CurAmount` jika mata uang proforma berstatus USD.
+- **Unit Test Coverage**:
+  - Menambahkan pengujian `TestProformaService_BankNotes_InsuranceForceIDR` di [gin/pkg/services/proforma_test.go](file://./gin/pkg/services/proforma_test.go) yang memvalidasi bahwa Bank Notes tanpa asuransi tetap USD, sedangkan Bank Notes dengan item asuransi dipaksa menjadi IDR.
+- **Verifikasi**:
+  - `go test -v ./pkg/services/... -run TestProforma`: PASS (23/23 tests pass).
+  - `npm run build` (Vue): PASS (0 bundling/type errors).
+
+### Invoice Management: Proforma-Style Matrix Detail Table & Document Preview with PDF Export ([vue/src/components/InvoiceManagement.vue](./vue/src/components/InvoiceManagement.vue))
+- **Proforma Matrix Table Parity in Invoice Detail Drawer**:
+  - Mengganti tabel flat di drawer detail invoice dengan tabel matrix dinamis multi-level yang identik dengan [ProformaInvoice.vue](file://./vue/src/components/ProformaInvoice.vue).
+  - Mendukung Level 1 Super Headers (Non-VAT, VAT 1,1%, VAT 11%), sub-kolom per-trip (`Collect` & `Delivery`), modal singleton OR numbers (`parseOrNumbers`), serta rincian insurance breakdown (`insurance_details`).
+  - Menampilkan kalkulasi footer bertingkat (SubTotal, VAT 1.1%, VAT 11%, Grand Total) serta dual footer konversi IDR ketika invoice menggunakan mata uang USD.
+- **Document View PDF (Quotation Document Style)**:
+  - Menambahkan tombol aksi **Preview** (`Document`) pada baris tabel invoice dan di dalam drawer detail.
+  - Membuka modal dokumen invoice resmi bergaya paper document lengkap dengan logo Brinks, master header info (Invoice No, Client, Billing Period, Currency & Kurs, Total Activities), itemized activities table, ringkasan breakdown finansial, serta signature block.
+  - Mengimplementasikan zoom & auto-scale responsive viewer (`docViewportRef`, `ResizeObserver`, Fit, 100%, Zoom In/Out) untuk perangkat tablet/mobile.
+  - Menerapkan print stylesheet `@media print` sehingga saat user mengklik **Print / Export to PDF** (`window.print()`), browser mencetak langsung atau menyimpannya sebagai file PDF bersih tanpa elemen dialog atau toolbar UI.
+- **Verifikasi**:
+  - `npx vue-tsc --noEmit`: PASS (0 type errors).
+
+### Logging: Add Access Denied RBAC Logs for Failed Permission Checks ([gin/apps/auth-fasthttp/server.go](./gin/apps/auth-fasthttp/server.go), [gin/pkg/middleware/rbac.go](./gin/pkg/middleware/rbac.go))
+- **Auth-FastHTTP Gateway Authorization Logging**:
+  - Menambahkan logging `[WARN] [Auth-FastHTTP] Access denied: user=<id> (username=<user>, role=<role>) failed permission check for <METHOD> <URI> (required: <slug>)` saat request tidak memenuhi permission yang dipetakan oleh `ResolveRequiredPermission` di [matcher.go](file://./gin/apps/auth-fasthttp/matcher.go).
+  - Menambahkan logging `[WARN]` dan `[ERROR]` ketika pengecekan hak akses mengalami error koneksi database atau internal error.
+- **Microservice RBAC Middleware Logging**:
+  - Menambahkan logging `[WARN] [RBAC] Access denied` pada `RequirePermission` dan `RequireAnyPermission` di [gin/pkg/middleware/rbac.go](file://./gin/pkg/middleware/rbac.go) ketika pengguna ditolak baik lewat path in-memory permissions cache maupun fallback DB/Redis.
+
+### Bugfix & RBAC: Fix Panic 500 on Protected Endpoints with gorm-caches ([gin/pkg/database/database.go](./gin/pkg/database/database.go))
+- **Akar Masalah**:
+  - Middleware permission (`RequirePermission`) mengecek hak akses pengguna via `UserHasPermission` -> `GetUserRoles` / `GetUserPermissions`.
+  - Pada implementasi sebelumnya, query `GetUserRoles`, `GetUserPermissions`, dan `UserHasActiveRole` menggunakan subquery `Where("EXISTS (?)", d.DB.Table("user_roles").Select("1")...)`.
+  - Plugin `gorm-caches` (`github.com/go-gorm/caches/v4`) mencatat subquery tersebut ke dalam Redis cache dengan key `SELECT 1 FROM "user_roles" ...` dengan destination `Dest: nil`.
+  - Pada request berikutnya (cache hit), `gorm-caches` mencoba memanggil `SetPointedValue(db.Statement.Dest, q.Dest)`, yang memicu runtime panic:
+    `reflect: call of reflect.Value.Elem on zero Value` dan menyebabkan HTTP 500 Internal Server Error.
+- **Solusi**:
+  - Merefaktorisasi `GetUserRoles`, `GetUserPermissions`, dan `UserHasActiveRole` pada [database.go](./gin/pkg/database/database.go) menggunakan `INNER JOIN` murni (tanpa nested `EXISTS` subquery).
+  - Mengeliminasi subquery `Select("1")` tanpa destination, sehingga `gorm-caches` menyimpan dan me-restore typed slice destination (`[]string`) secara konsisten.
+- **Verifikasi**:
+  - Pengujian request berulang `GET /api/v1/invoices/1` dan `GET /api/v1/invoices` menghasilkan `200 OK` baik saat cache miss (database) maupun cache hit (Redis).
+
+### Proforma: Hide Select Box for Activities with Empty or Zero Charges ([vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Activity Selectability Guard (`isRowSelectable`)**:
+  - Implemented `isRowSelectable(row)` in [ProformaInvoice.vue](file://./vue/src/components/ProformaInvoice.vue) ensuring that activities with total charges $\le 0$ or whose charge matrix values are all empty/zero cannot be selected.
+  - In table body rows, conditionalized the rendering of `<el-checkbox>` (`v-if="isRowSelectable(row)"`) so that activities without billable charges do not display a checkbox while preserving table column alignment.
+  - Updated selection state computations (`selectableRows`, `isAllActivitiesSelected`, `isActivitiesIndeterminate`, `toggleSelectAllActivities`, and `toggleActivitySelect`) so that "Select All" only targets selectable activities.
+  - Automatically filters initial selected activities on Proforma generation and guards the submission payload in `submitGenerateInvoice`.
+  - Updated dialog summary to show selected count against selectable activities (`{{ selectedActivityIds.length }} of {{ selectableRows.length }} Activities`).
+- **Verification**:
+  - `vue-tsc && vite build`: PASS (built cleanly with 0 TypeScript and bundling errors).
+
+## \[Done\] - 2026-11-06
+
+### Infrastructure: Perbaikan Default Replika Loki & Grafana serta Prosedur Loading .env ([production/docker-stack.infra.yml](./production/docker-stack.infra.yml), [production/README.md](./production/README.md))
+- **Penyesuaian Default Replicas ke 0 (Idle until Needed)**:
+  - Mengubah fallback interpolasi pada [docker-stack.infra.yml](./production/docker-stack.infra.yml) dari `replicas: ${REPLICAS_GRAFANA:-1}` dan `replicas: ${REPLICAS_LOKI:-1}` menjadi `replicas: ${REPLICAS_GRAFANA:-0}` dan `replicas: ${REPLICAS_LOKI:-0}`.
+  - Mencegah container Grafana/Loki otomatis aktif kembali ke replika 1 saat `docker stack deploy` dieksekusi langsung tanpa mengekspor environment variable shell.
+- **Dokumentasi Prosedur Load Environment**:
+  - Menambahkan panduan pada [production/README.md](./production/README.md) bahwa CLI `docker stack deploy` tidak otomatis membaca file `.env` (berbeda dengan `docker compose`).
+  - Menyediakan instruksi eksekusi: `set -a && source .env && set +a && docker stack deploy -c docker-stack.infra.yml bgs_infra` atau via `./deploy.sh infra`.
+- **Verifikasi Staging**:
+  - Sinkronisasi file compose ke server staging (`10.228.73.54`).
+  - Layanan `bgs_infra_grafana` dan `bgs_infra_loki` terverifikasi berhasil scaled down menjadi `0/0`.
+
+### Infrastructure & Performance: Redis Rolling Update Resilience & Fail-Open Non-Blocking Cache ([production/docker-stack.infra.yml](./production/docker-stack.infra.yml), [gin/pkg/redis/redis.go](./gin/pkg/redis/redis.go), [gin/pkg/services/cache.go](./gin/pkg/services/cache.go))
+- **Docker Swarm Endpoint Mode & Update Config (`vip`)**:
+  - Mengubah `endpoint_mode: dnsrr` menjadi `endpoint_mode: vip` pada service Redis di [docker-stack.infra.yml](./production/docker-stack.infra.yml) lokal dan staging (`~/docker/staging/docker-stack.infra.yml`). Dengan mode VIP, DNS service menunjuk ke Virtual IP internal permanen sehingga IPVS Swarm membelokkan traffic ke container baru tanpa memutus atau mengganti IP di mata aplikasi klien Go.
+  - Menambahkan blok deklaratif `update_config` (`parallelism: 1`, `delay: 2s`, `order: stop-first`, `failure_action: rollback`) dan `rollback_config` (`order: stop-first`) untuk menjamin pelepasan mount volume disk yang bersih sebelum container baru dijalankan.
+  - Menyelaraskan stack pada server staging via `docker stack deploy -c docker-stack.infra.yml bgs_infra` dan memverifikasi endpoint mode aktif berstatus `{"Mode":"vip"}`.
+- **Tuning Connection Pool & Lifetime (`go-redis`)**:
+  - Mengonfigurasi `PoolTimeout: 500 * time.Millisecond` agar antrean pool koneksi tidak memblokir goroutine request secara berkepanjangan saat Redis sedang offline/restart.
+  - Mengonfigurasi `ConnMaxIdleTime: 30 * time.Second` untuk mendaur ulang soket TCP yang menganggur dan `ConnMaxLifetime: 5 * time.Minute` untuk me-refresh koneksi secara periodik.
+  - Mengimplementasikan `MarkUnavailable()` dan dynamic health status `IsAvailable()` berbasis single-flight probing berjangka (cooldown 3 detik) untuk memotong latency spike saat terjadi network drop.
+- **Prinsip Fail-Open / Non-Blocking Cache**:
+  - Menerapkan batasan timeout pendek (150ms untuk Get, 200ms untuk Store/Set, 500ms untuk Invalidate/Scan) pada seluruh operasi Redis cache di [gin/pkg/services/cache.go](./gin/pkg/services/cache.go) dan [gin/pkg/redis/redis.go](./gin/pkg/redis/redis.go).
+  - Mengubah mekanisme error handling pada `RedisCacher.Get`: jika terjadi error koneksi, timeout, maupun `Unmarshal` error, cacher otomatis mencatat peringatan dan mengembalikan `(nil, nil)` (fail-open) sehingga GORM langsung query ke PostgreSQL secara transparan tanpa pernah mengembalikan error 500 ke pengguna.
+  - Memastikan operasi `Store` dan `Invalidate` tidak pernah menggagalkan query atau transaksi database ketika Redis bermasalah.
+- **Verifikasi**:
+  - Seluruh unit test Go (`pkg/redis/...`, `pkg/services/...`) lulus 100%.
+
+### Bugfix & Stability: Penyelesaian Masalah "Failed to Fetch Activities" & Context Cancellation Handling ([gin/pkg/handlers/activity.go](./gin/pkg/handlers/activity.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/models/flex_float.go](./gin/pkg/models/flex_float.go), [gin/pkg/validator/validator.go](./gin/pkg/validator/validator.go), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Penanganan Client Context Cancellation (`isContextCanceled`)**:
+  - Menambahkan helper `isContextCanceled(err error, ctx context.Context) bool` pada handler activity untuk menangani `context.Canceled`, `context.DeadlineExceeded`, serta error context wrapped dari PostgreSQL driver (`"context canceled"`).
+  - Mengganti seluruh 6 pengecekan `errors.Is(err, ctx.Err())` dengan `isContextCanceled(err, ctx)` agar pembatalan request (misal dari debounced abort controller saat user mengetik filter atau navigasi cepat) direspon sebagai 408/silent abort tanpa mengembalikan error 500 ke frontend.
+  - Mematikan logging `[ERROR]` yang mengotori logs saat request dibatalkan oleh klien di level service (`gin/pkg/services/activity.go`).
+- **Registrasi Validator Custom Type untuk `FlexFloat`**:
+  - Memindahkan struct `FlexFloat` ke package `pkg/models/flex_float.go` agar dapat diakses bersama oleh validator dan handlers.
+  - Mendaftarkan `CustomTypeFunc` untuk `models.FlexFloat` pada `pkg/validator/validator.go` sehingga tag validasi numerik seperti `gte=0` dievaluasi terhadap underlying `float64` tanpa memicu panic.
+  - Memperbaiki potensi nil pointer dereference pada `quotationPricingItemValidation` (`pkg/handlers/quotation.go`) saat `MinValueTier` atau `MaxValueTier` bernilai `nil`.
+- **Perbaikan Resolusi URL SSE Quotation Import Jobs**:
+  - Memperbaiki inisialisasi `EventSource` pada `vue/src/components/QuotationManagement.vue` menggunakan helper `resolveApiUrl(path)` agar mengarah ke API endpoint backend (`dev.api.bgs.brinks.co.id`) dan bukan ke host SPA (`dev.bgs.brinks.co.id`), mencegah error MIME type mismatch `text/html`.
+- **Verifikasi & Investigasi Staging**:
+  - Mengidentifikasi timeout sementara pada pool Redis selama rolling update Redis image di staging yang sempat memicu error 500 pada retrieval activities.
+  - Memverifikasi endpoint `/api/v1/activities` dan `/quotations` kembali beroperasi normal (200 OK dengan 3.186 data activities) setelah container Redis konvergen.
+  - Seluruh unit test Go (`pkg/...`) dan build frontend Vue (`vue-tsc && vite build`) lulus 100%.
+
+### Infrastructure: Force Update & Reload Grafana dan Loki di Staging ([production/.env](./production/.env), [production/.env.example](./production/.env.example), [production/docker-stack.infra.yml](./production/docker-stack.infra.yml))
+- **Update Konfigurasi Replikasi (.env)**:
+  - Mengubah `REPLICAS_LOKI=1` dan `REPLICAS_GRAFANA=1` pada file konfigurasi lokal (`production/.env`, `production/.env.example`) dan server staging (`~/docker/staging/.env`).
+- **Force Update Image & Service Reload di Staging**:
+  - Menarik image terbaru: `docker pull grafana/grafana:latest` dan `docker pull grafana/loki:latest`.
+  - Mengeksekusi rolling update paksa:
+    - `docker service update --image grafana/grafana:latest --replicas 1 --force bgs_infra_grafana`
+    - `docker service update --image grafana/loki:latest --replicas 1 --force bgs_infra_loki`
+  - Menyelaraskan stack via `docker stack deploy -c docker-stack.infra.yml bgs_infra`.
+- **Verifikasi Status Operasional**:
+  - Loki: Status task `Running`, endpoint `http://127.0.0.1:3100/ready` mengembalikan respons `ready` (200 OK).
+  - Grafana: Status task `Running`, endpoint `http://dev.api.bgs.brinks.co.id/grafana/` mengembalikan `HTTP/1.1 302 Found` (`/grafana/login`) via HAProxy gateway dan `{"database": "ok", "version": "13.3.0"}` pada `/api/health`.
+
+### Infrastructure: Upgrade Redis ke `redis:8-alpine` ([docker-compose.yml](./docker-compose.yml), [production/docker-stack.infra.yml](./production/docker-stack.infra.yml), [production/README.md](./production/README.md))
+- **Sync Image Definition Lokal**:
+  - Memperbarui image Redis dari `redis:7-alpine` menjadi `redis:8-alpine` pada [docker-compose.yml](./docker-compose.yml) dan [production/docker-stack.infra.yml](./production/docker-stack.infra.yml).
+  - Menyelaraskan arsitektur diagram infrastruktur pada [production/README.md](./production/README.md).
+- **Force Update Staging Swarm Service**:
+  - Melakukan `docker pull redis:8-alpine` dan `docker service update --image redis:8-alpine --force bgs_infra_redis` pada server staging (`10.228.73.54`).
+  - Menyelaraskan file `docker-stack.infra.yml` dan `README.md` ke folder `~/docker/staging/`.
+  - Verifikasi: Container `bgs_infra_redis` berjalan stabil, berstatus `Up (healthy)`, versi server terkonfirmasi `redis_version: 8.10.3`, dan respon `redis-cli ping` adalah `PONG`.
+
+### Deployment & Docs: Penambahan Panduan Reconcile Stack Infra di Production README ([production/README.md](./production/README.md))
+- **Dokumentasi `docker stack deploy -c docker-stack.infra.yml bgs_infra`**:
+  - Menambahkan panduan deklaratif deployment infrastruktur dan sinkronisasi replika service (`REPLICAS_LOKI`, `REPLICAS_GRAFANA`) dari `.env` ke Docker Swarm tanpa restart database.
+  - Memperbarui bagian *Step 3: Deploy Shared Infrastructure* dan *Masalah 5: Changing or Update yml / Scaling Service Mengikuti .env* pada `production/README.md` lokal dan server staging.
+
+### Database: Read-Write Separation via `gorm.io/plugin/dbresolver` & Mitigasi Replication Lag Anomaly ([gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/database/read_after_write.go](./gin/pkg/database/read_after_write.go), [gin/pkg/config/config.go](./gin/pkg/config/config.go), [gin/pkg/middleware/read_after_write.go](./gin/pkg/middleware/read_after_write.go))
+- **Implementasi `gorm.io/plugin/dbresolver` Read-Write Separation**:
+  - Mengintegrasikan plugin resmi `gorm.io/plugin/dbresolver` pada inisialisasi GORM di `Connect(cfg)`.
+  - Mendukung konfigurasi multi-replica dinamis melalui environment variable `DB_REPLICA_HOSTS` (comma-separated host atau host:port) dan `DB_REPLICA_DSNS`.
+  - Mengonfigurasi connection pool khusus resolver (`SetMaxOpenConns`, `SetMaxIdleConns`, `SetConnMaxLifetime`, `SetConnMaxIdleTime`) dan load balancing policy `dbresolver.RandomPolicy{}`.
+  - Mendukung konfigurasi `MaxOpenConns` per-replica langsung di dalam connection string `DB_REPLICA_DSNS` (baik format URL `?max_open_conns=N` maupun Key-Value `max_open_conns=N`), dengan otomatis fallback ke settingan master (`DB_MAX_OPEN_CONNS`) jika tidak dispesifikasikan. Parameter dibersihkan sebelum dikirim ke driver PostgreSQL agar tidak memicu error *unknown parameter*.
+  - Memperluas `circuitBreakerConnPool` untuk mengimplementasikan interface delegate pool limits, menjamin koeksistensi sempurna antara `CircuitBreakerPlugin` dan `dbresolver`.
+- **Dukungan Operasi Tanpa Replikasi ("Allow Tanpa Replication untuk Awal-Awal")**:
+  - Menyediakan fungsi `buildReplicaDialectors` yang secara otomatis melakukan fallback ke dialector primary/source database apabila tidak ada replica host/DSN yang dikonfigurasi.
+  - Menghindari panic bawaan `dbresolver` pada empty replica pool (`rand.Intn(0)`), sehingga aplikasi dapat berjalan normal dan stabil pada local development (SQLite/Single Postgres container) maupun staging tanpa perlu konfigurasi read replica seketika.
+  - Memastikan startup migrations, enums initialization, schema modifications, dan database seeding selalu dieksekusi secara aman terhadap writer node (`writerDB := db.Clauses(dbresolver.Write)`).
+- **Mitigasi Replication Lag Anomaly (Read-After-Write Consistency)**:
+  - **In-Request Auto-Tracking**: Mengimplementasikan GORM callbacks (`Create`, `Update`, `Delete`) yang menandai `WriteTracker` pada context saat mutasi data berhasil (`d.Error == nil`). Query pembacaan berikutnya (`Query`, `Row`, `Raw`) dalam siklus request yang sama secara otomatis dialihkan ke Primary/Writer via `dbresolver.Write.ModifyStatement(d.Statement)`.
+  - **Context Routing Helpers**: Menyediakan fungsi `WithWriter(ctx)`, `WithReadAfterWriteTracker(ctx)`, `d.UseWriter(tx)`, `d.ReadDB(ctx)`, dan `d.WriteDB(ctx)` untuk fleksibilitas kontrol per-query.
+  - **Cross-Request Sticky-Writer Window**: Menyediakan mekanisme sticky writer (`PinWriterForUser`, `IsWriterPinnedForUser`, `ClearWriterPinForUser`) dengan dual layer (in-memory `sync.Map` dan distributed Redis singleton). Setelah pengguna melakukan mutasi, seluruh request pembacaan dalam rentang window replikasi (`DB_REPLICATION_LAG_WINDOW_SECONDS`, default 5 detik) dijamin diarahkan ke writer node.
+  - **Gin HTTP Middleware (`ReadAfterWriteMiddleware`)**: Middleware otomatis yang mendeteksi header `X-Read-After-Write`, cookie `sticky_writer`, atau user ter-pin untuk menginjeksi routing writer, serta mengaktifkan cookie dan header pada response mutasi sukses (2xx).
+- **Testing & Verifikasi**:
+  - Menambahkan test suite komprehensif pada `gin/pkg/database/dbresolver_test.go` dan `gin/pkg/middleware/read_after_write_test.go` untuk memverifikasi fallback single-node, multi-replica DSN, in-request auto tracking, explicit `WithWriter`, user sticky window, dan HTTP middleware. Seluruh unit test lulus 100%.
+
+## \[Done\] - 2026-11-05
+
+### Frontend: Sentralisasi localStorage ke Pinia Auth Store & Mitigasi Race Condition ([vue/src/services/authStorage.ts](./vue/src/services/authStorage.ts), [vue/src/stores/auth.ts](./vue/src/stores/auth.ts), [vue/src/services/api.ts](./vue/src/services/api.ts), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Sentralisasi Akses Storage via `authStorage` & Pinia `useAuthStore`**:
+  - Mengeliminasi seluruh akses ad-hoc `localStorage.getItem`, `localStorage.setItem`, dan `localStorage.removeItem` dari `QuotationManagement.vue` dan `services/api.ts`.
+  - Mengenkapsulasi persistence dan parsing `access_token`, `refresh_token`, dan `user` ke dalam modul `authStorage.ts` dengan penanganan error/fallback JSON aman.
+  - Menjadikan Pinia `useAuthStore` sebagai *Single Source of Truth* untuk state sesi, reaktivitas token, dan sinkronisasi data user di seluruh komponen Vue.
+- **Mitigasi Race Condition Multi-Tab & Concurrent Token Refresh**:
+  - **Shared Single-Flight Promise (`requestRefreshToken`)**: Pemanggilan refresh token simultan (baik dari banyak request 401 bersamaan di Axios interceptor maupun pemanggilan langsung dari store/action) berbagi satu Promise yang sama, mencegah pengiriman duplikat request `/auth/refresh` ke backend.
+  - **Deteksi Token Storage Berubah Antar-Tab**: Saat request mendapati status 401, interceptor memeriksa apakah token di storage telah diperbarui oleh request lain atau tab lain. Jika sudah berubah, request langsung di-retry dengan token terbaru tanpa memicu request `/auth/refresh` baru.
+  - **Multi-Tab Session Sync via Window Storage Event**: `useAuthStore` mendengarkan event `storage` browser; apabila user login, me-refresh token, atau logout di salah satu tab, seluruh tab aktif lainnya secara otomatis memperbarui state reaktif Pinia tanpa perlu reload halaman.
+- **Refaktor EventSource SSE di `QuotationManagement.vue`**:
+  - Mengganti akses manual `localStorage.getItem('access_token')` pada endpoint import jobs SSE (`/api/v1/quotations/import-jobs`) dan progress SSE dengan `authStore.accessToken`.
+  - Menambahkan watcher pada `authStore.accessToken` untuk me-reconnect stream SSE secara otomatis menggunakan kredensial baru apabila token diperbarui di latar belakang.
+
+### Frontend: Optimasi Logout & Eliminasi Flash Fallback Dashboard ([vue/src/services/api.ts](./vue/src/services/api.ts), [vue/src/services/auth.service.ts](./vue/src/services/auth.service.ts), [vue/src/stores/auth.ts](./vue/src/stores/auth.ts), [vue/src/router/index.ts](./vue/src/router/index.ts), [vue/src/views/DashboardView.vue](./vue/src/views/DashboardView.vue))
+- **Exempt Endpoint `/auth/logout` dari Auto-Refresh Interceptor**:
+  - Pada `api.ts`, request `/auth/logout` yang mengembalikan status `401/403` (misal token JWT kadaluarsa setelah 1 hari) diproteksi agar tidak memicu antrian auto-refresh (`POST /api/v1/auth/refresh`). Sesi lokal langsung dibersihkan dan di-resolve sebagai sukses.
+- **Fire-and-Forget & Forced Client Success pada Logout**:
+  - Pada `auth.service.ts`, pemanggilan `api.post('/api/v1/auth/logout')` dibungkus try/catch sehingga selalu me-return status sukses di sisi client tanpa memblokir UI pengguna sekalipun backend/koneksi gagal.
+  - Pada `auth.ts` (Pinia store), state `user`, `accessToken`, `refreshToken`, dan `localStorage` langsung dihapus secara sinkron, sementara API backend dipanggil secara asinkron di latar belakang.
+- **Static Import `LoginView` pada Router**:
+  - Mengubah pemanggilan `LoginView` pada `router/index.ts` dari *dynamic import* (`() => import(...)`) menjadi *static import* (`import LoginView from '@/views/LoginView.vue'`), mengeliminasi jeda kompilasi modul on-demand di Vite dev server saat proses logout.
+- **Immediate Navigation & Direct Unmount pada `DashboardView`**:
+  - Pada `DashboardView.vue` (`handleLogout`), navigasi `router.replace('/login')` dijalankan langsung bersamaan dengan pembersihan sesi, mencegah komponen `DashboardView` me-render ulang menu kosong sebelum berpindah halaman.
+
+### Database Optimization: PostgreSQL Staging Performance & Resource Tuning ([production/docker-stack.infra.yml](./production/docker-stack.infra.yml))
+- **Hardware-Aligned Worker & Concurrency Scaling (2 vCPUs / 4GB RAM)**:
+  - Preserved `max_connections = 1500` to support massive connection pool ceilings across all microservices and direct database tooling.
+  - Aligned parallelism to 2 CPU cores: `max_worker_processes = 4`, `max_parallel_workers = 2`, `max_parallel_workers_per_gather = 1`, and `max_parallel_maintenance_workers = 1`, eliminating CPU thrashing and context switching.
+- **Memory & Cache Hierarchy Tuning**:
+  - Increased `shared_buffers` from 512MB to **768MB** and `effective_cache_size` to **2048MB** to leverage the host's 2.7GB available memory for buffer caching and index scans.
+  - Tuned `work_mem` to **8MB** (down from 16MB) to ensure high concurrency without memory exhaustion.
+  - Adjusted WAL sizing: `min_wal_size = 512MB`, `max_wal_size = 2GB` to prevent disk churn.
+- **Aggressive Autovacuum & Dead Tuple Prevention**:
+  - Configured `autovacuum_vacuum_scale_factor = 0.05` (5% threshold instead of 20%) and `autovacuum_analyze_scale_factor = 0.02` to trigger proactive vacuuming on logistics tables.
+  - Boosted `autovacuum_vacuum_cost_limit = 500` and limited `autovacuum_max_workers = 2`.
+  - Added safety timeouts: `idle_in_transaction_session_timeout = 60000` (60s) to abort abandoned locks and `statement_timeout = 120000` (2m).
+- **Observability & Immediate Maintenance**:
+  - Preloaded and enabled `pg_stat_statements` extension (`track_io_timing = on`, `pg_stat_statements.track = top`) for query profiling.
+  - Ran `VACUUM ANALYZE` and `REINDEX DATABASE` on `logistic_bgs_prod`, reducing table dead tuples from 75% down to **0%**.
+  - Verified live staging metrics: Postgres memory usage settled at **~57 MiB** (from 105 MiB) with host available memory improving to **2,766 MB**.
+
+### Observability: Docker Loki Driver External Label Pipeline & Staging Activation ([production/docker-stack.blue.yml](./production/docker-stack.blue.yml), [production/docker-stack.green.yml](./production/docker-stack.green.yml), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml))
+- **Diagnosed Missing Logs in Grafana Loki Explore**:
+  - Investigated staging cluster (`10.228.73.54`) and determined why `{container_name=~".+"} | logfmt | __error__=""` yielded zero records.
+  - Root cause 1: Services `auth`, `auth-fasthttp`, and `gateway` had no logging driver configured, defaulting to isolated `json-file`.
+  - Root cause 2: Service `server` used `driver: "loki"`, but the Docker Loki plugin does not attach `container_name` by default unless configured via `loki-external-labels`. Stream queries filtering on `container_name` received 0 matching streams.
+- **Configured `loki-external-labels` Across Swarm Services**:
+  - Added non-blocking Loki logging configuration with dynamic container labelling `loki-external-labels: "container_name={{.Name}}"` across `auth`, `auth-fasthttp`, `server`, and `gateway` in `docker-stack.blue.yml`, `docker-stack.green.yml`, and `docker-stack.gateway.yml`.
+  - Rolled out configuration to staging Swarm cluster; verified all running containers (`bgs_blue_auth...`, `bgs_blue_auth-fasthttp...`, `bgs_blue_server...`, `bgs_gateway_gateway...`) are actively shipping logs to Loki with healthy `container_name` metadata.
+  - Verified Grafana query `{container_name=~".+"} | logfmt | __error__=""` returns live application and access logs.
+
+### Session Management: Unified Redis JWT Caching in GenerateTokenPair ([gin/pkg/jwt/jwt.go](./gin/pkg/jwt/jwt.go), [gin/pkg/auth/auth_handler.go](./gin/pkg/auth/auth_handler.go))
+- **Consolidation into GenerateTokenPair**:
+  - Integrated `redis.CacheJWT` directly into `s.jwtService.GenerateTokenPair(user *models.User, ctx ...context.Context)`.
+  - Automatically caches the issued RS256 access token with its user claims (`UserID`, `Username`, `Role`), `IssuedAt`, `ExpiresAt`, and remaining TTL into Redis at token creation time.
+  - Pruned duplicated manual `redis.CacheJWT` code blocks from `AuthHandler.Login` and `AuthHandler.RefreshToken`, ensuring single-source-of-truth session caching.
+  - Token revocation on logout remains cleanly managed in `AuthHandler.Logout` via `redis.DeleteCachedJWT`.
+
 ## [Done] - 2026-11-04
+
+### Authentication & Authorization Optimization: Redis JWT & Role Permission Caching ([gin/apps/auth-fasthttp](./gin/apps/auth-fasthttp), [gin/apps/auth](./gin/apps/auth), [gin/pkg/redis](./gin/pkg/redis), [gin/pkg/database](./gin/pkg/database))
+- **Redis Access Token Caching (Zero-Copy & Low GC)**:
+  - In `gin/pkg/redis`: Added `JWTAccessCachePrefix = "jwt:access:"` and SHA-256 hex hashing (`CacheJWTKey`) to ensure constant-length 64-character Redis cache keys instead of allocating raw 400+ byte JWT strings.
+  - Implemented `CacheJWT`, `GetCachedJWT`, `DeleteCachedJWT`, and `UpdateCachedJWTValidation` for sub-millisecond session validation.
+  - In `gin/apps/auth` (`Login` and `RefreshToken`): Automatically caches issued JWT access tokens in Redis based on their exact TTL.
+  - In `gin/apps/auth` (`Logout`): Immediately purges cached access token from Redis upon session revocation.
+- **Ultra-Low Latency FastHTTP Token Validation Engine (`auth-fasthttp`)**:
+  - Refactored `handleValidateToken` to check Redis first for active JWT sessions.
+  - **Bypasses Full Cryptographic RSA Signature Decoding**: On Redis cache hit, verifies remaining TTL without computing costly RSA public key decryption.
+  - **Self-Healing Token Re-caching**: On Redis cache miss, parses RS256 signature, validates user status in DB, and self-heals by storing the active token back into Redis with its remaining TTL.
+  - **Fast User Status Throttling**: Checks user active and not deleted status (`CheckUserActiveAndNotDeleted`) via indexed primary key query at most once every 30 minutes from token creation timestamp, eliminating DB traffic during active sessions.
+- **Role Permission Normalization & In-Memory Lock Cleanup**:
+  - Replaced legacy per-user in-memory permission caching (`userPermCacheMutex`, `userPermCache`, `InvalidateUserPermissionCache`) across `database.go`, `services/user.go`, and `services/rbac.go` with normalized role-based Redis caching (`role:perms:<RoleName>`).
+  - Added `GetRolePermissions`, `SetRolePermissions`, and `InvalidateRolePermissions` with 24-hour TTL, slashing Redis cache key volume from $N$ users to $M$ roles (~5–10 keys total).
+  - Implemented hierarchical permission candidate matching in `auth-fasthttp` (`checkPermission`), verifying endpoint access directly against cached role permissions with fail-closed 503 fallback when DB is disconnected.
+
+
+### Microservice Memory & Connection Tuning: Auth FastHTTP ([production/docker-stack.blue.yml](./production/docker-stack.blue.yml), [production/docker-stack.green.yml](./production/docker-stack.green.yml), [production/.env](./production/.env), [production/.env.example](./production/.env.example))
+- **Auth FastHTTP Dedicated Tuning Parameters**:
+  - Introduced dedicated environment variables for `auth-fasthttp`: `GOGC_AUTH_FAST=60`, `GOMEMLIMIT_AUTH_FAST=64MiB`, `DB_MAX_IDLE_CONNS_AUTH_FAST=15`, and `DB_MAX_OPEN_CONNS_AUTH_FAST=100`.
+  - Scaled down idle PostgreSQL connection pool retention from 100 down to **15 idle connections**, significantly reducing idle socket and driver buffer memory per replica.
+  - Adjusted Go runtime garbage collection: tuned `GOGC` to **60%** (via `debug.SetGCPercent`) and `GOMEMLIMIT` to **64MiB**, encouraging proactive memory reclamation.
+  - Reduced container memory resource limits from `256M` down to `128M` (with `24M` reservation).
+  - Verified on staging (`10.228.73.54`): Active RSS memory footprint of `bgs_blue_auth-fasthttp` dropped from ~25 MiB down to **~8.9 MiB** per replica (~64% reduction) while maintaining sub-millisecond authentication verification.
+
+
+### Observability & Infrastructure: Grafana Memory Optimization & Plugin Process Cleanup ([production/docker-stack.infra.yml](./production/docker-stack.infra.yml))
+- **Elimination of Unneeded Plugin Subprocesses**:
+  - Disabled 17 unused built-in and external data source/app plugins (`cloudwatch`, `elasticsearch`, `jaeger`, `mssql`, `mysql`, `postgres`, `prometheus`, `pyroscope`, `stackdriver`, `tempo`, `zipkin`, `opentsdb`, `grafana-advisor-app`, `grafana-exploretraces-app`, `grafana-metricsdrilldown-app`, `grafana-pyroscope-app`) using `GF_PLUGINS_DISABLE_PLUGINS`.
+  - Disabled Grafana Alerting background workers (`GF_ALERTING_ENABLED: "false"`, `GF_UNIFIED_ALERTING_ENABLED: "false"`) and plugin administration/analytics (`GF_PLUGINS_PLUGIN_ADMIN_ENABLED: "false"`, `GF_ANALYTICS_CHECK_FOR_UPDATES: "false"`).
+  - Purged 532 MB of unused plugin artifacts from `/var/lib/docker/volumes/bgs_infra_grafana-data/_data/plugins`, retaining only Loki datasource and Loki Explore app.
+  - Eliminated 14 independent gRPC plugin binaries running concurrently in the background, reducing active Grafana process count from 16 down to 2 (`grafana server` and `gpx_grafana-loki-datasource`).
+- **Runtime Memory & Resource Tuning**:
+  - Configured Go runtime GC tuning: `GOMEMLIMIT: "280MiB"`, `GOGC: "80"`.
+  - Tuned container resource limits: `cpus: "0.5"`, `memory: 350M` (reservation `64M`).
+  - Removed orphaned staging test containers (`nervous_lumiere` and `happy_gagarin`), freeing 1.1 GiB host RAM.
+  - Reduced Grafana container memory usage from ~430 MiB down to **~179 MiB** steady-state (~58% RAM savings) with zero OOM crashes.
+
+
+### High-Throughput & Low-Latency Tuning: Host Kernel & Docker Swarm DNSRR Routing ([production/docker-stack.blue.yml](./production/docker-stack.blue.yml), [production/docker-stack.green.yml](./production/docker-stack.green.yml), [production/docker-stack.infra.yml](./production/docker-stack.infra.yml), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [docker-compose.yml](./docker-compose.yml), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](./vue/haproxy.prod.cfg))
+- **Docker Swarm & Compose Network Tuning**:
+  - Configured `endpoint_mode: dnsrr` for `auth`, `auth-fasthttp`, `server`, and `redis` in Swarm stacks.
+  - Added high-throughput kernel `sysctls` (`somaxconn`, `ip_local_port_range`, `tcp_wmem`, `tcp_rmem`, `tcp_tw_reuse`, `tcp_fin_timeout`) to `client-ha` in [docker-compose.yml](file://./docker-compose.yml).
+  - Scaled local postgres `max_connections` to 1500 in [docker-compose.yml](file://./docker-compose.yml).
+- **HAProxy Configuration Synchronization**:
+  - Synced `option tcp-smart-accept`, `option tcp-smart-connect`, `timeout connect 3s`, and `hold valid 10s` across [vue/haproxy.dev.cfg](file://./vue/haproxy.dev.cfg) and [vue/haproxy.prod.cfg](file://./vue/haproxy.prod.cfg).
+- **Host OS & Container Kernel Socket Optimization (`/etc/sysctl.d/99-latency-tuning.conf`)**:
+  - Scaled `somaxconn` and `tcp_max_syn_backlog` to 65,535 and 16,384 to absorb high-concurrency traffic bursts.
+  - Expanded ephemeral client port range (`ip_local_port_range`) to `1024-65535` (~64k ports) and set `tcp_tw_reuse = 1` with `tcp_fin_timeout = 10`.
+  - Disabled TCP slow start after idle (`tcp_slow_start_after_idle = 0`) to prevent latency spikes on warm keep-alive HTTP connections.
+  - Enabled TCP Fast Open (`tcp_fastopen = 3`) and tuned socket read/write buffers.
+- **HAProxy Micro-Tuning**:
+  - Enabled `option tcp-smart-accept` and `option tcp-smart-connect` saving packet round-trip time (RTT).
+  - Increased internal Docker DNS hold TTL (`hold valid 10s`) to mitigate DNS storming to `127.0.0.11:53`.
+  - Benchmark result on staging (`10.228.73.54`): Ping round-trip latency decreased from ~3.1ms down to **~0.9ms – 1.1ms** with connect time of **0.08ms – 0.12ms**.
+
+### Database Resilience: GORM Circuit Breaker with gobreaker ([gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/database/circuit_breaker_test.go](./gin/pkg/database/circuit_breaker_test.go))
+- **PostgreSQL Connection Circuit Breaker (`InitCircuitBreaker`)**:
+  - Implemented `DBBreaker` powered by `github.com/sony/gobreaker` configured for `PostgresConnectionBreaker`.
+  - Configured tripping thresholds: trips open if failure ratio >= 50% with at least 5 requests over a 10s interval, with a 30s timeout before entering half-open trial state (3 requests allowed).
+  - Enhanced error classification: connection saturation and network failures (`connection refused`, `too many clients already`, `broken pipe`, `connection reset`) are counted as infrastructure failures, while business errors (`gorm.ErrRecordNotFound`, `gorm.ErrDuplicatedKey`, `gorm.ErrForeignKeyViolated`, `gorm.ErrCheckConstraintViolated`, and `context.Canceled`) are treated as healthy from an infrastructure standpoint.
+- **Universal Query & Transaction Protection (`CircuitBreakerPlugin`)**:
+  - Created GORM plugin intercepting all 6 core GORM execution callbacks (`gorm:create`, `gorm:query`, `gorm:update`, `gorm:delete`, `gorm:row`, `gorm:raw`).
+  - Wrapped `ConnPool.BeginTx` via `circuitBreakerConnPool` with full `ConnPoolBeginner` and `TxBeginner` support to safeguard explicit transactions (`db.Begin`, `db.Transaction`).
+  - Implemented fast-fail behavior: when breaker is open, queries and transactions return `gobreaker.ErrOpenState` immediately without hitting the database.
+  - Automatically registered on database connection initialization in `database.Connect`.
+- **Unit Testing**:
+  - Added [circuit_breaker_test.go](file://./gin/pkg/database/circuit_breaker_test.go) covering breaker initialization, error classification, normal query/transaction execution, fail-fast open state blocking, and half-open state recovery.
 
 ### Build & Containerization: Independent Multi-Stage Builds per Microservice ([gin/Dockerfile](./gin/Dockerfile), [gin/apps/spa-fasthttp/Dockerfile](./gin/apps/spa-fasthttp/Dockerfile))
 - **Decoupled Pre-compiled Binary Stages (`source-dist-*`) in `gin/Dockerfile`**:
@@ -27,24 +415,24 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Added circuit-breaker / fast-failure backoff (`isRedisAvailable` with probe interval) to eliminate connection dial latency when Redis is unreachable or during local tests.
   - Implemented prefix-based cache invalidation across mutations (`Create`, `Update`, `Delete`, `Seed/Import`).
 - **Unit Testing**:
-  - Added [cache_test.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/cache_test.go) verifying `RedisCacher` nil-safety, `RegisterGormCaches` idempotency, activity count cache, client cache with invalidation, and `NewGormCachesPlugin` initialization.
+  - Added [cache_test.go](file://./gin/pkg/services/cache_test.go) verifying `RedisCacher` nil-safety, `RegisterGormCaches` idempotency, activity count cache, client cache with invalidation, and `NewGormCachesPlugin` initialization.
   - All tests passing with fast execution.
 
 
 ### Activities & Gateway: High-Concurrency Latency Optimization ([gin/pkg/services/cache.go](./gin/pkg/services/cache.go), [gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/client.go](./gin/pkg/services/client.go), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](./vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [docker-compose.yml](./docker-compose.yml))
 - **Activities Total Count & Client In-Memory Caching (90s TTL & Invalidation)**:
-  - Created thread-safe in-memory cache in [cache.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/cache.go) for activities total count with 90s TTL.
+  - Created thread-safe in-memory cache in [cache.go](file://./gin/pkg/services/cache.go) for activities total count with 90s TTL.
   - Eliminated repetitive `SELECT count(*)` execution across paginated requests (page 1..131) and concurrent users.
   - Implemented 90s in-memory cache for all 137 client records, populating `act.ClientDetail` without querying the database via `Preload("ClientDetail")`.
-  - Added cache invalidation triggers on `Create`, `Update`, `Delete`, and `ImportExcel` / `SeedClientsFromExcel` in [activity.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/activity.go) and [client.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/client.go).
+  - Added cache invalidation triggers on `Create`, `Update`, `Delete`, and `ImportExcel` / `SeedClientsFromExcel` in [activity.go](file://./gin/pkg/services/activity.go) and [client.go](file://./gin/pkg/services/client.go).
 - **Deferred Join Query for Ultra-Fast Pagination**:
   - Replaced standard offset pagination with SQL Deferred Join (`JOIN (SELECT id FROM activities ... LIMIT 50 OFFSET X) AS sub ON activities.id = sub.id`).
   - Reduced deep pagination database execution time on offset 6,000 from **181.5 ms down to 3.1 ms (60x faster)**.
 - **HAProxy Gateway Connection Pool & Compression Tuning**:
-  - Increased HAProxy `maxconn` and set `http-reuse aggressive` in [haproxy.dev.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/vue/haproxy.dev.cfg), [haproxy.prod.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/vue/haproxy.prod.cfg), and [production/gateway/haproxy.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/haproxy.cfg).
+  - Increased HAProxy `maxconn` and set `http-reuse aggressive` in [haproxy.dev.cfg](file://./vue/haproxy.dev.cfg), [haproxy.prod.cfg](file://./vue/haproxy.prod.cfg), and [production/gateway/haproxy.cfg](file://./production/gateway/haproxy.cfg).
   - Configured backend servers with `pool-max-conn` and connection pooling (`maxconn 2000 pool-max-conn 1000 pool-purge-delay 5s` for API / Auth FastHTTP, and `maxconn 1000 pool-max-conn 500` for Auth).
   - Enabled Gzip compression (`compression algo gzip`) for JSON payloads across all environments.
-  - Tuned `DB_MAX_OPEN_CONNS: 350`, `DB_MAX_IDLE_CONNS: 100`, and `GIN_MODE: release` in [docker-compose.yml](file:///Users/xicond/Workspace/www/logistic_bgs/docker-compose.yml).
+  - Tuned `DB_MAX_OPEN_CONNS: 350`, `DB_MAX_IDLE_CONNS: 100`, and `GIN_MODE: release` in [docker-compose.yml](file://./docker-compose.yml).
 - **Benchmark & Load Test Results**:
   - `GET /api/v1/activities?page=1&limit=50`: isolated request latency dropped to **16 ms** (down from 70-100 ms).
   - Page 100 deep offset request latency dropped to **34 ms** (down from 200+ ms).
@@ -55,12 +443,12 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Quotation: Struct-Level MinValueTier <= MaxValueTier Validation ([gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/validator/validator.go](./gin/pkg/validator/validator.go), [gin/pkg/handlers/quotation_validation_test.go](./gin/pkg/handlers/quotation_validation_test.go))
 - **Struct-Level Validation**:
-  - Implemented `quotationPricingItemValidation(sl validator.StructLevel)` in [quotation.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/quotation.go) to validate `MinValueTier <= MaxValueTier` whenever both tiers are provided (non-null).
+  - Implemented `quotationPricingItemValidation(sl validator.StructLevel)` in [quotation.go](file://./gin/pkg/handlers/quotation.go) to validate `MinValueTier <= MaxValueTier` whenever both tiers are provided (non-null).
   - Exempted `progressive_val_per_base` matrix where `min_value_tier` represents base limit threshold and `max_value_tier` represents block interval.
   - Implemented `RegisterCustomValidators(v *validator.Validate)` and registered with singleton validator during `init()`.
-  - Re-exported `Validate` and `StructLevel` type aliases in [validator.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/validator/validator.go) and added support for `gtefield` and `ltefield` error messages with dual key mapping (`max_value_tier` and `MaxValueTier`).
+  - Re-exported `Validate` and `StructLevel` type aliases in [validator.go](file://./gin/pkg/validator/validator.go) and added support for `gtefield` and `ltefield` error messages with dual key mapping (`max_value_tier` and `MaxValueTier`).
 - **Verification**:
-  - Added [quotation_validation_test.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/quotation_validation_test.go) testing tier validity, inversion rejection, single/both null handling, progressive matrix allowance, and nested `QuotationRequest` validation.
+  - Added [quotation_validation_test.go](file://./gin/pkg/handlers/quotation_validation_test.go) testing tier validity, inversion rejection, single/both null handling, progressive matrix allowance, and nested `QuotationRequest` validation.
   - `go test -v ./pkg/handlers -run TestQuotationPricingItemValidation`: PASS.
   - `go test ./apps/server/...`: PASS.
   - `go test ./e2e/...`: PASS.
@@ -68,17 +456,17 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Security & Financial Integrity: Negative Quantity, Billable Weight & GrandTotal Validation Hardening ([gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/quotation_excel.go](./gin/pkg/services/quotation_excel.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/invoice.go](./gin/pkg/services/invoice.go), [gin/pkg/handlers/invoice.go](./gin/pkg/handlers/invoice.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go))
 - **Parser & Input Boundary Clamping**:
-  - Hardened `parseFloat` in [activity.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/activity.go) and [quotation_excel.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/quotation_excel.go) to strictly reject or clamp negative numbers (`if v < 0 { return 0.0 }`).
+  - Hardened `parseFloat` in [activity.go](file://./gin/pkg/services/activity.go) and [quotation_excel.go](file://./gin/pkg/services/quotation_excel.go) to strictly reject or clamp negative numbers (`if v < 0 { return 0.0 }`).
   - Added non-negative bounding using `math.Max(0.0, ...)` for `WeightNetto`, `WeightGross`, `Box`, and `ValueUSD` in `ActivityService.Create` and `ActivityService.Update`.
   - Clamped `minTier`, `maxTier`, and `rate` in quotation Excel import routes.
-  - Clamped `FlexFloat` custom JSON deserializer in [quotation.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/quotation.go) so negative numeric inputs default cleanly to 0.0.
+  - Clamped `FlexFloat` custom JSON deserializer in [quotation.go](file://./gin/pkg/handlers/quotation.go) so negative numeric inputs default cleanly to 0.0.
 - **Chargeable Weight & GrandTotal Assertions**:
-  - Hardened `computeChargeableWeight` in [proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/proforma.go) to ensure all calculated billable weights are strictly `>= 0.0`.
-  - Added `ErrInvoiceNegativeGrandTotal = errors.New("invoice grand total must be strictly non-negative")` in [invoice.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/invoice.go).
+  - Hardened `computeChargeableWeight` in [proforma.go](file://./gin/pkg/services/proforma.go) to ensure all calculated billable weights are strictly `>= 0.0`.
+  - Added `ErrInvoiceNegativeGrandTotal = errors.New("invoice grand total must be strictly non-negative")` in [invoice.go](file://./gin/pkg/services/invoice.go).
   - Enforced assertion in `InvoiceService.GenerateFromProforma` and `CreateInvoice` requiring `grandTotal >= 0` and `grandTotalIDR >= 0`.
-  - Mapped `ErrInvoiceNegativeGrandTotal` to HTTP 400 Bad Request in [invoice.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/invoice.go).
+  - Mapped `ErrInvoiceNegativeGrandTotal` to HTTP 400 Bad Request in [invoice.go](file://./gin/pkg/handlers/invoice.go).
 - **Unit & E2E Verification**:
-  - Added [non_negative_validation_test.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/non_negative_validation_test.go) verifying `parseFloat` negative clamping, `computeChargeableWeight` non-negative assertions, and negative invoice rejection.
+  - Added [non_negative_validation_test.go](file://./gin/pkg/services/non_negative_validation_test.go) verifying `parseFloat` negative clamping, `computeChargeableWeight` non-negative assertions, and negative invoice rejection.
   - `go test ./pkg/services/...`: PASS (100% pass across all unit tests).
   - `go test ./apps/server/...`: PASS (100% pass across all HTTP endpoints).
   - `go test ./e2e/...`: PASS (100% pass across all end-to-end flows).
@@ -86,7 +474,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Commodities: Dropdown Lookup In-Memory Caching & Latency Optimization ([gin/pkg/services/commodity.go](./gin/pkg/services/commodity.go))
 - **In-Memory Cache & Sub-Millisecond Search**:
-  - Implemented thread-safe in-memory caching (`sync.RWMutex`) with a 10-minute TTL in [commodity.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/commodity.go) for the 37 seeded master commodities.
+  - Implemented thread-safe in-memory caching (`sync.RWMutex`) with a 10-minute TTL in [commodity.go](file://./gin/pkg/services/commodity.go) for the 37 seeded master commodities.
   - Eliminated redundant `WHERE deleted_at IS NULL` GORM duplication on `gorm.DeletedAt`.
   - Added fast in-memory substring filtering (`strings.Contains(strings.ToLower(c.Nama), searchTerm)`) to avoid hitting the database connection pool entirely when opening dropdowns or typing search queries.
   - Benchmark result: `/api/v1/commodities` dropped from ~320ms down to **~4ms - 11ms** (< 0.012s).
@@ -96,14 +484,14 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Workspace Microservice Decoupling & Latency Optimization ([gin/apps/auth/router.go](./gin/apps/auth/router.go), [gin/apps/server/router.go](./gin/apps/server/router.go), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/user.go](./gin/pkg/services/user.go), [gin/pkg/services/rbac.go](./gin/pkg/services/rbac.go), [vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](./vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [vue/nginx.dev.conf](./vue/nginx.dev.conf), [vue/nginx.prod.conf](./vue/nginx.prod.conf))
 - **Decoupled Auth & RBAC Workspace Separation**:
-  - Migrated `/api/v1/users*`, `/api/v1/roles*`, `/api/v1/permissions*`, `/api/v1/role-permissions*`, and `/api/v1/user-roles*` routes into [apps/auth/router.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps/auth/router.go).
-  - Cleaned up [apps/server/router.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps/server/router.go) by removing `UserService`, `RBACService`, and associated routes so `apps/server` exclusively handles logistics business logic (`clients`, `quotations`, `activities`, `proforma`, `invoices`, `commodities`).
-  - Updated API Gateway and reverse proxy configurations ([vue/haproxy.dev.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](file:///Users/xicond/Workspace/www/logistic_bgs/production/gateway/haproxy.cfg), [vue/nginx.dev.conf](file:///Users/xicond/Workspace/www/logistic_bgs/vue/nginx.dev.conf), [vue/nginx.prod.conf](file:///Users/xicond/Workspace/www/logistic_bgs/vue/nginx.prod.conf)) to route all `/api/v1/auth/`, `/api/v1/users`, `/api/v1/roles`, `/api/v1/permissions`, `/api/v1/role-permissions`, `/api/v1/user-roles` to the `auth:8081` microservice backend.
+  - Migrated `/api/v1/users*`, `/api/v1/roles*`, `/api/v1/permissions*`, `/api/v1/role-permissions*`, and `/api/v1/user-roles*` routes into [apps/auth/router.go](file://./gin/apps/auth/router.go).
+  - Cleaned up [apps/server/router.go](file://./gin/apps/server/router.go) by removing `UserService`, `RBACService`, and associated routes so `apps/server` exclusively handles logistics business logic (`clients`, `quotations`, `activities`, `proforma`, `invoices`, `commodities`).
+  - Updated API Gateway and reverse proxy configurations ([vue/haproxy.dev.cfg](file://./vue/haproxy.dev.cfg), [vue/haproxy.prod.cfg](file://./vue/haproxy.prod.cfg), [production/gateway/haproxy.cfg](file://./production/gateway/haproxy.cfg), [vue/nginx.dev.conf](file://./vue/nginx.dev.conf), [vue/nginx.prod.conf](file://./vue/nginx.prod.conf)) to route all `/api/v1/auth/`, `/api/v1/users`, `/api/v1/roles`, `/api/v1/permissions`, `/api/v1/role-permissions`, `/api/v1/user-roles` to the `auth:8081` microservice backend.
   - Relocated RBAC and User router test suites into `gin/apps/auth/router_test.go` and verified 404 decoupling on `apps/server`.
 - **Latency & Database Connection Pool Optimizations**:
   - Investigated latency spikes (up to 936ms on `/clients`, 783ms on `/users`, 623ms on `/roles`):
     - **Idle Connection Teardown**: `sqlDB.SetConnMaxIdleTime` was configured to 5 minutes, closing idle connections and incurring ~200-350ms TCP handshake, PostgreSQL auth, and prepared statement caching overhead on subsequent requests. Increased idle timeout to 15 minutes.
-    - **Permission Cache TTL**: `UserHasPermission` cache TTL in [database.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/database/database.go) was extended from 60 seconds to 5 minutes with reactive cache invalidation (`InvalidateUserPermissionCache`) across role and user-role mutations in [rbac.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/rbac.go) and [user.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/user.go).
+    - **Permission Cache TTL**: `UserHasPermission` cache TTL in [database.go](file://./gin/pkg/database/database.go) was extended from 60 seconds to 5 minutes with reactive cache invalidation (`InvalidateUserPermissionCache`) across role and user-role mutations in [rbac.go](file://./gin/pkg/services/rbac.go) and [user.go](file://./gin/pkg/services/user.go).
     - **Concurrent Query Execution**: Parallelized `Count` and `Find` in `UserService.List` using `sync.WaitGroup` with GORM connection pooling.
     - **HAProxy HTTP Connection Reuse**: Configured `http-reuse safe` in HAProxy to maintain persistent backend connection pools.
   - End-to-end benchmark results:
@@ -117,13 +505,13 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Proforma: Max 31-Day Date Range Validation ([gin/pkg/validator/validator.go](./gin/pkg/validator/validator.go), [gin/pkg/models/proforma.go](./gin/pkg/models/proforma.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/handlers/proforma.go](./gin/pkg/handlers/proforma.go), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
 - **Backend Validation & Constraints**:
-  - Implemented custom validator rule `date_max_days_field` in [gin/pkg/validator/validator.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/validator/validator.go) comparing date fields against reference fields (e.g., `date_max_days_field=StartDate:31`) and returning descriptive error messages.
-  - Added tag `date_max_days_field=StartDate:31` to `ProformaFilter.DueDate` in [gin/pkg/models/proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/models/proforma.go).
-  - Enforced `ErrProformaDateRangeExceeded` check in [gin/pkg/services/proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/proforma.go) for both `Generate()` and `GenerateExcel()`.
-  - Added handler fallback for `end_date` query alias in [gin/pkg/handlers/proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/handlers/proforma.go) and mapped `ErrProformaDateRangeExceeded` to 400 Bad Request with field-level validation error format.
+  - Implemented custom validator rule `date_max_days_field` in [gin/pkg/validator/validator.go](file://./gin/pkg/validator/validator.go) comparing date fields against reference fields (e.g., `date_max_days_field=StartDate:31`) and returning descriptive error messages.
+  - Added tag `date_max_days_field=StartDate:31` to `ProformaFilter.DueDate` in [gin/pkg/models/proforma.go](file://./gin/pkg/models/proforma.go).
+  - Enforced `ErrProformaDateRangeExceeded` check in [gin/pkg/services/proforma.go](file://./gin/pkg/services/proforma.go) for both `Generate()` and `GenerateExcel()`.
+  - Added handler fallback for `end_date` query alias in [gin/pkg/handlers/proforma.go](file://./gin/pkg/handlers/proforma.go) and mapped `ErrProformaDateRangeExceeded` to 400 Bad Request with field-level validation error format.
   - Added unit tests in `gin/pkg/validator/validator_test.go` and `gin/pkg/services/proforma_test.go`.
 - **Frontend Validation & Date Picker Restriction**:
-  - In [vue/src/components/ProformaInvoice.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ProformaInvoice.vue), added `isValidDateRange` helper enforcing start and end date span <= 31 days.
+  - In [vue/src/components/ProformaInvoice.vue](file://./vue/src/components/ProformaInvoice.vue), added `isValidDateRange` helper enforcing start and end date span <= 31 days.
   - Integrated `:disabled-date`, `@calendar-change`, and `@visible-change` on `el-date-picker` to restrict interactive date selection beyond 31 days once a date is selected.
   - Enforced validation checks on `handleDateRangeChange`, `handleGenerate`, `exportToExcel`, initial route params, and route query watchers with error notification (`Rentang tanggal (start date - end date) maksimal 31 hari`).
 - **Verification**:
@@ -133,7 +521,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Proforma: Dynamic Charges Aggregation for Filter Without Client ID & System-wide Pagination Standards ([gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [vue/src/components/ActivityManagement.vue](./vue/src/components/ActivityManagement.vue), [vue/src/components/InvoiceManagement.vue](./vue/src/components/InvoiceManagement.vue), [vue/src/components/RoleManagement.vue](./vue/src/components/RoleManagement.vue), [vue/src/components/ClientManagement.vue](./vue/src/components/ClientManagement.vue), [vue/src/components/UserManagement.vue](./vue/src/components/UserManagement.vue), [vue/src/components/RbacManagement.vue](./vue/src/components/RbacManagement.vue))
 - **Proforma 2-Column Charges Aggregation Without Client ID**:
-  - In [proforma.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/proforma.go), when `filter.ClientID == nil || *filter.ClientID == 0`:
+  - In [proforma.go](file://./gin/pkg/services/proforma.go), when `filter.ClientID == nil || *filter.ClientID == 0`:
     - Dynamic charges are condensed into exactly 2 columns:
       1. `"Base Charge"`: sum of charges where `chargeName.toLowerCase().startsWith("base") || chargeName.toLowerCase() === "charge"`.
       2. `"Insurance"`: sum of charges where `chargeName.toLowerCase().includes("insurance")`.
@@ -142,10 +530,10 @@ All notable changes to the Logistic BGS project will be documented in this file.
     - Both the web table and the backend Excel export (`/api/v1/proforma/report`) automatically reflect the 2-column structure with full summary footer (Subtotal, VAT 1.1%, VAT 11%, Grand Total, and dual IDR conversions).
     - Added unit test `TestProformaService_NoClientID_TwoColumnsOnly` verifying column count, row totals, and Excel generation.
 - **Proforma Page Sizes**:
-  - In [ProformaInvoice.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ProformaInvoice.vue), set page sizes to strictly `[25, 50, -1]` (25/page, 50/page, All).
+  - In [ProformaInvoice.vue](file://./vue/src/components/ProformaInvoice.vue), set page sizes to strictly `[25, 50, -1]` (25/page, 50/page, All).
   - Configured custom dropdown popper styling and `.is-all-selected` to render `-1` cleanly as "All".
 - **System-wide Pagination Standards Across All Vue Components**:
-  - Across all 8 table management components ([ProformaInvoice.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ProformaInvoice.vue), [QuotationManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/QuotationManagement.vue), [ActivityManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ActivityManagement.vue), [InvoiceManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/InvoiceManagement.vue), [RoleManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/RoleManagement.vue), [ClientManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/ClientManagement.vue), [UserManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/UserManagement.vue), [RbacManagement.vue](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/components/RbacManagement.vue)):
+  - Across all 8 table management components ([ProformaInvoice.vue](file://./vue/src/components/ProformaInvoice.vue), [QuotationManagement.vue](file://./vue/src/components/QuotationManagement.vue), [ActivityManagement.vue](file://./vue/src/components/ActivityManagement.vue), [InvoiceManagement.vue](file://./vue/src/components/InvoiceManagement.vue), [RoleManagement.vue](file://./vue/src/components/RoleManagement.vue), [ClientManagement.vue](file://./vue/src/components/ClientManagement.vue), [UserManagement.vue](file://./vue/src/components/UserManagement.vue), [RbacManagement.vue](file://./vue/src/components/RbacManagement.vue)):
     - Enforced min 10/page, max 50/page (`:page-sizes="[10, 20, 50]"`). Removed options `100`, `200`, `500`.
     - Added dynamic layout computation: when total items <= page size (single page), all navigation controls (page numbers `pager`, Goto `jumper`, as well as `first`, `prev`, `next`, `last`) are completely hidden, leaving only `total` and `sizes` (or empty on mobile without sizes).
 - **Verification**:
@@ -164,10 +552,10 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Performance: Integrate W-TinyLFU Memory Caching via `dgraph-io/ristretto` ([gin/pkg/services/holiday.go](./gin/pkg/services/holiday.go), [gin/pkg/services/exchange_rate.go](./gin/pkg/services/exchange_rate.go), [gin/pkg/go.mod](./gin/pkg/go.mod))
 - **W-TinyLFU In-Memory Caching for Holidays**:
-  - Replaced ad-hoc sync.RWMutex holiday cache in [holiday.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/holiday.go) with `dgraph-io/ristretto` configured with `NumCounters: 30000`, `MaxCost: 5000` (sized for ~2-3 months of active items), and automatic eviction.
+  - Replaced ad-hoc sync.RWMutex holiday cache in [holiday.go](file://./gin/pkg/services/holiday.go) with `dgraph-io/ristretto` configured with `NumCounters: 30000`, `MaxCost: 5000` (sized for ~2-3 months of active items), and automatic eviction.
   - Retained `InvalidateHolidayCache()` to purge cached holiday maps whenever holidays are updated or deleted.
 - **W-TinyLFU Layer for Exchange Rates**:
-  - Integrated Ristretto cache into [exchange_rate.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/exchange_rate.go) with 24-hour TTL per rate entry and instant O(1) L1 access, mitigating GC pressure and zeroing database query overhead during repeated proforma generations.
+  - Integrated Ristretto cache into [exchange_rate.go](file://./gin/pkg/services/exchange_rate.go) with 24-hour TTL per rate entry and instant O(1) L1 access, mitigating GC pressure and zeroing database query overhead during repeated proforma generations.
 - **Verification**:
   - Ran unit tests across `services` and `server`: `TestExchangeRate` and `TestProforma` pass 100% (PASS).
 
@@ -1495,7 +1883,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
   - Custom Rule `date_gte_field`, `date_gt_field`, `date_lte_field`: Relative date cross-field comparisons (e.g. `due_date >= start_date`) supporting struct field names, json keys, and form tag keys.
   - Custom Rule `date_min`, `date_max`: Absolute date limit validations (`YYYY-MM-DD`).
   - Custom Rule `db_exists=table.column`: High-performance database foreign key existence verification for uint IDs, pointer uints, and slices (`dive,db_exists=...`), with cached soft-delete check (`tableHasDeletedAt`) respecting GORM `deleted_at IS NULL`.
-  - Normalized error response builder adhering strictly to [SPECIFICATION.md](file:///Users/xicond/Workspace/www/logistic_bgs/SPECIFICATION.md) format: `{"status": false, "message": "Validation failed", "errors": {"field": ["msg"]}}`.
+  - Normalized error response builder adhering strictly to [SPECIFICATION.md](file://./SPECIFICATION.md) format: `{"status": false, "message": "Validation failed", "errors": {"field": ["msg"]}}`.
   - Context DB propagation (`WithDB(ctx, db)`) and automatic database connection hookup in `pkg/database/database.go`.
 - **Model & Handler Rules Migration**:
   - **Activity Module**: Tagged `CreateActivityRequest` and `UpdateActivityRequest` with `min=1,max=100` string lengths, `gte=0` numeric weights/quantities, `date`, `date_gte_field=Start`, and `omitempty,db_exists=clients.client_id` allowing null/empty client IDs when unassigned. Replaced manual checks in `pkg/handlers/activity.go` with `validator.ValidateStruct`.

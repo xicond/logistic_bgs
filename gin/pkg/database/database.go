@@ -2,22 +2,265 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/redis"
 	"logistic_bgs/pkg/validator"
 
 	"github.com/glebarez/sqlite"
+	"github.com/sony/gobreaker"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
+	"gorm.io/plugin/dbresolver"
 )
+
+// DBBreaker is the global database circuit breaker instance to prevent cascading failures
+// when the underlying database experiences downtime or connection saturation.
+var DBBreaker *gobreaker.CircuitBreaker
+
+func init() {
+	InitCircuitBreaker()
+}
+
+// InitCircuitBreaker initializes the PostgreSQL connection circuit breaker with
+// threshold-based tripping, half-open trial concurrency limits, and intelligent
+// error classification distinguishing system infrastructure failures from business logic errors.
+func InitCircuitBreaker() {
+	var st gobreaker.Settings
+	st.Name = "PostgresConnectionBreaker"
+	st.MaxRequests = 3             // Jumlah request yang diizinkan saat setengah terbuka (half-open)
+	st.Interval = 10 * time.Second // Jangka waktu clearing counts di state closed
+	st.Timeout = 30 * time.Second  // Durasi state open sebelum mencoba masuk ke half-open
+
+	// Kustomisasi kapan breaker harus TRIP (Open)
+	st.ReadyToTrip = func(counts gobreaker.Counts) bool {
+		// Trip jika persentase kegagalan melebihi 50% dengan minimal 5 request
+		failureRatio := float64(counts.TotalFailures) / float64(counts.Requests)
+		return counts.Requests >= 5 && failureRatio >= 0.5
+	}
+
+	// Filter error apa saja yang dianggap kegagalan sistem oleh breaker
+	st.IsSuccessful = func(err error) bool {
+		if err == nil {
+			return true
+		}
+
+		// Jika error mengandung indikator "too many clients" atau "connection refused", jangan anggap sukses
+		errStr := err.Error()
+		if strings.Contains(errStr, "too many clients already") ||
+			strings.Contains(errStr, "connection refused") ||
+			strings.Contains(errStr, "connection reset by peer") ||
+			strings.Contains(errStr, "broken pipe") {
+			return false
+		}
+
+		// Error bisnis standar (misal: record not found, duplicate key) tetap dianggap sukses secara infrastruktur database
+		if errors.Is(err, gorm.ErrRecordNotFound) ||
+			errors.Is(err, gorm.ErrDuplicatedKey) ||
+			errors.Is(err, gorm.ErrForeignKeyViolated) ||
+			errors.Is(err, gorm.ErrCheckConstraintViolated) ||
+			errors.Is(err, context.Canceled) {
+			return true
+		}
+
+		return err == nil
+	}
+
+	st.OnStateChange = func(name string, from gobreaker.State, to gobreaker.State) {
+		log.Printf("[WARN] [CircuitBreaker] %s state changed from %s to %s", name, from, to)
+	}
+
+	DBBreaker = gobreaker.NewCircuitBreaker(st)
+}
+
+// CircuitBreakerPlugin is a GORM plugin that wraps all query execution callbacks
+// (create, query, update, delete, row, raw) and transaction beginners within a CircuitBreaker.
+type CircuitBreakerPlugin struct {
+	cb *gobreaker.CircuitBreaker
+}
+
+// NewCircuitBreakerPlugin creates a GORM plugin wrapping queries with the circuit breaker.
+// If cb is nil, it falls back to the global DBBreaker.
+func NewCircuitBreakerPlugin(cb *gobreaker.CircuitBreaker) *CircuitBreakerPlugin {
+	return &CircuitBreakerPlugin{cb: cb}
+}
+
+// Name returns the unique identifier for the GORM plugin.
+func (p *CircuitBreakerPlugin) Name() string {
+	return "gorm:circuit_breaker"
+}
+
+// Initialize registers circuit breaker wrappers across all GORM execution callbacks and ConnPool.
+func (p *CircuitBreakerPlugin) Initialize(db *gorm.DB) error {
+	getBreaker := func() *gobreaker.CircuitBreaker {
+		if p.cb != nil {
+			return p.cb
+		}
+		return DBBreaker
+	}
+
+	wrap := func(original func(*gorm.DB)) func(*gorm.DB) {
+		return func(d *gorm.DB) {
+			if d.Error != nil {
+				return
+			}
+			cb := getBreaker()
+			if cb == nil {
+				original(d)
+				return
+			}
+
+			_, err := cb.Execute(func() (any, error) {
+				original(d)
+				return nil, d.Error
+			})
+
+			if err != nil && d.Error == nil {
+				_ = d.AddError(err)
+			}
+		}
+	}
+
+	// 1. Create callback
+	if orig := db.Callback().Create().Get("gorm:create"); orig != nil {
+		if err := db.Callback().Create().Replace("gorm:create", wrap(orig)); err != nil {
+			return err
+		}
+	}
+
+	// 2. Query callback
+	if orig := db.Callback().Query().Get("gorm:query"); orig != nil {
+		if err := db.Callback().Query().Replace("gorm:query", wrap(orig)); err != nil {
+			return err
+		}
+	}
+
+	// 3. Update callback
+	if orig := db.Callback().Update().Get("gorm:update"); orig != nil {
+		if err := db.Callback().Update().Replace("gorm:update", wrap(orig)); err != nil {
+			return err
+		}
+	}
+
+	// 4. Delete callback
+	if orig := db.Callback().Delete().Get("gorm:delete"); orig != nil {
+		if err := db.Callback().Delete().Replace("gorm:delete", wrap(orig)); err != nil {
+			return err
+		}
+	}
+
+	// 5. Row callback
+	if orig := db.Callback().Row().Get("gorm:row"); orig != nil {
+		if err := db.Callback().Row().Replace("gorm:row", wrap(orig)); err != nil {
+			return err
+		}
+	}
+
+	// 6. Raw callback
+	if orig := db.Callback().Raw().Get("gorm:raw"); orig != nil {
+		if err := db.Callback().Raw().Replace("gorm:raw", wrap(orig)); err != nil {
+			return err
+		}
+	}
+
+	// 7. Wrap ConnPool to protect BeginTx / explicit transactions
+	if db.ConnPool != nil {
+		if _, alreadyWrapped := db.ConnPool.(*circuitBreakerConnPool); !alreadyWrapped {
+			db.ConnPool = &circuitBreakerConnPool{
+				ConnPool:   db.ConnPool,
+				getBreaker: getBreaker,
+			}
+			if db.Statement != nil {
+				db.Statement.ConnPool = db.ConnPool
+			}
+		}
+	}
+
+	return nil
+}
+
+type circuitBreakerConnPool struct {
+	gorm.ConnPool
+	getBreaker func() *gobreaker.CircuitBreaker
+}
+
+// BeginTx intercepts explicit transaction starts (db.Begin / db.Transaction) with the circuit breaker.
+func (p *circuitBreakerConnPool) BeginTx(ctx context.Context, opt *sql.TxOptions) (gorm.ConnPool, error) {
+	cb := p.getBreaker()
+	if cb == nil {
+		if beginner, ok := p.ConnPool.(gorm.ConnPoolBeginner); ok {
+			return beginner.BeginTx(ctx, opt)
+		}
+		if beginner, ok := p.ConnPool.(gorm.TxBeginner); ok {
+			return beginner.BeginTx(ctx, opt)
+		}
+		return nil, gorm.ErrInvalidTransaction
+	}
+
+	var res gorm.ConnPool
+	_, err := cb.Execute(func() (any, error) {
+		if beginner, ok := p.ConnPool.(gorm.ConnPoolBeginner); ok {
+			var bErr error
+			res, bErr = beginner.BeginTx(ctx, opt)
+			return nil, bErr
+		}
+		if beginner, ok := p.ConnPool.(gorm.TxBeginner); ok {
+			var bErr error
+			res, bErr = beginner.BeginTx(ctx, opt)
+			return nil, bErr
+		}
+		return nil, gorm.ErrInvalidTransaction
+	})
+	if err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// GetDBConn implements gorm.GetDBConnector so db.DB() continues to return the underlying *sql.DB.
+func (p *circuitBreakerConnPool) GetDBConn() (*sql.DB, error) {
+	if connector, ok := p.ConnPool.(gorm.GetDBConnector); ok {
+		return connector.GetDBConn()
+	}
+	if sqldb, ok := p.ConnPool.(*sql.DB); ok {
+		return sqldb, nil
+	}
+	return nil, gorm.ErrInvalidDB
+}
+
+func (p *circuitBreakerConnPool) SetMaxOpenConns(n int) {
+	if s, ok := p.ConnPool.(interface{ SetMaxOpenConns(int) }); ok {
+		s.SetMaxOpenConns(n)
+	}
+}
+
+func (p *circuitBreakerConnPool) SetMaxIdleConns(n int) {
+	if s, ok := p.ConnPool.(interface{ SetMaxIdleConns(int) }); ok {
+		s.SetMaxIdleConns(n)
+	}
+}
+
+func (p *circuitBreakerConnPool) SetConnMaxLifetime(d time.Duration) {
+	if s, ok := p.ConnPool.(interface{ SetConnMaxLifetime(time.Duration) }); ok {
+		s.SetConnMaxLifetime(d)
+	}
+}
+
+func (p *circuitBreakerConnPool) SetConnMaxIdleTime(d time.Duration) {
+	if s, ok := p.ConnPool.(interface{ SetConnMaxIdleTime(time.Duration) }); ok {
+		s.SetConnMaxIdleTime(d)
+	}
+}
 
 // DBInstance encapsulates the GORM database connection wrapper
 // providing a thread-safe handle for queries and transactions.
@@ -106,13 +349,66 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 	sqlDB.SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeMinutes) * time.Minute)
 	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 
-	// Initialize database custom enum types before AutoMigrate runs
-	if err := initDatabaseEnums(db, cfg.DBDriver); err != nil {
+	// Apply circuit breaker plugin to protect all queries and transactions
+	if DBBreaker == nil {
+		InitCircuitBreaker()
+	}
+	if err := db.Use(NewCircuitBreakerPlugin(nil)); err != nil {
+		log.Printf("[WARN] [Database] Failed to register circuit breaker plugin: %v", err)
+	}
+
+	// Configure gorm.io/plugin/dbresolver for Read-Write separation.
+	// Allow running without replication initially: if no replicas are defined,
+	// the primary writer dialector acts as the single replica fallback so dbresolver
+	// functions smoothly and seamlessly without requiring replicas.
+	replicaDialectors, replicaMaxOpens := buildReplicaDialectors(cfg, gormDialector)
+	resolverCfg := dbresolver.Config{
+		Sources:           []gorm.Dialector{gormDialector},
+		Replicas:          replicaDialectors,
+		Policy:            dbresolver.RandomPolicy{},
+		TraceResolverMode: cfg.AppEnv == "development" || cfg.AppEnv == "test",
+	}
+
+	resolverPlugin := dbresolver.Register(resolverCfg).
+		SetMaxOpenConns(cfg.DBMaxOpenConns).
+		SetMaxIdleConns(cfg.DBMaxIdleConns).
+		SetConnMaxLifetime(time.Duration(cfg.DBConnMaxLifetimeMinutes) * time.Minute).
+		SetConnMaxIdleTime(5 * time.Minute)
+
+	if err := db.Use(resolverPlugin); err != nil {
+		log.Printf("[WARN] [Database] Failed to register dbresolver plugin: %v", err)
+	} else {
+		log.Printf("[INFO] [Database] dbresolver registered with %d replica(s)", len(replicaDialectors))
+	}
+
+	// Apply individual MaxOpenConns to each replica pool (if custom specified in DSN, otherwise master's DBMaxOpenConns)
+	poolIdx := 0
+	_ = resolverPlugin.Call(func(connPool gorm.ConnPool) error {
+		// Index 0 is the primary Source pool; subsequent pools are replicas in order
+		if poolIdx > 0 {
+			repIdx := poolIdx - 1
+			if repIdx < len(replicaMaxOpens) {
+				limit := replicaMaxOpens[repIdx]
+				if setter, ok := connPool.(interface{ SetMaxOpenConns(int) }); ok {
+					setter.SetMaxOpenConns(limit)
+				}
+			}
+		}
+		poolIdx++
+		return nil
+	})
+
+	// Register Read-After-Write and replication lag anomaly callbacks
+	registerReadAfterWriteCallbacks(db)
+
+	// Initialize database custom enum types, migrations, and indexes against primary writer
+	writerDB := db.Clauses(dbresolver.Write)
+	if err := initDatabaseEnums(writerDB, cfg.DBDriver); err != nil {
 		log.Printf("[WARN] [Database] Failed to initialize database enums: %v", err)
 	}
 
 	// Run auto migrations
-	if err := db.AutoMigrate(
+	if err := writerDB.AutoMigrate(
 		&models.User{},
 		&models.RefreshToken{},
 		&models.Client{},
@@ -135,22 +431,189 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 	}
 
 	// Safely clean up deprecated columns and migrate existing records
-	if err := runSchemaMigrations(db); err != nil {
+	if err := runSchemaMigrations(writerDB); err != nil {
 		log.Printf("[WARN] [Database] Schema migration encountered an issue: %v", err)
 	}
 
 	// Synchronize high-performance, partial, and compound database indexes
-	if err := syncDatabaseIndexes(db); err != nil {
+	if err := syncDatabaseIndexes(writerDB); err != nil {
 		log.Printf("[WARN] [Database] Index synchronization encountered an issue: %v", err)
 	}
 
 	instance := &DBInstance{DB: db}
 	validator.SetDefaultDB(db)
-	instance.SeedDefaultUser(context.Background())
-	instance.SeedRBAC(context.Background())
-	instance.SeedCommodities(context.Background())
+	initCtx := WithWriter(context.Background())
+	instance.SeedDefaultUser(initCtx)
+	instance.SeedRBAC(initCtx)
+	instance.SeedCommodities(initCtx)
 
 	return instance, nil
+}
+
+// parseReplicaDSN parses an individual replica DSN and extracts MaxOpenConns if specified.
+// Supported syntax within DSN:
+//   - URL query parameter: ?max_open_conns=50 or &max_open_conns=50 (also max_open, max_connections)
+//   - Key-value pair: max_open_conns=50
+//   - Semicolon suffix: ;max_open_conns=50
+//
+// If no max_open_conns is provided, it falls back to defaultMaxOpen (master setting).
+func parseReplicaDSN(rawDSN string, defaultMaxOpen int) (string, int) {
+	raw := strings.TrimSpace(rawDSN)
+	if raw == "" {
+		return "", defaultMaxOpen
+	}
+
+	maxOpen := defaultMaxOpen
+
+	// 1. URL format (e.g. postgres:// or postgresql://)
+	if strings.HasPrefix(raw, "postgres://") || strings.HasPrefix(raw, "postgresql://") {
+		if u, err := url.Parse(raw); err == nil {
+			q := u.Query()
+			for _, paramKey := range []string{"max_open_conns", "max_open", "max_connections"} {
+				if val := q.Get(paramKey); val != "" {
+					if n, err := strconv.Atoi(val); err == nil && n > 0 {
+						maxOpen = n
+					}
+					q.Del(paramKey)
+				}
+			}
+			u.RawQuery = q.Encode()
+			return u.String(), maxOpen
+		}
+	}
+
+	// 2. Semicolon suffix (e.g. "host=replica1 ...;max_open_conns=50")
+	if idx := strings.Index(raw, ";"); idx != -1 {
+		mainPart := strings.TrimSpace(raw[:idx])
+		extraPart := strings.TrimSpace(raw[idx+1:])
+		raw = mainPart
+		for _, part := range strings.Split(extraPart, ";") {
+			kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+			if len(kv) == 2 {
+				k := strings.ToLower(strings.TrimSpace(kv[0]))
+				if k == "max_open_conns" || k == "max_open" || k == "max_connections" {
+					if n, err := strconv.Atoi(strings.TrimSpace(kv[1])); err == nil && n > 0 {
+						maxOpen = n
+					}
+				}
+			}
+		}
+	}
+
+	// 3. Key-Value pairs (e.g. "host=replica1 port=5432 user=... max_open_conns=50")
+	parts := strings.Fields(raw)
+	var cleanParts []string
+	for _, p := range parts {
+		kv := strings.SplitN(p, "=", 2)
+		if len(kv) == 2 {
+			k := strings.ToLower(strings.TrimSpace(kv[0]))
+			if k == "max_open_conns" || k == "max_open" || k == "max_connections" {
+				if n, err := strconv.Atoi(strings.TrimSpace(kv[1])); err == nil && n > 0 {
+					maxOpen = n
+				}
+				continue // Strip custom parameter so PostgreSQL driver does not error on unknown option
+			}
+		}
+		cleanParts = append(cleanParts, p)
+	}
+
+	cleanDSN := strings.Join(cleanParts, " ")
+	return cleanDSN, maxOpen
+}
+
+// buildReplicaDialectors resolves read replica dialectors from configuration along with
+// their corresponding MaxOpenConns limits (per-replica custom or master fallback).
+// If no replica hosts or DSNs are specified, it returns the primary dialector as fallback
+// allowing graceful single-instance deployment without requiring replication initially.
+func buildReplicaDialectors(cfg *config.Config, primaryDialector gorm.Dialector) ([]gorm.Dialector, []int) {
+	var replicas []gorm.Dialector
+	var maxOpens []int
+	defaultMasterMax := cfg.DBMaxOpenConns
+
+	// 1. Direct DSNs (comma-separated)
+	if strings.TrimSpace(cfg.DBReplicaDSNs) != "" {
+		rawDSNs := strings.Split(cfg.DBReplicaDSNs, ",")
+		for _, raw := range rawDSNs {
+			cleanDSN, maxOpen := parseReplicaDSN(raw, defaultMasterMax)
+			if cleanDSN == "" {
+				continue
+			}
+			if cfg.DBDriver == "sqlite" {
+				replicas = append(replicas, sqlite.Open(cleanDSN))
+			} else {
+				replicas = append(replicas, postgres.Open(cleanDSN))
+			}
+			maxOpens = append(maxOpens, maxOpen)
+		}
+	}
+
+	// 2. Replica hosts (comma-separated host or host:port)
+	if len(replicas) == 0 && strings.TrimSpace(cfg.DBReplicaHosts) != "" {
+		hosts := strings.Split(cfg.DBReplicaHosts, ",")
+		for _, hostRaw := range hosts {
+			h := strings.TrimSpace(hostRaw)
+			if h == "" {
+				continue
+			}
+			port := cfg.DBPort
+			if strings.Contains(h, ":") {
+				parts := strings.SplitN(h, ":", 2)
+				h = parts[0]
+				port = parts[1]
+			}
+			dsn := fmt.Sprintf(
+				"host=%s user=%s password=%s dbname=%s port=%s sslmode=%s TimeZone=Asia/Jakarta",
+				h, cfg.DBUser, cfg.DBPassword, cfg.DBName, port, cfg.DBSSLMode,
+			)
+			replicas = append(replicas, postgres.Open(dsn))
+			maxOpens = append(maxOpens, defaultMasterMax)
+		}
+	}
+
+	// 3. Fallback when no replicas configured: use primary dialector and master max open conns
+	if len(replicas) == 0 {
+		replicas = append(replicas, primaryDialector)
+		maxOpens = append(maxOpens, defaultMasterMax)
+	}
+
+	return replicas, maxOpens
+}
+
+// registerReadAfterWriteCallbacks sets up callback handlers on Query, Row, Raw, Create, Update, Delete
+// to automatically intercept and prevent Replication Lag Anomalies by routing reads to the Primary / Writer DB.
+func registerReadAfterWriteCallbacks(db *gorm.DB) {
+	routeToWriterIfRequired := func(d *gorm.DB) {
+		if d.Statement != nil && d.Statement.Context != nil {
+			if ShouldRouteToWriter(d.Statement.Context) {
+				dbresolver.Write.ModifyStatement(d.Statement)
+			}
+		}
+	}
+
+	// Register on Query, Row, and Raw after gorm:db_resolver and before query execution
+	if cb := db.Callback().Query().Get("gorm:db_resolver"); cb != nil {
+		_ = db.Callback().Query().After("gorm:db_resolver").Before("gorm:query").
+			Register("gorm:read_after_write_query", routeToWriterIfRequired)
+	}
+	if cb := db.Callback().Row().Get("gorm:db_resolver"); cb != nil {
+		_ = db.Callback().Row().After("gorm:db_resolver").Before("gorm:row").
+			Register("gorm:read_after_write_row", routeToWriterIfRequired)
+	}
+	if cb := db.Callback().Raw().Get("gorm:db_resolver"); cb != nil {
+		_ = db.Callback().Raw().After("gorm:db_resolver").Before("gorm:raw").
+			Register("gorm:read_after_write_raw", routeToWriterIfRequired)
+	}
+
+	// Auto-track writes in request context
+	markContextAsWritten := func(d *gorm.DB) {
+		if d.Error == nil && d.Statement != nil && d.Statement.Context != nil {
+			MarkContextAsWritten(d.Statement.Context)
+		}
+	}
+
+	_ = db.Callback().Create().After("gorm:create").Register("gorm:raw_track_create", markContextAsWritten)
+	_ = db.Callback().Update().After("gorm:update").Register("gorm:raw_track_update", markContextAsWritten)
+	_ = db.Callback().Delete().After("gorm:delete").Register("gorm:raw_track_delete", markContextAsWritten)
 }
 
 // SeedDefaultUser checks if any user accounts exist in the database and creates
@@ -213,6 +676,7 @@ func (d *DBInstance) SeedRBAC(ctx context.Context) {
 		{Resource: "quotation", Action: "write", Slug: models.PermQuotationWrite},
 		{Resource: "quotation", Action: "delete", Slug: models.PermQuotationDelete},
 		{Resource: "quotation", Action: "import", Slug: models.PermQuotationImport},
+		{Resource: "quotation", Action: "admin", Slug: models.PermQuotationAdmin},
 		{Resource: "quotation", Action: "all", Slug: models.PermQuotationAll},
 		{Resource: "proforma", Action: "read", Slug: models.PermProformaRead},
 		{Resource: "proforma", Action: "generate", Slug: models.PermProformaGenerate},
@@ -379,12 +843,7 @@ func (d *DBInstance) UserHasActiveRole(ctx context.Context, userID uint) (bool, 
 
 	var count int64
 	err := d.DB.WithContext(ctx).Table("roles").
-		Where("EXISTS (?)",
-			d.DB.Table("user_roles").
-				Select("1").
-				Where("user_roles.role_id = roles.id").
-				Where("user_roles.user_id = ?", userID),
-		).
+		Where("EXISTS (SELECT 1 FROM user_roles WHERE user_roles.role_id = roles.id AND user_roles.user_id = ?)", userID).
 		Count(&count).Error
 	if err != nil {
 		return false, err
@@ -408,17 +867,7 @@ func (d *DBInstance) GetUserPermissions(ctx context.Context, userID uint) ([]str
 
 	var slugs []string
 	err := d.DB.WithContext(ctx).Table("permissions").
-		Where("EXISTS (?)",
-			d.DB.Table("role_permissions").
-				Select("1").
-				Where("role_permissions.permission_id = permissions.id").
-				Where("EXISTS (?)",
-					d.DB.Table("user_roles").
-						Select("1").
-						Where("user_roles.role_id = role_permissions.role_id").
-						Where("user_roles.user_id = ?", userID),
-				),
-		).
+		Where("EXISTS (SELECT 1 FROM role_permissions WHERE role_permissions.permission_id = permissions.id AND EXISTS (SELECT 1 FROM user_roles WHERE user_roles.role_id = role_permissions.role_id AND user_roles.user_id = ?))", userID).
 		Pluck("slug", &slugs).Error
 
 	if err != nil {
@@ -448,12 +897,7 @@ func (d *DBInstance) GetUserRoles(ctx context.Context, userID uint) ([]string, e
 
 	var roles []string
 	err := d.DB.WithContext(ctx).Table("roles").
-		Where("EXISTS (?)",
-			d.DB.Table("user_roles").
-				Select("1").
-				Where("user_roles.role_id = roles.id").
-				Where("user_roles.user_id = ?", userID),
-		).
+		Where("EXISTS (SELECT 1 FROM user_roles WHERE user_roles.role_id = roles.id AND user_roles.user_id = ?)", userID).
 		Pluck("name", &roles).Error
 
 	if err != nil {
@@ -467,29 +911,68 @@ func (d *DBInstance) GetUserRoles(ctx context.Context, userID uint) ([]string, e
 	return roles, nil
 }
 
-type permCacheItem struct {
-	slugs     map[string]struct{}
-	expiresAt time.Time
+// GetRolePermissions queries distinct permission slugs assigned to a specific role name.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - roleName: string unique role name (e.g. 'Admin', 'Staff').
+//
+// Returns:
+//   - []string: slice of distinct permission slug strings (never nil).
+//   - error: database query error if any.
+func (d *DBInstance) GetRolePermissions(ctx context.Context, roleName string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	var slugs []string
+	err := d.DB.WithContext(ctx).Table("permissions").
+		Joins("INNER JOIN role_permissions ON role_permissions.permission_id = permissions.id").
+		Joins("INNER JOIN roles ON roles.id = role_permissions.role_id").
+		Where("roles.name = ?", roleName).
+		Pluck("permissions.slug", &slugs).Error
+
+	if err != nil {
+		return nil, err
+	}
+
+	if slugs == nil {
+		slugs = make([]string, 0)
+	}
+
+	return slugs, nil
 }
 
-var (
-	userPermCacheMutex sync.RWMutex
-	userPermCache      = make(map[uint]permCacheItem)
-)
-
-// InvalidateUserPermissionCache removes cached permissions for a user, or all users if userID is 0.
-func InvalidateUserPermissionCache(userID uint) {
-	userPermCacheMutex.Lock()
-	defer userPermCacheMutex.Unlock()
-	if userID == 0 {
-		userPermCache = make(map[uint]permCacheItem)
-	} else {
-		delete(userPermCache, userID)
+// CheckUserActiveAndNotDeleted performs a fast count/exists query to verify that a user exists,
+// is active, and has not been soft-deleted.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - userID: uint user primary key.
+//
+// Returns:
+//   - bool: true if user is active and not deleted, false otherwise.
+//   - error: database query error if any.
+func (d *DBInstance) CheckUserActiveAndNotDeleted(ctx context.Context, userID uint) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
+
+	var exists int64
+	err := d.DB.WithContext(ctx).Table("users").
+		Where("id = ? AND is_active = true AND deleted_at IS NULL", userID).
+		Limit(1).
+		Count(&exists).Error
+
+	if err != nil {
+		return false, err
+	}
+
+	return exists > 0, nil
 }
 
 // UserHasPermission checks if a given user has been granted a specific permission slug.
-// Employs a thread-safe in-memory cache with TTL to eliminate repeated 3-table join queries.
+// Employs Redis role-permission caching with fallback to database.
 //
 // Params:
 //   - ctx: context.Context supporting cancellation signal from caller.
@@ -504,60 +987,35 @@ func (d *DBInstance) UserHasPermission(ctx context.Context, userID uint, slug st
 		return false, err
 	}
 
-	candidates := models.GetHierarchicalPermissionCandidates(slug)
-
-	// Check in-memory cache first
-	now := time.Now()
-	userPermCacheMutex.RLock()
-	cached, found := userPermCache[userID]
-	userPermCacheMutex.RUnlock()
-
-	if found && now.Before(cached.expiresAt) {
-		for _, cand := range candidates {
-			if _, ok := cached.slugs[cand]; ok {
-				return true, nil
-			}
-		}
-		return false, nil
-	}
-
-	// Cache miss or expired: fetch all permission slugs for this user in 1 query
-	var slugs []string
-	err := d.DB.WithContext(ctx).Table("permissions").
-		Where("EXISTS (?)",
-			d.DB.Table("role_permissions").
-				Select("1").
-				Where("role_permissions.permission_id = permissions.id").
-				Where("EXISTS (?)",
-					d.DB.Table("user_roles").
-						Select("1").
-						Where("user_roles.role_id = role_permissions.role_id").
-						Where("user_roles.user_id = ?", userID),
-				),
-		).
-		Pluck("slug", &slugs).Error
-
+	roles, err := d.GetUserRoles(ctx, userID)
 	if err != nil {
 		return false, err
 	}
 
-	slugMap := make(map[string]struct{}, len(slugs))
-	for _, s := range slugs {
-		slugMap[s] = struct{}{}
+	candidates := models.GetHierarchicalPermissionCandidates(slug)
+	candMap := make(map[string]struct{}, len(candidates))
+	for _, c := range candidates {
+		candMap[c] = struct{}{}
 	}
 
-	userPermCacheMutex.Lock()
-	userPermCache[userID] = permCacheItem{
-		slugs:     slugMap,
-		expiresAt: now.Add(5 * 60 * time.Second),
-	}
-	userPermCacheMutex.Unlock()
+	for _, role := range roles {
+		perms, _ := redis.GetRolePermissions(ctx, role)
+		if perms == nil {
+			dbPerms, err := d.GetRolePermissions(ctx, role)
+			if err != nil {
+				return false, err
+			}
+			_ = redis.SetRolePermissions(ctx, role, dbPerms, 24*time.Hour)
+			perms = dbPerms
+		}
 
-	for _, cand := range candidates {
-		if _, ok := slugMap[cand]; ok {
-			return true, nil
+		for _, p := range perms {
+			if _, ok := candMap[p]; ok {
+				return true, nil
+			}
 		}
 	}
+
 	return false, nil
 }
 
@@ -790,7 +1248,8 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 	matchRoutesSQL := `
 CREATE OR REPLACE FUNCTION match_quotation_routes_by_activity_ids(
     p_quotation_id BIGINT,
-    p_activity_ids BIGINT[]
+    p_activity_ids BIGINT[],
+    p_ignore_dates BOOLEAN DEFAULT FALSE
 )
 RETURNS TABLE (
     activity_id            BIGINT,
@@ -927,7 +1386,9 @@ BEGIN
           AND qr.deleted_at IS NULL
           AND is_commodity_match(q.commodity, a.category)
           AND (
-              COALESCE(a.start_date, a.due_date) IS NULL
+              p_ignore_dates
+              OR (LOWER(q.status) = 'accepted' AND q.validity_date IS NULL)
+              OR COALESCE(a.start_date, a.due_date) IS NULL
               OR (
                   (q.accepted_date IS NULL OR COALESCE(a.start_date, a.due_date)::date >= q.accepted_date::date)
                   AND (q.validity_date IS NULL OR COALESCE(a.start_date, a.due_date)::date <= q.validity_date)
@@ -992,6 +1453,10 @@ $$;
 		if err := tx.Exec(isCityMatchSQL).Error; err != nil {
 			log.Printf("[ERROR] failed to create is_city_match function: %v", err)
 			return fmt.Errorf("failed to create is_city_match function: %w", err)
+		}
+
+		if err := tx.Exec("DROP FUNCTION IF EXISTS match_quotation_routes_by_activity_ids(BIGINT, BIGINT[])").Error; err != nil {
+			log.Printf("[WARN] failed to drop 2-param match_quotation_routes_by_activity_ids: %v", err)
 		}
 
 		if err := tx.Exec(matchRoutesSQL).Error; err != nil {

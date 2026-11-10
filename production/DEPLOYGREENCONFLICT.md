@@ -36,7 +36,7 @@ Pada skenario ini, **klien lama (v1.x) dan klien baru (v2.x) tidak kompatibel ji
 ## 2. Langkah-Langkah Perubahan Kode (Version Bumping)
 
 ### Langkah 1: Naikkan Versi Frontend di `vue/package.json`
-Buka [`vue/package.json`](file:///Users/xicond/Workspace/www/logistic_bgs/vue/package.json) dan naikkan nomor versinya (misalnya dari `1.0.0` ke `2.0.0`):
+Buka [`vue/package.json`](file://./vue/package.json) dan naikkan nomor versinya (misalnya dari `1.0.0` ke `2.0.0`):
 ```json
 {
   "name": "logistic-bgs-vue",
@@ -44,20 +44,20 @@ Buka [`vue/package.json`](file:///Users/xicond/Workspace/www/logistic_bgs/vue/pa
   ...
 }
 ```
-> **Dampak:** Vite build akan menginjeksi konstanta `__APP_VERSION__ = "2.0.0"`. Axios request interceptor di [`vue/src/services/api.ts`](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/services/api.ts) otomatis menyematkan header `X-Client-Version: 2.0.0`, dan [`vue/src/main.ts`](file:///Users/xicond/Workspace/www/logistic_bgs/vue/src/main.ts) mencatat cookie `client_version=2.0.0`.
+> **Dampak:** Vite build akan menginjeksi konstanta `__APP_VERSION__ = "2.0.0"`. Axios request interceptor di [`vue/src/services/api.ts`](file://./vue/src/services/api.ts) otomatis menyematkan header `X-Client-Version: 2.0.0`, dan [`vue/src/main.ts`](file://./vue/src/main.ts) mencatat cookie `client_version=2.0.0`.
 
 ---
 
 ### Langkah 2: Naikkan Konstanta Versi di Golang Microservices
-Ubah konstanta `const AppVersion` di setiap workspace microservice di [`gin/apps`](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps):
+Ubah konstanta `const AppVersion` di setiap workspace microservice di [`gin/apps`](file://./gin/apps):
 
-1. **[`gin/apps/server/main.go`](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps/server/main.go):**
+1. **[`gin/apps/server/main.go`](file://./gin/apps/server/main.go):**
    ```go
    // Ubah dari "1.0.0" menjadi "2.0.0"
    const AppVersion = "2.0.0"
    ```
 
-2. **[`gin/apps/auth/main.go`](file:///Users/xicond/Workspace/www/logistic_bgs/gin/apps/auth/main.go):**
+2. **[`gin/apps/auth/main.go`](file://./gin/apps/auth/main.go):**
    ```go
    // Ubah dari "1.0.0" menjadi "2.0.0"
    const AppVersion = "2.0.0"

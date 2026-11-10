@@ -16,6 +16,7 @@ import (
 
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/tasks"
 
 	"github.com/xuri/excelize/v2"
 	"gorm.io/gorm"
@@ -65,7 +66,7 @@ var knownRouteCities = []string{
 	"Lampung", "Siantar", "Makasar", "Dumai", "Duri", "Sei Panas",
 	"Mendrisio", "Chennai", "Bangkok", "Nusa Tenggara Barat", "Riau",
 	"Mojokerto", "Yogyakarta", "Banyuwangi", "Sorong", "Bitung",
-	"Tanjung Perak", "Jailolo", "Morotai", "Timika", "Nunukan", "Kuta",
+	"Tanjung Perak", "Jailolo", "Morotai", "Timika", "Nunukan",
 	"Denpasar", "Pare Pare", "Sukoharjo", "Sukorejo",
 
 	"Hong Kong", "Singapore", "Dubai", "Zurich", "New Delhi", "China",
@@ -77,6 +78,7 @@ var districtCityMap = map[string]string{
 	"Sydney":         "Australia",
 	"Hong Kong":      "Hongkong",
 	"Sibolga":        "Medan",
+	"Kuta":           "Denpasar",
 	"KLN":            "Kuala Lumpur",
 	"UAE":            "Uni Emirat Arab",
 	"Tokyo":          "Japan",
@@ -429,6 +431,9 @@ func (s *activityServiceImpl) List(ctx context.Context, filter models.ActivityFi
 	} else {
 		countQuery := query.Session(&gorm.Session{})
 		if err := countQuery.Count(&total).Error; err != nil {
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				return nil, err
+			}
 			log.Printf("[ERROR] failed to count activities: %v", err)
 			return nil, fmt.Errorf("failed to count activities: %w", err)
 		}
@@ -451,6 +456,9 @@ func (s *activityServiceImpl) List(ctx context.Context, filter models.ActivityFi
 			Find(&items).Error
 
 		if findErr != nil {
+			if ctx.Err() != nil || errors.Is(findErr, context.Canceled) {
+				return nil, findErr
+			}
 			log.Printf("[ERROR] failed to query activities with deferred join: %v", findErr)
 			return nil, fmt.Errorf("failed to query activities: %w", findErr)
 		}
@@ -635,7 +643,16 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.ActivityRe
 	}
 
 	InvalidateActivityCountCache()
-	return s.GetByID(ctx, act.ID)
+	res, err := s.GetByID(ctx, act.ID)
+	if err == nil && res != nil {
+		if should, awbs := tasks.ShouldCrawlActivity(ctx, s.dbInstance, res); should {
+			debouncer := tasks.GetCargoTrackDebouncer()
+			for _, awb := range awbs {
+				debouncer.Trigger(res.ID, awb)
+			}
+		}
+	}
+	return res, err
 }
 
 // Update updates an existing activity record.
@@ -865,7 +882,16 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.A
 	}
 
 	InvalidateActivityCountCache()
-	return s.GetByID(ctx, id)
+	res, err := s.GetByID(ctx, id)
+	if err == nil && res != nil {
+		if should, awbs := tasks.ShouldCrawlActivity(ctx, s.dbInstance, res); should {
+			debouncer := tasks.GetCargoTrackDebouncer()
+			for _, awb := range awbs {
+				debouncer.Trigger(res.ID, awb)
+			}
+		}
+	}
+	return res, err
 }
 
 // Delete performs a GORM soft deletion on the activity record.
@@ -929,8 +955,42 @@ func getCell(row []string, col int) string {
 }
 
 // parseFloat safely converts string to float64, clamping negative values to 0.0 to prevent negative quantities/weights/rates.
+// Correctly handles both US format (1,234,567.89) and Indonesian/European format (1.234.567,89).
 func parseFloat(s string) float64 {
-	clean := strings.ReplaceAll(strings.TrimSpace(s), ",", "")
+	clean := strings.TrimSpace(s)
+	if clean == "" {
+		return 0.0
+	}
+
+	// If contains both '.' and ','
+	if strings.Contains(clean, ".") && strings.Contains(clean, ",") {
+		lastDot := strings.LastIndex(clean, ".")
+		lastComma := strings.LastIndex(clean, ",")
+		if lastComma > lastDot {
+			// Indonesian/European format: e.g. 36.110.300,08
+			clean = strings.ReplaceAll(clean, ".", "")
+			clean = strings.ReplaceAll(clean, ",", ".")
+		} else {
+			// US format: e.g. 36,110,300.08
+			clean = strings.ReplaceAll(clean, ",", "")
+		}
+	} else if strings.Contains(clean, ",") {
+		parts := strings.Split(clean, ",")
+		if len(parts) == 2 && len(parts[1]) != 3 {
+			// e.g. 1234,56
+			clean = strings.ReplaceAll(clean, ",", ".")
+		} else {
+			// e.g. 1,000,000
+			clean = strings.ReplaceAll(clean, ",", "")
+		}
+	} else if strings.Contains(clean, ".") {
+		parts := strings.Split(clean, ".")
+		if len(parts) > 2 {
+			// e.g. 1.000.000
+			clean = strings.ReplaceAll(clean, ".", "")
+		}
+	}
+
 	if v, err := strconv.ParseFloat(clean, 64); err == nil {
 		if v < 0 {
 			return 0.0
@@ -1232,6 +1292,33 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 
 	if importedCount > 0 {
 		InvalidateActivityCountCache()
+
+		// Trigger background crawling for eligible activities with debounce
+		go func() {
+			bgCtx, bgCancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer bgCancel()
+
+			var insNos []string
+			for _, act := range dedupedActivities {
+				if act.InstructionNo != "" {
+					insNos = append(insNos, act.InstructionNo)
+				}
+			}
+
+			if len(insNos) > 0 {
+				var savedActs []models.Activity
+				if err := s.dbInstance.DB.WithContext(bgCtx).Where("instruction_no IN ?", insNos).Find(&savedActs).Error; err == nil {
+					debouncer := tasks.GetCargoTrackDebouncer()
+					for i := range savedActs {
+						if should, awbs := tasks.ShouldCrawlActivity(bgCtx, s.dbInstance, &savedActs[i]); should {
+							for _, awb := range awbs {
+								debouncer.Trigger(savedActs[i].ID, awb)
+							}
+						}
+					}
+				}
+			}
+		}()
 	}
 
 	return &models.ActivityImportResult{

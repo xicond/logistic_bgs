@@ -1,6 +1,7 @@
 package jwt
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha1"
@@ -17,6 +18,7 @@ import (
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/redis"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
@@ -160,15 +162,17 @@ type TokenPair struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
-// GenerateTokenPair creates and cryptographically signs a new pair of RS256 access and refresh tokens for a user.
+// GenerateTokenPair creates and cryptographically signs a new pair of RS256 access and refresh tokens for a user,
+// and automatically caches the access token into Redis for low-latency session validation.
 //
 // Params:
 //   - user: *models.User representing the authenticated user to encode into token claims.
+//   - ctx (optional): context.Context for Redis caching operations.
 //
 // Returns:
 //   - *TokenPair: access and refresh tokens with expiration metadata.
 //   - error: cryptographic signing or key loading error if any.
-func (s *JWTService) GenerateTokenPair(user *models.User) (*TokenPair, error) {
+func (s *JWTService) GenerateTokenPair(user *models.User, ctx ...context.Context) (*TokenPair, error) {
 	now := time.Now()
 	accessExpiry := now.Add(s.accessTTL)
 	refreshExpiry := now.Add(s.refreshTTL)
@@ -218,6 +222,21 @@ func (s *JWTService) GenerateTokenPair(user *models.User) (*TokenPair, error) {
 		log.Printf("[ERROR] signing refresh token: %v", err)
 		return nil, fmt.Errorf("signing refresh token: %w", err)
 	}
+
+	// Automatically cache access token to Redis based on TTL
+	reqCtx := context.Background()
+	if len(ctx) > 0 && ctx[0] != nil {
+		reqCtx = ctx[0]
+	}
+	cachedJwt := &redis.CachedJWT{
+		UserID:          user.ID,
+		Username:        user.Username,
+		Role:            user.Role,
+		IssuedAt:        now,
+		ExpiresAt:       accessExpiry,
+		LastValidatedAt: now,
+	}
+	_ = redis.CacheJWT(reqCtx, accessTokenStr, cachedJwt, s.accessTTL)
 
 	return &TokenPair{
 		AccessToken:  accessTokenStr,

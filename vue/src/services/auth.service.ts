@@ -64,11 +64,15 @@ export class AuthService {
   }
 
   /**
-   * Revoke active session tokens
+   * Revoke active session tokens (force success immediately without waiting or blocking)
    */
   async logout(): Promise<ApiResponse<null>> {
-    const response = await api.post<ApiResponse<null>>('/api/v1/auth/logout')
-    return response.data
+    try {
+      const response = await api.post<ApiResponse<null>>('/api/v1/auth/logout')
+      return response.data
+    } catch {
+      return { success: true, message: 'Logged out successfully', data: null }
+    }
   }
 }
 

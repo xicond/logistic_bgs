@@ -20,44 +20,64 @@ SERVICE="all"
 VERSION=""
 REGISTRY="${IMAGE_REGISTRY:-logistic_bgs}"
 
-if [[ "${ARG1}" == "gateway" ]]; then
-  SERVICE="gateway"
-  VERSION="latest"
-  if [[ -n "${ARG2}" ]]; then
+is_service_name() {
+  case "$1" in
+    auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|worker|gateway|all) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+normalize_service_name() {
+  case "$1" in
+    spa|spa-fasthttp|spa-go-fasthttp) echo "client" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+is_registry_string() {
+  [[ "$1" =~ [/:] ]] || [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ]]
+}
+
+if [[ -z "${ARG1}" ]]; then
+  echo "Usage: $0 <version> [service] [registry]"
+  echo "   or: $0 <service> [registry] [version]"
+  echo "Services: auth | auth-fasthttp | server | client | worker | gateway | all (default)"
+  echo "Examples:"
+  echo "  $0 1.0.0"
+  echo "  $0 worker 10.228.72.4:5000/brinks"
+  echo "  $0 1.0.0 worker 10.228.72.4:5000/brinks"
+  echo "  $0 gateway 10.228.72.4:5000/brinks"
+  echo "  $0 1.0.0 all 10.228.72.4:5000/brinks"
+  exit 1
+elif is_service_name "${ARG1}"; then
+  # Format: push <service> [registry|version] [version|registry]
+  SERVICE=$(normalize_service_name "${ARG1}")
+  if is_registry_string "${ARG2}"; then
     REGISTRY="${ARG2}"
     if [[ -n "${ARG3}" ]]; then
       VERSION="${ARG3}"
     fi
+  elif [[ -n "${ARG2}" ]]; then
+    VERSION="${ARG2}"
+    if [[ -n "${ARG3}" ]]; then
+      REGISTRY="${ARG3}"
+    fi
   fi
-elif [[ -z "${ARG1}" ]]; then
-  echo "Usage: $0 <version> [service] [registry]"
-  echo "   or: $0 gateway [registry] [version]"
-  echo "Services: auth | auth-fasthttp | server | client | gateway | all (default)"
-  echo "Examples:"
-  echo "  $0 1.0.0"
-  echo "  $0 1.0.0 server"
-  echo "  $0 1.0.0 server registry.gitlab.com/xicond-group/brinks"
-  echo "  $0 gateway 10.228.72.4:5000/brinks"
-  echo "  $0 1.0.0 all registry.gitlab.com/xicond-group/brinks"
-  exit 1
 else
+  # Format: push <version> [service] [registry]
   VERSION="${ARG1}"
-  case "${ARG2}" in
-    auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|gateway|all)
-      SERVICE="${ARG2}"
-      if [[ "${SERVICE}" == "spa" || "${SERVICE}" == "spa-fasthttp" || "${SERVICE}" == "spa-go-fasthttp" ]]; then
-        SERVICE="client"
-      fi
-      if [[ -n "${ARG3}" ]]; then
-        REGISTRY="${ARG3}"
-      fi
-      ;;
-    *)
-      if [[ -n "${ARG2}" ]]; then
-        REGISTRY="${ARG2}"
-      fi
-      ;;
-  esac
+  if is_service_name "${ARG2}"; then
+    SERVICE=$(normalize_service_name "${ARG2}")
+    if [[ -n "${ARG3}" ]]; then
+      REGISTRY="${ARG3}"
+    fi
+  elif [[ -n "${ARG2}" ]]; then
+    REGISTRY="${ARG2}"
+  fi
+fi
+
+if [[ -z "${VERSION}" ]]; then
+  VERSION="latest"
 fi
 
 echo "=========================================================="
@@ -89,6 +109,12 @@ case "${SERVICE}" in
   client)
     push_one "${REGISTRY}/spa-go-fasthttp:${VERSION}"
     ;;
+  worker)
+    push_one "${REGISTRY}/worker:${VERSION}"
+    if [[ -n "${VERSION}" && "${VERSION}" != "latest" ]]; then
+      push_one "${REGISTRY}/worker:latest"
+    fi
+    ;;
   gateway)
     push_one "${REGISTRY}/gateway:latest"
     if [[ -n "${VERSION}" && "${VERSION}" != "latest" ]]; then
@@ -99,6 +125,7 @@ case "${SERVICE}" in
     push_one "${REGISTRY}/auth:${VERSION}"
     push_one "${REGISTRY}/auth-fasthttp:${VERSION}"
     push_one "${REGISTRY}/server:${VERSION}"
+    push_one "${REGISTRY}/worker:${VERSION}"
     push_one "${REGISTRY}/spa-go-fasthttp:${VERSION}"
     push_one "${REGISTRY}/gateway:latest"
     ;;

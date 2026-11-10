@@ -171,6 +171,7 @@ func applyQuotationDataValidation(f *excelize.File, sheet string, maxRow int) {
 		"per_shipment",
 		"per_kg",
 		"per_additional_kg",
+		"per_excess_weight",
 		"progressive_val_per_base",
 		"per_base",
 		"per_vaulting",

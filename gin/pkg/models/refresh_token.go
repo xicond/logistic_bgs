@@ -28,12 +28,5 @@ func (RefreshToken) TableName() string {
 // WhereHasActiveRefreshToken returns a GORM scope that filters users using an EXISTS subquery
 // on active, non-revoked, and unexpired refresh tokens, eliminating N+1 queries.
 func WhereHasActiveRefreshToken(db *gorm.DB) *gorm.DB {
-	subQuery := db.Model(&RefreshToken{}).
-		Select("1").
-		Where("refresh_tokens.user_id = users.id").
-		Where("refresh_tokens.revoked = false").
-		Where("refresh_tokens.expires_at > ?", time.Now()).
-		Where("refresh_tokens.deleted_at IS NULL")
-
-	return db.Where("EXISTS (?)", subQuery)
+	return db.Where("EXISTS (SELECT 1 FROM refresh_tokens WHERE refresh_tokens.user_id = users.id AND refresh_tokens.revoked = false AND refresh_tokens.expires_at > ? AND refresh_tokens.deleted_at IS NULL)", time.Now())
 }

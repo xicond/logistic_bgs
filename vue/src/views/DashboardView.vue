@@ -648,9 +648,9 @@ const userInitials = computed(() => {
 })
 
 async function handleLogout() {
-  await authStore.logout()
+  authStore.logout()
+  await router.replace('/login')
   ElMessage.success('Signed out successfully')
-  router.push('/login')
 }
 
 let pingAbortController: AbortController | null = null

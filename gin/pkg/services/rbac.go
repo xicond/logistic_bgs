@@ -9,6 +9,7 @@ import (
 
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/models"
+	"logistic_bgs/pkg/redis"
 
 	"gorm.io/gorm"
 )
@@ -172,7 +173,7 @@ func (s *rbacServiceImpl) AssignRolePermission(ctx context.Context, roleID, perm
 		return nil, fmt.Errorf("failed to create role permission: %w", err)
 	}
 
-	database.InvalidateUserPermissionCache(0)
+	_ = redis.InvalidateRolePermissions(ctx, role.Name)
 	rp.Role = &role
 	rp.Permission = &perm
 	return &rp, nil
@@ -237,7 +238,7 @@ func (s *rbacServiceImpl) SyncRolePermissions(ctx context.Context, roleID uint, 
 		return nil, fmt.Errorf("failed to sync role permissions: %w", err)
 	}
 
-	database.InvalidateUserPermissionCache(0)
+	_ = redis.InvalidateRolePermissions(ctx, role.Name)
 	return s.ListRolePermissions(ctx, roleID, 0)
 }
 
@@ -283,7 +284,7 @@ func (s *rbacServiceImpl) DeleteRolePermission(ctx context.Context, roleID, perm
 		return ErrRolePermissionNotFound
 	}
 
-	database.InvalidateUserPermissionCache(0)
+	_ = redis.InvalidateRolePermissions(ctx, role.Name)
 	return nil
 }
 
@@ -372,7 +373,6 @@ func (s *rbacServiceImpl) AssignUserRole(ctx context.Context, userID, roleID uin
 		return nil, fmt.Errorf("failed to create user role: %w", err)
 	}
 
-	database.InvalidateUserPermissionCache(userID)
 	ur.Role = &role
 	user.PasswordHash = ""
 	ur.User = &user
@@ -430,7 +430,6 @@ func (s *rbacServiceImpl) SyncUserRoles(ctx context.Context, userID uint, roleID
 		return nil, fmt.Errorf("failed to sync user roles: %w", err)
 	}
 
-	database.InvalidateUserPermissionCache(userID)
 	return s.ListUserRoles(ctx, userID, 0)
 }
 
@@ -460,7 +459,6 @@ func (s *rbacServiceImpl) DeleteUserRole(ctx context.Context, userID, roleID uin
 		return ErrUserRoleNotFound
 	}
 
-	database.InvalidateUserPermissionCache(userID)
 	return nil
 }
 
@@ -683,7 +681,7 @@ func (s *rbacServiceImpl) DeleteRole(ctx context.Context, roleID uint) error {
 		return nil
 	})
 	if err == nil {
-		database.InvalidateUserPermissionCache(0)
+		_ = redis.InvalidateRolePermissions(ctx, role.Name)
 	}
 	return err
 }

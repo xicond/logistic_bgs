@@ -123,6 +123,17 @@ func GetValidator() *validator.Validate {
 			}
 			return nil
 		}, models.DateOnly{})
+
+		// Custom type registration for FlexFloat
+		globalValidate.RegisterCustomTypeFunc(func(field reflect.Value) interface{} {
+			if f, ok := field.Interface().(models.FlexFloat); ok {
+				if f.FloatPtr() == nil {
+					return nil
+				}
+				return *f.FloatPtr()
+			}
+			return nil
+		}, models.FlexFloat{})
 	})
 	return globalValidate
 }

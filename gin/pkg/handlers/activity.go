@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -22,7 +23,22 @@ type ActivityHandler struct {
 	service services.ActivityService
 }
 
-// NewActivityHandler creates a new ActivityHandler with the provided service.
+// isContextCanceled determines whether an error was triggered by HTTP client disconnection or context timeout.
+func isContextCanceled(err error, ctx context.Context) bool {
+	if ctx != nil && ctx.Err() != nil {
+		return true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	if err != nil {
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "context canceled") || strings.Contains(lower, "context deadline exceeded") {
+			return true
+		}
+	}
+	return false
+}
 //
 // Params:
 //   - service: services.ActivityService business logic implementation.
@@ -65,7 +81,7 @@ func (h *ActivityHandler) List(c *gin.Context) {
 
 	res, err := h.service.List(ctx, filter)
 	if err != nil {
-		if errors.Is(err, ctx.Err()) {
+		if isContextCanceled(err, ctx) {
 			c.AbortWithStatus(http.StatusRequestTimeout)
 			return
 		}
@@ -102,7 +118,7 @@ func (h *ActivityHandler) Get(c *gin.Context) {
 			response.Error(c, http.StatusNotFound, "Activity not found", "No activity exists with the provided ID")
 			return
 		}
-		if errors.Is(err, ctx.Err()) {
+		if isContextCanceled(err, ctx) {
 			c.AbortWithStatus(http.StatusRequestTimeout)
 			return
 		}
@@ -150,7 +166,7 @@ func (h *ActivityHandler) Create(c *gin.Context) {
 
 	act, err := h.service.Create(ctx, &req, usernameStr)
 	if err != nil {
-		if errors.Is(err, ctx.Err()) {
+		if isContextCanceled(err, ctx) {
 			c.AbortWithStatus(http.StatusRequestTimeout)
 			return
 		}
@@ -213,7 +229,7 @@ func (h *ActivityHandler) Update(c *gin.Context) {
 			})
 			return
 		}
-		if errors.Is(err, ctx.Err()) {
+		if isContextCanceled(err, ctx) {
 			c.AbortWithStatus(http.StatusRequestTimeout)
 			return
 		}
@@ -252,7 +268,7 @@ func (h *ActivityHandler) Delete(c *gin.Context) {
 			response.Error(c, http.StatusNotFound, "Activity not found", "No activity exists with the provided ID")
 			return
 		}
-		if errors.Is(err, ctx.Err()) {
+		if isContextCanceled(err, ctx) {
 			c.AbortWithStatus(http.StatusRequestTimeout)
 			return
 		}
@@ -313,7 +329,7 @@ func (h *ActivityHandler) Import(c *gin.Context) {
 
 	res, err := h.service.ImportExcel(ctx, fileHandle, file.Filename, usernameStr)
 	if err != nil {
-		if errors.Is(err, ctx.Err()) {
+		if isContextCanceled(err, ctx) {
 			c.AbortWithStatus(http.StatusRequestTimeout)
 			return
 		}

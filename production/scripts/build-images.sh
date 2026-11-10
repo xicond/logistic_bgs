@@ -23,51 +23,71 @@ VERSION=""
 REGISTRY="${IMAGE_REGISTRY:-logistic_bgs}"
 WITH_PY=""
 
-if [[ "${ARG1}" == "gateway" ]]; then
-  SERVICE="gateway"
-  VERSION="latest"
-  if [[ -n "${ARG2}" && "${ARG2}" != "--py" && "${ARG2}" != "--with-py" ]]; then
+# Check for flags in all args
+for arg in "${ARG1}" "${ARG2}" "${ARG3}" "${ARG4}"; do
+  if [[ "${arg}" == "--py" || "${arg}" == "--with-py" ]]; then
+    WITH_PY="${arg}"
+  fi
+done
+
+is_service_name() {
+  case "$1" in
+    auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|worker|gateway|all) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+normalize_service_name() {
+  case "$1" in
+    spa|spa-fasthttp|spa-go-fasthttp) echo "client" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+is_registry_string() {
+  [[ "$1" =~ [/:] ]] || [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ]]
+}
+
+if [[ -z "${ARG1}" ]]; then
+  echo "Usage: $0 <version> [service] [registry] [--py]"
+  echo "   or: $0 <service> [registry] [version] [--py]"
+  echo "Services: auth | auth-fasthttp | server | client | worker | gateway | all (default)"
+  echo "Examples:"
+  echo "  $0 1.0.0"
+  echo "  $0 worker 10.228.72.4:5000/brinks"
+  echo "  $0 1.0.0 worker 10.228.72.4:5000/brinks"
+  echo "  $0 gateway 10.228.72.4:5000/brinks"
+  echo "  $0 1.0.0 all 10.228.72.4:5000/brinks"
+  exit 1
+elif is_service_name "${ARG1}"; then
+  # Format: build <service> [registry|version] [version|registry]
+  SERVICE=$(normalize_service_name "${ARG1}")
+  if is_registry_string "${ARG2}"; then
     REGISTRY="${ARG2}"
     if [[ -n "${ARG3}" && "${ARG3}" != "--py" && "${ARG3}" != "--with-py" ]]; then
       VERSION="${ARG3}"
     fi
+  elif [[ -n "${ARG2}" && "${ARG2}" != "--py" && "${ARG2}" != "--with-py" ]]; then
+    VERSION="${ARG2}"
+    if [[ -n "${ARG3}" && "${ARG3}" != "--py" && "${ARG3}" != "--with-py" ]]; then
+      REGISTRY="${ARG3}"
+    fi
   fi
-elif [[ -z "${ARG1}" ]]; then
-  echo "Usage: $0 <version> [service] [registry] [--py]"
-  echo "   or: $0 gateway [registry] [version]"
-  echo "Services: auth | auth-fasthttp | server | client | gateway | all (default)"
-  echo "Examples:"
-  echo "  $0 1.0.0"
-  echo "  $0 1.0.0 server"
-  echo "  $0 1.0.0 server registry.gitlab.com/xicond-group/brinks"
-  echo "  $0 gateway 10.228.72.4:5000/brinks"
-  echo "  $0 1.0.0 all registry.gitlab.com/xicond-group/brinks"
-  exit 1
 else
+  # Format: build <version> [service] [registry]
   VERSION="${ARG1}"
-  case "${ARG2}" in
-    auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|gateway|all)
-      SERVICE="${ARG2}"
-      if [[ "${SERVICE}" == "spa" || "${SERVICE}" == "spa-fasthttp" || "${SERVICE}" == "spa-go-fasthttp" ]]; then
-        SERVICE="client"
-      fi
-      if [[ -n "${ARG3}" && "${ARG3}" != "--py" && "${ARG3}" != "--with-py" ]]; then
-        REGISTRY="${ARG3}"
-        WITH_PY="${ARG4}"
-      elif [[ "${ARG3}" == "--py" || "${ARG3}" == "--with-py" ]]; then
-        WITH_PY="${ARG3}"
-      fi
-      ;;
-    --py|--with-py)
-      WITH_PY="${ARG2}"
-      ;;
-    *)
-      if [[ -n "${ARG2}" ]]; then
-        REGISTRY="${ARG2}"
-        WITH_PY="${ARG3}"
-      fi
-      ;;
-  esac
+  if is_service_name "${ARG2}"; then
+    SERVICE=$(normalize_service_name "${ARG2}")
+    if [[ -n "${ARG3}" && "${ARG3}" != "--py" && "${ARG3}" != "--with-py" ]]; then
+      REGISTRY="${ARG3}"
+    fi
+  elif [[ -n "${ARG2}" && "${ARG2}" != "--py" && "${ARG2}" != "--with-py" ]]; then
+    REGISTRY="${ARG2}"
+  fi
+fi
+
+if [[ -z "${VERSION}" ]]; then
+  VERSION="latest"
 fi
 
 AUTH_TARGET="auth-runtime"
@@ -112,6 +132,10 @@ compile_go() {
     client|spa-fasthttp)
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
         sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa-fasthttp ./apps/spa-fasthttp"
+      ;;
+    worker)
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/worker ./apps/worker"
       ;;
     all)
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler
@@ -164,6 +188,21 @@ build_server() {
     "${ROOT_DIR}"
 }
 
+build_worker() {
+  ensure_healthcheck
+  compile_go "worker"
+  echo "==> Building Worker Microservice (worker-runtime)..."
+  docker build \
+    -t "${REGISTRY}/worker:${VERSION}" \
+    --target "worker-runtime" \
+    -f "${ROOT_DIR}/gin/Dockerfile" \
+    "${ROOT_DIR}"
+
+  if [[ -n "${VERSION}" && "${VERSION}" != "latest" ]]; then
+    docker tag "${REGISTRY}/worker:${VERSION}" "${REGISTRY}/worker:latest"
+  fi
+}
+
 build_gateway() {
   ensure_healthcheck
   cp -f "${ROOT_DIR}/healthcheck/dist/healthcheck" "${PROD_DIR}/gateway/healthcheck"
@@ -205,6 +244,9 @@ case "${SERVICE}" in
   client)
     build_client
     ;;
+  worker)
+    build_worker
+    ;;
   gateway)
     build_gateway
     ;;
@@ -214,6 +256,7 @@ case "${SERVICE}" in
     build_auth
     build_auth_fasthttp
     build_server
+    build_worker
     build_gateway
     build_client
     ;;

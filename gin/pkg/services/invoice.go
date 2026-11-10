@@ -120,6 +120,13 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 		return nil, ErrInvoiceNoActivities
 	}
 
+	for _, row := range proformaResult.Rows {
+		if row.IsExpiredRoute {
+			log.Printf("[ERROR] cannot create invoice with expired quotation route: activity %s", row.InstructionNo)
+			return nil, fmt.Errorf("activity %s cannot be invoiced because its quotation route is expired", row.InstructionNo)
+		}
+	}
+
 	// 3. Query the original Activity records to copy operational details into InvoiceDetail
 	var originalActivities []models.Activity
 	if err := s.dbInstance.DB.WithContext(ctx).

@@ -47,7 +47,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 		QuotationNo:    "449/COM-DOM/III2025/AR",
 		ShippingMethod: "Air Domestic",
 		Commodity:      "Gold Granules",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Domestic Cargo Transport",
@@ -217,7 +217,7 @@ func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
 		QuotationNo:    "447/COM-EX/III2025/AMNT",
 		ShippingMethod: "Air International",
 		Commodity:      "Silver",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Hongkong by SQ",
@@ -334,7 +334,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 		QuotationNo:    "1178/NR/CIMB_SL/XII/2024",
 		ShippingMethod: "Cargo Valas (Door to Door)",
 		Commodity:      "Valas",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Medan by Darat",
@@ -625,7 +625,7 @@ func TestProformaService_Generate_GramUoMDivision(t *testing.T) {
 		ClientID:       &client.ClientID,
 		ClientName:     client.Nama,
 		QuotationNo:    "QT-TEST-GRAM-01",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		ShippingMethod: "Air Domestic",
 	}
 	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
@@ -712,7 +712,7 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 		QuotationNo:    "Q-EXCEL-001",
 		ShippingMethod: "Air Domestic",
 		Commodity:      "Silver Bullion",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta to Bali Escort",
@@ -803,7 +803,7 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 	valA2, err := f.GetCellValue("Proforma Invoice", "A2")
 	require.NoError(t, err)
 	assert.Contains(t, valA2, "PT Excel Export Test Corp")
-	assert.Contains(t, valA2, "16,500")
+	assert.Contains(t, valA2, "Kurs: Rp")
 
 	// Super header CARGO ACTIVITY DETAILS in A4
 	valA4, err := f.GetCellValue("Proforma Invoice", "A4")
@@ -1325,7 +1325,7 @@ func TestProformaService_NullTierNonTieringBaseCharge(t *testing.T) {
 		QuotationNo:    "Q-CIMB-TIERLESS",
 		ShippingMethod: "Udara",
 		Commodity:      "Valas",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Medan by Udara",
@@ -1419,7 +1419,7 @@ func TestProformaService_Generate_CNHandJPYConversion(t *testing.T) {
 		QuotationNo:    "QT-CNH-JPY-TEST",
 		ShippingMethod: "Cargo Valas (Door to Door)",
 		Commodity:      "Valas",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Surabaya",
@@ -2242,7 +2242,7 @@ func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-TROY-001",
 		ShippingMethod: "Air Domestic",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Surabaya",
@@ -2323,7 +2323,7 @@ func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
 		ClientName:     clientLegacy.Nama,
 		QuotationNo:    "QUO-TROY-002",
 		ShippingMethod: "Air Domestic",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Surabaya",
@@ -2408,7 +2408,7 @@ func TestProformaService_WeightCeilDecimals_TroyounceAndKg(t *testing.T) {
 		ClientName:     clientTroy.Nama,
 		QuotationNo:    "QUO-TROY-PRECISION",
 		ShippingMethod: "Air Domestic",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Bali",
@@ -2470,7 +2470,7 @@ func TestProformaService_WeightCeilDecimals_TroyounceAndKg(t *testing.T) {
 		ClientName:     clientKg.Nama,
 		QuotationNo:    "QUO-KG-PRECISION",
 		ShippingMethod: "Air Domestic",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Bali",
@@ -2544,7 +2544,7 @@ func TestProformaService_PerKg_WeightTiersAndMinimum(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-PERKG-001",
 		ShippingMethod: "Air Domestic",
-		Status:         "Issued",
+		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Jakarta - Surabaya",
@@ -3399,4 +3399,402 @@ func TestProformaService_DateRangeExceeded(t *testing.T) {
 
 	_, _, err = svc.GenerateExcel(ctx, filter)
 	assert.ErrorIs(t, err, services.ErrProformaDateRangeExceeded)
+}
+
+func TestProformaService_BankNotes_InsuranceForceIDR(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+
+	client := models.Client{
+		Nama:       "Test Bank Notes Bank",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	startDate := time.Date(2026, 7, 3, 0, 0, 0, 0, time.UTC)
+	dueDate := time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
+
+	// Case A: Bank Notes with NO insurance charge (only USD Base Charge) -> currency stays USD
+	quotationUSD := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-BN-USD/2026",
+		ShippingMethod: "Air Cargo",
+		Commodity:      "Bank Notes",
+		Status:         models.QuotationStatusAccepted,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "CGK - DPS",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Denpasar",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						RateAmount:   floatPtr(500.0),
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotationUSD).Error)
+
+	actNoInsurance := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-BN-001",
+		Category:      "Bank Notes",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Denpasar",
+		Shipment:      "Domestic",
+		StartDate:     &startDate,
+		DueDate:       &dueDate,
+		WeightGross:   10.0,
+		WeightNetto:   10.0,
+		ValueUSD:      50000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actNoInsurance).Error)
+
+	filterUSD := models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-07-01",
+		DueDate:   "2026-07-10",
+	}
+
+	resUSD, err := svc.Generate(ctx, filterUSD)
+	require.NoError(t, err)
+	assert.Equal(t, "USD", resUSD.Currency, "Bank Notes without insurance charge should remain in USD")
+
+	// Case B: Now add another route with an Insurance charge -> proforma must be forced to IDR
+	quotationIns := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-BN-INS/2026",
+		ShippingMethod: "Air Cargo",
+		Commodity:      "Bank Notes",
+		Status:         models.QuotationStatusAccepted,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "CGK - SUB",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						RateAmount:   floatPtr(400.0),
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						SortOrder:    1,
+					},
+					{
+						ChargeName:   "Transit Insurance",
+						RateAmount:   floatPtr(0.005),
+						ChargeDenom:  models.ChargeDenomPercent,
+						ChargeMatrix: models.ChargeMatrixPerValue,
+						SortOrder:    2,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotationIns).Error)
+
+	actWithInsurance := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-BN-002",
+		Category:      "Bank Notes",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &startDate,
+		DueDate:       &dueDate,
+		WeightGross:   10.0,
+		WeightNetto:   10.0,
+		CurAmount:     "USD 100,000",
+		ValueUSD:      100000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&actWithInsurance).Error)
+
+	filterIns := models.ProformaFilter{
+		ClientID:    &client.ClientID,
+		StartDate:   "2026-07-01",
+		DueDate:     "2026-07-10",
+		ActivityIDs: []uint{actWithInsurance.ID},
+	}
+
+	resIns, err := svc.Generate(ctx, filterIns)
+	require.NoError(t, err)
+	assert.Equal(t, "IDR", resIns.Currency, "Bank Notes with insurance charge must be forced to IDR")
+}
+
+func TestProformaService_ClientKMK_ForcesExchangeRateFromTable(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+
+	client := models.Client{
+		Nama:       "PT KMK Client",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// Seed rate on 2026-07-05 for KMK USD = 16850.0
+	rateDate := time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
+	rateKMK := models.ExchangeRate{
+		KursType:     models.KursKMK,
+		CurrencyCode: "USD",
+		Rate:         16850.0,
+		DateValidity: rateDate,
+	}
+	require.NoError(t, dbInstance.DB.Create(&rateKMK).Error)
+
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-KMK-RATE/2026",
+		ShippingMethod: "Air Cargo",
+		Commodity:      "General Cargo",
+		Status:         models.QuotationStatusAccepted,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "CGK - DPS",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Denpasar",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						RateAmount:   floatPtr(100.0),
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	dueDate := time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
+	act := models.Activity{
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		InstructionNo: "CGO-KMK-001",
+		Category:      "General Cargo",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Denpasar",
+		Shipment:      "Domestic",
+		StartDate:     &startDate,
+		DueDate:       &dueDate,
+		WeightGross:   10.0,
+		WeightNetto:   10.0,
+		ValueUSD:      1000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	// User sends ExchangeRate = 0 (or omitted because hidden in UI)
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-07-01",
+		DueDate:      "2026-07-05",
+		ExchangeRate: 0,
+		ViewMode:     "usd",
+	}
+
+	res, err := svc.Generate(ctx, filter)
+	require.NoError(t, err)
+	assert.Equal(t, "USD", res.Currency)
+	// Must force fetch the KMK rate (16850.0) from table, NOT hardcoded fallback 16500.0
+	assert.Equal(t, 16850.0, res.ExchangeRate)
+	assert.Equal(t, 16850.0, res.CurrencyRate)
+	assert.Equal(t, 100.0*16850.0, res.Summary.GrandTotalIDR)
+}
+
+func TestProforma_ExpiredQuotationRouteWarningAndBlockInvoice(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	proformaSvc := services.NewProformaService(dbInstance)
+	invoiceSvc := services.NewInvoiceService(dbInstance, proformaSvc)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama: "PT Expired Route Test Client",
+		Kurs: models.KursKMK,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// Create an Expired quotation whose validity_date has passed
+	pastValidity := time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)
+	acceptedDate := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	rateVal := 500.0
+	expiredQuo := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "BGS/QUO/EXPIRED/001",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusExpired,
+		AcceptedDate:   &acceptedDate,
+		ValidityDate:   models.DateOnlyPtr(pastValidity),
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta to Surabaya",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Surabaya",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomUSD,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   &rateVal,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&expiredQuo).Error)
+
+	// Create an activity starting in 2026 (strictly AFTER quotation validity_date)
+	actStart := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	actDue := time.Date(2026, 6, 5, 0, 0, 0, 0, time.UTC)
+	act := models.Activity{
+		InstructionNo: "INS-EXPIRED-TEST-001",
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		Category:      "Gold",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Surabaya",
+		Shipment:      "Domestic",
+		StartDate:     &actStart,
+		DueDate:       &actDue,
+		WeightGross:   20.0,
+		WeightNetto:   20.0,
+		ValueUSD:      5000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	// Generate proforma
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-06-01",
+		DueDate:      "2026-06-05",
+		ExchangeRate: 16000.0,
+		ViewMode:     "usd",
+	}
+	res, err := proformaSvc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, res.Rows, 1)
+
+	row := res.Rows[0]
+	// Verify that the route matched the expired quotation
+	assert.True(t, row.IsExpiredRoute, "Row must be flagged as an expired route")
+	assert.NotEmpty(t, row.ExpiredWarning)
+	assert.Contains(t, row.ExpiredWarning, "expired")
+	assert.True(t, len(res.Warnings) > 0, "Proforma result must contain warnings for expired route")
+
+	// Attempting to create an invoice with this activity must fail
+	invoiceReq := models.GenerateInvoiceRequest{
+		InvoiceNumber: "INV-EXPIRED-TEST-001",
+		Period:        "Juni 2026",
+		ClientID:      &client.ClientID,
+		ClientName:    client.Nama,
+		StartDate:     "2026-06-01",
+		DueDate:       "2026-06-05",
+		ExchangeRate:  16000.0,
+		ActivityIDs:   []uint{act.ID},
+	}
+	_, err = invoiceSvc.GenerateFromProforma(ctx, invoiceReq, "admin")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot be invoiced because its quotation route is expired")
+}
+
+func TestProformaService_AcceptedWithoutValidityDate_MatchesAnyActivityDate(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	proformaSvc := services.NewProformaService(dbInstance)
+
+	client := models.Client{
+		Nama:       "PT Accepted No Validity Test",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	// Create an Accepted quotation with NULL ValidityDate and AcceptedDate = 2026-06-10
+	acceptedDate := time.Date(2026, 6, 10, 0, 0, 0, 0, time.UTC)
+	quotation := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "Q-ACCEPTED-NO-VALIDITY",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		Status:         models.QuotationStatusAccepted,
+		AcceptedDate:   &acceptedDate,
+		ValidityDate:   nil, // NULL validity date
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Bali",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "Jakarta",
+				DestinationName: "Bali",
+				PricingItems: []models.QuotationPricingItem{
+					{
+						ChargeName:   "Base Charge",
+						ChargeDenom:  models.ChargeDenomIDR,
+						ChargeMatrix: models.ChargeMatrixPerShipment,
+						RateAmount:   floatPtr(500000.0),
+						SortOrder:    1,
+					},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&quotation).Error)
+
+	// Activity has StartDate = 2026-06-01 (BEFORE AcceptedDate 2026-06-10)
+	actStart := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	actDue := time.Date(2026, 6, 5, 0, 0, 0, 0, time.UTC)
+	act := models.Activity{
+		InstructionNo: "INS-NO-VALIDITY-001",
+		ClientID:      &client.ClientID,
+		Client:        client.Nama,
+		Category:      "Gold",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Bali",
+		Shipment:      "Domestic",
+		StartDate:     &actStart,
+		DueDate:       &actDue,
+		WeightGross:   10.0,
+		WeightNetto:   10.0,
+		ValueUSD:      1000.0,
+	}
+	require.NoError(t, dbInstance.DB.Create(&act).Error)
+
+	filter := models.ProformaFilter{
+		ClientID:     &client.ClientID,
+		StartDate:    "2026-06-01",
+		DueDate:      "2026-06-05",
+		ExchangeRate: 16000.0,
+		ViewMode:     "idr",
+	}
+
+	res, err := proformaSvc.Generate(ctx, filter)
+	require.NoError(t, err)
+	require.Len(t, res.Rows, 1)
+
+	row := res.Rows[0]
+	// Must match the accepted quotation route even though start date is before accepted_date
+	assert.Equal(t, "Jakarta - Bali", row.MatchedRouteName)
+	assert.False(t, row.IsExpiredRoute, "Must NOT be marked as expired route")
+	assert.Empty(t, row.ExpiredWarning)
+	assert.Equal(t, 500000.0, row.Total)
 }

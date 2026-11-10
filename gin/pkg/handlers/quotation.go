@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,50 +30,7 @@ import (
 )
 
 // FlexFloat handles unmarshaling numbers, null, and empty string ("") gracefully into *float64.
-type FlexFloat struct {
-	val *float64
-}
-
-// UnmarshalJSON implements custom JSON deserialization allowing null and empty string.
-func (f *FlexFloat) UnmarshalJSON(b []byte) error {
-	s := strings.TrimSpace(string(b))
-	if s == "null" || s == `""` || s == "" {
-		f.val = nil
-		return nil
-	}
-	var num float64
-	if err := json.Unmarshal(b, &num); err == nil {
-		f.val = &num
-		return nil
-	}
-	var str string
-	if err := json.Unmarshal(b, &str); err == nil {
-		str = strings.TrimSpace(str)
-		if str == "" {
-			f.val = nil
-			return nil
-		}
-		if parsed, err2 := strconv.ParseFloat(str, 64); err2 == nil {
-			f.val = &parsed
-			return nil
-		}
-	}
-	log.Printf("[ERROR] invalid float value: %s", s)
-	return fmt.Errorf("invalid float value: %s", s)
-}
-
-// MarshalJSON implements custom JSON serialization.
-func (f FlexFloat) MarshalJSON() ([]byte, error) {
-	if f.val == nil {
-		return []byte("null"), nil
-	}
-	return json.Marshal(*f.val)
-}
-
-// FloatPtr returns the underlying *float64 value.
-func (f FlexFloat) FloatPtr() *float64 {
-	return f.val
-}
+type FlexFloat = models.FlexFloat
 
 // QuotationPricingItemRequest defines payload for a single pricing line breakdown.
 type QuotationPricingItemRequest struct {
@@ -82,7 +40,7 @@ type QuotationPricingItemRequest struct {
 	MaxValueTier *FlexFloat          `json:"max_value_tier" validate:"omitempty,gte=0"`
 	RateAmount   *float64            `json:"rate_amount" validate:"omitempty,gte=0"`
 	ChargeDenom  models.ChargeDenom  `json:"charge_denom" validate:"required,oneof=USD IDR Percent"`
-	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg progressive_val_per_base per_base per_vaulting per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery"`
+	ChargeMatrix models.ChargeMatrix `json:"charge_matrix" validate:"required,oneof=per_shipment per_kg per_additional_kg progressive_val_per_base per_base per_vaulting per_value per_day per_holiday per_holiday_base per_night per_night_d2 per_trip per_month per_othour per_day_per_delivery per_excess_weight"`
 	IsIncludeVAT *models.VatType     `json:"is_include_vat" validate:"omitempty,oneof=1_1 11"`
 	SortOrder    int                 `json:"sort_order"`
 }
@@ -109,8 +67,13 @@ func quotationPricingItemValidation(sl validator.StructLevel) {
 	}
 
 	// Validasi hanya dijalankan jika KEDUA field terisi (tidak nil)
-	minPtr := req.MinValueTier.FloatPtr()
-	maxPtr := req.MaxValueTier.FloatPtr()
+	var minPtr, maxPtr *float64
+	if req.MinValueTier != nil {
+		minPtr = req.MinValueTier.FloatPtr()
+	}
+	if req.MaxValueTier != nil {
+		maxPtr = req.MaxValueTier.FloatPtr()
+	}
 	if minPtr != nil && maxPtr != nil {
 		minVal := *minPtr
 		maxVal := *maxPtr
@@ -201,8 +164,13 @@ func parseQuotationRoutes(reqRoutes []QuotationRouteRequest) ([]models.Quotation
 			if cMatrix == "" {
 				cMatrix = models.ChargeMatrixPerShipment
 			}
-			minTier := pi.MinValueTier.FloatPtr()
-			maxTier := pi.MaxValueTier.FloatPtr()
+			var minTier, maxTier *float64
+			if pi.MinValueTier != nil {
+				minTier = pi.MinValueTier.FloatPtr()
+			}
+			if pi.MaxValueTier != nil {
+				maxTier = pi.MaxValueTier.FloatPtr()
+			}
 			if !cMatrix.SupportsTiering() && !cMatrix.SupportsProgressiveTier() {
 				if minTier != nil && *minTier <= 0 {
 					minTier = nil
@@ -215,6 +183,13 @@ func parseQuotationRoutes(reqRoutes []QuotationRouteRequest) ([]models.Quotation
 				if cDenom != models.ChargeDenomPercent {
 					return nil, map[string][]string{
 						"charge_denom": {fmt.Sprintf("Charge matrix '%s' requires charge_denom to be 'Percent'", cMatrix)},
+					}
+				}
+			}
+			if cMatrix == models.ChargeMatrixPerExcessWeight {
+				if cDenom != models.ChargeDenomUSD && cDenom != models.ChargeDenomIDR {
+					return nil, map[string][]string{
+						"charge_denom": {fmt.Sprintf("Charge matrix '%s' requires charge_denom to be 'USD' or 'IDR'", cMatrix)},
 					}
 				}
 			}
@@ -534,8 +509,20 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 		return
 	}
 
+	bodyBytes, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", map[string][]string{
+			"body": {"failed to read request body"},
+		})
+		return
+	}
+	c.Request.Body = io.NopCloser(bytes.NewBuffer(bodyBytes))
+
+	var rawMap map[string]json.RawMessage
+	_ = json.Unmarshal(bodyBytes, &rawMap)
+
 	var req QuotationRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := json.Unmarshal(bodyBytes, &req); err != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Invalid request body", validator.FormatBindError(err))
 		return
 	}
@@ -564,25 +551,47 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 	if req.Commodity != nil {
 		quotation.Commodity = *req.Commodity
 	}
-	if req.QuotationValidity != nil {
-		quotation.QuotationValidity = *req.QuotationValidity
+
+	if _, ok := rawMap["quotation_validity"]; ok {
+		if req.QuotationValidity == nil || strings.TrimSpace(*req.QuotationValidity) == "" {
+			quotation.QuotationValidity = ""
+			quotation.ClearValidityText = true
+		} else {
+			quotation.QuotationValidity = strings.TrimSpace(*req.QuotationValidity)
+		}
+	} else if req.QuotationValidity != nil {
+		quotation.QuotationValidity = strings.TrimSpace(*req.QuotationValidity)
 	}
-	if req.ValidityDate != nil {
+
+	if _, ok := rawMap["validity_date"]; ok {
+		if req.ValidityDate == nil || req.ValidityDate.IsZero() {
+			quotation.ValidityDate = nil
+			quotation.ClearValidityDate = true
+		} else {
+			quotation.ValidityDate = req.ValidityDate
+		}
+	} else if req.ValidityDate != nil {
 		if req.ValidityDate.IsZero() {
 			quotation.ValidityDate = nil
+			quotation.ClearValidityDate = true
 		} else {
 			quotation.ValidityDate = req.ValidityDate
 		}
 	}
+
 	if req.AcceptedDate != nil {
 		quotation.AcceptedDate = req.AcceptedDate
 	}
-	if req.Remark != nil {
-		if strings.TrimSpace(*req.Remark) == "" {
-			quotation.Remark = " "
+
+	if _, ok := rawMap["remark"]; ok {
+		if req.Remark == nil || strings.TrimSpace(*req.Remark) == "" {
+			quotation.Remark = ""
+			quotation.ClearRemark = true
 		} else {
 			quotation.Remark = strings.TrimSpace(*req.Remark)
 		}
+	} else if req.Remark != nil {
+		quotation.Remark = strings.TrimSpace(*req.Remark)
 	}
 	if req.Status != nil {
 		st := strings.TrimSpace(*req.Status)
@@ -603,6 +612,10 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 			return
 		}
 		quotation.Routes = routes
+	}
+
+	if h.isQuotationAdmin(c) {
+		ctx = services.WithQuotationAdmin(ctx, true)
 	}
 
 	updated, err := h.service.Update(ctx, uint(id), &quotation, modifiedBy)
@@ -665,6 +678,10 @@ func (h *QuotationHandler) Delete(c *gin.Context) {
 	deletedBy := c.GetString(middleware.ContextKeyUsername)
 	if deletedBy == "" {
 		deletedBy = "system"
+	}
+
+	if h.isQuotationAdmin(c) {
+		ctx = services.WithQuotationAdmin(ctx, true)
 	}
 
 	if err := h.service.Delete(ctx, uint(id), deletedBy); err != nil {
@@ -1319,4 +1336,41 @@ func (h *QuotationHandler) ImportExcel(c *gin.Context) {
 
 	msg := fmt.Sprintf("Quotation import completed: %d imported/updated across %d file(s), %d warnings", totalImported, len(fileHeaders), len(allWarnings))
 	response.Success(c, http.StatusOK, msg, finalResult)
+}
+
+// isQuotationAdmin checks if caller possesses quotation:admin permission or admin role.
+func (h *QuotationHandler) isQuotationAdmin(c *gin.Context) bool {
+	if roleVal, ok := c.Get(middleware.ContextKeyRole); ok {
+		if r, ok := roleVal.(string); ok && strings.EqualFold(r, "admin") {
+			return true
+		}
+	}
+	if roleHeader := c.GetHeader("X-User-Role"); strings.EqualFold(roleHeader, "admin") {
+		return true
+	}
+	if permsVal, ok := c.Get(middleware.ContextKeyPermissions); ok {
+		if perms, ok := permsVal.([]string); ok {
+			for _, p := range perms {
+				if p == "*" || p == "quotation:*" || p == "quotation:admin" {
+					return true
+				}
+			}
+		}
+	}
+	if permHeader := c.GetHeader("X-User-Permissions"); permHeader != "" {
+		for _, p := range strings.Split(permHeader, ",") {
+			p = strings.TrimSpace(p)
+			if p == "*" || p == "quotation:*" || p == "quotation:admin" {
+				return true
+			}
+		}
+	}
+	if uidVal, ok := c.Get(middleware.ContextKeyUserID); ok {
+		if uid, ok := uidVal.(uint); ok && uid > 0 && h.service != nil {
+			if h.service.UserHasQuotationAdmin(c.Request.Context(), uid) {
+				return true
+			}
+		}
+	}
+	return false
 }

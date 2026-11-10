@@ -19,9 +19,12 @@ func sqliteTestRouteMatcher(
 	activities []models.Activity,
 	client *models.Client,
 	routesByID map[uint]*models.QuotationRoute,
-) map[uint]*models.QuotationRoute {
+) (map[uint]*models.QuotationRoute, map[uint]*expiredRouteMeta, []string) {
 	matchedMap := make(map[uint]*models.QuotationRoute, len(activities))
+	expiredMap := make(map[uint]*expiredRouteMeta)
+	var warnings []string
 
+	// Phase 1: Match within valid date range
 	for _, q := range quotations {
 		if len(q.Routes) == 0 {
 			continue
@@ -55,7 +58,51 @@ func sqliteTestRouteMatcher(
 		}
 	}
 
-	return matchedMap
+	// Phase 2: For activities that did not match active date quotation, search expired routes
+	for _, q := range quotations {
+		if len(q.Routes) == 0 {
+			continue
+		}
+		routeCommodityMap := make(map[uint]string, len(q.Routes))
+		for j := range q.Routes {
+			routeCommodityMap[q.Routes[j].RouteID] = q.Commodity
+		}
+
+		for _, act := range activities {
+			if matchedMap[act.ID] != nil {
+				continue
+			}
+			if !isCommodityMatch(q.Commodity, act.Category) {
+				continue
+			}
+
+			shipmentLower := strings.ToLower(strings.TrimSpace(act.Shipment))
+			var targetRouteType = models.RouteDomestic
+			if strings.Contains(shipmentLower, "export") {
+				targetRouteType = models.RouteExport
+			} else if strings.Contains(shipmentLower, "import") {
+				targetRouteType = models.RouteImport
+			}
+			if r := matchRouteTestFallback(q.Routes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, routeCommodityMap, client); r != nil {
+				matchedMap[act.ID] = routesByID[r.RouteID]
+				validityStr := "no validity date"
+				if q.ValidityDate != nil && !q.ValidityDate.IsZero() {
+					validityStr = q.ValidityDate.String()
+				}
+				warnMsg := "Activity " + act.InstructionNo + " (" + act.FromLocation + " -> " + act.ToLocation + "): Quotation " + q.QuotationNo + " has expired. Route pricing displayed for reference only; cannot be selected for invoice."
+				expiredMap[act.ID] = &expiredRouteMeta{
+					RouteID:     r.RouteID,
+					QuotationID: q.QuotationID,
+					QuotationNo: q.QuotationNo,
+					ValidityStr: validityStr,
+					Warning:     warnMsg,
+				}
+				warnings = append(warnings, warnMsg)
+			}
+		}
+	}
+
+	return matchedMap, expiredMap, warnings
 }
 
 func isCityMatchTestFallback(city1, city2 string) bool {
