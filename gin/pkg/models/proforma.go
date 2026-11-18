@@ -8,12 +8,19 @@ import (
 type ProformaFilter struct {
 	ClientID     *uint   `form:"client_id" json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
 	ClientName   string  `form:"client_name" json:"client_name" validate:"omitempty,max=255"`
+	BillTo1      string  `form:"bill_to_1" json:"bill_to_1" validate:"omitempty,max=255"`
 	StartDate    string  `form:"start_date" json:"start_date" validate:"required,date"`
 	DueDate      string  `form:"due_date" json:"due_date" validate:"required,date,date_gte_field=StartDate,date_max_days_field=StartDate:31"`
 	Shipment     string  `form:"shipment" json:"shipment" validate:"omitempty,oneof=domestic import export Domestic Import Export"`
 	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate" validate:"omitempty,gte=0"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
 	ViewMode     string  `form:"view_mode" json:"view_mode" validate:"omitempty"`
 	ActivityIDs  []uint  `form:"activity_ids" json:"activity_ids" validate:"omitempty"`
+}
+
+// BillToClientOption represents a distinct client option under a specific bill_to1.
+type BillToClientOption struct {
+	ClientID uint   `json:"client_id"`
+	Nama     string `json:"nama"`
 }
 
 // ProformaChargeColumn represents a distinct dynamic charge column in the horizontal pricing matrix.
@@ -35,6 +42,7 @@ type ProformaActivityRow struct {
 	AWBSMU                string                    `json:"awb_smu"`
 	Client                string                    `json:"client"`
 	ClientID              *uint                     `json:"client_id,omitempty"`
+	QuotationClientID     *uint                     `json:"quotation_client_id,omitempty"`
 	FromLocation          string                    `json:"from"`
 	ToLocation            string                    `json:"to"`
 	FromAddress           string                    `json:"from_address,omitempty"`
@@ -51,6 +59,8 @@ type ProformaActivityRow struct {
 	UoM                   *ActivityUoM              `json:"uom,omitempty"`
 	ValueUSD              float64                   `json:"value_usd"`
 	CurAmount             string                    `json:"cur_amount,omitempty"`
+	QuotationID           *uint                     `json:"quotation_id,omitempty"`
+	QuotationRouteID      *uint                     `json:"quotation_route_id,omitempty"`
 	MatchedRouteName      string                    `json:"matched_route_name"`
 	IsExpiredRoute        bool                      `json:"is_expired_route,omitempty"`
 	ExpiredWarning        string                    `json:"expired_warning,omitempty"`

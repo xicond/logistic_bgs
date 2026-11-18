@@ -4,7 +4,7 @@
 # ==============================================================================
 
 # Stage 1: Build Go FastHTTP Auth Validator Server binary
-FROM golang:1.27.3-alpine3.24 AS go-builder
+FROM golang:1.27.4-alpine3.23 AS go-builder
 
 WORKDIR /workspace
 

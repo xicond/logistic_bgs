@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"logistic_bgs/pkg/database"
@@ -39,7 +40,7 @@ type AuthFastHTTPServer struct {
 	publicKey  *rsa.PublicKey
 	parser     *jwt.Parser
 	bufPool    sync.Pool
-	dbInstance *database.DBInstance
+	dbInstance atomic.Pointer[database.DBInstance]
 }
 
 // NewAuthFastHTTPServer constructs a new instance of AuthFastHTTPServer.
@@ -51,14 +52,9 @@ type AuthFastHTTPServer struct {
 // Returns:
 //   - *AuthFastHTTPServer: initialized high-speed validation server instance.
 func NewAuthFastHTTPServer(cfg *Config, dbInstance ...*database.DBInstance) *AuthFastHTTPServer {
-	var db *database.DBInstance
-	if len(dbInstance) > 0 && dbInstance[0] != nil {
-		db = dbInstance[0]
-	}
-	return &AuthFastHTTPServer{
-		cfg:        cfg,
-		publicKey:  cfg.ParsedPublicKey,
-		dbInstance: db,
+	s := &AuthFastHTTPServer{
+		cfg:       cfg,
+		publicKey: cfg.ParsedPublicKey,
 		parser: jwt.NewParser(
 			jwt.WithValidMethods([]string{"RS256"}),
 		),
@@ -68,17 +64,26 @@ func NewAuthFastHTTPServer(cfg *Config, dbInstance ...*database.DBInstance) *Aut
 			},
 		},
 	}
+	if len(dbInstance) > 0 && dbInstance[0] != nil {
+		s.dbInstance.Store(dbInstance[0])
+	}
+	return s
 }
 
 // SetDBInstance dynamically sets or updates the database instance (e.g. after background reconnect).
 func (s *AuthFastHTTPServer) SetDBInstance(db *database.DBInstance) {
-	s.dbInstance = db
+	s.dbInstance.Store(db)
+}
+
+// GetDBInstance returns the active database instance, or nil if still connecting.
+func (s *AuthFastHTTPServer) GetDBInstance() *database.DBInstance {
+	return s.dbInstance.Load()
 }
 
 // Close gracefully terminates open resources (e.g. database connection pool).
 func (s *AuthFastHTTPServer) Close() error {
-	if s.dbInstance != nil && s.dbInstance.DB != nil {
-		sqlDB, err := s.dbInstance.DB.DB()
+	if db := s.GetDBInstance(); db != nil && db.DB != nil {
+		sqlDB, err := db.DB.DB()
 		if err == nil && sqlDB != nil {
 			return sqlDB.Close()
 		}
@@ -177,8 +182,8 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 
 		// Active or deleted user status check: only validate to DB using fast count/exists query every 30m from jwt created
 		if now.Sub(cached.IssuedAt) >= 30*time.Minute && now.Sub(cached.LastValidatedAt) >= 30*time.Minute {
-			if s.dbInstance != nil {
-				isActive, err := s.dbInstance.CheckUserActiveAndNotDeleted(reqCtx, cached.UserID)
+			if db := s.GetDBInstance(); db != nil {
+				isActive, err := db.CheckUserActiveAndNotDeleted(reqCtx, cached.UserID)
 				if err != nil {
 					log.Printf("[WARN] [Auth-FastHTTP] User status check error: %v", err)
 				} else if !isActive {
@@ -223,8 +228,8 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 		}
 
 		// Validate user active and not deleted
-		if s.dbInstance != nil {
-			isActive, err := s.dbInstance.CheckUserActiveAndNotDeleted(reqCtx, claims.UserID)
+		if db := s.GetDBInstance(); db != nil {
+			isActive, err := db.CheckUserActiveAndNotDeleted(reqCtx, claims.UserID)
 			if err == nil && !isActive {
 				ctx.SetStatusCode(fasthttp.StatusForbidden)
 				ctx.SetContentType("application/json; charset=utf-8")
@@ -355,11 +360,13 @@ func (s *AuthFastHTTPServer) checkPermission(ctx context.Context, userID uint, r
 	// 1. Check primary role permissions in Redis first
 	if role != "" {
 		perms, _ := redis.GetRolePermissions(ctx, role)
-		if perms == nil && s.dbInstance != nil {
-			dbPerms, err := s.dbInstance.GetRolePermissions(ctx, role)
-			if err == nil {
-				_ = redis.SetRolePermissions(ctx, role, dbPerms, 24*time.Hour)
-				perms = dbPerms
+		if perms == nil {
+			if db := s.GetDBInstance(); db != nil {
+				dbPerms, err := db.GetRolePermissions(ctx, role)
+				if err == nil {
+					_ = redis.SetRolePermissions(ctx, role, dbPerms, 24*time.Hour)
+					perms = dbPerms
+				}
 			}
 		}
 
@@ -371,8 +378,8 @@ func (s *AuthFastHTTPServer) checkPermission(ctx context.Context, userID uint, r
 	}
 
 	// 2. Fallback to full DB UserHasPermission if user has multiple roles or primary role didn't match
-	if s.dbInstance != nil {
-		return s.dbInstance.UserHasPermission(ctx, userID, requiredSlug)
+	if db := s.GetDBInstance(); db != nil {
+		return db.UserHasPermission(ctx, userID, requiredSlug)
 	}
 
 	return false, ErrDBUnavailable

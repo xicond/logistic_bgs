@@ -41,12 +41,6 @@ type UserRequest struct {
 	RoleIDs  *[]uint `json:"role_ids" validate:"omitempty,dive,db_exists=roles.id"`
 }
 
-// CreateUserRequest is an alias for UserRequest for backwards compatibility.
-type CreateUserRequest = UserRequest
-
-// UpdateUserRequest is an alias for UserRequest for backwards compatibility.
-type UpdateUserRequest = UserRequest
-
 // AssignUserRolesRequest defines payload validation for synchronizing user roles.
 type AssignUserRolesRequest struct {
 	RoleIDs []uint `json:"role_ids" validate:"required,min=1,dive,db_exists=roles.id"`

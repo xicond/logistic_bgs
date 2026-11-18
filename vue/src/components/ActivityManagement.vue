@@ -125,7 +125,7 @@
             <div class="client-cell">
               <span class="client-name">{{ row.client }}</span>
               <div class="client-tags">
-                <el-tag v-if="row.client_id" size="small" type="success" effect="light" round>
+                <el-tag v-if="row.quotation_client_id && row.quotation_client_detail" size="small" type="success" effect="light" round>
                   <el-icon>
                     <Check />
                   </el-icon> Client Linked
@@ -255,26 +255,26 @@
 
     <!-- Excel Import Modal -->
     <el-dialog v-model="importDialogVisible" title="Import Cargo Activities from Excel" width="650px" destroy-on-close
-      class="custom-dialog">
+      class="custom-dialog" @closed="handleImportDialogClosed">
       <div class="import-dialog-body">
         <p class="import-hint">
-          Upload an Excel workbook (<code>.xlsx</code> or <code>.xls</code>) adhering to the Cargo Monthly Activity
-          Operational Report format.
+          Upload Excel workbook (<code>.xlsx</code> or <code>.xls</code>) adhering to the Cargo Monthly Activity
+          Operational Report format. You can upload up to <strong>3 Excel files</strong> at once (max 20MB per file).
           Client names will be automatically matched to existing registered clients.
           Rows with unmatched clients will still be imported with null client IDs.
         </p>
 
-        <el-upload ref="uploadRef" drag action="#" accept=".xlsx,.xls" :auto-upload="false" :limit="1"
-          :on-change="handleFileChange" :on-remove="handleFileRemove" class="upload-area">
+        <el-upload ref="uploadRef" drag action="#" accept=".xlsx,.xls" :auto-upload="false" :multiple="true" :limit="3"
+          :on-exceed="handleExcelExceed" :on-change="handleFileChange" :on-remove="handleFileRemove" class="upload-area">
           <el-icon class="el-icon--upload">
             <UploadFilled />
           </el-icon>
           <div class="el-upload__text">
-            Drop Excel file here or <em>click to browse</em>
+            Drop up to 3 Excel files here or <em>click to browse</em>
           </div>
           <template #tip>
             <div class="el-upload__tip">
-              Supported files: .xlsx (Excelize) and .xls (CDFV2 / BIFF8). Max 50MB.
+              Supported files: .xlsx (Excelize) and .xls (CDFV2 / BIFF8). Limit: max 3 files, 20MB per file.
             </div>
           </template>
         </el-upload>
@@ -306,8 +306,8 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="importDialogVisible = false">Close</el-button>
-          <el-button type="primary" :loading="importLoading" :disabled="!selectedFile" @click="executeImport">
-            Start Import
+          <el-button type="primary" :loading="importLoading" :disabled="selectedFiles.length === 0" @click="executeImport">
+            Start Import<span v-if="selectedFiles.length > 0">&nbsp;({{ selectedFiles.length }})</span>
           </el-button>
         </span>
       </template>
@@ -329,10 +329,10 @@
                 </el-form-item>
               </el-col>
               <el-col :xs="24" :sm="12">
-                <el-form-item label="Client Lookup (Optional Link)" prop="client_id">
-                  <el-select v-model="form.client_id" placeholder="Directly link client (optional)" clearable filterable
+                <el-form-item label="Quotation Client (Optional Link)" prop="quotation_client_id">
+                  <el-select v-model="form.quotation_client_id" placeholder="Select quotation client (optional)" clearable filterable
                     style="width: 100%" tabindex="11">
-                    <el-option v-for="c in clientsList" :key="c.client_id" :label="c.nama" :value="c.client_id" />
+                    <el-option v-for="c in clientsList" :key="c.client_id" :label="c.bill_to_name || c.nama" :value="c.client_id" />
                   </el-select>
                 </el-form-item>
               </el-col>
@@ -690,11 +690,11 @@
             <div class="kv-item"><span class="k">Sub Client:</span><span class="v">{{ selectedActivity.sub_client || '-'
             }}</span></div>
             <div class="kv-item">
-              <span class="k">Client Link:</span>
+              <span class="k">Quotation Client:</span>
               <span class="v">
-                {{ selectedActivity.client_detail ? selectedActivity.client_detail.nama + ' (ID #' +
-                  selectedActivity.client_id + ')' : (selectedActivity.client_id ? 'ID #' + selectedActivity.client_id :
-                    'None (Independent Client)') }}
+                {{ selectedActivity.quotation_client_detail ? (selectedActivity.quotation_client_detail.bill_to_name || selectedActivity.quotation_client_detail.nama) + ' (ID #' +
+                  selectedActivity.quotation_client_id + ')' : (selectedActivity.quotation_client_id ? 'ID #' + selectedActivity.quotation_client_id :
+                    'Not Linked') }}
               </span>
             </div>
             <div class="kv-item"><span class="k">Category:</span><span class="v">{{ selectedActivity.category || '-'
@@ -849,7 +849,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import axios from 'axios'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
 import type { FormInstance, FormRules, UploadFile, UploadFiles } from 'element-plus'
 import {
   Search,
@@ -900,7 +900,7 @@ const selectedActivity = ref<Activity | null>(null)
 // Import Excel State
 const importDialogVisible = ref(false)
 const importLoading = ref(false)
-const selectedFile = ref<File | null>(null)
+const selectedFiles = ref<File[]>([])
 const importResult = ref<ActivityImportResult | null>(null)
 const uploadRef = ref()
 
@@ -1005,6 +1005,7 @@ const syncUrl = () => {
 const formRef = ref<FormInstance>()
 const form = reactive<CreateActivityDTO>({
   client_id: null,
+  quotation_client_id: null,
   client: '',
   sub_client: '',
   category: '',
@@ -1235,6 +1236,7 @@ const openCreateDialog = () => {
   activeFormTab.value = 'general'
   Object.assign(form, {
     client_id: null,
+    quotation_client_id: null,
     client: '',
     sub_client: '',
     category: '',
@@ -1288,6 +1290,7 @@ const openEditDialog = (row: Activity) => {
   activeFormTab.value = 'general'
   Object.assign(form, {
     client_id: row.client_id || null,
+    quotation_client_id: row.quotation_client_id || null,
     client: row.client || '',
     sub_client: row.sub_client || '',
     category: row.category || '',
@@ -1399,7 +1402,7 @@ const handleDelete = (row: Activity) => {
 
 // Import Excel Functions
 const openImportDialog = () => {
-  selectedFile.value = null
+  selectedFiles.value = []
   importResult.value = null
   if (uploadRef.value) {
     uploadRef.value.clearFiles()
@@ -1407,29 +1410,75 @@ const openImportDialog = () => {
   importDialogVisible.value = true
 }
 
-const handleFileChange = (uploadFile: UploadFile, _uploadFiles: UploadFiles) => {
-  if (uploadFile.raw) {
-    selectedFile.value = uploadFile.raw
+const handleImportDialogClosed = () => {
+  selectedFiles.value = []
+  importResult.value = null
+  if (uploadRef.value) {
+    uploadRef.value.clearFiles()
   }
 }
 
-const handleFileRemove = () => {
-  selectedFile.value = null
+const handleExcelExceed = () => {
+  ElMessage.warning('Maksimal 3 file Excel yang dapat diupload sekaligus')
+}
+
+const handleFileChange = (_uploadFile: UploadFile, uploadFiles: UploadFiles) => {
+  if (uploadFiles.length > 3) {
+    ElMessage.warning('Maksimal 3 file Excel yang dapat diupload sekaligus. Hanya 3 file pertama yang akan diproses.')
+  }
+  const validFiles: File[] = []
+  for (const f of uploadFiles.slice(0, 3)) {
+    if (f.raw) {
+      if (f.raw.size > 20 * 1024 * 1024) {
+        ElMessage.warning(`File '${f.raw.name}' melebihi batas maksimal 20MB`)
+        continue
+      }
+      const ext = f.raw.name.toLowerCase().split('.').pop()
+      if (ext !== 'xlsx' && ext !== 'xls') {
+        ElMessage.warning(`File '${f.raw.name}' memiliki format tidak didukung (.${ext})`)
+        continue
+      }
+      validFiles.push(f.raw)
+    }
+  }
+  selectedFiles.value = validFiles
+}
+
+const handleFileRemove = (_uploadFile: UploadFile, uploadFiles: UploadFiles) => {
+  selectedFiles.value = uploadFiles.map((f) => f.raw).filter(Boolean) as File[]
 }
 
 const executeImport = async () => {
-  if (!selectedFile.value) {
-    ElMessage.warning('Please select an Excel file to import')
+  if (selectedFiles.value.length === 0) {
+    ElMessage.warning('Silakan pilih minimal 1 file Excel (.xlsx atau .xls) untuk diimport')
+    return
+  }
+  if (selectedFiles.value.length > 3) {
+    ElMessage.warning('Maksimal 3 file Excel yang dapat diupload sekaligus')
     return
   }
 
   importLoading.value = true
   try {
-    const res = await activityService.importExcel(selectedFile.value)
+    const res = await activityService.importExcel(selectedFiles.value)
     if (res.data) {
       importResult.value = res.data
-      ElMessage.success(res.message || 'Import processed successfully')
+      importDialogVisible.value = false
+      selectedFiles.value = []
+      if (uploadRef.value) {
+        uploadRef.value.clearFiles()
+      }
       fetchActivities()
+      if (res.data.warnings && res.data.warnings.length > 0) {
+        ElNotification({
+          title: 'Import Complete with Warnings',
+          message: `${res.data.imported_count} rows imported successfully across ${selectedFiles.value.length || 1} file(s), with ${res.data.warnings.length} warning(s).`,
+          type: 'warning',
+          duration: 6000,
+        })
+      } else {
+        ElMessage.success(res.message || 'Import processed successfully')
+      }
     }
   } catch (err: unknown) {
     let errorMsg = 'Import failed'

@@ -1,8 +1,14 @@
 import type { Client } from './client'
 
+export interface BillToClientOption {
+  client_id: number
+  nama: string
+}
+
 export interface ProformaFilter {
   client_id?: number | null
   client_name?: string
+  bill_to_1?: string
   start_date: string
   due_date: string
   shipment?: 'domestic' | 'import' | 'export' | string
@@ -30,6 +36,7 @@ export interface ProformaActivityRow {
   awb_smu: string
   client: string
   client_id?: number | null
+  quotation_client_id?: number | null
   from: string
   to: string
   from_address?: string
@@ -46,6 +53,8 @@ export interface ProformaActivityRow {
   uom?: 'Kg' | 'Gram' | null
   value_usd: number
   cur_amount?: string
+  quotation_id?: number | null
+  quotation_route_id?: number | null
   matched_route_name: string
   is_expired_route?: boolean
   expired_warning?: string

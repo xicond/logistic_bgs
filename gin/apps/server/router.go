@@ -144,6 +144,8 @@ func registerV1Routes(
 	proformaGroup := apiV1.Group("/proforma")
 	proformaGroup.Use(middleware.AuthMiddleware(authClient))
 	{
+		proformaGroup.GET("/filter-billto", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.FilterBillTo)
+		proformaGroup.GET("/filter-clients", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.FilterClients)
 		proformaGroup.GET("/generate", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Generate)
 		proformaGroup.POST("/generate", middleware.RequirePermission(dbInstance, models.PermProformaGenerate), proformaHandler.Generate)
 		proformaGroup.GET("/report", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Report)

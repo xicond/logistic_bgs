@@ -60,6 +60,10 @@ func TestDBInstance_RBACQueriesRepeated(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Contains(t, perms, "proforma:read")
 
+		rolePerms, err := inst.GetRolePermissions(ctx, "Finance")
+		assert.NoError(t, err)
+		assert.Contains(t, rolePerms, "proforma:read")
+
 		hasPerm, err := inst.UserHasPermission(ctx, user.ID, "proforma:read")
 		assert.NoError(t, err)
 		assert.True(t, hasPerm)

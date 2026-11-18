@@ -17,6 +17,7 @@ import (
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/redis"
 	"logistic_bgs/pkg/services"
+	"logistic_bgs/pkg/tasks"
 
 	"github.com/gin-gonic/gin"
 )
@@ -85,6 +86,13 @@ func main() {
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Fatalf("[FATAL] [Server] Server forced to shutdown: %v", err)
+	}
+
+	// Gracefully shutdown CargoTrackDebouncer
+	if debouncer := tasks.GetCargoTrackDebouncer(); debouncer != nil {
+		if err := debouncer.Close(); err != nil {
+			log.Printf("[WARN] [Server] Error closing cargo track debouncer: %v", err)
+		}
 	}
 
 	log.Println("[INFO] [Server] Server exited cleanly")

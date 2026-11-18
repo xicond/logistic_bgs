@@ -16,7 +16,10 @@ type Invoice struct {
 	Period            string          `gorm:"type:varchar(100);not null;index:idx_invoices_period" json:"period"` // e.g., "Juni 2026"
 	ClientID          *uint           `gorm:"column:client_id;index:idx_invoices_client_id" json:"client_id"`
 	ClientDetail      *Client         `gorm:"foreignKey:ClientID;references:ClientID;constraint:-" json:"client_detail,omitempty"`
-	ClientName        string          `gorm:"type:varchar(255);not null;index:idx_invoices_client" json:"client_name"`
+	ClientName        *string         `gorm:"type:varchar(255);index:idx_invoices_client" json:"client_name"`
+	BillToID          *uint           `gorm:"column:bill_to_id;index:idx_invoices_bill_to_id" json:"bill_to_id"`
+	BillToDetail      *Client         `gorm:"foreignKey:BillToID;references:ClientID;constraint:-" json:"bill_to_detail,omitempty"`
+	BillTo            string          `gorm:"column:bill_to;type:varchar(255);index:idx_invoices_bill_to" json:"bill_to"`
 	StartDate         *time.Time      `gorm:"type:date;index:idx_invoices_start" json:"start_date"`
 	DueDate           *time.Time      `gorm:"type:date;index:idx_invoices_due" json:"due_date"`
 	Shipment          string          `gorm:"type:varchar(50)" json:"shipment"`
@@ -34,7 +37,6 @@ type Invoice struct {
 	SubtotalVAT11IDR  float64         `gorm:"type:numeric(18,2);default:0" json:"subtotal_vat_11_idr,omitempty"`
 	GrandTotalIDR     float64         `gorm:"type:numeric(18,2);default:0" json:"grand_total_idr,omitempty"`
 	TotalActivities   int             `gorm:"default:0" json:"total_activities"`
-	Status            string          `gorm:"type:varchar(50);default:'draft'" json:"status"`
 	Details           []InvoiceDetail `gorm:"foreignKey:InvoiceID;references:ID;constraint:OnDelete:CASCADE" json:"details,omitempty"`
 	ModifiedBy        *string         `gorm:"type:varchar(128)" json:"modified_by"`
 	CreatedAt         time.Time       `gorm:"autoCreateTime" json:"created_at"`
@@ -54,6 +56,7 @@ type InvoiceDetail struct {
 	InvoiceID           uint         `gorm:"column:invoice_id;not null;index:idx_invoice_details_invoice_id" json:"invoice_id"`
 	ActivityID          *uint        `gorm:"column:activity_id;index:idx_invoice_details_activity_id" json:"activity_id"`
 	ClientID            *uint        `gorm:"column:client_id" json:"client_id"`
+	QuotationClientID   *uint        `gorm:"column:quotation_client_id" json:"quotation_client_id"`
 	Client              string       `gorm:"type:varchar(255)" json:"client"`
 	SubClient           string       `gorm:"type:varchar(255)" json:"sub_client"`
 	Category            string       `gorm:"type:varchar(100)" json:"category"`
@@ -99,6 +102,8 @@ type InvoiceDetail struct {
 	BranchIncoming      string       `gorm:"type:varchar(100)" json:"branch_incoming"`
 	VehicleList         string       `gorm:"type:text" json:"vehicle_list"`
 	MatchedRouteName    string       `gorm:"type:varchar(255)" json:"matched_route_name"`
+	QuotationID         *uint        `gorm:"column:quotation_id;index:idx_invoice_details_quotation_id" json:"quotation_id"`
+	QuotationRouteID    *uint        `gorm:"column:quotation_route_id;index:idx_invoice_details_quotation_route_id" json:"quotation_route_id"`
 
 	// Frozen calculation charges, along with vat type & kurs:
 	Charges          datatypes.JSON `gorm:"type:jsonb;not null" json:"charges"` // semua jenis charges (map of charge names and calculated amounts)
@@ -129,7 +134,10 @@ type GenerateInvoiceRequest struct {
 	InvoiceNumber string  `json:"invoice_number" validate:"required,min=1,max=100"`
 	Period        string  `json:"period" validate:"required,min=1,max=100"` // e.g., "Juni 2026"
 	ClientID      *uint   `json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
-	ClientName    string  `json:"client_name" validate:"omitempty,max=255"`
+	ClientName    *string `json:"client_name" validate:"omitempty,max=255"`
+	BillToID      *uint   `json:"bill_to_id" validate:"omitempty,db_exists=clients.client_id"`
+	BillTo        string  `json:"bill_to" validate:"omitempty,max=255"`
+	BillTo1       string  `json:"bill_to_1" validate:"omitempty,max=255"`
 	StartDate     string  `json:"start_date" validate:"required,date"`
 	DueDate       string  `json:"due_date" validate:"required,date,date_gte_field=StartDate"`
 	Shipment      string  `json:"shipment" validate:"omitempty"`
@@ -143,6 +151,9 @@ type InvoiceFilter struct {
 	Limit         int    `form:"limit,default=20"`
 	InvoiceNumber string `form:"invoice_number"`
 	ClientName    string `form:"client_name"`
+	ClientID      *uint  `form:"client_id"`
+	BillToID      *uint  `form:"bill_to_id"`
+	BillTo        string `form:"bill_to"`
 	Period        string `form:"period"`
 	StartDate     string `form:"start_date"`
 	DueDate       string `form:"due_date"`

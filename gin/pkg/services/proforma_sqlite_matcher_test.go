@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"logistic_bgs/pkg/models"
@@ -85,19 +86,41 @@ func sqliteTestRouteMatcher(
 			}
 			if r := matchRouteTestFallback(q.Routes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, routeCommodityMap, client); r != nil {
 				matchedMap[act.ID] = routesByID[r.RouteID]
+
+				actDate := act.StartDate
+				if actDate == nil {
+					actDate = act.DueDate
+				}
+				actDay := ""
+				if actDate != nil {
+					actDay = actDate.Format("2006-01-02")
+				}
+
 				validityStr := "no validity date"
+				validityDay := ""
 				if q.ValidityDate != nil && !q.ValidityDate.IsZero() {
 					validityStr = q.ValidityDate.String()
+					if len(validityStr) >= 10 {
+						validityDay = validityStr[:10]
+					}
 				}
-				warnMsg := "Activity " + act.InstructionNo + " (" + act.FromLocation + " -> " + act.ToLocation + "): Quotation " + q.QuotationNo + " has expired. Route pricing displayed for reference only; cannot be selected for invoice."
-				expiredMap[act.ID] = &expiredRouteMeta{
-					RouteID:     r.RouteID,
-					QuotationID: q.QuotationID,
-					QuotationNo: q.QuotationNo,
-					ValidityStr: validityStr,
-					Warning:     warnMsg,
+
+				isExpired := models.IsExpiredQuotationStatus(q.Status) || models.IsArchivedQuotationStatus(q.Status)
+				if !isExpired && validityDay != "" && actDay != "" && actDay > validityDay {
+					isExpired = true
 				}
-				warnings = append(warnings, warnMsg)
+
+				if isExpired {
+					warnMsg := fmt.Sprintf("Activity %s (%s -> %s): Quotation %s has expired (Validity: %s). Pricing is displayed for reference only; cannot be selected for invoice.", act.InstructionNo, act.FromLocation, act.ToLocation, q.QuotationNo, validityStr)
+					expiredMap[act.ID] = &expiredRouteMeta{
+						RouteID:     r.RouteID,
+						QuotationID: q.QuotationID,
+						QuotationNo: q.QuotationNo,
+						ValidityStr: validityStr,
+						Warning:     warnMsg,
+					}
+					warnings = append(warnings, warnMsg)
+				}
 			}
 		}
 	}

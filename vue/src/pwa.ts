@@ -23,7 +23,7 @@ export function setupPWA(router: Router) {
       if (registration) {
         // Periodically check for updated assets every 60 seconds
         setInterval(() => {
-          registration.update().catch(() => {})
+          registration.update().catch(() => { })
         }, 60 * 1000)
       }
     },
@@ -35,18 +35,11 @@ export function setupPWA(router: Router) {
     if (hasUpdateWaiting && from.name && to.path !== from.path) {
       hasUpdateWaiting = false
       if (updateServiceWorker) {
-        updateServiceWorker(false).catch(() => {})
+        updateServiceWorker(false).catch(() => { })
       }
       const targetPath = to.fullPath.startsWith('/') && !to.fullPath.startsWith('//') ? to.fullPath : '/dashboard'
       window.location.href = targetPath
       return false
     }
   })
-}
-
-/**
- * Returns whether a service worker update is waiting to be applied.
- */
-export function isPWAUpdateWaiting(): boolean {
-  return hasUpdateWaiting
 }

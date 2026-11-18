@@ -33,6 +33,36 @@ func NewProformaHandler(service services.ProformaService) *ProformaHandler {
 	}
 }
 
+// parseProformaQueryFilter populates a ProformaFilter from URL query parameters.
+func parseProformaQueryFilter(c *gin.Context, filter *models.ProformaFilter) {
+	if clientIDStr := c.Query("client_id"); clientIDStr != "" {
+		if id, err := strconv.ParseUint(clientIDStr, 10, 32); err == nil && id > 0 {
+			uid := uint(id)
+			filter.ClientID = &uid
+		}
+	}
+	filter.ClientName = c.Query("client_name")
+	filter.BillTo1 = strings.TrimSpace(c.Query("bill_to_1"))
+	if filter.BillTo1 == "" {
+		filter.BillTo1 = strings.TrimSpace(c.Query("bill_to1"))
+	}
+	filter.StartDate = strings.TrimSpace(c.Query("start_date"))
+	filter.DueDate = strings.TrimSpace(c.Query("due_date"))
+	if filter.DueDate == "" {
+		filter.DueDate = strings.TrimSpace(c.Query("end_date"))
+	}
+	filter.Shipment = strings.TrimSpace(c.Query("shipment"))
+	filter.ViewMode = strings.TrimSpace(c.Query("view_mode"))
+	if filter.ViewMode == "" {
+		filter.ViewMode = strings.TrimSpace(c.Query("view"))
+	}
+	if rateStr := c.Query("exchange_rate"); rateStr != "" {
+		if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
+			filter.ExchangeRate = rate
+		}
+	}
+}
+
 // Generate handles generation of proforma invoices.
 // Accepts filter parameters from either query string or JSON payload.
 //
@@ -55,28 +85,7 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 		}
 	} else {
 		// Fallback to query parameters
-		if clientIDStr := c.Query("client_id"); clientIDStr != "" {
-			if id, err := strconv.ParseUint(clientIDStr, 10, 32); err == nil && id > 0 {
-				uid := uint(id)
-				filter.ClientID = &uid
-			}
-		}
-		filter.ClientName = c.Query("client_name")
-		filter.StartDate = c.Query("start_date")
-		filter.DueDate = c.Query("due_date")
-		if filter.DueDate == "" {
-			filter.DueDate = c.Query("end_date")
-		}
-		filter.Shipment = c.Query("shipment")
-		filter.ViewMode = c.Query("view_mode")
-		if filter.ViewMode == "" {
-			filter.ViewMode = c.Query("view")
-		}
-		if rateStr := c.Query("exchange_rate"); rateStr != "" {
-			if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
-				filter.ExchangeRate = rate
-			}
-		}
+		parseProformaQueryFilter(c, &filter)
 	}
 
 	filter.StartDate = strings.TrimSpace(filter.StartDate)
@@ -125,29 +134,7 @@ func (h *ProformaHandler) Report(c *gin.Context) {
 	ctx := c.Request.Context()
 
 	var filter models.ProformaFilter
-
-	if clientIDStr := c.Query("client_id"); clientIDStr != "" {
-		if id, err := strconv.ParseUint(clientIDStr, 10, 32); err == nil && id > 0 {
-			uid := uint(id)
-			filter.ClientID = &uid
-		}
-	}
-	filter.ClientName = c.Query("client_name")
-	filter.StartDate = strings.TrimSpace(c.Query("start_date"))
-	filter.DueDate = strings.TrimSpace(c.Query("due_date"))
-	if filter.DueDate == "" {
-		filter.DueDate = strings.TrimSpace(c.Query("end_date"))
-	}
-	filter.Shipment = strings.TrimSpace(c.Query("shipment"))
-	filter.ViewMode = strings.TrimSpace(c.Query("view_mode"))
-	if filter.ViewMode == "" {
-		filter.ViewMode = strings.TrimSpace(c.Query("view"))
-	}
-	if rateStr := c.Query("exchange_rate"); rateStr != "" {
-		if rate, err := strconv.ParseFloat(rateStr, 64); err == nil && rate > 0 {
-			filter.ExchangeRate = rate
-		}
-	}
+	parseProformaQueryFilter(c, &filter)
 
 	if valErrors := validator.ValidateStruct(ctx, &filter); valErrors != nil {
 		response.ValidationError(c, http.StatusBadRequest, "Validation failed", valErrors)
@@ -177,4 +164,61 @@ func (h *ProformaHandler) Report(c *gin.Context) {
 	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=\"%s\"", filename))
 	c.Header("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	c.Data(http.StatusOK, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", excelBytes)
+}
+
+// FilterBillTo returns distinct non-empty bill_to1 values from activities within an optional date range.
+//
+// Query parameters:
+//   - start_date: string YYYY-MM-DD (optional)
+//   - end_date: string YYYY-MM-DD (optional, also accepts due_date)
+//
+// Params:
+//   - c: *gin.Context containing request and response context.
+func (h *ProformaHandler) FilterBillTo(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	startDate := strings.TrimSpace(c.Query("start_date"))
+	endDate := strings.TrimSpace(c.Query("end_date"))
+	if endDate == "" {
+		endDate = strings.TrimSpace(c.Query("due_date"))
+	}
+
+	items, err := h.service.FilterBillTo(ctx, startDate, endDate)
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Failed to retrieve bill_to1 filter options: "+err.Error(), nil)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Distinct bill_to1 options retrieved successfully", items)
+}
+
+// FilterClients returns distinct active clients (client_id, nama) linked to activities matching bill_to_1 within an optional date range.
+//
+// Query parameters:
+//   - bill_to_1: string (required)
+//   - start_date: string YYYY-MM-DD (optional)
+//   - end_date: string YYYY-MM-DD (optional, also accepts due_date)
+//
+// Params:
+//   - c: *gin.Context containing request and response context.
+func (h *ProformaHandler) FilterClients(c *gin.Context) {
+	ctx := c.Request.Context()
+
+	billTo1 := strings.TrimSpace(c.Query("bill_to_1"))
+	if billTo1 == "" {
+		billTo1 = strings.TrimSpace(c.Query("bill_to1"))
+	}
+	startDate := strings.TrimSpace(c.Query("start_date"))
+	endDate := strings.TrimSpace(c.Query("end_date"))
+	if endDate == "" {
+		endDate = strings.TrimSpace(c.Query("due_date"))
+	}
+
+	items, err := h.service.FilterClientsByBillTo(ctx, billTo1, startDate, endDate)
+	if err != nil {
+		response.Error(c, http.StatusInternalServerError, "Failed to retrieve client filter options: "+err.Error(), nil)
+		return
+	}
+
+	response.Success(c, http.StatusOK, "Distinct client options retrieved successfully", items)
 }

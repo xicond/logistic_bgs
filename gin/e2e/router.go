@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http/pprof"
 
+	"logistic_bgs/pkg/auth"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/handlers"
@@ -31,7 +32,7 @@ func SetupRouter(
 	router.Use(gin.Recovery())
 	router.Use(middleware.CORSMiddleware())
 
-	authHandler := handlers.NewAuthHandler(dbInstance, jwtService)
+	authHandler := auth.NewAuthHandler(dbInstance, jwtService)
 	clientService := services.NewClientService(dbInstance)
 	clientHandler := handlers.NewClientHandler(clientService)
 	rbacService := services.NewRBACService(dbInstance)
@@ -74,7 +75,7 @@ func registerV1Routes(
 	dbInstance *database.DBInstance,
 	jwtService *jwt.JWTService,
 	rdb *redis.Client,
-	authHandler *handlers.AuthHandler,
+	authHandler *auth.AuthHandler,
 	clientHandler *handlers.ClientHandler,
 	rbacHandler *handlers.RBACHandler,
 	userHandler *handlers.UserHandler,
@@ -172,6 +173,8 @@ func registerV1Routes(
 	proformaGroup := apiV1.Group("/proforma")
 	proformaGroup.Use(middleware.AuthMiddleware(authClient))
 	{
+		proformaGroup.GET("/filter-billto", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.FilterBillTo)
+		proformaGroup.GET("/filter-clients", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.FilterClients)
 		proformaGroup.GET("/generate", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Generate)
 		proformaGroup.POST("/generate", middleware.RequirePermission(dbInstance, models.PermProformaGenerate), proformaHandler.Generate)
 		proformaGroup.GET("/report", middleware.RequirePermission(dbInstance, models.PermProformaRead), proformaHandler.Report)

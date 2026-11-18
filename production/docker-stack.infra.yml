@@ -179,11 +179,11 @@ services:
         window: 60s
       resources:
         limits:
-          cpus: "1.0"
+          cpus: "0.5"
           memory: 384M
         reservations:
           cpus: "0.05"
-          memory: "3.95M"
+          memory: "16M"
     healthcheck:
       test: [ "CMD", "/app/healthcheck", "http://127.0.0.1:8088/healthz" ]
       interval: 15s
@@ -220,6 +220,13 @@ services:
         delay: 5s
         max_attempts: 7
         window: 60s
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+        reservations:
+          cpus: "0.05"
+          memory: 64M
 
   grafana:
     image: grafana/grafana:latest

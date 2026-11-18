@@ -9,16 +9,17 @@ services:
       PGDATA: /var/lib/postgresql/data
     # Optimized PostgreSQL runtime settings for high throughput, async write, and huge concurrency
     command: >
-      -c synchronous_commit=off -c wal_writer_delay=20ms -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=1500 -c shared_buffers=512MB -c effective_cache_size=1536MB -c work_mem=16MB -c maintenance_work_mem=128MB -c min_wal_size=1GB -c max_wal_size=4GB -c wal_buffers=16MB -c default_statistics_target=100 -c random_page_cost=1.1 -c effective_io_concurrency=200 -c max_worker_processes=8 -c max_parallel_workers=8 -c max_parallel_workers_per_gather=2
+      -c synchronous_commit=off -c wal_writer_delay=1000ms -c checkpoint_timeout=15min -c checkpoint_completion_target=0.9 -c max_connections=300 -c shared_buffers=256MB -c effective_cache_size=768MB -c work_mem=16MB -c maintenance_work_mem=64MB -c min_wal_size=512MB -c max_wal_size=2GB -c wal_buffers=16MB -c default_statistics_target=100 -c random_page_cost=1.1 -c effective_io_concurrency=32 -c max_worker_processes=2 -c max_parallel_workers=2 -c max_parallel_workers_per_gather=1
     ports:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-logistic_bgs}" ]
-      interval: 12s
+      interval: 120s
       timeout: 5s
       retries: 5
+      start_period: 10s
 
   redis:
     image: redis:8-alpine
@@ -29,9 +30,10 @@ services:
       - redisdata:/data
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
-      interval: 20s
+      interval: 120s
       timeout: 3s
       retries: 5
+      start_period: 10s
 
   api:
     build:
@@ -219,12 +221,10 @@ services:
     restart: unless-stopped
     volumes:
       - ./vue:/app
-      - /app/node_modules
+      - vue_node_modules:/app/node_modules
     command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
     environment:
       VITE_API_BASE_URL: "${VITE_API_BASE_URL:-http://localhost/api}"
-      CHOKIDAR_USEPOLLING: "true"
-      WATCHPACK_POLLING: "true"
       VITE_HMR_PORT: "80"
       # ports:
       # - "5173:5173" # only enable when debugging
@@ -270,7 +270,7 @@ services:
 
   # Binary compiler to production tool (manual invoke only: docker compose run --rm compiler)
   compiler:
-    image: golang:1.27.3-alpine3.24
+    image: golang:1.27.4-alpine3.23
     container_name: logistic_bgs_compiler
     profiles: [ "tools" ]
     working_dir: /workspace
@@ -374,7 +374,7 @@ services:
 
   # Manual test tool: go vet, go test, pprof profile (manual invoke: docker compose run --rm test)
   test:
-    image: golang:1.27.3-alpine3.24
+    image: golang:1.27.4-alpine3.23
     container_name: logistic_bgs_tester
     profiles: [ "test" ]
     working_dir: /workspace
@@ -406,18 +406,33 @@ services:
       - ./gin:/workspace
       - go-compiler-cache:/go-cache
       - go-modules-cache:/go-mod-cache
-    entrypoint: [ "golangci-lint" ]
-    command:
-      - run
-      - --timeout=5m
-      - ./pkg/...
-      - ./apps/server/...
-      - ./apps/auth/...
-      - ./apps/auth-fasthttp/...
-      - ./apps/spa/...
-      - ./apps/spa-fasthttp/...
-      - ./apps/generate_cert/...
-      - ./e2e/...
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        if [ "$$1" = "run" ] || [ "$$#" -eq 0 ]; then
+          has_path=false
+          for arg in "$$@"; do
+            case "$$arg" in
+              ./*|../*) has_path=true; break ;;
+            esac
+          done
+          if [ "$$has_path" = false ]; then
+            if [ "$$#" -eq 0 ]; then
+              set -- run --timeout=5m
+            fi
+            if [ -f "go.work" ]; then
+              modules=$$(grep -E '^\s*\./' go.work | awk '{print $$1"/..."}')
+              if [ -n "$$modules" ]; then
+                exec golangci-lint "$$@" $$modules
+              fi
+            fi
+            exec golangci-lint "$$@" ./apps/... ./pkg/... ./e2e/...
+          fi
+        fi
+        exec golangci-lint "$$@"
+      - --
+    command: [ "run", "--timeout=5m" ]
 
   # k6 Pentest / Load & Stress Testing tool (manual invoke: docker compose run --rm pentest)
   pentest:
@@ -450,9 +465,12 @@ services:
 
 volumes:
   go-compiler-cache:
+    name: go-compiler-cache
   go-modules-cache:
+    name: go-modules-cache
   pgdata:
   redisdata:
+  vue_node_modules:
 
 x-bake:
   spa-go:

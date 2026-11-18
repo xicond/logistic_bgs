@@ -28,8 +28,8 @@
         </div>
 
         <div class="filter-item">
-          <label class="filter-label">Client Name</label>
-          <el-input v-model="filter.client_name" placeholder="Search client name..." clearable tabindex="2"
+          <label class="filter-label">Bill To / Client</label>
+          <el-input v-model="filter.client_name" placeholder="Search bill to or client..." clearable tabindex="2"
             @keyup.enter="loadInvoices" @clear="loadInvoices">
             <template #prefix>
               <el-icon>
@@ -100,9 +100,15 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="client_name" label="Client" min-width="180">
+        <el-table-column label="Bill To / Client" min-width="190">
           <template #default="{ row }">
-            <span class="font-bold">{{ row.client_name }}</span>
+            <div>
+              <span class="font-bold">{{ row.bill_to || row.client_name }}</span>
+              <div v-if="row.bill_to && row.client_name && row.bill_to !== row.client_name"
+                class="text-xs text-secondary" style="margin-top: 2px;">
+                Client: <span class="font-medium">{{ row.client_name }}</span>
+              </div>
+            </div>
           </template>
         </el-table-column>
 
@@ -114,14 +120,14 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="total_activities" label="Activities" width="110" align="center">
+        <!-- <el-table-column prop="total_activities" label="Activities" width="110" align="center">
           <template #default="{ row }">
             <el-tag size="small" effect="plain" type="success" round>
               {{ row.total_activities }} acts
             </el-tag>
           </template>
         </el-table-column>
-
+ hid -->
         <el-table-column prop="currency" label="Currency" width="90" align="center">
           <template #default="{ row }">
             <el-tag size="small" :type="row.currency === 'USD' ? 'success' : 'warning'" effect="dark">
@@ -199,6 +205,11 @@
             <span class="val font-bold">{{ activeInvoice.period }}</span>
           </div>
           <div class="dashboard-card glass-panel meta-card">
+            <span class="label">Bill To</span>
+            <span class="val font-bold">{{ activeInvoice.bill_to || activeInvoice.client_name }}</span>
+          </div>
+          <div v-if="activeInvoice.client_name && activeInvoice.bill_to !== activeInvoice.client_name"
+            class="dashboard-card glass-panel meta-card">
             <span class="label">Client</span>
             <span class="val font-bold">{{ activeInvoice.client_name }}</span>
           </div>
@@ -387,11 +398,9 @@
                       </td>
                     </template>
                     <td v-else class="text-right font-mono" :class="{ 'vat-novat-bg': isMixedVAT }">
-                      <div
-                        v-if="shouldShowInsuranceBadge(row, col)"
-                        class="insurance-cell-wrapper">
+                      <div v-if="shouldShowInsuranceBadge(row, col)" class="insurance-cell-wrapper">
                         <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), activeInvoice.currency)
-                          }}</span>
+                        }}</span>
                         <el-tag size="small" type="warning" effect="dark" class="pointer insurance-badge"
                           @click.stop="openInsuranceModal(row)">
                           Detail
@@ -414,11 +423,9 @@
                       </td>
                     </template>
                     <td v-else class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
-                      <div
-                        v-if="shouldShowInsuranceBadge(row, col)"
-                        class="insurance-cell-wrapper">
+                      <div v-if="shouldShowInsuranceBadge(row, col)" class="insurance-cell-wrapper">
                         <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), activeInvoice.currency)
-                          }}</span>
+                        }}</span>
                         <el-tag size="small" type="warning" effect="dark" class="pointer insurance-badge"
                           @click.stop="openInsuranceModal(row)">
                           Detail
@@ -441,11 +448,9 @@
                       </td>
                     </template>
                     <td v-else class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
-                      <div
-                        v-if="shouldShowInsuranceBadge(row, col)"
-                        class="insurance-cell-wrapper">
+                      <div v-if="shouldShowInsuranceBadge(row, col)" class="insurance-cell-wrapper">
                         <span>{{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), activeInvoice.currency)
-                          }}</span>
+                        }}</span>
                         <el-tag size="small" type="warning" effect="dark" class="pointer insurance-badge"
                           @click.stop="openInsuranceModal(row)">
                           Detail
@@ -878,10 +883,10 @@
       </div>
     </el-drawer>
 
-    <!-- Document View & PDF Preview Modal (Quotation Document Style) -->
+    <!-- Document View & PDF Preview Modal (Quotation Document-->
     <el-dialog v-if="previewDialogMounted" v-model="previewDialogVisible" title="Invoice Document View"
-      :width="isTabletOrMobile ? '94vw' : '960px'" class="invoice-preview-dialog" align-center destroy-on-close
-      @opened="handlePreviewOpened" @closed="handlePreviewClosed">
+      :width="isTabletOrMobile ? '96vw' : '1200px'" class="invoice-preview-dialog invoice-landscape-dialog" align-center
+      destroy-on-close @opened="handlePreviewOpened" @closed="handlePreviewClosed">
       <!-- Tablet & Mobile Zoom / Scale Controls -->
       <div v-if="isTabletOrMobile" class="doc-zoom-toolbar">
         <span class="zoom-badge">Scale: {{ Math.round(effectiveScale * 100) }}%</span>
@@ -932,6 +937,11 @@
                   <div class="meta-value font-mono font-bold">{{ activeInvoice.invoice_number }}</div>
                 </div>
                 <div class="meta-row">
+                  <div class="meta-label">Bill To</div>
+                  <div class="meta-value font-bold">{{ activeInvoice.bill_to || activeInvoice.client_name }}</div>
+                </div>
+                <div v-if="activeInvoice.client_name && activeInvoice.bill_to !== activeInvoice.client_name"
+                  class="meta-row">
                   <div class="meta-label">Client</div>
                   <div class="meta-value font-bold">{{ activeInvoice.client_name }}</div>
                 </div>
@@ -954,47 +964,583 @@
                     </span>
                   </div>
                 </div>
-                <div class="meta-row">
+                <!-- <div class="meta-row">
                   <div class="meta-label">Total Activities</div>
                   <div class="meta-value font-mono">{{ activeInvoice.details?.length || activeInvoice.total_activities
-                    }}
+                  }}
                     Activities</div>
-                </div>
+                </div> hid -->
               </div>
 
-              <!-- Itemized Activity Table inside Document View -->
+              <!-- Instructions Details inside Document View -->
               <div class="doc-items-section">
-                <h3 class="section-title">Itemized Cargo Activities</h3>
+                <h3 class="section-title">Instructions Details</h3>
                 <div class="doc-table-wrapper">
-                  <table class="doc-print-table">
+                  <table class="doc-print-table proforma-table"
+                    :class="activeInvoice.currency === 'IDR' ? 'idr-theme' : 'usd-theme'">
                     <thead>
-                      <tr>
-                        <th style="width: 40px; text-align: center;">No.</th>
-                        <th>Instruction No.</th>
-                        <th>OR Numbers</th>
-                        <th>Category</th>
-                        <th>Route</th>
-                        <th>Date Trip</th>
-                        <th style="text-align: right;">Weight (Kg)</th>
-                        <th style="text-align: right;">Charges Total</th>
+                      <!-- Super Headers (Mixed VAT) -->
+                      <tr v-if="isMixedVAT" class="super-header-row">
+                        <th colspan="8" class="th-activity-group">CARGO ACTIVITY DETAILS</th>
+                        <th v-if="noVATCols.length > 0" :colspan="getVATColsColspan(noVATCols)"
+                          class="th-vat-group vat-novat">
+                          INVOICE (Non VAT)
+                        </th>
+                        <th v-if="vat11Cols.length > 0" :colspan="getVATColsColspan(vat11Cols)"
+                          class="th-vat-group vat-11">
+                          INVOICE (VAT 1,1%)
+                        </th>
+                        <th v-if="vatStandardCols.length > 0" :colspan="getVATColsColspan(vatStandardCols)"
+                          class="th-vat-group vat-standard">
+                          INVOICE (VAT 11%)
+                        </th>
+                        <th class="th-total-group">TOTAL</th>
+                      </tr>
+
+                      <!-- Column Headers -->
+                      <tr class="sub-header-row">
+                        <th class="col-seq" :rowspan="hasTripCol ? 2 : 1">No.</th>
+                        <th class="col-inst" :rowspan="hasTripCol ? 2 : 1">Instruction No.</th>
+                        <th class="col-or" :rowspan="hasTripCol ? 2 : 1">OR Numbers</th>
+                        <th class="col-commodity" :rowspan="hasTripCol ? 2 : 1">Category</th>
+                        <th class="col-route" :rowspan="hasTripCol ? 2 : 1">Route (From &rarr; To)</th>
+                        <th class="col-dates" :rowspan="hasTripCol ? 2 : 1">Date Trip</th>
+                        <th class="col-weight" :rowspan="hasTripCol ? 2 : 1">Weight (Kg)</th>
+                        <th class="col-val" :rowspan="hasTripCol ? 2 : 1">Value ({{ activeInvoice.currency }})</th>
+
+                        <!-- Dynamic Non VAT Columns -->
+                        <th v-for="col in noVATCols" :key="'doc-novat-' + col" class="col-charge"
+                          :class="{ 'vat-novat-cell': isMixedVAT }" :colspan="isTripCol(col) ? 2 : 1"
+                          :rowspan="isTripCol(col) ? 1 : (hasTripCol ? 2 : 1)">
+                          {{ col }}
+                        </th>
+
+                        <!-- Dynamic VAT 1.1% Columns -->
+                        <th v-for="col in vat11Cols" :key="'doc-vat11-' + col" class="col-charge"
+                          :class="{ 'vat-11-cell': isMixedVAT }" :colspan="isTripCol(col) ? 2 : 1"
+                          :rowspan="isTripCol(col) ? 1 : (hasTripCol ? 2 : 1)">
+                          {{ col }}
+                        </th>
+
+                        <!-- Dynamic VAT 11% Columns -->
+                        <th v-for="col in vatStandardCols" :key="'doc-vatstd-' + col" class="col-charge"
+                          :class="{ 'vat-standard-cell': isMixedVAT }" :colspan="isTripCol(col) ? 2 : 1"
+                          :rowspan="isTripCol(col) ? 1 : (hasTripCol ? 2 : 1)">
+                          {{ col }}
+                        </th>
+
+                        <!-- Row Total Column -->
+                        <th class="col-row-total" :rowspan="hasTripCol ? 2 : 1">TOTAL ({{ activeInvoice.currency }})</th>
+                      </tr>
+
+                      <!-- Sub-columns for per_trip charges (Collect / Delivery) -->
+                      <tr v-if="hasTripCol" class="sub-header-subrow">
+                        <template v-for="col in noVATCols" :key="'doc-sub-novat-' + col">
+                          <template v-if="isTripCol(col)">
+                            <th class="sub-col-header" :class="{ 'vat-novat-cell': isMixedVAT }">Collect</th>
+                            <th class="sub-col-header" :class="{ 'vat-novat-cell': isMixedVAT }">Delivery</th>
+                          </template>
+                        </template>
+                        <template v-for="col in vat11Cols" :key="'doc-sub-vat11-' + col">
+                          <template v-if="isTripCol(col)">
+                            <th class="sub-col-header" :class="{ 'vat-11-cell': isMixedVAT }">Collect</th>
+                            <th class="sub-col-header" :class="{ 'vat-11-cell': isMixedVAT }">Delivery</th>
+                          </template>
+                        </template>
+                        <template v-for="col in vatStandardCols" :key="'doc-sub-vatstd-' + col">
+                          <template v-if="isTripCol(col)">
+                            <th class="sub-col-header" :class="{ 'vat-standard-cell': isMixedVAT }">Collect</th>
+                            <th class="sub-col-header" :class="{ 'vat-standard-cell': isMixedVAT }">Delivery</th>
+                          </template>
+                        </template>
                       </tr>
                     </thead>
+
                     <tbody>
-                      <tr v-for="(item, idx) in activeInvoice.details || []" :key="item.id">
-                        <td style="text-align: center;" class="font-mono">{{ idx + 1 }}</td>
-                        <td class="font-mono font-bold">{{ item.instruction_no }}</td>
-                        <td class="font-mono text-xs">{{ item.or_number || '-' }}</td>
-                        <td>{{ item.category || '-' }}</td>
-                        <td class="text-xs">{{ item.from }} &rarr; {{ item.to }}</td>
-                        <td class="font-mono text-xs">{{ formatDate(item.start) }} - {{ formatDate(item.due) }}</td>
-                        <td style="text-align: right;" class="font-mono">{{ formatNumber(item.chargeable_weight, 2) }}
+                      <tr v-for="(row, idx) in activeInvoice.details || []" :key="'doc-row-' + row.id" class="data-row">
+                        <td class="text-center font-mono">{{ idx + 1 }}</td>
+                        <td class="font-mono font-bold">{{ row.instruction_no }}</td>
+                        <td class="font-mono text-xs doc-or-cell">
+                          <template v-if="getOrChunks(row._orNumbers || row.or_number).length">
+                            <div v-for="(chunk, cIdx) in getOrChunks(row._orNumbers || row.or_number)" :key="cIdx"
+                              class="or-chunk-line">
+                              {{ chunk }}
+                            </div>
+                          </template>
+                          <span v-else>-</span>
                         </td>
-                        <td style="text-align: right;" class="font-mono font-bold">
-                          {{ activeInvoice.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(item.total,
+                        <td class="text-center">
+                          <span v-if="row.category" class="font-semibold">{{ row.category }}</span>
+                          <span v-else class="text-secondary">-</span>
+                        </td>
+                        <td>
+                          <span class="route-badge">{{ row.from }} &rarr; {{ row.to }}</span>
+                        </td>
+                        <td class="font-mono text-xs text-secondary">
+                          {{ formatDate(row.start) }} - {{ formatDate(row.due) }}
+                        </td>
+                        <td class="text-right font-mono">{{ formatNumber(row.chargeable_weight, 2) }}</td>
+                        <td class="text-right font-mono">
+                          {{ activeInvoice.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.charges?.value ??
+                            (activeInvoice.currency === 'USD' ? row.value_usd : row.value_usd * activeInvoice.exchange_rate),
+                            activeInvoice.currency === 'USD' ? 2 : 0) }}
+                        </td>
+
+                        <!-- Dynamic Non VAT Charge Values -->
+                        <template v-for="col in noVATCols" :key="'doc-val-novat-' + col + '-' + row.id">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono" :class="{ 'vat-novat-bg': isMixedVAT }">
+                              {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Collect'), activeInvoice.currency) }}
+                            </td>
+                            <td class="text-right font-mono" :class="{ 'vat-novat-bg': isMixedVAT }">
+                              {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Delivery'), activeInvoice.currency) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono" :class="{ 'vat-novat-bg': isMixedVAT }">
+                            {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), activeInvoice.currency) }}
+                          </td>
+                        </template>
+
+                        <!-- Dynamic VAT 1.1% Charge Values -->
+                        <template v-for="col in vat11Cols" :key="'doc-val-vat11-' + col + '-' + row.id">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
+                              {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Collect'), activeInvoice.currency) }}
+                            </td>
+                            <td class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
+                              {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Delivery'), activeInvoice.currency) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono" :class="{ 'vat-11-bg': isMixedVAT }">
+                            {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), activeInvoice.currency) }}
+                          </td>
+                        </template>
+
+                        <!-- Dynamic VAT 11% Charge Values -->
+                        <template v-for="col in vatStandardCols" :key="'doc-val-vatstd-' + col + '-' + row.id">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
+                              {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Collect'), activeInvoice.currency) }}
+                            </td>
+                            <td class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
+                              {{ formatCellCharge(getChargeTripVal(row.charges?.[col], 'Delivery'), activeInvoice.currency) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono" :class="{ 'vat-standard-bg': isMixedVAT }">
+                            {{ formatCellCharge(getScalarChargeVal(row.charges?.[col]), activeInvoice.currency) }}
+                          </td>
+                        </template>
+
+                        <!-- Total per Activity Row -->
+                        <td class="text-right font-mono font-bold row-total-cell doc-row-total-cell">
+                          {{ activeInvoice.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(getRowTotal(row),
                             activeInvoice.currency === 'USD' ? 2 : 0) }}
                         </td>
                       </tr>
                     </tbody>
+
+                    <tfoot>
+                      <!-- Row 1: SubTotal in active currency -->
+                      <tr class="summary-row" :class="{ 'summary-has-vat': hasAnyVAT }">
+                        <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                        <td class="text-center font-bold">
+                          {{ hasAnyVAT ? `SubTotal (${activeInvoice.currency})` : `Total (${activeInvoice.currency})` }}
+                        </td>
+
+                        <template v-for="col in noVATCols" :key="'doc-tot-novat-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono font-bold" :class="{ 'vat-novat-bg': isMixedVAT }">
+                              {{ formatNumber(getChargeTripVal(footerCharges?.column_totals?.[col], 'Collect'),
+                                activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                            <td class="text-right font-mono font-bold" :class="{ 'vat-novat-bg': isMixedVAT }">
+                              {{ formatNumber(getChargeTripVal(footerCharges?.column_totals?.[col], 'Delivery'),
+                                activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono font-bold" :class="{ 'vat-novat-bg': isMixedVAT }">
+                            {{ formatNumber(getScalarChargeVal(footerCharges?.column_totals?.[col]), activeInvoice.currency
+                              === 'USD' ? 2 : 0) }}
+                          </td>
+                        </template>
+
+                        <template v-for="col in vat11Cols" :key="'doc-tot-vat11-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
+                              {{ formatNumber(getChargeTripVal(footerCharges?.column_totals?.[col], 'Collect'),
+                                activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                            <td class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
+                              {{ formatNumber(getChargeTripVal(footerCharges?.column_totals?.[col], 'Delivery'),
+                                activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono font-bold" :class="{ 'vat-11-bg': isMixedVAT }">
+                            {{ formatNumber(getScalarChargeVal(footerCharges?.column_totals?.[col]), activeInvoice.currency
+                              === 'USD' ? 2 : 0) }}
+                          </td>
+                        </template>
+
+                        <template v-for="col in vatStandardCols" :key="'doc-tot-vatstd-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
+                              {{ formatNumber(getChargeTripVal(footerCharges?.column_totals?.[col], 'Collect'),
+                                activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                            <td class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
+                              {{ formatNumber(getChargeTripVal(footerCharges?.column_totals?.[col], 'Delivery'),
+                                activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono font-bold" :class="{ 'vat-standard-bg': isMixedVAT }">
+                            {{ formatNumber(getScalarChargeVal(footerCharges?.column_totals?.[col]), activeInvoice.currency
+                              === 'USD' ? 2 : 0) }}
+                          </td>
+                        </template>
+
+                        <td class="text-right font-mono font-bold grand-total-cell">
+                          {{ activeInvoice.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(calcSubtotal,
+                            activeInvoice.currency === 'USD' ? 2 : 0) }}
+                        </td>
+                      </tr>
+
+                      <!-- Row 2: VAT 1.1% -->
+                      <tr v-if="hasVAT1_1" class="calc-footer-row vat-row">
+                        <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                        <td class="text-center font-bold text-amber-600">VAT 1.1% ({{ activeInvoice.currency }})</td>
+
+                        <template v-for="col in noVATCols" :key="'doc-vat11-novat-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-center font-mono text-secondary" :class="{ 'vat-novat-bg': isMixedVAT }">-</td>
+                            <td class="text-center font-mono text-secondary" :class="{ 'vat-novat-bg': isMixedVAT }">-</td>
+                          </template>
+                          <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-novat-bg': isMixedVAT }">-
+                          </td>
+                        </template>
+
+                        <template v-for="col in vat11Cols" :key="'doc-vat11-val-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono font-bold text-amber-600" :class="{ 'vat-11-bg': isMixedVAT }">
+                              {{ formatNumber(getColVat1_1(col, 'Collect'), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                            <td class="text-right font-mono font-bold text-amber-600" :class="{ 'vat-11-bg': isMixedVAT }">
+                              {{ formatNumber(getColVat1_1(col, 'Delivery'), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono font-bold text-amber-600"
+                            :class="{ 'vat-11-bg': isMixedVAT }">
+                            {{ formatNumber(getColVat1_1(col), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                          </td>
+                        </template>
+
+                        <template v-for="col in vatStandardCols" :key="'doc-vat11-vatstd-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
+                            <td class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-</td>
+                          </template>
+                          <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-standard-bg': isMixedVAT }">-
+                          </td>
+                        </template>
+
+                        <td class="text-right font-mono font-bold text-amber-600">
+                          {{ activeInvoice.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(calcVat1_1Amount,
+                            activeInvoice.currency === 'USD' ? 2 : 0) }}
+                        </td>
+                      </tr>
+
+                      <!-- Row 3: VAT 11% -->
+                      <tr v-if="hasVAT11" class="calc-footer-row vat-row">
+                        <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                        <td class="text-center font-bold text-sky-700">VAT 11% ({{ activeInvoice.currency }})</td>
+
+                        <template v-for="col in noVATCols" :key="'doc-vatstd-novat-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-center font-mono text-secondary" :class="{ 'vat-novat-bg': isMixedVAT }">-</td>
+                            <td class="text-center font-mono text-secondary" :class="{ 'vat-novat-bg': isMixedVAT }">-</td>
+                          </template>
+                          <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-novat-bg': isMixedVAT }">-
+                          </td>
+                        </template>
+
+                        <template v-for="col in vat11Cols" :key="'doc-vatstd-vat11-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-center font-mono text-secondary" :class="{ 'vat-11-bg': isMixedVAT }">-</td>
+                            <td class="text-center font-mono text-secondary" :class="{ 'vat-11-bg': isMixedVAT }">-</td>
+                          </template>
+                          <td v-else class="text-center font-mono text-secondary" :class="{ 'vat-11-bg': isMixedVAT }">-</td>
+                        </template>
+
+                        <template v-for="col in vatStandardCols" :key="'doc-vatstd-val-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono font-bold text-sky-700"
+                              :class="{ 'vat-standard-bg': isMixedVAT }">
+                              {{ formatNumber(getColVat11(col, 'Collect'), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                            <td class="text-right font-mono font-bold text-sky-700"
+                              :class="{ 'vat-standard-bg': isMixedVAT }">
+                              {{ formatNumber(getColVat11(col, 'Delivery'), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono font-bold text-sky-700"
+                            :class="{ 'vat-standard-bg': isMixedVAT }">
+                            {{ formatNumber(getColVat11(col), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                          </td>
+                        </template>
+
+                        <td class="text-right font-mono font-bold text-sky-700">
+                          {{ activeInvoice.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(calcVat11Amount,
+                            activeInvoice.currency === 'USD' ? 2 : 0) }}
+                        </td>
+                      </tr>
+
+                      <!-- Row 4: Total (when hasAnyVAT) -->
+                      <tr v-if="hasAnyVAT" class="calc-footer-row total-row">
+                        <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                        <td class="text-center font-bold text-primary">Total ({{ activeInvoice.currency }})</td>
+
+                        <template v-for="col in noVATCols" :key="'doc-totcol-novat-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-novat-bg': isMixedVAT }">
+                              {{ formatNumber(getChargeTripVal(footerCharges?.column_totals?.[col], 'Collect'),
+                                activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                            <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-novat-bg': isMixedVAT }">
+                              {{ formatNumber(getChargeTripVal(footerCharges?.column_totals?.[col], 'Delivery'),
+                                activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono font-bold text-primary"
+                            :class="{ 'vat-novat-bg': isMixedVAT }">
+                            {{ formatNumber(getScalarChargeVal(footerCharges?.column_totals?.[col]), activeInvoice.currency
+                              === 'USD' ? 2 : 0) }}
+                          </td>
+                        </template>
+
+                        <template v-for="col in vat11Cols" :key="'doc-totcol-vat11-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
+                              {{ formatNumber(getColTotal1_1(col, 'Collect'), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                            <td class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
+                              {{ formatNumber(getColTotal1_1(col, 'Delivery'), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono font-bold text-primary" :class="{ 'vat-11-bg': isMixedVAT }">
+                            {{ formatNumber(getColTotal1_1(col), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                          </td>
+                        </template>
+
+                        <template v-for="col in vatStandardCols" :key="'doc-totcol-vatstd-' + col">
+                          <template v-if="isTripCol(col)">
+                            <td class="text-right font-mono font-bold text-primary"
+                              :class="{ 'vat-standard-bg': isMixedVAT }">
+                              {{ formatNumber(getColTotal11(col, 'Collect'), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                            <td class="text-right font-mono font-bold text-primary"
+                              :class="{ 'vat-standard-bg': isMixedVAT }">
+                              {{ formatNumber(getColTotal11(col, 'Delivery'), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                            </td>
+                          </template>
+                          <td v-else class="text-right font-mono font-bold text-primary"
+                            :class="{ 'vat-standard-bg': isMixedVAT }">
+                            {{ formatNumber(getColTotal11(col), activeInvoice.currency === 'USD' ? 2 : 0) }}
+                          </td>
+                        </template>
+
+                        <td class="text-right font-mono font-bold text-primary">
+                          {{ activeInvoice.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(calcFinalTotal,
+                            activeInvoice.currency === 'USD' ? 2 : 0) }}
+                        </td>
+                      </tr>
+
+                      <!-- Dual Footer: Converted IDR (when currency === 'USD') -->
+                      <template v-if="activeInvoice.currency === 'USD'">
+                        <tr class="summary-row idr-footer-row" :class="{ 'summary-has-vat': hasAnyVAT }">
+                          <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                          <td class="text-center font-bold text-emerald-600">
+                            SubTotal (IDR @ Rp {{ formatNumber(activeInvoice.exchange_rate) }})
+                          </td>
+
+                          <template v-for="col in noVATCols" :key="'doc-idr-tot-novat-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-right font-mono font-bold text-emerald-600">
+                                {{ formatNumber(getColSubtotalIDR(col, 'Collect'), 0) }}
+                              </td>
+                              <td class="text-right font-mono font-bold text-emerald-600">
+                                {{ formatNumber(getColSubtotalIDR(col, 'Delivery'), 0) }}
+                              </td>
+                            </template>
+                            <td v-else class="text-right font-mono font-bold text-emerald-600">
+                              {{ formatNumber(getColSubtotalIDR(col), 0) }}
+                            </td>
+                          </template>
+
+                          <template v-for="col in vat11Cols" :key="'doc-idr-tot-vat11-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-right font-mono font-bold text-emerald-600">
+                                {{ formatNumber(getColSubtotalIDR(col, 'Collect'), 0) }}
+                              </td>
+                              <td class="text-right font-mono font-bold text-emerald-600">
+                                {{ formatNumber(getColSubtotalIDR(col, 'Delivery'), 0) }}
+                              </td>
+                            </template>
+                            <td v-else class="text-right font-mono font-bold text-emerald-600">
+                              {{ formatNumber(getColSubtotalIDR(col), 0) }}
+                            </td>
+                          </template>
+
+                          <template v-for="col in vatStandardCols" :key="'doc-idr-tot-vatstd-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-right font-mono font-bold text-emerald-600">
+                                {{ formatNumber(getColSubtotalIDR(col, 'Collect'), 0) }}
+                              </td>
+                              <td class="text-right font-mono font-bold text-emerald-600">
+                                {{ formatNumber(getColSubtotalIDR(col, 'Delivery'), 0) }}
+                              </td>
+                            </template>
+                            <td v-else class="text-right font-mono font-bold text-emerald-600">
+                              {{ formatNumber(getColSubtotalIDR(col), 0) }}
+                            </td>
+                          </template>
+
+                          <td class="text-right font-mono font-bold grand-total-cell">
+                            Rp {{ formatNumber(calcSubtotalIDR, 0) }}
+                          </td>
+                        </tr>
+
+                        <!-- Row 2 (IDR): VAT 1.1% -->
+                        <tr v-if="hasVAT1_1" class="calc-footer-row vat-row">
+                          <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                          <td class="text-center font-bold text-amber-600">VAT 1.1% (IDR)</td>
+
+                          <template v-for="col in noVATCols" :key="'doc-idr-vat11-novat-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-center font-mono text-secondary">-</td>
+                              <td class="text-center font-mono text-secondary">-</td>
+                            </template>
+                            <td v-else class="text-center font-mono text-secondary">-</td>
+                          </template>
+
+                          <template v-for="col in vat11Cols" :key="'doc-idr-vat11-val-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-right font-mono font-bold text-amber-600">
+                                {{ formatNumber(getColVat1_1IDR(col, 'Collect'), 0) }}
+                              </td>
+                              <td class="text-right font-mono font-bold text-amber-600">
+                                {{ formatNumber(getColVat1_1IDR(col, 'Delivery'), 0) }}
+                              </td>
+                            </template>
+                            <td v-else class="text-right font-mono font-bold text-amber-600">
+                              {{ formatNumber(getColVat1_1IDR(col), 0) }}
+                            </td>
+                          </template>
+
+                          <template v-for="col in vatStandardCols" :key="'doc-idr-vat11-vatstd-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-center font-mono text-secondary">-</td>
+                              <td class="text-center font-mono text-secondary">-</td>
+                            </template>
+                            <td v-else class="text-center font-mono text-secondary">-</td>
+                          </template>
+
+                          <td class="text-right font-mono font-bold text-amber-600">
+                            Rp {{ formatNumber(calcVat1_1AmountIDR, 0) }}
+                          </td>
+                        </tr>
+
+                        <!-- Row 3 (IDR): VAT 11% -->
+                        <tr v-if="hasVAT11" class="calc-footer-row vat-row">
+                          <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                          <td class="text-center font-bold text-sky-700">VAT 11% (IDR)</td>
+
+                          <template v-for="col in noVATCols" :key="'doc-idr-vatstd-novat-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-center font-mono text-secondary">-</td>
+                              <td class="text-center font-mono text-secondary">-</td>
+                            </template>
+                            <td v-else class="text-center font-mono text-secondary">-</td>
+                          </template>
+
+                          <template v-for="col in vat11Cols" :key="'doc-idr-vatstd-vat11-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-center font-mono text-secondary">-</td>
+                              <td class="text-center font-mono text-secondary">-</td>
+                            </template>
+                            <td v-else class="text-center font-mono text-secondary">-</td>
+                          </template>
+
+                          <template v-for="col in vatStandardCols" :key="'doc-idr-vatstd-val-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-right font-mono font-bold text-sky-700">
+                                {{ formatNumber(getColVat11IDR(col, 'Collect'), 0) }}
+                              </td>
+                              <td class="text-right font-mono font-bold text-sky-700">
+                                {{ formatNumber(getColVat11IDR(col, 'Delivery'), 0) }}
+                              </td>
+                            </template>
+                            <td v-else class="text-right font-mono font-bold text-sky-700">
+                              {{ formatNumber(getColVat11IDR(col), 0) }}
+                            </td>
+                          </template>
+
+                          <td class="text-right font-mono font-bold text-sky-700">
+                            Rp {{ formatNumber(calcVat11AmountIDR, 0) }}
+                          </td>
+                        </tr>
+
+                        <!-- Row 4 (IDR): Total Grand Total -->
+                        <tr v-if="hasAnyVAT" class="calc-footer-row total-row">
+                          <td colspan="7" class="text-center font-bold">&nbsp;</td>
+                          <td class="text-center font-bold text-emerald-700">Total (IDR)</td>
+
+                          <template v-for="col in noVATCols" :key="'doc-idr-totcol-novat-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-right font-mono font-bold text-emerald-700">
+                                {{ formatNumber(getColSubtotalIDR(col, 'Collect'), 0) }}
+                              </td>
+                              <td class="text-right font-mono font-bold text-emerald-700">
+                                {{ formatNumber(getColSubtotalIDR(col, 'Delivery'), 0) }}
+                              </td>
+                            </template>
+                            <td v-else class="text-right font-mono font-bold text-emerald-700">
+                              {{ formatNumber(getColSubtotalIDR(col), 0) }}
+                            </td>
+                          </template>
+
+                          <template v-for="col in vat11Cols" :key="'doc-idr-totcol-vat11-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-right font-mono font-bold text-emerald-700">
+                                {{ formatNumber(getColTotal1_1IDR(col, 'Collect'), 0) }}
+                              </td>
+                              <td class="text-right font-mono font-bold text-emerald-700">
+                                {{ formatNumber(getColTotal1_1IDR(col, 'Delivery'), 0) }}
+                              </td>
+                            </template>
+                            <td v-else class="text-right font-mono font-bold text-emerald-700">
+                              {{ formatNumber(getColTotal1_1IDR(col), 0) }}
+                            </td>
+                          </template>
+
+                          <template v-for="col in vatStandardCols" :key="'doc-idr-totcol-vatstd-' + col">
+                            <template v-if="isTripCol(col)">
+                              <td class="text-right font-mono font-bold text-emerald-700">
+                                {{ formatNumber(getColTotal11IDR(col, 'Collect'), 0) }}
+                              </td>
+                              <td class="text-right font-mono font-bold text-emerald-700">
+                                {{ formatNumber(getColTotal11IDR(col, 'Delivery'), 0) }}
+                              </td>
+                            </template>
+                            <td v-else class="text-right font-mono font-bold text-emerald-700">
+                              {{ formatNumber(getColTotal11IDR(col), 0) }}
+                            </td>
+                          </template>
+
+                          <td class="text-right font-mono font-bold text-emerald-700">
+                            Rp {{ formatNumber(calcFinalTotalIDR, 0) }}
+                          </td>
+                        </tr>
+                      </template>
+                    </tfoot>
                   </table>
                 </div>
               </div>
@@ -1222,7 +1768,7 @@ const previewLoading = ref(false)
 const docViewportRef = ref<HTMLElement | null>(null)
 const docContainerRef = ref<HTMLElement | null>(null)
 
-const BASE_DOC_WIDTH = 900
+const BASE_DOC_WIDTH = 1120
 const autoScale = ref(1)
 const manualScale = ref<number | null>(null)
 const docHeight = ref(0)
@@ -1754,6 +2300,33 @@ function parseOrNumbers(raw?: string): string[] {
     .filter(Boolean)
 }
 
+function getOrChunks(rawOrOrNumbers?: string | string[], chunkSize = 3): string[] {
+  const list = Array.isArray(rawOrOrNumbers)
+    ? rawOrOrNumbers
+    : parseOrNumbers(rawOrOrNumbers)
+  if (!list || list.length === 0) return []
+  const chunks: string[] = []
+  for (let i = 0; i < list.length; i += chunkSize) {
+    const slice = list.slice(i, i + chunkSize)
+    const isLast = i + chunkSize >= list.length
+    chunks.push(slice.join(', ') + (isLast ? '' : ','))
+  }
+  return chunks
+}
+
+function getRowTotal(row: any): number {
+  if (row?.total !== undefined && row?.total !== null && !isNaN(Number(row.total)) && Number(row.total) > 0) {
+    return Number(row.total)
+  }
+  const noVat = Number(row?.subtotal_no_vat) || 0
+  const vat11 = Number(row?.subtotal_vat_1_1) || 0
+  const vatStd = Number(row?.subtotal_vat_11) || 0
+  if (noVat + vat11 + vatStd > 0) {
+    return noVat + vat11 + vatStd
+  }
+  return Number(row?.total) || 0
+}
+
 onMounted(() => {
   loadInvoices()
 })
@@ -2223,12 +2796,13 @@ onMounted(() => {
 .document-container {
   background: #ffffff;
   color: #1f2937;
-  padding: 36px 40px;
+  padding: 32px 36px;
   border-radius: 8px;
   border: 1px solid #e5e7eb;
   font-family: inherit;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
-  width: 860px;
+  width: 1120px;
+  max-width: 100%;
   box-sizing: border-box;
 }
 
@@ -2236,9 +2810,9 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  padding-bottom: 20px;
+  padding-bottom: 16px;
   border-bottom: 2px solid #1e3a8a;
-  margin-bottom: 20px;
+  margin-bottom: 18px;
 }
 
 .brinks-logo-text {
@@ -2273,15 +2847,20 @@ onMounted(() => {
 }
 
 .doc-meta-table {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 1px;
+  background: #e5e7eb;
   border: 1px solid #d1d5db;
   border-radius: 6px;
   overflow: hidden;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 
 .meta-row {
   display: flex;
-  border-bottom: 1px solid #e5e7eb;
+  background: #ffffff;
+  border-bottom: none;
 }
 
 .meta-row:last-child {
@@ -2289,9 +2868,9 @@ onMounted(() => {
 }
 
 .meta-label {
-  width: 180px;
+  width: 150px;
   background: #f9fafb;
-  padding: 8px 14px;
+  padding: 8px 12px;
   font-weight: 600;
   font-size: 12px;
   color: #374151;
@@ -2299,7 +2878,7 @@ onMounted(() => {
 }
 
 .meta-value {
-  padding: 8px 14px;
+  padding: 8px 12px;
   font-size: 12px;
   color: #111827;
   flex: 1;
@@ -2315,7 +2894,7 @@ onMounted(() => {
 .doc-table-wrapper {
   border: 1px solid #e5e7eb;
   border-radius: 6px;
-  overflow: hidden;
+  overflow-x: auto;
   margin-bottom: 20px;
 }
 
@@ -2323,6 +2902,26 @@ onMounted(() => {
   width: 100%;
   border-collapse: collapse;
   font-size: 11px;
+}
+
+.doc-print-table.proforma-table {
+  font-size: 10.5px;
+}
+
+.doc-print-table.proforma-table th,
+.doc-print-table.proforma-table td {
+  padding: 6px 8px;
+}
+
+.doc-print-table.proforma-table .sub-header-subrow th {
+  padding: 4px 6px;
+  font-size: 10px;
+}
+
+.doc-print-table.proforma-table .calc-footer-row td,
+.doc-print-table.proforma-table .summary-row td {
+  padding: 6px 8px;
+  font-size: 10.5px;
 }
 
 .doc-print-table th {
@@ -2338,6 +2937,15 @@ onMounted(() => {
   padding: 8px 10px;
   border-bottom: 1px solid #f3f4f6;
   color: #1f2937;
+  vertical-align: top;
+}
+
+.doc-or-cell {
+  vertical-align: top;
+}
+
+.or-chunk-line {
+  line-height: 1.45;
 }
 
 .doc-print-table tr:last-child td {
@@ -2434,120 +3042,253 @@ onMounted(() => {
   font-family: monospace;
 }
 
-/* Dark Mode Overrides for Matrix Table */
-html.dark .proforma-table th,
-html.dark .proforma-table td {
+/* Dark Mode Overrides for Drawer Matrix Table */
+html.dark .detail-container .proforma-table th,
+html.dark .detail-container .proforma-table td {
   border-color: rgba(255, 255, 255, 0.12);
 }
 
-html.dark .th-activity-group {
+html.dark .detail-container .th-activity-group {
   background-color: rgba(255, 255, 255, 0.06);
   color: #e2e8f0;
 }
 
-html.dark .sub-header-row th {
+html.dark .detail-container .sub-header-row th {
   background-color: rgba(255, 255, 255, 0.04);
   color: #cbd5e1;
 }
 
-html.dark .vat-novat {
+html.dark .detail-container .vat-novat {
   background-color: #0369a1 !important;
   color: #f0f9ff !important;
   border-color: #0284c7 !important;
 }
 
-html.dark .vat-novat-cell {
+html.dark .detail-container .vat-novat-cell {
   background-color: #075985 !important;
   color: #f0f9ff !important;
 }
 
-html.dark .vat-novat-bg {
-  background-color: rgba(14, 165, 233, 0.16) !important;
+html.dark .detail-container .vat-novat-bg {
+  background-color: rgba(14px, 165, 233, 0.16) !important;
   color: #bae6fd !important;
   font-weight: 700;
 }
 
-html.dark .vat-11 {
+html.dark .detail-container .vat-11 {
   background-color: #eab308 !important;
   color: #000000 !important;
   border-color: #ca8a04 !important;
 }
 
-html.dark .vat-11-cell {
+html.dark .detail-container .vat-11-cell {
   background-color: #ca8a04 !important;
   color: #ffffff !important;
 }
 
-html.dark .vat-11-bg {
+html.dark .detail-container .vat-11-bg {
   background-color: rgba(234, 179, 8, 0.18) !important;
-  color: #fef08a !important;
+  color: #fde047 !important;
   font-weight: 700;
 }
 
-html.dark .vat-standard {
+html.dark .detail-container .vat-standard {
   background-color: #475569 !important;
   color: #f8fafc !important;
   border-color: #64748b !important;
 }
 
-html.dark .vat-standard-cell {
+html.dark .detail-container .vat-standard-cell {
   background-color: #334155 !important;
   color: #f8fafc !important;
 }
 
-html.dark .vat-standard-bg {
+html.dark .detail-container .vat-standard-bg {
   background-color: rgba(148, 163, 184, 0.16) !important;
   color: #f1f5f9 !important;
   font-weight: 700;
 }
 
-html.dark .th-total-group,
-html.dark .col-row-total {
+html.dark .detail-container .th-total-group,
+html.dark .detail-container .col-row-total {
   background-color: rgba(255, 255, 255, 0.08);
   color: #f8fafc;
 }
 
-html.dark .row-total-cell {
+html.dark .detail-container .row-total-cell {
   background-color: rgba(255, 255, 255, 0.04);
   color: #f8fafc;
 }
 
-html.dark .summary-row td {
+html.dark .detail-container .summary-row td {
   background-color: rgba(15, 23, 42, 0.95);
   color: #f8fafc;
   border-top: 2px solid rgba(255, 255, 255, 0.3);
   border-bottom: 2px solid rgba(255, 255, 255, 0.3);
 }
 
-html.dark .summary-row.summary-has-vat td {
+html.dark .detail-container .summary-row.summary-has-vat td {
   border-bottom: 1px solid rgba(255, 255, 255, 0.15);
 }
 
-html.dark .calc-footer-row td {
+html.dark .detail-container .calc-footer-row td {
   background-color: rgba(15, 23, 42, 0.85);
   color: #cbd5e1;
   border-color: rgba(255, 255, 255, 0.12);
 }
 
-html.dark .vat-row td {
+html.dark .detail-container .vat-row td {
   color: #f59e0b;
 }
 
-html.dark .total-row td {
+html.dark .detail-container .total-row td {
   background-color: rgba(15, 23, 42, 0.95);
   border-top: 2px solid rgba(255, 255, 255, 0.4);
   border-bottom: 3px double rgba(255, 255, 255, 0.4);
   color: #f8fafc;
 }
 
-html.dark .total-row td:last-child {
-  background-color: rgba(234, 179, 8, 0.2) !important;
-  color: #fef08a !important;
+html.dark .detail-container .total-row td:last-child {
+  background-color: rgba(234, 179, 8, 0.25) !important;
+  color: #fde047 !important;
 }
 
-html.dark .route-badge {
+html.dark .detail-container .route-badge {
   background: rgba(255, 255, 255, 0.08);
   color: #e2e8f0;
+}
+
+/* Document View (Print/PDF preview) Light Paper Styling Enforcement */
+.document-container .doc-print-table.proforma-table th,
+.document-container .doc-print-table.proforma-table td {
+  border: 1px solid #cbd5e1 !important;
+  color: #1f2937 !important;
+}
+
+.document-container .th-activity-group {
+  background-color: #f1f5f9 !important;
+  color: #334155 !important;
+}
+
+.document-container .sub-header-row th {
+  background-color: #f8fafc !important;
+  color: #1e293b !important;
+}
+
+.document-container .sub-header-subrow th {
+  background-color: #f1f5f9 !important;
+  color: #334155 !important;
+}
+
+.document-container .th-total-group,
+.document-container .col-row-total {
+  background-color: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+.document-container .row-total-cell,
+.document-container .doc-row-total-cell {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+  font-weight: 700 !important;
+}
+
+.document-container .vat-novat {
+  background-color: #e0f2fe !important;
+  color: #0369a1 !important;
+  border-color: #7dd3fc !important;
+}
+
+.document-container .vat-novat-cell {
+  background-color: #e0f2fe !important;
+  color: #0369a1 !important;
+}
+
+.document-container .vat-novat-bg {
+  background-color: #f0f9ff !important;
+  color: #0c4a6e !important;
+  font-weight: 700 !important;
+}
+
+.document-container .vat-11 {
+  background-color: #ffff00 !important;
+  color: #000000 !important;
+  border-color: #ca8a04 !important;
+}
+
+.document-container .vat-11-cell {
+  background-color: #ffff00 !important;
+  color: #000000 !important;
+}
+
+.document-container .vat-11-bg {
+  background-color: #fffde7 !important;
+  color: #854d0e !important;
+  font-weight: 700 !important;
+}
+
+.document-container .vat-standard {
+  background-color: #d1d5db !important;
+  color: #111827 !important;
+  border-color: #9ca3af !important;
+}
+
+.document-container .vat-standard-cell {
+  background-color: #e5e7eb !important;
+  color: #111827 !important;
+}
+
+.document-container .vat-standard-bg {
+  background-color: #f3f4f6 !important;
+  color: #1e293b !important;
+  font-weight: 700 !important;
+}
+
+.document-container .summary-row td {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-top: 2px solid #000000 !important;
+  border-bottom: 2px solid #000000 !important;
+}
+
+.document-container .summary-row.summary-has-vat td {
+  border-bottom: 1px solid #cbd5e1 !important;
+}
+
+.document-container .calc-footer-row td {
+  background-color: #ffffff !important;
+  color: #1f2937 !important;
+  border-bottom: 1px solid #e2e8f0 !important;
+}
+
+.document-container .vat-row td {
+  color: #b45309 !important;
+}
+
+.document-container .total-row td {
+  background-color: #f8fafc !important;
+  border-top: 2px solid #000000 !important;
+  border-bottom: 3px double #000000 !important;
+  color: #0f172a !important;
+}
+
+html.dark .document-container .total-row td:last-child,
+.document-container .total-row td:last-child {
+  background-color: #fef9c3 !important;
+  color: #78350f !important;
+  font-weight: 800 !important;
+}
+
+html.dark .document-container .grand-total-cell,
+.document-container .grand-total-cell {
+  background-color: #fef9c3 !important;
+  color: #78350f !important;
+  font-weight: 800 !important;
+}
+
+.document-container .route-badge {
+  background: #f1f5f9 !important;
+  color: #334155 !important;
 }
 
 html.dark .or-tag {
@@ -2618,6 +3359,11 @@ html.dark .insurance-modal-table td {
 
 /* Print Styles for Native Browser Print / Export to PDF */
 @media print {
+  @page {
+    size: landscape;
+    margin: 10mm 12mm;
+  }
+
   body * {
     visibility: hidden;
   }
@@ -2638,6 +3384,21 @@ html.dark .insurance-modal-table td {
     border: none !important;
     background: #ffffff !important;
     color: #000000 !important;
+  }
+
+  .doc-table-wrapper {
+    overflow: visible !important;
+    border: none !important;
+  }
+
+  .doc-print-table.proforma-table {
+    font-size: 9px !important;
+    width: 100% !important;
+  }
+
+  .doc-print-table.proforma-table th,
+  .doc-print-table.proforma-table td {
+    padding: 3px 5px !important;
   }
 
   .doc-zoom-toolbar,

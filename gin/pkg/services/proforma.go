@@ -33,6 +33,8 @@ var (
 type ProformaService interface {
 	Generate(ctx context.Context, filter models.ProformaFilter) (*models.ProformaResult, error)
 	GenerateExcel(ctx context.Context, filter models.ProformaFilter) ([]byte, string, error)
+	FilterBillTo(ctx context.Context, startDate, endDate string) ([]string, error)
+	FilterClientsByBillTo(ctx context.Context, billTo1, startDate, endDate string) ([]models.BillToClientOption, error)
 }
 
 // proformaServiceImpl implements ProformaService using GORM and dynamic SQL temporary tables.
@@ -141,19 +143,19 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	holidayMap, _ := GetHolidayDateMap(ctx, s.dbInstance)
 
 	// 3. Pre-calculate metrics and consolidate virtual base charge groups
-	preCalcs, groupMap, warnings := s.calculateVirtualBaseGroups(ctx, client, activities, matchedRouteMap, expiredRouteMap, activeCurrency, needExchangeRate, fallbackExchangeRate, holidayMap)
+	preCalcs, groupMap, warnings := s.calculateVirtualBaseGroups(ctx, client, activities, matchedRouteMap, expiredRouteMap, activeCurrency, needExchangeRate, fallbackExchangeRate, holidayMap, filter.ViewMode)
 	warnings = append(warnings, expiredWarnings...)
 
 	// 4. Generate activity rows with dynamic quotation charges
-	rows, chargeColumnOrder, chargeColumnMap, warnings, err := s.buildActivityRows(ctx, client, preCalcs, groupMap, activeCurrency, holidayMap, warnings)
+	rows, chargeColumnOrder, chargeColumnMap, warnings, err := s.buildActivityRows(ctx, client, preCalcs, groupMap, activeCurrency, holidayMap, warnings, filter.ViewMode)
 	if err != nil {
 		return nil, err
 	}
 
-	// When no client ID is specified, condense all charges into exactly two columns:
+	// When no client filter (client_id or bill_to_1) is specified, condense all charges into exactly two columns:
 	// 1. "Base Charge" (sum of chargeName like 'base%' or chargeName == 'charge')
 	// 2. "Insurance" (sum of chargeName like '%insurance%')
-	if filter.ClientID == nil || *filter.ClientID == 0 {
+	if (filter.ClientID == nil || *filter.ClientID == 0) && strings.TrimSpace(filter.BillTo1) == "" {
 		isBaseCharge := func(name string) bool {
 			lower := strings.ToLower(strings.TrimSpace(name))
 			return strings.HasPrefix(lower, "base") || lower == "charge"
@@ -249,8 +251,14 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	}
 
 	clientName := filter.ClientName
-	if client != nil {
-		clientName = client.Nama
+	if strings.TrimSpace(filter.BillTo1) != "" {
+		clientName = strings.TrimSpace(filter.BillTo1)
+	} else if client != nil {
+		if strings.TrimSpace(client.BillToName) != "" {
+			clientName = client.BillToName
+		} else {
+			clientName = client.Nama
+		}
 	}
 
 	return &models.ProformaResult{
@@ -311,8 +319,13 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 		actQuery = actQuery.Where("LOWER(COALESCE(shipment, '')) = ?", shipmentFilter)
 	}
 
-	if client != nil {
-		actQuery = actQuery.Where("client_id = ? OR LOWER(client) = LOWER(?)", client.ClientID, client.Nama)
+	if strings.TrimSpace(filter.BillTo1) != "" {
+		actQuery = actQuery.Where("LOWER(TRIM(bill_to1)) = LOWER(?)", strings.TrimSpace(filter.BillTo1))
+		if client != nil {
+			actQuery = actQuery.Where("quotation_client_id = ? OR client_id = ? OR LOWER(client) = LOWER(?)", client.ClientID, client.ClientID, client.Nama)
+		}
+	} else if client != nil {
+		actQuery = actQuery.Where("quotation_client_id = ? OR client_id = ? OR LOWER(client) = LOWER(?)", client.ClientID, client.ClientID, client.Nama)
 	} else if strings.TrimSpace(filter.ClientName) != "" {
 		actQuery = actQuery.Where("LOWER(client) LIKE ?", "%"+strings.ToLower(strings.TrimSpace(filter.ClientName))+"%")
 	}
@@ -331,7 +344,7 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 		return nil, nil, ErrProformaNoActivities
 	}
 
-	// Deterministic sort by StartDate ASC (fallback to DueDate if StartDate is nil), then instruction_no, then id
+	// Deterministic sort by StartDate ASC (fallback to DueDate if StartDate is nil), then ClientID, FromLocation, instruction_no, id
 	sort.SliceStable(activities, func(i, j int) bool {
 		var dI, dJ time.Time
 		if activities[i].StartDate != nil {
@@ -347,6 +360,29 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 		if !dI.Equal(dJ) {
 			return dI.Before(dJ)
 		}
+
+		cI := uint(0)
+		if activities[i].ClientID != nil {
+			cI = *activities[i].ClientID
+		} else if activities[i].QuotationClientID != nil {
+			cI = *activities[i].QuotationClientID
+		}
+		cJ := uint(0)
+		if activities[j].ClientID != nil {
+			cJ = *activities[j].ClientID
+		} else if activities[j].QuotationClientID != nil {
+			cJ = *activities[j].QuotationClientID
+		}
+		if cI != cJ {
+			return cI < cJ
+		}
+
+		fromI := strings.ToLower(strings.TrimSpace(activities[i].FromLocation))
+		fromJ := strings.ToLower(strings.TrimSpace(activities[j].FromLocation))
+		if fromI != fromJ {
+			return fromI < fromJ
+		}
+
 		if activities[i].InstructionNo != activities[j].InstructionNo {
 			return activities[i].InstructionNo < activities[j].InstructionNo
 		}
@@ -354,7 +390,12 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 	})
 
 	if client == nil && len(activities) > 0 {
-		if activities[0].ClientID != nil && *activities[0].ClientID > 0 {
+		if activities[0].QuotationClientID != nil && *activities[0].QuotationClientID > 0 {
+			var c models.Client
+			if err := s.dbInstance.DB.WithContext(ctx).First(&c, *activities[0].QuotationClientID).Error; err == nil {
+				client = &c
+			}
+		} else if activities[0].ClientID != nil && *activities[0].ClientID > 0 {
 			var c models.Client
 			if err := s.dbInstance.DB.WithContext(ctx).First(&c, *activities[0].ClientID).Error; err == nil {
 				client = &c
@@ -370,6 +411,76 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 	}
 
 	return client, activities, nil
+}
+
+// FilterBillTo returns distinct non-empty bill_to1 values from activities within an optional due_date range.
+func (s *proformaServiceImpl) FilterBillTo(ctx context.Context, startDate, endDate string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	query := s.dbInstance.DB.WithContext(ctx).Model(&models.Activity{}).
+		Where("bill_to1 IS NOT NULL AND TRIM(bill_to1) <> ''")
+
+	if trimmedStart := strings.TrimSpace(startDate); trimmedStart != "" {
+		query = query.Where("due_date >= ?", trimmedStart+" 00:00:00")
+	}
+	if trimmedEnd := strings.TrimSpace(endDate); trimmedEnd != "" {
+		query = query.Where("due_date <= ?", trimmedEnd+" 23:59:59")
+	}
+
+	var results []string
+	if err := query.Distinct("TRIM(bill_to1)").Order("TRIM(bill_to1) ASC").Pluck("TRIM(bill_to1)", &results).Error; err != nil {
+		log.Printf("[ERROR] failed to fetch distinct bill_to1 values: %v", err)
+		return nil, fmt.Errorf("failed to fetch distinct bill_to1 values: %w", err)
+	}
+	return results, nil
+}
+
+// FilterClientsByBillTo returns distinct active clients (client_id, nama) linked to activities matching bill_to1 within an optional due_date range.
+func (s *proformaServiceImpl) FilterClientsByBillTo(ctx context.Context, billTo1, startDate, endDate string) ([]models.BillToClientOption, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	trimmedBillTo := strings.TrimSpace(billTo1)
+	if trimmedBillTo == "" {
+		return []models.BillToClientOption{}, nil
+	}
+
+	var existsConds []string
+	var existsArgs []interface{}
+
+	existsConds = append(existsConds,
+		"COALESCE(a.quotation_client_id, a.client_id) = c.client_id",
+		"a.deleted_at IS NULL",
+		"LOWER(TRIM(a.bill_to1)) = LOWER(?)",
+	)
+	existsArgs = append(existsArgs, trimmedBillTo)
+
+	if trimmedStart := strings.TrimSpace(startDate); trimmedStart != "" {
+		existsConds = append(existsConds, "a.due_date >= ?")
+		existsArgs = append(existsArgs, trimmedStart+" 00:00:00")
+	}
+	if trimmedEnd := strings.TrimSpace(endDate); trimmedEnd != "" {
+		existsConds = append(existsConds, "a.due_date <= ?")
+		existsArgs = append(existsArgs, trimmedEnd+" 23:59:59")
+	}
+
+	existsClause := fmt.Sprintf("EXISTS (SELECT 1 FROM activities a WHERE %s)", strings.Join(existsConds, " AND "))
+
+	query := s.dbInstance.DB.WithContext(ctx).
+		Table("clients c").
+		Select("c.client_id AS client_id, c.nama AS nama").
+		Where("c.deleted_at IS NULL").
+		Where(existsClause, existsArgs...)
+
+	var results []models.BillToClientOption
+	if err := query.Order("LOWER(c.nama) ASC").Scan(&results).Error; err != nil {
+		log.Printf("[ERROR] failed to fetch distinct clients for bill_to1 %q: %v", trimmedBillTo, err)
+		return nil, fmt.Errorf("failed to fetch distinct clients for bill_to1: %w", err)
+	}
+	return results, nil
 }
 
 // resolveQuotationsAndCurrency retrieves client quotation routes, pre-matches routes via database stored procedure,
@@ -396,16 +507,20 @@ func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, 
 	}
 
 	for _, act := range activities {
-		if act.ClientID != nil && *act.ClientID > 0 {
+		targetClientID := act.QuotationClientID
+		if targetClientID == nil {
+			targetClientID = act.ClientID
+		}
+		if targetClientID != nil && *targetClientID > 0 {
 			found := false
 			for _, id := range clientIDs {
-				if id == *act.ClientID {
+				if id == *targetClientID {
 					found = true
 					break
 				}
 			}
 			if !found {
-				clientIDs = append(clientIDs, *act.ClientID)
+				clientIDs = append(clientIDs, *targetClientID)
 			}
 		}
 		if trimmed := strings.TrimSpace(act.Client); trimmed != "" {
@@ -516,7 +631,7 @@ currencyScanLoop:
 		for _, r := range matchedRouteMap {
 			if r != nil {
 				for _, item := range r.PricingItems {
-					if item.IsPercentage() && (item.ChargeMatrix == models.ChargeMatrixPerShipment || item.ChargeMatrix == models.ChargeMatrixPerVaulting) {
+					if item.IsPercentage() && (item.ChargeMatrix == models.ChargeMatrixPerShipment || item.ChargeMatrix == models.ChargeMatrixPerVaulting || item.ChargeMatrix == models.ChargeMatrixPerDay) {
 						needExchangeRate = true
 						break
 					}
@@ -758,19 +873,41 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 						if matchedR, ok := routesByID[*r.MatchedRouteID]; ok {
 							matchedMap[r.ActivityID] = matchedR
 							act := unmatchedActMap[r.ActivityID]
+
+							actDate := act.StartDate
+							if actDate == nil {
+								actDate = act.DueDate
+							}
+							actDay := ""
+							if actDate != nil {
+								actDay = actDate.Format("2006-01-02")
+							}
+
 							validityStr := "no validity date"
+							validityDay := ""
 							if q.ValidityDate != nil && !q.ValidityDate.IsZero() {
 								validityStr = q.ValidityDate.String()
+								if len(validityStr) >= 10 {
+									validityDay = validityStr[:10]
+								}
 							}
-							warnMsg := fmt.Sprintf("Activity %s (%s -> %s): Quotation %s has expired (Validity: %s). Pricing is displayed for reference only; cannot be selected for invoice.", act.InstructionNo, act.FromLocation, act.ToLocation, q.QuotationNo, validityStr)
-							expiredMap[r.ActivityID] = &expiredRouteMeta{
-								RouteID:     matchedR.RouteID,
-								QuotationID: q.QuotationID,
-								QuotationNo: q.QuotationNo,
-								ValidityStr: validityStr,
-								Warning:     warnMsg,
+
+							isExpired := models.IsExpiredQuotationStatus(q.Status) || models.IsArchivedQuotationStatus(q.Status)
+							if !isExpired && validityDay != "" && actDay != "" && actDay > validityDay {
+								isExpired = true
 							}
-							warnings = append(warnings, warnMsg)
+
+							if isExpired {
+								warnMsg := fmt.Sprintf("Activity %s (%s -> %s): Quotation %s has expired (Validity: %s). Pricing is displayed for reference only; cannot be selected for invoice.", act.InstructionNo, act.FromLocation, act.ToLocation, q.QuotationNo, validityStr)
+								expiredMap[r.ActivityID] = &expiredRouteMeta{
+									RouteID:     matchedR.RouteID,
+									QuotationID: q.QuotationID,
+									QuotationNo: q.QuotationNo,
+									ValidityStr: validityStr,
+									Warning:     warnMsg,
+								}
+								warnings = append(warnings, warnMsg)
+							}
 						}
 					}
 				}
@@ -782,7 +919,7 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 }
 
 // isCommodityMatch checks if quotation commodity matches the activity category.
-// Enforces strict exact match (case-insensitive & trimmed), comma/slash lists, and Bank Notes/Valas aliases.
+// Enforces strict exact match (case-insensitive & trimmed), auto comma/semicolon/slash separation, and Bank Notes/Valas aliases.
 func isCommodityMatch(qCommodity, actCategory string) bool {
 	q := strings.ToLower(strings.TrimSpace(qCommodity))
 	a := strings.ToLower(strings.TrimSpace(actCategory))
@@ -798,26 +935,54 @@ func isCommodityMatch(qCommodity, actCategory string) bool {
 	if q == a {
 		return true
 	}
-	// Comma / Slash separated multiple commodities in quotation (e.g. 'Gold Bars, Gold Jewellery')
-	if strings.Contains(q, ",") {
-		for _, part := range strings.Split(q, ",") {
-			if isCommodityMatch(strings.TrimSpace(part), a) {
-				return true
-			}
-		}
+	isBankNotes := func(s string) bool {
+		return s == "valas" || s == "bank notes" || s == "bank note" || s == "cash"
 	}
-	if strings.Contains(q, "/") {
-		for _, part := range strings.Split(q, "/") {
-			if isCommodityMatch(strings.TrimSpace(part), a) {
-				return true
-			}
-		}
-	}
-	isBankNotesQ := q == "valas" || q == "bank notes" || q == "bank note" || q == "cash"
-	isBankNotesA := a == "valas" || a == "bank notes" || a == "bank note" || a == "cash"
-	if isBankNotesQ && isBankNotesA {
+	if isBankNotes(q) && isBankNotes(a) {
 		return true
 	}
+
+	splitParts := func(s string) []string {
+		var res []string
+		for _, part := range strings.Split(strings.ReplaceAll(s, ";", ","), ",") {
+			p := strings.TrimSpace(part)
+			if p != "" {
+				res = append(res, p)
+			}
+		}
+		return res
+	}
+
+	qParts := splitParts(q)
+	aParts := splitParts(a)
+
+	for _, qp := range qParts {
+		if qp == a || (isBankNotes(qp) && isBankNotes(a)) {
+			return true
+		}
+		for _, ap := range aParts {
+			if qp == ap || (isBankNotes(qp) && isBankNotes(ap)) {
+				return true
+			}
+		}
+		// Slash separation if not whole match (e.g. "Gold / Silver", preserving "bag / pouch")
+		if strings.Contains(qp, "/") && qp != "bag / pouch" {
+			for _, sub := range strings.Split(qp, "/") {
+				sub = strings.TrimSpace(sub)
+				if sub != "" {
+					if sub == a || (isBankNotes(sub) && isBankNotes(a)) {
+						return true
+					}
+					for _, ap := range aParts {
+						if sub == ap || (isBankNotes(sub) && isBankNotes(ap)) {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+
 	return false
 }
 
@@ -858,6 +1023,12 @@ func findActivityDateBounds(activities []models.Activity) (*time.Time, *time.Tim
 	return minDate, maxDate
 }
 
+// isGoldOrSilver returns true if commodity starts with Gold or Silver (case-insensitive).
+func isGoldOrSilver(commodity string) bool {
+	cLower := strings.ToLower(strings.TrimSpace(commodity))
+	return strings.HasPrefix(cLower, "gold") || strings.HasPrefix(cLower, "silver")
+}
+
 // calculateVirtualBaseGroups pre-evaluates metric snapshots per activity and consolidates virtual base charge groups.
 func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 	ctx context.Context,
@@ -869,6 +1040,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 	needExchangeRate bool,
 	defaultFallbackExchangeRate float64,
 	holidayMap map[int]struct{},
+	viewMode string,
 ) ([]activityPreCalc, map[string]*virtualBaseGroup, []string) {
 	warnings := make([]string, 0)
 	preCalcs := make([]activityPreCalc, len(activities))
@@ -915,6 +1087,8 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			clientKurs = client.Kurs
 		}
 
+		isIDRView := strings.EqualFold(viewMode, "idr") || ((viewMode == "" || strings.EqualFold(viewMode, "both")) && activeCurrency == "IDR")
+
 		var value float64
 		if activeCurrency == "USD" {
 			if isBankNotes && act.ValueUSD == 0 && act.CurAmount != "" {
@@ -943,8 +1117,12 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 				}
 				value = totalValIDR
 			} else {
-				if act.CurAmount != "" && strings.Contains(strings.ToUpper(act.CurAmount), "IDR") {
-					curLines := parseCurAmountLines(act.CurAmount)
+				curLines := parseCurAmountLines(act.CurAmount)
+				isGoldSilver := isGoldOrSilver(act.Category)
+				if isGoldSilver && isIDRView && len(curLines) == 1 && strings.EqualFold(curLines[0].CurrencyCode, "USD") {
+					// Single-line USD in cur_amount for Gold/Silver in IDR view mode: ignore currency, treat as IDR directly
+					value = curLines[0].Amount
+				} else if act.CurAmount != "" && strings.Contains(strings.ToUpper(act.CurAmount), "IDR") {
 					var idrSum float64
 					for _, cl := range curLines {
 						if strings.EqualFold(cl.CurrencyCode, "IDR") {
@@ -972,7 +1150,9 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 		groupKey := ""
 		if canGroup {
 			clientKey := ""
-			if act.ClientID != nil && *act.ClientID > 0 {
+			if act.QuotationClientID != nil && *act.QuotationClientID > 0 {
+				clientKey = fmt.Sprintf("ID:%d", *act.QuotationClientID)
+			} else if act.ClientID != nil && *act.ClientID > 0 {
 				clientKey = fmt.Sprintf("ID:%d", *act.ClientID)
 			} else {
 				clientKey = "NAME:" + strings.ToLower(strings.TrimSpace(act.Client))
@@ -1058,7 +1238,8 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 		if grp.combineMode == models.InstCombineSplitFlat {
 			for idx, item := range grp.matchedRoute.PricingItems {
 				cNameLower := strings.ToLower(strings.TrimSpace(item.ChargeName))
-				if strings.Contains(cNameLower, "base") || cNameLower == "charge" || item.ChargeMatrix == models.ChargeMatrixPerShipment {
+				isIns := strings.Contains(cNameLower, "insurance") || strings.Contains(cNameLower, "asuransi") || item.IsPercentage()
+				if (strings.Contains(cNameLower, "base") || cNameLower == "charge" || item.ChargeMatrix == models.ChargeMatrixPerShipment) && !isIns {
 					matches, bRate := calculatePricingItem(item, grp.totalChargeableW, grp.totalValue, 0, 0, grp.startDate, grp.dueDate, holidayMap, grp.matchedRoute.PricingItems)
 					if matches {
 						var bCharge float64
@@ -1107,7 +1288,8 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			// Find Base Charge item: evaluate against first instruction (or group total if first alone didn't match)
 			for idx, item := range grp.matchedRoute.PricingItems {
 				cNameLower := strings.ToLower(strings.TrimSpace(item.ChargeName))
-				if strings.Contains(cNameLower, "base") || cNameLower == "charge" || item.ChargeMatrix == models.ChargeMatrixPerShipment {
+				isIns := strings.Contains(cNameLower, "insurance") || strings.Contains(cNameLower, "asuransi") || item.IsPercentage()
+				if (strings.Contains(cNameLower, "base") || cNameLower == "charge" || item.ChargeMatrix == models.ChargeMatrixPerShipment) && !isIns {
 					matches, bRate := calculatePricingItem(item, firstAct.chargeableWeight, firstAct.value, 0, 0, grp.startDate, grp.dueDate, holidayMap, grp.matchedRoute.PricingItems)
 					if !matches {
 						matches, bRate = calculatePricingItem(item, grp.totalChargeableW, grp.totalValue, 0, 0, grp.startDate, grp.dueDate, holidayMap, grp.matchedRoute.PricingItems)
@@ -1235,12 +1417,111 @@ func (s *proformaServiceImpl) getActivityValueUSD(
 
 	if act.CurAmount != "" && usdExchangeRate > 0 {
 		curLines := parseCurAmountLines(act.CurAmount)
+		isGoldSilver := isGoldOrSilver(act.Category)
+		if isGoldSilver && len(curLines) == 1 && strings.EqualFold(curLines[0].CurrencyCode, "USD") {
+			return curLines[0].Amount / usdExchangeRate
+		}
 		for _, cl := range curLines {
 			if strings.EqualFold(cl.CurrencyCode, "USD") {
 				return cl.Amount
 			} else if strings.EqualFold(cl.CurrencyCode, "IDR") {
 				return cl.Amount / usdExchangeRate
 			}
+		}
+	}
+
+	return 0.0
+}
+
+// resolvePerDayPercentageValue extracts the nominal value from act.CurAmount (or act.ValueUSD)
+// prioritizing viewMode (USD vs IDR), and converting with clientKurs / exchange rate if needed.
+func (s *proformaServiceImpl) resolvePerDayPercentageValue(
+	ctx context.Context,
+	act *models.Activity,
+	viewMode string,
+	activeCurrency string,
+	clientKurs models.KursType,
+	actRateDate *time.Time,
+	usdExchangeRate float64,
+) float64 {
+	targetCurrency := "IDR"
+	vmLower := strings.ToLower(strings.TrimSpace(viewMode))
+	if vmLower == "usd" {
+		targetCurrency = "USD"
+	} else if vmLower == "idr" {
+		targetCurrency = "IDR"
+	} else if strings.EqualFold(activeCurrency, "USD") {
+		targetCurrency = "USD"
+	}
+
+	curLines := parseCurAmountLines(act.CurAmount)
+
+	// Resolve exchange rate for USD <-> IDR conversion
+	exRate := usdExchangeRate
+	if clientKurs != "" {
+		if r, err := s.exchangeRateService.GetRate(ctx, clientKurs, "USD", actRateDate); err == nil && r != nil && r.Rate > 0 {
+			exRate = r.Rate
+		}
+	}
+	if exRate <= 0 {
+		exRate = 16500.0
+	}
+
+	isGoldSilver := isGoldOrSilver(act.Category)
+	isSingleLineUSD := len(curLines) == 1 && strings.EqualFold(curLines[0].CurrencyCode, "USD")
+
+	if isGoldSilver && isSingleLineUSD {
+		if targetCurrency == "IDR" {
+			// Single-line USD in cur_amount for Gold/Silver in IDR view: ignore currency, take raw number as IDR
+			return curLines[0].Amount
+		} else {
+			// In USD view, convert the IDR number to USD
+			return curLines[0].Amount / exRate
+		}
+	}
+
+	if targetCurrency == "USD" {
+		for _, cl := range curLines {
+			if strings.EqualFold(cl.CurrencyCode, "USD") && cl.Amount > 0 {
+				return cl.Amount
+			}
+		}
+		for _, cl := range curLines {
+			if strings.EqualFold(cl.CurrencyCode, "IDR") && cl.Amount > 0 {
+				return cl.Amount / exRate
+			}
+		}
+		for _, cl := range curLines {
+			if cl.Amount > 0 {
+				if r, err := s.exchangeRateService.GetRate(ctx, clientKurs, cl.CurrencyCode, actRateDate); err == nil && r != nil && r.Rate > 0 {
+					return (cl.Amount * r.Rate) / exRate
+				}
+			}
+		}
+		if act.ValueUSD > 0 {
+			return act.ValueUSD
+		}
+	} else {
+		// targetCurrency == "IDR"
+		for _, cl := range curLines {
+			if strings.EqualFold(cl.CurrencyCode, "IDR") && cl.Amount > 0 {
+				return cl.Amount
+			}
+		}
+		for _, cl := range curLines {
+			if strings.EqualFold(cl.CurrencyCode, "USD") && cl.Amount > 0 {
+				return cl.Amount * exRate
+			}
+		}
+		for _, cl := range curLines {
+			if cl.Amount > 0 {
+				if r, err := s.exchangeRateService.GetRate(ctx, clientKurs, cl.CurrencyCode, actRateDate); err == nil && r != nil && r.Rate > 0 {
+					return cl.Amount * r.Rate
+				}
+			}
+		}
+		if act.ValueUSD > 0 {
+			return act.ValueUSD * exRate
 		}
 	}
 
@@ -1256,11 +1537,202 @@ func (s *proformaServiceImpl) buildActivityRows(
 	activeCurrency string,
 	holidayMap map[int]struct{},
 	initialWarnings []string,
+	viewModeOpt ...string,
 ) ([]models.ProformaActivityRow, []string, map[string]models.ProformaChargeColumn, []string, error) {
+	viewMode := ""
+	if len(viewModeOpt) > 0 {
+		viewMode = viewModeOpt[0]
+	}
 	warnings := initialWarnings
 	chargeColumnMap := make(map[string]models.ProformaChargeColumn)
 	chargeColumnOrder := make([]string, 0, 16)
 	rows := make([]models.ProformaActivityRow, 0, len(preCalcs))
+
+	// Track unique_trip_commodity_precedence clients and trip deduplication:
+	// 1. Hand Carried:
+	//    - Opening Charge: same (clientID, FromLocation, StartDate) -> only 1 Opening Charge
+	//    - Closing Charge: same (clientID, ToLocation, DueDate) -> only 1 Closing Charge
+	//    - Cross-month boundary: if StartDate already had an activity in prior period, Opening Charge is 0.
+	// 2. Air Cargo:
+	//    - Commodity Precedence: same (clientID, FromLocation, ToLocation, StartDate, DueDate) ->
+	//      Sort by commodity precedence (id ASC from commodities table, e.g. Gold/Gold Coin < Silver).
+	//      Only the earliest/highest precedence activity in the group retains Base Charge.
+	//      All subsequent activities in the group get Base Charge = 0.
+	uniqueTripClients := make(map[uint]bool)
+	if client != nil && client.InstCombine != nil && *client.InstCombine == models.InstCombineUniqueTripCommodityPrecedence {
+		uniqueTripClients[client.ClientID] = true
+	} else {
+		var cIDs []uint
+		seenCIDs := make(map[uint]bool)
+		for _, pre := range preCalcs {
+			cid := uint(0)
+			if pre.activity.QuotationClientID != nil && *pre.activity.QuotationClientID > 0 {
+				cid = *pre.activity.QuotationClientID
+			} else if pre.activity.ClientID != nil && *pre.activity.ClientID > 0 {
+				cid = *pre.activity.ClientID
+			}
+			if cid > 0 && !seenCIDs[cid] {
+				seenCIDs[cid] = true
+				cIDs = append(cIDs, cid)
+			}
+		}
+		if len(cIDs) > 0 {
+			var cls []models.Client
+			if err := s.dbInstance.DB.WithContext(ctx).Where("client_id IN ?", cIDs).Find(&cls).Error; err == nil {
+				for _, c := range cls {
+					if c.InstCombine != nil && *c.InstCombine == models.InstCombineUniqueTripCommodityPrecedence {
+						uniqueTripClients[c.ClientID] = true
+					}
+				}
+			}
+		}
+	}
+
+	alreadyOpenedInPriorPeriod := make(map[string]bool)
+	airCargoSubsequentMap := make(map[uint]bool)
+
+	if len(uniqueTripClients) > 0 {
+		var minDueDate *time.Time
+		for _, pre := range preCalcs {
+			act := pre.activity
+			cid := uint(0)
+			if act.QuotationClientID != nil && *act.QuotationClientID > 0 {
+				cid = *act.QuotationClientID
+			} else if act.ClientID != nil && *act.ClientID > 0 {
+				cid = *act.ClientID
+			} else if client != nil {
+				cid = client.ClientID
+			}
+
+			if uniqueTripClients[cid] && strings.EqualFold(strings.TrimSpace(act.Method), "hand carried") {
+				if act.DueDate != nil {
+					if minDueDate == nil || act.DueDate.Before(*minDueDate) {
+						d := *act.DueDate
+						minDueDate = &d
+					}
+				}
+			}
+		}
+
+		if minDueDate != nil {
+			var targetCIDs []uint
+			for cid := range uniqueTripClients {
+				targetCIDs = append(targetCIDs, cid)
+			}
+
+			beginningOfDay := time.Date(minDueDate.Year(), minDueDate.Month(), minDueDate.Day(), 0, 0, 0, 0, minDueDate.Location())
+			var priorActs []models.Activity
+			err := s.dbInstance.DB.WithContext(ctx).
+				Model(&models.Activity{}).
+				Select("id", "quotation_client_id", "client_id", "from_location", "start_date", "due_date", "method").
+				Where("LOWER(TRIM(method)) = 'hand carried'").
+				Where("(quotation_client_id IN ? OR client_id IN ?)", targetCIDs, targetCIDs).
+				Where("due_date < ?", beginningOfDay).
+				Where("start_date IS NOT NULL").
+				Find(&priorActs).Error
+
+			if err == nil {
+				for _, pa := range priorActs {
+					if pa.StartDate == nil {
+						continue
+					}
+					cid := uint(0)
+					if pa.QuotationClientID != nil && *pa.QuotationClientID > 0 {
+						cid = *pa.QuotationClientID
+					} else if pa.ClientID != nil && *pa.ClientID > 0 {
+						cid = *pa.ClientID
+					}
+					fromClean := strings.ToLower(strings.TrimSpace(pa.FromLocation))
+					sDateStr := pa.StartDate.Format("2006-01-02")
+					if cid > 0 && fromClean != "" {
+						key := fmt.Sprintf("%d|%s|%s", cid, fromClean, sDateStr)
+						alreadyOpenedInPriorPeriod[key] = true
+					}
+				}
+			}
+		}
+
+		// Air Cargo Commodity Precedence:
+		// Group by (clientID, from, to, startDate, dueDate) for Air Cargo activities
+		var allCommodities []models.Commodity
+		commRankMap := make(map[string]int)
+		if err := s.dbInstance.DB.WithContext(ctx).Order("id ASC").Find(&allCommodities).Error; err == nil {
+			for _, comm := range allCommodities {
+				cName := strings.ToLower(strings.TrimSpace(comm.Nama))
+				if cName != "" && commRankMap[cName] == 0 {
+					commRankMap[cName] = int(comm.ID)
+				}
+			}
+		}
+
+		type airCargoGroupItem struct {
+			actID    uint
+			rank     int
+			orderIdx int
+		}
+		airCargoGroups := make(map[string][]airCargoGroupItem)
+
+		for idx, pre := range preCalcs {
+			act := pre.activity
+			cid := uint(0)
+			if act.QuotationClientID != nil && *act.QuotationClientID > 0 {
+				cid = *act.QuotationClientID
+			} else if act.ClientID != nil && *act.ClientID > 0 {
+				cid = *act.ClientID
+			} else if client != nil {
+				cid = client.ClientID
+			}
+
+			isAir := strings.EqualFold(strings.TrimSpace(act.Method), "air cargo")
+			if uniqueTripClients[cid] && isAir && act.StartDate != nil && act.DueDate != nil && strings.TrimSpace(act.FromLocation) != "" && strings.TrimSpace(act.ToLocation) != "" {
+				fromClean := strings.ToLower(strings.TrimSpace(act.FromLocation))
+				toClean := strings.ToLower(strings.TrimSpace(act.ToLocation))
+				sDateStr := act.StartDate.Format("2006-01-02")
+				dDateStr := act.DueDate.Format("2006-01-02")
+				groupKey := fmt.Sprintf("%d|%s|%s|%s|%s", cid, fromClean, toClean, sDateStr, dDateStr)
+
+				cCategory := strings.ToLower(strings.TrimSpace(act.Category))
+				rank, found := commRankMap[cCategory]
+				if !found {
+					for name, r := range commRankMap {
+						if strings.Contains(cCategory, name) || strings.Contains(name, cCategory) {
+							rank = r
+							found = true
+							break
+						}
+					}
+					if !found {
+						rank = 999999
+					}
+				}
+
+				airCargoGroups[groupKey] = append(airCargoGroups[groupKey], airCargoGroupItem{
+					actID:    act.ID,
+					rank:     rank,
+					orderIdx: idx,
+				})
+			}
+		}
+
+		for _, items := range airCargoGroups {
+			if len(items) > 1 {
+				sort.SliceStable(items, func(i, j int) bool {
+					if items[i].rank != items[j].rank {
+						return items[i].rank < items[j].rank
+					}
+					return items[i].orderIdx < items[j].orderIdx
+				})
+				// items[0] is the winner that retains Base Charge.
+				// items[1..] have Base Charge zeroed out!
+				for i := 1; i < len(items); i++ {
+					airCargoSubsequentMap[items[i].actID] = true
+				}
+			}
+		}
+	}
+
+	seenOpeningTrips := make(map[string]bool)
+	seenClosingTrips := make(map[string]bool)
 
 	for _, pre := range preCalcs {
 		if err := ctx.Err(); err != nil {
@@ -1268,6 +1740,16 @@ func (s *proformaServiceImpl) buildActivityRows(
 		}
 
 		act := pre.activity
+		cidForTrip := uint(0)
+		if act.QuotationClientID != nil && *act.QuotationClientID > 0 {
+			cidForTrip = *act.QuotationClientID
+		} else if act.ClientID != nil && *act.ClientID > 0 {
+			cidForTrip = *act.ClientID
+		} else if client != nil {
+			cidForTrip = client.ClientID
+		}
+		isUniqueTrip := uniqueTripClients[cidForTrip]
+		isHandCarried := strings.EqualFold(strings.TrimSpace(act.Method), "hand carried")
 		exchangeRate := pre.exchangeRate
 		actRateDate := pre.actRateDate
 		weightNet := pre.weightNet
@@ -1287,10 +1769,37 @@ func (s *proformaServiceImpl) buildActivityRows(
 		charges["value"] = value
 
 		matchedRouteName := ""
+		var quotationID *uint
+		var quotationRouteID *uint
 		insuranceDetails := make([]models.ProformaInsuranceDetail, 0)
 
+		hasPerDayPercentage := false
+		var perDayPercentageVal float64
+
 		if matchedRoute != nil {
+			for _, pItem := range matchedRoute.PricingItems {
+				if pItem.ChargeMatrix == models.ChargeMatrixPerDay && pItem.IsPercentage() {
+					hasPerDayPercentage = true
+					break
+				}
+			}
+			if hasPerDayPercentage {
+				perDayPercentageVal = s.resolvePerDayPercentageValue(ctx, &act, viewMode, activeCurrency, clientKurs, actRateDate, exchangeRate)
+				isIDRView := strings.EqualFold(viewMode, "idr") || ((viewMode == "" || strings.EqualFold(viewMode, "both")) && activeCurrency == "IDR")
+				if isIDRView && perDayPercentageVal > 0 {
+					charges["value"] = perDayPercentageVal
+				}
+			}
+
 			matchedRouteName = matchedRoute.RouteName
+			if matchedRoute.QuotationID > 0 {
+				qID := matchedRoute.QuotationID
+				quotationID = &qID
+			}
+			if matchedRoute.RouteID > 0 {
+				rID := matchedRoute.RouteID
+				quotationRouteID = &rID
+			}
 
 			var baseCharge float64
 			isGroupedBase := false
@@ -1308,7 +1817,8 @@ func (s *proformaServiceImpl) buildActivityRows(
 				var maxBaseCharge float64
 				for _, item := range matchedRoute.PricingItems {
 					cNameLower := strings.ToLower(strings.TrimSpace(item.ChargeName))
-					if strings.Contains(cNameLower, "base") || cNameLower == "charge" {
+					isIns := strings.Contains(cNameLower, "insurance") || strings.Contains(cNameLower, "asuransi") || item.IsPercentage()
+					if (strings.Contains(cNameLower, "base") || cNameLower == "charge") && !isIns {
 						matches, bRate := calculatePricingItem(item, chargeableWeight, value, 0, 0, act.StartDate, act.DueDate, holidayMap, matchedRoute.PricingItems)
 						if matches {
 							var bCharge float64
@@ -1342,12 +1852,24 @@ func (s *proformaServiceImpl) buildActivityRows(
 				baseCharge = maxBaseCharge
 			}
 
+			if airCargoSubsequentMap[act.ID] {
+				baseCharge = 0.0
+			}
+
 			var vaultingCharge float64
 			for _, vItem := range matchedRoute.PricingItems {
 				vcNameLower := strings.ToLower(strings.TrimSpace(vItem.ChargeName))
 				isVaulting := ((strings.Contains(vcNameLower, "vaulting") || vItem.ChargeMatrix == models.ChargeMatrixPerNight || vItem.ChargeMatrix == models.ChargeMatrixPerNightD2) || matchedRoute.RouteType == models.RouteVaulting) && vItem.ChargeMatrix != models.ChargeMatrixPerVaulting
 				if isVaulting {
-					matches, vRate := calculatePricingItem(vItem, chargeableWeight, value, baseCharge, 0, act.StartDate, act.DueDate, holidayMap, matchedRoute.PricingItems)
+					vValForCalc := value
+					if vItem.ChargeMatrix == models.ChargeMatrixPerDay && vItem.IsPercentage() {
+						if perDayPercentageVal > 0 {
+							vValForCalc = perDayPercentageVal
+						} else {
+							vValForCalc = s.resolvePerDayPercentageValue(ctx, &act, viewMode, activeCurrency, clientKurs, actRateDate, exchangeRate)
+						}
+					}
+					matches, vRate := calculatePricingItem(vItem, chargeableWeight, vValForCalc, baseCharge, 0, act.StartDate, act.DueDate, holidayMap, matchedRoute.PricingItems)
 					if matches {
 						var vVal float64
 						if vItem.IsPercentage() {
@@ -1384,8 +1906,8 @@ func (s *proformaServiceImpl) buildActivityRows(
 				var finalVal float64
 
 				cNameLower := strings.ToLower(chargeName)
-				isBaseItem := strings.Contains(cNameLower, "base") || cNameLower == "charge"
 				isInsuranceItem := strings.Contains(cNameLower, "insurance") || strings.Contains(cNameLower, "asuransi")
+				isBaseItem := (strings.Contains(cNameLower, "base") || cNameLower == "charge") && !isInsuranceItem
 
 				if isGroupedBase && isBaseItem {
 					if idx == grp.matchedPricingIdx {
@@ -1504,6 +2026,12 @@ func (s *proformaServiceImpl) buildActivityRows(
 						}
 					} else if (matrix == models.ChargeMatrixPerShipment || matrix == models.ChargeMatrixPerVaulting) && item.IsPercentage() {
 						valForCalc = s.getActivityValueUSD(ctx, &act, isBankNotes, exchangeRate, clientKurs, actRateDate)
+					} else if matrix == models.ChargeMatrixPerDay && item.IsPercentage() {
+						if perDayPercentageVal > 0 {
+							valForCalc = perDayPercentageVal
+						} else {
+							valForCalc = s.resolvePerDayPercentageValue(ctx, &act, viewMode, activeCurrency, clientKurs, actRateDate, exchangeRate)
+						}
 					}
 
 					matches, rawCharge := calculatePricingItem(item, chargeableWeight, valForCalc, baseCharge, vaultingCharge, act.StartDate, act.DueDate, holidayMap, matchedRoute.PricingItems)
@@ -1551,6 +2079,37 @@ func (s *proformaServiceImpl) buildActivityRows(
 					finalVal = math.Round(finalVal*100.0) / 100.0
 				}
 
+				if isUniqueTrip && isHandCarried {
+					cNameLower := strings.ToLower(chargeName)
+					isInsurance := strings.Contains(cNameLower, "insurance") || strings.Contains(cNameLower, "asuransi") || item.IsPercentage()
+					isOpenCharge := strings.Contains(cNameLower, "opening") && !isInsurance
+					isCloseCharge := strings.Contains(cNameLower, "closing") && !isInsurance
+
+					if isOpenCharge && act.StartDate != nil && strings.TrimSpace(act.FromLocation) != "" {
+						fromCleanTrip := strings.ToLower(strings.TrimSpace(act.FromLocation))
+						startDateTrip := act.StartDate.Format("2006-01-02")
+						openKey := fmt.Sprintf("%d|%s|%s", cidForTrip, fromCleanTrip, startDateTrip)
+
+						if alreadyOpenedInPriorPeriod[openKey] || seenOpeningTrips[openKey] {
+							finalVal = 0.0
+						} else {
+							seenOpeningTrips[openKey] = true
+						}
+					}
+
+					if isCloseCharge && act.DueDate != nil && strings.TrimSpace(act.ToLocation) != "" {
+						toCleanTrip := strings.ToLower(strings.TrimSpace(act.ToLocation))
+						dueDateTrip := act.DueDate.Format("2006-01-02")
+						closeKey := fmt.Sprintf("%d|%s|%s", cidForTrip, toCleanTrip, dueDateTrip)
+
+						if seenClosingTrips[closeKey] {
+							finalVal = 0.0
+						} else {
+							seenClosingTrips[closeKey] = true
+						}
+					}
+				}
+
 				if matrix == models.ChargeMatrixPerTrip {
 					charges[chargeName] = map[string]float64{"Collect": finalVal, "Delivery": finalVal}
 				} else {
@@ -1596,6 +2155,7 @@ func (s *proformaServiceImpl) buildActivityRows(
 			AWBSMU:           act.AWBSMU,
 			Client:           act.Client,
 			ClientID:         act.ClientID,
+			QuotationClientID: act.QuotationClientID,
 			FromLocation:     act.FromLocation,
 			ToLocation:       act.ToLocation,
 			FromAddress:      act.FromAddress,
@@ -1612,6 +2172,8 @@ func (s *proformaServiceImpl) buildActivityRows(
 			UoM:              act.UoM,
 			ValueUSD:         act.ValueUSD,
 			CurAmount:        act.CurAmount,
+			QuotationID:      quotationID,
+			QuotationRouteID: quotationRouteID,
 			MatchedRouteName: matchedRouteName,
 			IsExpiredRoute:   pre.isExpiredRoute,
 			ExpiredWarning:   pre.expiredWarning,
@@ -2222,9 +2784,18 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, value, baseC
 		return true, rate
 
 	case models.ChargeMatrixPerDay:
-		days := 1.0
+		days := 0.0
 		if start != nil && due != nil && !due.Before(*start) {
-			days = math.Max(1.0, math.Round(due.Sub(*start).Hours()/24.0))
+			days = math.Round(due.Sub(*start).Hours() / 24.0)
+		}
+		if item.IsPercentage() {
+			if days <= 0 {
+				return true, 0
+			}
+			return true, days * value * (rate / 100.0)
+		}
+		if days < 1.0 {
+			days = 1.0
 		}
 		return true, days * rate
 

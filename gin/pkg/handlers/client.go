@@ -125,8 +125,22 @@ func (h *ClientHandler) Create(c *gin.Context) {
 	if valErrors == nil {
 		valErrors = make(map[string][]string)
 	}
-	if _, exists := valErrors["nama"]; !exists && (req.Nama == nil || strings.TrimSpace(*req.Nama) == "") {
-		valErrors["nama"] = append(valErrors["nama"], "nama is required")
+	namaVal := ""
+	if req.Nama != nil {
+		namaVal = strings.TrimSpace(*req.Nama)
+	}
+	billToNameVal := ""
+	if req.BillToName != nil {
+		billToNameVal = strings.TrimSpace(*req.BillToName)
+	}
+	if namaVal == "" && billToNameVal != "" {
+		namaVal = billToNameVal
+	}
+	if billToNameVal == "" && namaVal != "" {
+		billToNameVal = namaVal
+	}
+	if _, exists := valErrors["nama"]; !exists && namaVal == "" {
+		valErrors["nama"] = append(valErrors["nama"], "nama or bill_to_name is required")
 	}
 	if _, exists := valErrors["kurs"]; !exists && (req.Kurs == nil || *req.Kurs == "") {
 		valErrors["kurs"] = append(valErrors["kurs"], "kurs is required")
@@ -170,7 +184,8 @@ func (h *ClientHandler) Create(c *gin.Context) {
 	}
 
 	client := models.Client{
-		Nama:          *req.Nama,
+		Nama:          namaVal,
+		BillToName:    billToNameVal,
 		NPWP:          npwp,
 		Kurs:          *req.Kurs,
 		Alamat:        alamat,
@@ -228,7 +243,10 @@ func (h *ClientHandler) Update(c *gin.Context) {
 
 	updates := make(map[string]any)
 	if req.Nama != nil {
-		updates["nama"] = *req.Nama
+		updates["nama"] = strings.TrimSpace(*req.Nama)
+	}
+	if req.BillToName != nil {
+		updates["bill_to_name"] = strings.TrimSpace(*req.BillToName)
 	}
 	if req.NPWP != nil {
 		updates["npwp"] = *req.NPWP

@@ -288,7 +288,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		Where("username = ?", req.Username).
 		First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			response.Error(c, http.StatusForbidden, "Invalid credentials", "Username or password incorrect")
+			response.Error(c, http.StatusForbidden, "Username or password incorrect", "Invalid credentials")
 			return
 		}
 		response.Error(c, http.StatusInternalServerError, "Database error", err.Error())
@@ -301,7 +301,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	if !user.CheckPassword(plainPassword) {
-		response.Error(c, http.StatusForbidden, "Invalid credentials", "Username or password incorrect")
+		response.Error(c, http.StatusForbidden, "Username or password incorrect", "Invalid credentials")
 		return
 	}
 

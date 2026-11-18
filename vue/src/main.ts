@@ -24,6 +24,7 @@ import {
   Fold,
 } from '@element-plus/icons-vue'
 import { setupPWA } from './pwa'
+import { setupChunkReload } from './chunkReload'
 
 import App from './App.vue'
 import router from './router'
@@ -71,6 +72,9 @@ app.use(ElLoading)
 
 // Setup PWA service worker with page-navigation update activation
 setupPWA(router)
+
+// Setup auto-reload for missing asset chunks (e.g. 404 after deploy without Service Worker)
+setupChunkReload(router)
 
 // Initialize theme preference (light/dark/system default)
 const themeStore = useThemeStore()

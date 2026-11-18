@@ -341,9 +341,9 @@ func TestActivityServiceExcelizeImport(t *testing.T) {
 	if err := dbInstance.DB.WithContext(ctx).First(&actUnmatched, "instruction_no = ?", "CGO08260710002").Error; err != nil {
 		t.Fatalf("Failed to find unmatched activity: %v", err)
 	}
-	// Missing client is automatically created during Excel import
-	if actUnmatched.ClientID == nil {
-		t.Errorf("Expected ClientID to be auto-populated for missing client, got nil")
+	// Missing client is kept as unlinked (ClientID is nil) without auto-creating client
+	if actUnmatched.ClientID != nil {
+		t.Errorf("Expected ClientID to be nil (unlinked client) for missing client, got %v", actUnmatched.ClientID)
 	}
 	if actUnmatched.UoM == nil || *actUnmatched.UoM != models.ActivityUoMGram {
 		t.Errorf("Expected actUnmatched.UoM=Gram, got %v", actUnmatched.UoM)
@@ -405,6 +405,152 @@ func TestActivityServiceExcelizeImport(t *testing.T) {
 	// Cleanup test records
 	dbInstance.DB.WithContext(ctx).Unscoped().Where("instruction_no IN (?, ?, ?, ?)", "CGO01260712002", "CGO99999999999", "CGO01260706070", "CGO08260710002").Delete(&models.Activity{})
 	dbInstance.DB.WithContext(ctx).Unscoped().Where("nama IN (?, ?)", "PT. Luvitasindo", "Unregistered Corporation").Delete(&models.Client{})
+}
+
+func TestImportActivityAddressPreservationOnOverwrite(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewActivityService(dbInstance)
+
+	headers := map[string]string{
+		"A5":  "NO",
+		"B5":  "CLIENT",
+		"I5":  "FROM",
+		"J5":  "TO",
+		"P5":  "INSTRUCTION NO",
+		"Q5":  "OR NUMBER",
+		"AF5": "START",
+		"AG5": "DUE",
+	}
+
+	sheet := "Data Cargo"
+	insNo := "CGO_ADDR_TEST_001"
+
+	// 1. Initial import with full address in From and To
+	f1 := excelize.NewFile()
+	f1.SetSheetName("Sheet1", sheet)
+	for cell, val := range headers {
+		f1.SetCellValue(sheet, cell, val)
+	}
+	f1.SetCellValue(sheet, "A6", 1)
+	f1.SetCellValue(sheet, "B6", "PT Testing Address")
+	f1.SetCellValue(sheet, "I6", "Gedung Menara Sudirman, Jl. Jend Sudirman Kav 60 Jakarta 12190")
+	f1.SetCellValue(sheet, "J6", "Ruko Darmo Park, Jl. Mayjen Sungkono No 14 Surabaya 60256")
+	f1.SetCellValue(sheet, "P6", insNo)
+	f1.SetCellValue(sheet, "Q6", "111111111111")
+	f1.SetCellValue(sheet, "AF6", "2026-07-01")
+	f1.SetCellValue(sheet, "AG6", "2026-07-02")
+
+	var buf1 bytes.Buffer
+	if err := f1.Write(&buf1); err != nil {
+		t.Fatalf("Failed to write buffer 1: %v", err)
+	}
+
+	res1, err := svc.ImportExcel(ctx, &buf1, "test_initial.xlsx", "user1")
+	if err != nil || res1.ImportedCount != 1 {
+		t.Fatalf("Import 1 failed: count=%d, err=%v", res1.ImportedCount, err)
+	}
+
+	// Verify initial address parsed and stored
+	var act1 models.Activity
+	if err := dbInstance.DB.WithContext(ctx).First(&act1, "instruction_no = ?", insNo).Error; err != nil {
+		t.Fatalf("Failed to find act1: %v", err)
+	}
+	if act1.FromLocation != "Jakarta" || act1.FromAddress == "" || act1.FromPostCode == nil || *act1.FromPostCode != "12190" {
+		t.Errorf("act1 From mismatch: loc=%s, addr=%s, zip=%v", act1.FromLocation, act1.FromAddress, act1.FromPostCode)
+	}
+	if act1.ToLocation != "Surabaya" || act1.ToAddress == "" || act1.ToPostCode == nil || *act1.ToPostCode != "60256" {
+		t.Errorf("act1 To mismatch: loc=%s, addr=%s, zip=%v", act1.ToLocation, act1.ToAddress, act1.ToPostCode)
+	}
+
+	// 2. Re-import SAME instruction_no, but ONLY city (no street address or postal code)
+	f2 := excelize.NewFile()
+	f2.SetSheetName("Sheet1", sheet)
+	for cell, val := range headers {
+		f2.SetCellValue(sheet, cell, val)
+	}
+	f2.SetCellValue(sheet, "A6", 1)
+	f2.SetCellValue(sheet, "B6", "PT Testing Address Updated")
+	f2.SetCellValue(sheet, "I6", "Jakarta")
+	f2.SetCellValue(sheet, "J6", "Surabaya")
+	f2.SetCellValue(sheet, "P6", insNo)
+	f2.SetCellValue(sheet, "Q6", "222222222222")
+	f2.SetCellValue(sheet, "AF6", "2026-07-01")
+	f2.SetCellValue(sheet, "AG6", "2026-07-02")
+
+	var buf2 bytes.Buffer
+	if err := f2.Write(&buf2); err != nil {
+		t.Fatalf("Failed to write buffer 2: %v", err)
+	}
+
+	res2, err := svc.ImportExcel(ctx, &buf2, "test_overwrite_no_addr.xlsx", "user2")
+	if err != nil || res2.ImportedCount != 1 {
+		t.Fatalf("Import 2 failed: count=%d, err=%v", res2.ImportedCount, err)
+	}
+
+	// Verify that address and postal code are PRESERVED and not forced to empty/null!
+	var act2 models.Activity
+	if err := dbInstance.DB.WithContext(ctx).First(&act2, "instruction_no = ?", insNo).Error; err != nil {
+		t.Fatalf("Failed to find act2: %v", err)
+	}
+	if act2.ORNumber != "222222222222" {
+		t.Errorf("Expected updated ORNumber '222222222222', got %s", act2.ORNumber)
+	}
+	if act2.FromLocation != "Jakarta" {
+		t.Errorf("Expected FromLocation 'Jakarta', got %s", act2.FromLocation)
+	}
+	if act2.FromAddress != act1.FromAddress {
+		t.Errorf("Expected preserved FromAddress %q, got %q", act1.FromAddress, act2.FromAddress)
+	}
+	if act2.FromPostCode == nil || *act2.FromPostCode != "12190" {
+		t.Errorf("Expected preserved FromPostCode '12190', got %v", act2.FromPostCode)
+	}
+	if act2.ToAddress != act1.ToAddress {
+		t.Errorf("Expected preserved ToAddress %q, got %q", act1.ToAddress, act2.ToAddress)
+	}
+	if act2.ToPostCode == nil || *act2.ToPostCode != "60256" {
+		t.Errorf("Expected preserved ToPostCode '60256', got %v", act2.ToPostCode)
+	}
+
+	// 3. Re-import with a NEW address explicitly provided -> Should overwrite with new address!
+	f3 := excelize.NewFile()
+	f3.SetSheetName("Sheet1", sheet)
+	for cell, val := range headers {
+		f3.SetCellValue(sheet, cell, val)
+	}
+	f3.SetCellValue(sheet, "A6", 1)
+	f3.SetCellValue(sheet, "B6", "PT Testing Address Updated")
+	f3.SetCellValue(sheet, "I6", "Gedung Thamrin 9, Jl. MH Thamrin No 9 Jakarta 10350")
+	f3.SetCellValue(sheet, "J6", "Surabaya")
+	f3.SetCellValue(sheet, "P6", insNo)
+	f3.SetCellValue(sheet, "Q6", "333333333333")
+	f3.SetCellValue(sheet, "AF6", "2026-07-01")
+	f3.SetCellValue(sheet, "AG6", "2026-07-02")
+
+	var buf3 bytes.Buffer
+	if err := f3.Write(&buf3); err != nil {
+		t.Fatalf("Failed to write buffer 3: %v", err)
+	}
+
+	res3, err := svc.ImportExcel(ctx, &buf3, "test_overwrite_new_addr.xlsx", "user3")
+	if err != nil || res3.ImportedCount != 1 {
+		t.Fatalf("Import 3 failed: count=%d, err=%v", res3.ImportedCount, err)
+	}
+
+	var act3 models.Activity
+	if err := dbInstance.DB.WithContext(ctx).First(&act3, "instruction_no = ?", insNo).Error; err != nil {
+		t.Fatalf("Failed to find act3: %v", err)
+	}
+	if act3.FromAddress != "Gedung Thamrin 9, Jl. MH Thamrin No 9 Jakarta 10350" {
+		t.Errorf("Expected new FromAddress, got %q", act3.FromAddress)
+	}
+	if act3.FromPostCode == nil || *act3.FromPostCode != "10350" {
+		t.Errorf("Expected new FromPostCode '10350', got %v", act3.FromPostCode)
+	}
+	// ToAddress was only "Surabaya" in f3, so it should STILL preserve Surabaya address from act1!
+	if act3.ToAddress != act1.ToAddress {
+		t.Errorf("Expected preserved ToAddress %q, got %q", act1.ToAddress, act3.ToAddress)
+	}
 }
 
 func TestExtractCityAndAddressUnit(t *testing.T) {
@@ -807,5 +953,87 @@ func TestActivityService_Update_AllVueParameters(t *testing.T) {
 	}
 	if updated.ModifiedBy == nil || *updated.ModifiedBy != "vue_editor_user" {
 		t.Errorf("Expected ModifiedBy=vue_editor_user, got %v", updated.ModifiedBy)
+	}
+}
+
+func TestQuotationClientMapping(t *testing.T) {
+	dbInst := setupTestDB(t)
+	svc := services.NewActivityService(dbInst)
+	ctx := context.Background()
+
+	// Seed two clients:
+	// 1. Standard client with distinct nama and bill_to_name
+	c1 := models.Client{
+		Nama:       "PT Antam Tbk",
+		BillToName: "PT Aneka Tambang Billing",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightNet,
+	}
+	if err := dbInst.DB.Create(&c1).Error; err != nil {
+		t.Fatalf("failed to create c1: %v", err)
+	}
+	// 2. Client matched for Brinks CH special rule (nama matches activity.client)
+	c2 := models.Client{
+		Nama:       "PT Freeport Indonesia",
+		BillToName: "Freeport Billing",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightNet,
+	}
+	if err := dbInst.DB.Create(&c2).Error; err != nil {
+		t.Fatalf("failed to create c2: %v", err)
+	}
+	services.InvalidateClientCache()
+
+	// Case 1: Standard bill_to1 -> clients.bill_to_name
+	act1, err := svc.Create(ctx, &models.ActivityRequest{
+		InstructionNo: models.StringPtr("QC-001"),
+		Client:        models.StringPtr("Some Sender"),
+		BillTo1:       models.StringPtr("PT Aneka Tambang Billing"),
+	}, "tester")
+	if err != nil {
+		t.Fatalf("Create act1 failed: %v", err)
+	}
+	if act1.QuotationClientID == nil || *act1.QuotationClientID != c1.ClientID {
+		t.Errorf("Expected act1 QuotationClientID=%d, got %v", c1.ClientID, act1.QuotationClientID)
+	}
+
+	// Case 2: Special Brinks CH bill_to1 -> activity.client -> clients.nama
+	act2, err := svc.Create(ctx, &models.ActivityRequest{
+		InstructionNo: models.StringPtr("QC-002"),
+		Client:        models.StringPtr("PT Freeport Indonesia"),
+		BillTo1:       models.StringPtr("Brink's Global Service - CH"),
+	}, "tester")
+	if err != nil {
+		t.Fatalf("Create act2 failed: %v", err)
+	}
+	if act2.QuotationClientID == nil || *act2.QuotationClientID != c2.ClientID {
+		t.Errorf("Expected act2 QuotationClientID=%d, got %v", c2.ClientID, act2.QuotationClientID)
+	}
+
+	// Case 3: Unmatched bill_to1 -> nil (no auto-create)
+	act3, err := svc.Create(ctx, &models.ActivityRequest{
+		InstructionNo: models.StringPtr("QC-003"),
+		Client:        models.StringPtr("Unknown Client"),
+		BillTo1:       models.StringPtr("Unknown Billing Entity"),
+	}, "tester")
+	if err != nil {
+		t.Fatalf("Create act3 failed: %v", err)
+	}
+	if act3.QuotationClientID != nil {
+		t.Errorf("Expected act3 QuotationClientID=nil, got %v", *act3.QuotationClientID)
+	}
+	if act3.ClientID != nil {
+		t.Errorf("Expected act3 ClientID=nil (no auto-create), got %v", *act3.ClientID)
+	}
+
+	// Case 4: Update with explicit QuotationClientID
+	updated, err := svc.Update(ctx, act3.ID, &models.ActivityRequest{
+		QuotationClientID: &c1.ClientID,
+	}, "tester")
+	if err != nil {
+		t.Fatalf("Update act3 failed: %v", err)
+	}
+	if updated.QuotationClientID == nil || *updated.QuotationClientID != c1.ClientID {
+		t.Errorf("Expected updated QuotationClientID=%d, got %v", c1.ClientID, updated.QuotationClientID)
 	}
 }

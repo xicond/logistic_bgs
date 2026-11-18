@@ -1,8 +1,34 @@
 import { api } from '@/services/api'
 import type { ApiResponse } from '@/types/auth'
-import type { ProformaFilter, ProformaResult } from '@/types/proforma'
+import type { BillToClientOption, ProformaFilter, ProformaResult } from '@/types/proforma'
 
 export const proformaService = {
+  async filterBillTo(startDate?: string, endDate?: string, signal?: AbortSignal): Promise<ApiResponse<string[]>> {
+    const params = new URLSearchParams()
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+
+    const qs = params.toString()
+    const response = await api.get<ApiResponse<string[]>>(
+      `/api/v1/proforma/filter-billto${qs ? '?' + qs : ''}`,
+      { signal }
+    )
+    return response.data
+  },
+
+  async filterClientsByBillTo(billTo1: string, startDate?: string, endDate?: string, signal?: AbortSignal): Promise<ApiResponse<BillToClientOption[]>> {
+    const params = new URLSearchParams()
+    params.append('bill_to_1', billTo1)
+    if (startDate) params.append('start_date', startDate)
+    if (endDate) params.append('end_date', endDate)
+
+    const response = await api.get<ApiResponse<BillToClientOption[]>>(
+      `/api/v1/proforma/filter-clients?${params.toString()}`,
+      { signal }
+    )
+    return response.data
+  },
+
   /**
    * Generates a proforma invoice dataset from filtered cargo activities
    * mapped against client quotation routes and pricing items.
@@ -11,6 +37,7 @@ export const proformaService = {
     const params = new URLSearchParams()
     if (filter.client_id) params.append('client_id', String(filter.client_id))
     if (filter.client_name) params.append('client_name', filter.client_name)
+    if (filter.bill_to_1) params.append('bill_to_1', filter.bill_to_1)
     if (filter.start_date) params.append('start_date', filter.start_date)
     if (filter.due_date) params.append('due_date', filter.due_date)
     if (filter.shipment) params.append('shipment', filter.shipment)
@@ -30,6 +57,7 @@ export const proformaService = {
     const params = new URLSearchParams()
     if (filter.client_id) params.append('client_id', String(filter.client_id))
     if (filter.client_name) params.append('client_name', filter.client_name)
+    if (filter.bill_to_1) params.append('bill_to_1', filter.bill_to_1)
     if (filter.start_date) params.append('start_date', filter.start_date)
     if (filter.due_date) params.append('due_date', filter.due_date)
     if (filter.shipment) params.append('shipment', filter.shipment)

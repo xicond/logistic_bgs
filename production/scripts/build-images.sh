@@ -13,6 +13,9 @@ elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   source "${PROD_DIR}/.env.example"
 fi
 
+# Force docker CLI to use default context for build and compilation (bypasses non-default contexts like Kiri for insecure registry compatibility)
+export DOCKER_CONTEXT="${DOCKER_BUILD_CONTEXT:-default}"
+
 ARG1="${1:-}"
 ARG2="${2:-}"
 ARG3="${3:-}"
@@ -104,6 +107,7 @@ echo "=========================================================="
 echo "Building Production Image(s) for Version: ${VERSION}"
 echo "Target Service:  ${SERVICE}"
 echo "Registry Prefix: ${REGISTRY}"
+echo "Docker Context:  ${DOCKER_CONTEXT}"
 echo "Runtime Flavor:  ${RUNTIME_DESC}"
 echo "=========================================================="
 
@@ -115,30 +119,34 @@ compile_go() {
     return 0
   fi
 
+  # Ensure shared cache volumes exist idempotently
+  docker volume create go-compiler-cache >/dev/null 2>&1 || true
+  docker volume create go-modules-cache >/dev/null 2>&1 || true
+
   echo "==> Compiling Go binary for [${target}] using Docker Compose (mounted go-compiler-cache & go-modules-cache)..."
   case "${target}" in
     auth)
-      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
         sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth ./apps/auth"
       ;;
     auth-fasthttp)
-      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
         sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth-fasthttp ./apps/auth-fasthttp"
       ;;
     server)
-      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
         sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/server ./apps/server"
       ;;
     client|spa-fasthttp)
-      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
         sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa-fasthttp ./apps/spa-fasthttp"
       ;;
     worker)
-      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler \
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
         sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/worker ./apps/worker"
       ;;
     all)
-      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compiler
+      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler
       COMPILED_ALL=true
       ;;
     *)
@@ -151,7 +159,7 @@ compile_go() {
 ensure_healthcheck() {
   if [[ ! -f "${ROOT_DIR}/healthcheck/dist/healthcheck" ]]; then
     echo "==> Healthcheck binary not found. Compiling via Docker Compose..."
-    docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm compile_healthcheck
+    docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compile_healthcheck
   fi
 }
 

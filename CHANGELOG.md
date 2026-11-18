@@ -2,6 +2,427 @@
 
 All notable changes to the Logistic BGS project will be documented in this file.
 
+## [Done] - 2026-11-18
+
+### Feature & Calculation: Unique Trip + Commodity Precedence Mode (`unique_trip_commodity_precedence`) ([proforma.go](./gin/pkg/services/proforma.go), [client.go](./gin/pkg/models/client.go), [database.go](./gin/pkg/database/database.go), [proforma_test.go](./gin/pkg/services/proforma_test.go), [ClientManagement.vue](./vue/src/components/ClientManagement.vue))
+- **Penggantian Mode `unique_trip` Menjadi `unique_trip_commodity_precedence`**:
+  - Memperbarui enum `inst_combine_type` di PostgreSQL menjadi `('split_flat', 'base_additional', 'unique_trip_commodity_precedence')`.
+  - Migrasi idempoten di [database.go](./gin/pkg/database/database.go) secara otomatis mengonversi data client yang bertipe `unique_trip` menjadi `unique_trip_commodity_precedence`.
+  - Memperbarui model Go [client.go](./gin/pkg/models/client.go) (`InstCombineUniqueTripCommodityPrecedence = "unique_trip_commodity_precedence"`), TypeScript types [client.ts](./vue/src/types/client.ts), dan UI dropdown [ClientManagement.vue](./vue/src/components/ClientManagement.vue) (`Unique Trip + Commodity Precedence`).
+- **Logika Gabungan (Unique Trip + Commodity Precedence)**:
+  - **Hand Carried**: Menjalankan deduplikasi trip `Opening Charge` (hanya 1 per `clientID + FromLocation + StartDate`) dan `Closing Charge` (hanya 1 per `clientID + ToLocation + DueDate`), termasuk pemeriksaan cross-month boundary.
+  - **Air Cargo (Commodity Precedence)**:
+    - Mengelompokkan aktivitas Air Cargo berdasarkan `(clientID, FromLocation, ToLocation, StartDate, DueDate)`.
+    - Mengurutkan aktivitas berdasarkan precedence komoditas (`id ASC` dari tabel `commodities`, misal `Gold (12)` < `Gold Coin (15)` < `Silver (32)`), lalu nomor instruksi terawal.
+    - Hanya **1 pengiriman Gold terawal** (precedence tertinggi) yang dikenakan **Base Charge**.
+    - Pengiriman Gold berikutnya serta komoditas sekunder seperti Silver pada flight yang sama di-nol-kan Base Charge-nya (`Base Charge = Rp 0`).
+    - Biaya Insurance (Base, Opening, Closing) dan Vaulting tetap dihitung secara individual dan normal untuk masing-masing komoditas.
+- **Verification**:
+  - Menambahkan unit test `TestProformaService_AirCargoCommodityPrecedence` di [proforma_test.go](./gin/pkg/services/proforma_test.go), membuktikan Gold terawal mempertahankan Base Charge, Gold kedua dinolkan, Silver pada flight bersamaan dinolkan, dan Silver yang terbang mandiri tetap dikenakan Base Charge.
+  - Seluruh 27 test case Proforma (`TestProforma*`) lulus 100%.
+  - Build frontend Vue (`npm run build`) lulus 100% tanpa error TypeScript.
+
+### Feature & Calculation: Ignore Currency for Single-Line USD in `cur_amount` on Gold & Silver Commodities ([proforma.go](./gin/pkg/services/proforma.go), [proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Penanganan Otomatis Anomali Single-Line USD pada Komoditas Gold% dan Silver%**:
+  - Mengimplementasikan penanganan anomali data di mana aktivitas komoditas `Gold%` atau `Silver%` (seperti Gold Coin, Gold Bars, Silver, dsb.) memiliki `cur_amount` hanya 1 baris bertuliskan mata uang `USD` (misalnya `"USD 4,340,443,050"` akibat salah input mata uang saat pencatatan transaksi domestik).
+  - Pada `view_mode == "idr"` (atau default IDR view), mata uang `USD` pada single-line tersebut otomatis diabaikan (*ignored*) dan nominal angkanya langsung diambil sebagai nilai riil **IDR**.
+  - **Cakupan Kalkulasi Menyeluruh**:
+    - **Nilai Barang & Asuransi**: Pada `calculateVirtualBaseGroups`, nilai barang (`value`) langsung menggunakan nominal angka tersebut sebagai IDR (tanpa dikalikan kurs USD yang dapat melambungkan nilai hingga triliunan).
+    - **Vaulting (`ChargeMatrixPerDay` & Persentase)**: Pada `resolvePerDayPercentageValue`, nominal angka langsung diperlakukan sebagai basis pengali IDR.
+    - **JSON Response `charges["value"]`**: Menampilkan nilai nominal IDR hasil parsing tersebut.
+    - **USD View Conversion**: Jika ditampilkan dalam `view_mode == "usd"`, nominal IDR tersebut dikonversi secara benar ke USD (`Amount / exRate`).
+  - **Perlindungan untuk Multi-Currency & Bank Notes**:
+    - Jika `cur_amount` memiliki lebih dari 1 mata uang (`len(curLines) > 1`), tidak diabaikan dan setiap baris mata uang diproses secara normal sesuai kurs masing-masing.
+    - Untuk komoditas `Bank Notes`, mata uang asing (termasuk USD cash bank) tetap diperlakukan sebagai valas riil dan tidak diubah ke IDR.
+- **Verification**:
+  - Menambahkan unit test `TestProformaService_SingleLineUSD_IgnoredForGoldSilverInIDRView` di [proforma_test.go](./gin/pkg/services/proforma_test.go), memverifikasi integrasi nilai barang, `charges["value"]`, asuransi, dan vaulting per day.
+  - Seluruh test suite Proforma (`TestProforma*`) lulus 100% (26 test case).
+
+### Fix & Calculation: Base Charge Hijacking Prevention and Klaten Route Addition for Quotation EAI ([proforma.go](./gin/pkg/services/proforma.go), [database.go](./gin/pkg/database/database.go), [proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Fix Base Charge Calculation Overwrite**:
+  - Memperbaiki bug pada `calculateVirtualBaseGroups` dan `buildActivityRows` di [proforma.go](./gin/pkg/services/proforma.go), di mana kondisi `strings.Contains(cNameLower, "base")` secara tidak sengaja mencocokkan `Insurance Base`. Pada pengiriman bernilai tinggi, nominal persentase `Insurance Base` yang besar menimpa nilai ongkos angkut dasar (`baseCharge`), menyebabkan Base Charge menjadi sangat besar dan tidak akurat.
+  - Menambahkan guard eksplisit `!strings.Contains(cNameLower, "insurance") && !strings.Contains(cNameLower, "asuransi") && !item.IsPercentage()` sehingga hanya item ongkos angkut riil yang diakui sebagai freight base charge.
+- **Penambahan Rute Klaten - Jakarta (Quotation 46 PT Emas Antam Indonesia)**:
+  - Mendaftarkan rute `Klaten - Jakarta (Air Cargo)` (route_id: 2139) dan `Jakarta - Klaten (Air Cargo)` (route_id: 2140) pada Quotation 46 (BGS/QUO/2026/EAI-001) beserta komponen pricing: Base Charge (Rp 1.900.000, 1.1%), Opening Charge (0), Closing Charge (0), Insurance Base (0.0093%, 11%), dan Vaulting (0.0065%, 11%).
+  - Menambahkan migrasi otomatis idempotensial di [database.go](./gin/pkg/database/database.go) (step 11) agar database local, staging, dan production selalu tersinkronisasi.
+- **Koreksi Data Aktivitas / Nilai Barang Client 114 (16 Instructions)**:
+  - Mengoreksi 7 instruksi yang tersimpan dengan mata uang `USD` di database padahal nilainya dalam `IDR`: `CGO07260908001`, `CGO07260908003`, `CGO01260911029`, `CGO08260914002`, `CGO08260914003`, `CGO08260919002`, `CGO01260921098`.
+  - Mengoreksi 1 instruksi `cur_amount` yang tersimpan `INR`: `CGO08260926007`.
+  - Menyelaraskan nominal `cur_amount` IDR pada 8 instruksi yang memiliki perbedaan nilai dengan rincian operasional client: `CGO06260820002`, `CGO06260821001`, `CGO06260824001`, `CGO06260826001`, `CGO06260827001`, `CGO06260828001`, `CGO06260831001`, `CGO06260930001`.
+- **Hasil Verifikasi Komparasi Proforma vs Excel 09._Proforma_Billing_PT_EAI_Sep26.xlsx**:
+  - `Vaulting`: **0 selisih (100% cocok sempurna di seluruh 620 instruksi)**.
+  - `Opening & Closing Charges`: **0 selisih non-combine** (semua perbedaan murni deduplikasi trip `unique_trip`).
+  - Unit test `go test -v -run "TestProforma" ./pkg/services` lulus **25/25 (100%)**.
+
+### UI/UX: Hide Valas Badge for Non-Bank Notes Commodities on Proforma Invoice ([ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))
+- **Valas Badge Visibility Filtering**:
+  - Memperbarui `shouldShowValasBadge(row)` pada [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) agar memeriksa guard `!isBankNotes(row)`.
+  - Jika komoditas baris aktivitas bukan berupa *Bank Notes* / *Valas* (misalnya Gold, Silver, General Cargo, dsb.), badge `span.valas-badge` ("Valas") otomatis di-hide / disembunyikan.
+  - Memperluas deteksi `isBankNotes` untuk mengenali keyword `bank note`, `banknote`, dan `valas` secara case-insensitive.
+- **Verification**:
+  - `npm run build` (`vue-tsc && vite build`) lulus 100% tanpa error kompilasi TypeScript.
+
+### Feature & Calculation: Unique Trip Instruction Combine Mode (`unique_trip`) for Hand Carried Flights ([proforma.go](./gin/pkg/services/proforma.go), [client.go](./gin/pkg/models/client.go), [database.go](./gin/pkg/database/database.go), [proforma_test.go](./gin/pkg/services/proforma_test.go), [ClientManagement.vue](./vue/src/components/ClientManagement.vue))
+- **Penambahan Mode `unique_trip` dan Penghapusan `total_commodity_precedence`**:
+  - Menghapus enum legacy `total_commodity_precedence` dan mendefinisikan enum baru `inst_combine_type` di PostgreSQL (`'split_flat', 'base_additional', 'unique_trip'`).
+  - Menambahkan migrasi otomatis idempotensial di [database.go](./gin/pkg/database/database.go) agar staging dan production secara otomatis membersihkan type lama dan menerapkan enum yang baru.
+  - Memperbarui model Go [client.go](./gin/pkg/models/client.go) (`InstCombineUniqueTrip = "unique_trip"`) dan validasi request `ClientRequest`.
+  - Memperbarui TypeScript types [client.ts](./vue/src/types/client.ts) dan form/tabel [ClientManagement.vue](./vue/src/components/ClientManagement.vue) untuk mendukung pilihan mode `Unique Trip (unique_trip)`.
+- **Logika Deduplikasi Trip Hand Carried (`unique_trip`)**:
+  - Untuk client dengan konfigurasi `inst_combine == 'unique_trip'` dan aktivitas bermetode `Hand Carried`:
+    - **Opening Charge (PPN 1.1%)**: Hanya dikenakan **1 kali** untuk aktivitas dengan `(clientID, FromLocation, StartDate)` yang sama. Aktivitas berikutnya pada trip keberangkatan yang sama di-nol-kan (`0 IDR`).
+    - **Closing Charge (PPN 1.1%)**: Hanya dikenakan **1 kali** untuk aktivitas dengan `(clientID, ToLocation, DueDate)` yang sama. Aktivitas berikutnya pada trip kedatangan yang sama di-nol-kan (`0 IDR`).
+  - **Cross-Month / Preceding Boundary Guard**:
+    - Karena filter proforma berbasis `due_date`, aktivitas yang `start_date`-nya dimulai pada periode/bulan sebelumnya dicek terhadap database (`due_date < minDueDate`).
+    - Jika trip keberangkatan tersebut sudah tercatat/ditagihkan pada bulan sebelumnya, maka biaya Opening Charge pada bulan berjalan otomatis di-nol-kan (`0 IDR`).
+  - **Keamanan Asuransi & Biaya Lainnya**:
+    - Deduplikasi hanya menyasar Opening & Closing fixed charges (`!item.IsPercentage()` dan bukan asuransi).
+    - Biaya Insurance (Base, Opening, Closing, Vaulting), nilai barang (`value`), dan mata uang tetap dihitung secara individual dan normal per instruction/activity.
+  - **Sorting Deterministik**:
+    - Aktivitas diurutkan secara konsisten: `StartDate ASC (fallback DueDate), ClientID ASC, FromLocation ASC, InstructionNo ASC, ID ASC` sehingga aktivitas pertama pada trip selalu menjadi penerima biaya awal secara deterministik.
+- **Verification**:
+  - Unit test `TestProformaService_UniqueTripHandCarried` lulus 100% (menguji deduplikasi opening same-day, closing same-day, cross-month boundary, dan isolasi asuransi).
+  - Seluruh test suite proforma (`TestProforma*`) lulus 100% (25 test case).
+  - Pengujian live endpoint `POST /api/v1/proforma/generate` untuk Client 114 (PT Emas Antam Indonesia) pada data September 2026 membuktikan deduplikasi trip lokal (Denpasar, Semarang, Surabaya, Makassar) berjalan presisi.
+
+## \[Done\] - 2026-11-17
+
+### Feature & Calculation: Support Percentage per Day Matrix (`ChargeMatrixPerDay`) with `cur_amount` Parsing ([proforma.go](./gin/pkg/services/proforma.go), [proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Dukungan Persentase pada `ChargeMatrixPerDay` (Vaulting)**:
+  - Menambahkan kalkulasi persentase pada `calculatePricingItem` untuk matrix `models.ChargeMatrixPerDay` (`days * value * (rate / 100.0)`).
+  - Jika tanggal selesai sama dengan tanggal mulai (`start_date == due_date`), selisih hari adalah 0 sehingga biaya vaulting otomatis Rp 0 (sesuai perilaku Excel EAI).
+  - Bila menginap di vault (`due_date > start_date`), pengali hari dihitung dari selisih `due_date - start_date`.
+- **Parsing dan Konversi Manual Nilai `cur_amount`**:
+  - Mengimplementasikan `resolvePerDayPercentageValue` untuk mem-parsing string `cur_amount` (seperti `"IDR       4,340,443,050"`).
+  - Menentukan mata uang target berdasarkan prioritas `view_mode` (`usd` vs `idr`) atau fallback ke `activeCurrency`.
+  - Melakukan konversi manual antar-mata uang dengan `KursType` (KMK/JISDOR) sesuai tanggal aktivitas (`actRateDate`) bila mata uang di `cur_amount` berbeda dengan target `view_mode`.
+  - **Return JSON `charges["value"]`**: Bila rute memenuhi kondisi `ChargeMatrixPerDay` persentase dan `view_mode == IDR` (atau mode IDR aktif), field return `row.charges["value"]` otomatis diisi dengan nilai pengali IDR hasil parsing `cur_amount` tersebut.
+- **Penyempurnaan `isBaseItem`**:
+  - Memastikan item asuransi (`insurance` atau `asuransi`) tidak terpicu `isBaseItem` saat nama charge mengandung kata dasar tertentu (misal `Insurance Base`), mencegah penimpaan nilai asuransi oleh base freight charge.
+- **Verification**:
+  - Unit test baru `TestProformaService_VaultingPercentagePerDay` lulus 100% (menguji 19 hari menginap, 0 hari same-day, dan konversi kurs ke USD).
+  - Seluruh test suite proforma (`TestProforma*`) lulus 100% (24 test case, 27.1s).
+  - API endpoint `POST /api/v1/proforma/generate` untuk aktivitas `CGO06260821001` (19 hari menginap, nominal IDR 6.460.975.000) menghasilkan Vaulting: `IDR 7.979.304` secara akurat.
+
+### Fix & Optimization: Proforma Route Matching Expiration Guard & EAI Quotation Ingestion ([proforma.go](./gin/pkg/services/proforma.go), [proforma_sqlite_matcher_test.go](./gin/pkg/services/proforma_sqlite_matcher_test.go))
+- **Proforma Route Matching Expiration Guard**:
+  - Memperbaiki validasi status expired pada Phase 2 fallback matching di [proforma.go](./gin/pkg/services/proforma.go) dan mock matcher [proforma_sqlite_matcher_test.go](./gin/pkg/services/proforma_sqlite_matcher_test.go).
+  - Sebelumnya, jika suatu aktivitas cocok pada Phase 2 (misalnya karena `activity.start_date` sebelum `quotation.accepted_date`), rute tersebut langsung ditandai secara keliru sebagai `is_expired_route = true` dengan pesan warning kedaluwarsa, meskipun status quotation berstatus `Accepted` dan `activity.start_date <= quotation.validity_date`.
+  - Sekarang ditambahkan evaluasi `isExpired`: hanya ditandai kedaluwarsa jika status quotation adalah `Expired`/`Archived` atau tanggal aktivitas melewati `validity_date`.
+- **Emas Antam Indonesia (PT EAI) Quotation Ingestion**:
+  - Ingesti data quotation ID 46 (`BGS/QUO/2026/EAI-001`) untuk client `114` (`Emas Antam Indonesia, PT`).
+  - Pemisahan rute berdasarkan carrier code: `Air Cargo` (rute antarkota udara) dan `Hand Carried` (rute lokal darat).
+  - Format commodity multikomoditas: `Gold, Gold Coin, Silver`.
+  - Matriks biaya: Base per-shipment, Opening rate (IDR 186.000, PPN 1.1%), Closing rate (IDR 186.000, PPN 1.1%), Insurance Opening & Closing (0.0093%, PPN 11%), Vaulting Insurance (0.0065%/hari, PPN 11%).
+- **Verification**:
+  - `go test -v -run "TestProforma" ./pkg/services` di dalam Docker container `logistic_bgs_api` lulus 100% (semua 23 test case lulus, 33.6s).
+  - API endpoint `POST /api/v1/proforma/generate` untuk aktivitas `CGO06260821001` (Semarang -> Semarang Hand Carried) berhasil mencocokkan rute tanpa warning expired (`warnings: null`, `is_expired_route: false/null`), menghitung Opening/Closing fee dan Insurance dengan tepat.
+
+
+### Resilience & Startup Optimization: Non-blocking FastHTTP Listener & Docker Swarm Restart Policy ([main.go](./gin/apps/auth-fasthttp/main.go), [server.go](./gin/apps/auth-fasthttp/server.go), [docker-stack.blue.yml](./production/docker-stack.blue.yml), [docker-stack.green.yml](./production/docker-stack.green.yml))
+- **Non-blocking FastHTTP Listener**:
+  - Mengubah inisialisasi listener di [apps/auth-fasthttp/main.go](./gin/apps/auth-fasthttp/main.go) menjadi binding sinkron instan (`net.Listen("tcp", addr)`), sehingga socket port 8080 langsung aktif dan melayani `/ping` serta verifikasi JWT dalam sub-milidetik sejak detik pertama tanpa terblokir oleh inisialisasi koneksi database.
+  - Memindahkan koneksi database (`database.Connect`) ke background goroutine dengan retry non-blocking dan mengintegrasikan `atomic.Pointer[database.DBInstance]` pada [server.go](./gin/apps/auth-fasthttp/server.go) untuk thread-safety lock-free runtime update saat koneksi database terbentuk.
+- **Docker Swarm Stack Hardening (`docker-stack.blue.yml` & `docker-stack.green.yml`)**:
+  - Mengubah `restart_policy.condition` dari `on-failure` menjadi `any` untuk seluruh daemon/microservice web (`auth`, `auth-fasthttp`, `server`, dan template `client`), memastikan Swarm selalu me-restart kontainer bila berhenti (termasuk bila berhenti secara graceful exit code 0 pasca sinyal SIGTERM).
+  - Meningkatkan `start_period` Healthcheck dari 5s/10s menjadi `30s` untuk memberi toleransi inisialisasi cold-boot database dan dependency pasca server reboot.
+- **Verification**:
+  - Unit test `auth-fasthttp` (`go test -v ./...`) lulus 100% (termasuk verifikasi fail-closed bila DB belum terhubung dan endpoint `/ping` langsung respon 200).
+
+### Security & Firewall: Loki Ingress Hardening via Dynamic iptables on Staging (`10.228.73.54`) ([deploy-infra.sh](./production/scripts/deploy-infra.sh))
+- **Dynamic Loki Port & Interface Firewall Blocking**:
+  - Memperbarui [deploy-infra.sh](./production/scripts/deploy-infra.sh) agar port Loki tidak lagi di-hardcode ke 3100, melainkan dinamis membaca `TARGET_LOKI_PORT="${LOKI_PORT:-3100}"` dari file `.env`.
+  - Secara dinamis mendeteksi interface default gateway (`EXT_IFACE=$(ip route show default ... | awk '{print $5}')`, fallback `eth0`).
+  - Menambahkan dukungan otomatisasi aturan pada `iptables` (`INPUT` dan `DOCKER-USER`) serta `ip6tables` (`INPUT`).
+  - Menyelaraskan skrip ke server staging di path `~/docker/staging/scripts/deploy-infra.sh`, `~/docker/staging/deploy-infra.sh`, dan `~/docker/production/scripts/deploy-infra.sh`.
+- **Verification**:
+  - Akses eksternal via intranet (`curl http://10.228.73.54:3100`): Timed out / dropped (11+ packets dropped di chain `DOCKER-USER`).
+  - Akses lokal host (`curl http://127.0.0.1:3100/ready`): Berhasil terhubung.
+
+### Dependencies: Upgrade `github.com/andybalholm/brotli` to `v1.2.7` ([auth-fasthttp/go.mod](./gin/apps/auth-fasthttp/go.mod), [spa-fasthttp/go.mod](./gin/apps/spa-fasthttp/go.mod))
+- **Brotli Compression Upgrade**:
+  - Meng-update library kompresi `github.com/andybalholm/brotli` dari `v1.2.1` ke `v1.2.7` pada microservice fasthttp edge: [apps/auth-fasthttp](./gin/apps/auth-fasthttp/go.mod) dan [apps/spa-fasthttp](./gin/apps/spa-fasthttp/go.mod).
+  - Menjalankan `go mod tidy` dan sinkronisasi `go work sync`.
+- **Verification**:
+  - Kompilasi biner kedua service `apps/auth-fasthttp` dan `apps/spa-fasthttp` lulus 0 error.
+
+### Dependencies: Upgrade `golang.org/x/crypto` to `v0.58.1-0.20261009181718-2f1f834330b2` ([go.mod](./gin/pkg/go.mod), [go.work.sum](./gin/go.work.sum))
+- **Crypto Upgrade**:
+  - Meng-update library `golang.org/x/crypto` dari `v0.58.0` ke versi patch `v0.58.1-0.20261009181718-2f1f834330b2` di semua modul workspace (`gin/pkg`, `gin/apps/server`, `gin/apps/auth`, `gin/apps/auth-fasthttp`, `gin/apps/worker`, `gin/e2e`).
+  - Menjalankan `go mod tidy` dan `go work sync`.
+- **Verification**:
+  - `go test -v ./auth ./jwt` (RSA-OAEP, token validation, login flows) lulus 100% PASS.
+  - `go test -v ./apps/auth` lulus 100% PASS.
+  - Kompilasi biner `apps/server`, `apps/auth`, dan `e2e` lulus 0 error.
+
+### Dependencies: Upgrade `github.com/xuri/excelize/v2` to v2.11.1 ([go.mod](./gin/pkg/go.mod), [go.work.sum](./gin/go.work.sum))
+- **Excelize v2.11.1 Upgrade**:
+  - Memperbarui dependensi `github.com/xuri/excelize/v2` dari versi pseudo (`v2.11.1-0.20261011032807-402e3bdd9eae`) ke rilis stabil `v2.11.1` di seluruh modul Go Workspace (`gin/pkg`, `gin/apps/server`, `gin/apps/auth`, `gin/e2e`).
+  - Menjalankan `go mod tidy` dan sinkronisasi `go work sync`.
+- **Verification**:
+  - `go test -v ./services -run "TestProformaService_GenerateExcel|TestQuotationService_Excel"` lulus 100% PASS.
+  - Kompilasi package `apps/server`, `apps/auth`, dan `e2e` lulus 0 error.
+
+### Activity Management: Multi-File Excel Import Support (Max 3 Files) ([ActivityManagement.vue](./vue/src/components/ActivityManagement.vue), [activity.service.ts](./vue/src/services/activity.service.ts), [activity.go](./gin/pkg/handlers/activity.go))
+- **Multi-File Upload UI ([ActivityManagement.vue](./vue/src/components/ActivityManagement.vue))**:
+  - Mengubah konfigurasi `el-upload` menjadi `:multiple="true"` dengan `:limit="3"` dan menambahkan handler `:on-exceed="handleExcelExceed"`.
+  - Mengganti state `selectedFile` menjadi `selectedFiles = ref<File[]>([])` untuk mendukung pemilihan hingga 3 file Excel sekaligus (maksimal 20MB per file).
+  - Menampilkan jumlah file yang dipilih secara dinamis pada tombol *"Start Import (N)"*.
+  - Menambahkan validasi ukuran file (<= 20MB) dan ekstensi file (`.xlsx`, `.xls`) pada `handleFileChange`.
+- **Frontend Service ([activity.service.ts](./vue/src/services/activity.service.ts))**:
+  - Memperbarui fungsi `importExcel(files: File | File[], signal?: AbortSignal)` agar mem-package multiple file ke dalam FormData (`files` dan `file` untuk backward compatibility).
+- **Backend Multi-File Handler ([activity.go](./gin/pkg/handlers/activity.go))**:
+  - Memperbarui handler `ActivityHandler.Import` agar dapat memproses hingga 3 file Excel secara berurutan (*sequential processing*) dengan batasan total upload 60MB dan dukungan *request context cancellation*.
+  - Menggabungkan statistik `totalRows`, `totalImported`, serta mengumpulkan seluruh peringatan (`warnings`) per file dengan anotasi `[nama_file]`.
+- **Verification**:
+  - `cd vue && npx vue-tsc --noEmit` lulus dengan 0 error.
+  - `go test -v -run TestActivityEndpoints ./apps/server` lulus termasuk pengujian import 2 file Excel sekaligus.
+
+### Vite PWA: Suppress Development Precache Workbox Warning ([vite.config.ts](./vue/vite.config.ts))
+- **PWA Dev Workbox Precache Warning Elimination**:
+  - Menambahkan konfigurasi `devOptions: { enabled: true, suppressWarnings: true }` pada plugin `VitePWA` di [vite.config.ts](./vue/vite.config.ts).
+  - Mengeliminasi warning Workbox pada mode development (`One of the glob patterns doesn't match any files: globDirectory: /app/dev-dist`) karena pada mode dev file aset belum di-bundle ke disk melainkan di-serve on-the-fly dari memory.
+- **Verification**:
+  - `npx vue-tsc --noEmit` lulus dengan 0 error.
+  - Server Vite dev restart bersih tanpa warning PWA.
+
+### Activity Management: Auto Close Import Dialog & Clean Reset upon Successful Excel Import ([ActivityManagement.vue](./vue/src/components/ActivityManagement.vue))
+- **Auto-Close Dialog on Import Success**:
+  - Memperbarui fungsi `executeImport` di [ActivityManagement.vue](./vue/src/components/ActivityManagement.vue) agar modal/dialog import Excel (`importDialogVisible.value = false`) otomatis menutup setelah proses upload dan impor data berhasil.
+  - Mereset status file yang dipilih (`selectedFile.value = null`) dan membersihkan upload list (`uploadRef.value.clearFiles()`).
+- **Pemberitahuan / Warning Notification**:
+  - Jika import berhasil tanpa warning: menampilkan `ElMessage.success`.
+  - Jika import berhasil namun terdapat baris yang memiliki warning: menampilkan `ElNotification` warning berisi jumlah baris yang berhasil diimpor beserta total warning.
+- **Event Handler `@closed`**:
+  - Menambahkan listener `@closed="handleImportDialogClosed"` pada dialog import Excel untuk memastikan state file dan upload ter-reset bersih baik saat ditutup otomatis maupun ditutup manual oleh pengguna.
+- **Verification**:
+  - `npx vue-tsc --noEmit` lulus dengan 0 error.
+
+## \[Done\] - 2026-11-16
+
+### Hypervisor & Stack Deep Idle Optimization: Kiri VM Idle CPU Reduction to ~1.9% ([vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [docker-compose.yml](./docker-compose.yml), `~/Library/LaunchAgents/dev.kiri.daemon.plist`)
+- **Eliminasi Virtio Memory Ballooning Kiri VM (`dev.kiri.daemon.plist`)**:
+  - Ditemukan melalui stack sampling bahwa proses `com.apple.Virtualization.VirtualMachine` mengalami CPU spike 54%-100%+ akibat loop page reclamation (`madvise(MADV_FREE)` dan `_platform_memmove`) antara host macOS dan Linux guest VM.
+  - Mengonfigurasi `KIRI_NO_BALLOON=1` pada LaunchAgent Kiri daemon (`~/Library/LaunchAgents/dev.kiri.daemon.plist`) untuk menonaktifkan Virtio memory ballooning.
+  - Membatasi sumber daya VM secara fixed ke `KIRI_CPUS=4` dan `KIRI_MEMORY_MIB=4096` (4 GB RAM, 0 kB ballooning) agar tidak memicu memory oscillation di macOS.
+- **Penghapusan Polling TCP Healthcheck di HAProxy Dev ([vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg))**:
+  - Menghapus directive `check inter ...` pada seluruh backend server (`be_grpc`, `be_auth_fast`, `be_auth`, `be_api`, `be_vite`) di mode local dev, mengeliminasi puluhan koneksi TCP handshake per menit saat idle.
+- **Relaksasi PostgreSQL WAL Writer & Docker Healthchecks ([docker-compose.yml](./docker-compose.yml))**:
+  - Menyesuaikan `wal_writer_delay` menjadi `1000ms` (dari sebelumnya `200ms`) untuk meminimalkan wake-up timer interrupt saat database idle.
+  - Memperpanjang interval Docker healthcheck untuk PostgreSQL dan Redis dari `30s` menjadi `120s` dengan `start_period: 10s`.
+  - Menghapus environment variable `CHOKIDAR_USEPOLLING` dan `WATCHPACK_POLLING` pada container `vite`.
+- **Hasil Monitoring CPU Steady-State**:
+  - Rata-rata CPU `VirtualMachine` di host macOS turun dari **32% - 38% (spike 54% - 100%+)** menjadi **1.96% (min 1.30%, max 2.60%)**, penurunan lebih dari 94%.
+  - Beban seluruh 7 container di dalam Docker guest stabil di bawah **0.5% CPU total**.
+  - Frontend SPA (`/`) dan backend API ping (`/api/ping`) tetap merespons cepat dengan HTTP 200 OK.
+
+### Performance & Hypervisor Tuning: Virtual Machine CPU Reduction ([vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg), [docker-compose.yml](./docker-compose.yml))
+- **Relaksasi HAProxy Backend Healthchecks ([vue/haproxy.dev.cfg](./vue/haproxy.dev.cfg))**:
+  - Menambahkan parameter `check inter 10s fall 3 rise 2` untuk seluruh backend (`be_grpc`, `be_auth_fast`, `be_auth`, `be_api`, `be_vite`).
+  - Mengurangi frekuensi TCP handshakes internal dari default 2 detik per backend (150 probe/menit) menjadi 10 detik, memangkas interrupt hypervisor secara drastis.
+- **Optimasi WAL Writer PostgreSQL ([docker-compose.yml](./docker-compose.yml))**:
+  - Mengubah `wal_writer_delay` dari `20ms` (50 wakeups/detik) menjadi `200ms` (5 wakeups/detik).
+  - Mencegah context switches hypervisor yang konstan di background PostgreSQL saat kondisi idle.
+- **Shutdown BuildKit Idle Daemon**:
+  - Menghentikan container daemon `buildx_buildkit_kiri-build0` yang idle agar tidak menahan thread VM.
+- **Hasil Monitoring**:
+  - Penggunaan CPU proses host Mac `com.apple.Virtualization.VirtualMachine` terpangkas dari ~11.9% menjadi ~6.4% (setara <0.5% dari kapasitas total 12 core).
+  - Seluruh container dalam stack (`postgres`, `redis`, `vite`, `api`, `auth`, `auth-fasthttp`, `client-ha`) tetap responsif dengan status 200 OK.
+
+### Production: Default Docker Context for Build & Push ([production/scripts/build-images.sh](./production/scripts/build-images.sh), [production/scripts/push-images.sh](./production/scripts/push-images.sh), [production/deploy.sh](./production/deploy.sh), [production/Makefile](./production/Makefile))
+- **Otomatisasi Context Bawaan (`default`)**:
+  - Menetapkan `DOCKER_BUILD_CONTEXT=default` pada alur build dan push image produksi (`build-images.sh`, `push-images.sh`, `deploy.sh`, `Makefile`).
+  - Memastikan proses push ke internal insecure registry (`10.228.72.4:5000`) tetap berjalan lancar melalui Docker Desktop bawaan tanpa terhambat oleh keterbatasan insecure config di runtime Kiri.
+  - Context aktif user (seperti `kiri`) tetap utuh dan tidak terpengaruh di sesi shell utama.
+
+### Infrastructure & Performance: Docker Kiri Migration & CPU Optimization ([docker-compose.yml](./docker-compose.yml), [vue/vite.config.ts](./vue/vite.config.ts))
+- **Docker Context Migration to Kiri**:
+  - Menyelesaikan migrasi dari Docker Desktop (`desktop-linux`) ke daemon Kiri.
+  - Membackup dan merestore 17 tabel PostgreSQL dari Docker Desktop ke Kiri secara lengkap.
+- **Optimasi File Watcher Vite ([vue/vite.config.ts](./vue/vite.config.ts))**:
+  - Mengubah konfigurasi Vite watcher dari `usePolling: true` (100ms) ke `usePolling: false` dengan inotify native.
+  - Menambahkan aturan ignore watcher untuk folder besar: `ignored: ['**/node_modules/**', '**/dist/**', '**/dev-dist/**', '**/.git/**']`.
+- **Docker Named Volume untuk `node_modules` ([docker-compose.yml](./docker-compose.yml))**:
+  - Mengganti anonymous volume `/app/node_modules` menjadi Docker Named Volume `vue_node_modules:/app/node_modules` untuk mengeliminasi I/O overhead antara host Mac dan container Linux.
+- **Relaksasi Interval Healthcheck ([docker-compose.yml](./docker-compose.yml))**:
+  - Memperjarang interval healthcheck PostgreSQL (`12s` -> `30s`) dan Redis (`20s` -> `30s`) guna memangkas CPU overhead akibat probing berulang.
+- **Hasil Monitoring**:
+  - Total beban CPU container Vite turun dari >119% ke ~0.6%.
+  - Seluruh service stack (`api`, `auth`, `auth-fasthttp`, `postgres`, `redis`, `client-ha`, `vite`) berjalan idle stabil di bawah 1% total CPU.
+
+### Frontend: Environment-Specific Build Scripts ([vue/package.json](./vue/package.json), [vue/.env.staging](./vue/.env.staging), [vue/.env.production](./vue/.env.production))
+- **Penambahan Script `build:staging`**:
+  - `build:staging`: `vue-tsc && VITE_API_BASE_URL=http://dev.api.bgs.brinks.co.id/api vite build --outDir ./dist/staging/`
+  - Mengompilasi bundle Vue untuk staging dengan base URL API `http://dev.api.bgs.brinks.co.id/api` ke folder target `./dist/staging/`.
+- **Penambahan Script `build:production`**:
+  - `build:production`: `vue-tsc && VITE_API_BASE_URL=http://api.bgs.brinks.co.id/api vite build --outDir ./dist/production/`
+  - Mengompilasi bundle Vue untuk production dengan base URL API `http://api.bgs.brinks.co.id/api` ke folder target `./dist/production/`.
+- **Environment Files Tambahan**:
+  - Menyediakan file `vue/.env.staging` dan `vue/.env.production` untuk mendukung konfigurasi lingkungan Vite secara native.
+
+## \[Done\] - 2026-11-13
+
+### Proforma & Invoice: Matched Quotation & Route Tracking (`quotation_id` & `quotation_route_id`) ([proforma.go](./gin/pkg/services/proforma.go), [invoice.go](./gin/pkg/services/invoice.go), [database.go](./gin/pkg/database/database.go), [proforma.ts](./vue/src/types/proforma.ts), [invoice.ts](./vue/src/types/invoice.ts))
+- **Proforma Row Tracking ([models/proforma.go](./gin/pkg/models/proforma.go), [services/proforma.go](./gin/pkg/services/proforma.go))**:
+  - Menambahkan field `QuotationID *uint` dan `QuotationRouteID *uint` pada struct `ProformaActivityRow`.
+  - Pada `buildActivityRows`, ketika quotation route berhasil dicocokkan (`matchedRoute != nil`), mencatat `quotation_id` dan `quotation_route_id` secara langsung ke dalam tiap baris activity proforma.
+- **Invoice Detail Persistence ([models/invoice.go](./gin/pkg/models/invoice.go), [services/invoice.go](./gin/pkg/services/invoice.go))**:
+  - Menambahkan kolom `quotation_id` dan `quotation_route_id` pada model `InvoiceDetail` dan skema database `invoice_details`.
+  - Menambahkan otomatisasi migrasi DDL `ALTER TABLE invoice_details ADD COLUMN IF NOT EXISTS ...` dan pembuatan index `idx_invoice_details_quotation_id`, `idx_invoice_details_quotation_route_id` di [database.go](./gin/pkg/database/database.go).
+  - Pada `invoiceService.GenerateFromProforma`, memetakan dan membekukan `row.QuotationID` dan `row.QuotationRouteID` ke record `InvoiceDetail` yang disimpan di database.
+- **Frontend Types ([proforma.ts](./vue/src/types/proforma.ts), [invoice.ts](./vue/src/types/invoice.ts))**:
+  - Memperbarui definisi interface TypeScript `ProformaActivityRow` dan `InvoiceDetail` dengan `quotation_id?: number | null` dan `quotation_route_id?: number | null`.
+- **Database Synchronization & Verification**:
+  - Menjalankan DDL migrasi dan indexing pada database lokal (`logistic_bgs`) dan database staging (`logistic_bgs_prod` di server 10.228.73.54).
+  - Verifikasi TypeScript `vue-tsc --noEmit` lulus 0 error.
+  - Verifikasi unit test `go test` untuk `TestProformaService` dan `TestInvoiceService` lulus 100% PASS.
+
+### Invoice: Added `bill_to` Field, Nullable `client_id`, and Preview/PDF Updates ([invoice.go](./gin/pkg/models/invoice.go), [services/invoice.go](./gin/pkg/services/invoice.go), [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), [InvoiceManagement.vue](./vue/src/components/InvoiceManagement.vue))
+- **Database & Model Invoices (`bill_to`)**:
+  - Menambahkan kolom `bill_to` (varchar(255)) dan index `idx_invoices_bill_to` pada tabel `invoices` ([models/invoice.go](./gin/pkg/models/invoice.go), [database.go](./gin/pkg/database/database.go)) dengan backfill otomatis `bill_to = client_name` untuk record yang sudah ada.
+  - Memperbarui `GenerateInvoiceRequest` dan `InvoiceFilter` untuk mendukung field `bill_to` ([models/invoice.go](./gin/pkg/models/invoice.go), [types/invoice.ts](./vue/src/types/invoice.ts)).
+  - Kolom `client_id` pada `invoices` kini berstatus nullable:
+    - Untuk `bill_to` pola `Brink%s Global Service%-%CH`: `client_id` wajib diisi / dipilih dari input spesifik client entity, dan `client_name` menyimpan nama client tersebut.
+    - Untuk `bill_to` non-Brink's: `client_id` nullable (allow null) dan `client_name` otomatis fallback ke `bill_to` bila tidak ada client spesifik.
+  - Pada `invoiceService.List`: pencarian `client_name` kini mencari baik pada `client_name` maupun `bill_to`.
+- **Proforma to Invoice Generation ([ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue))**:
+  - Modal Generate Invoice menampilkan ringkasan `Bill To` (`filter.bill_to_1`) dan `Client` secara terpisah.
+  - Jika `isBrinksCHSelected`, form invoice menyediakan input dropdown pemilih `Client (Specific Entity)` wajib sebelum tombol Generate aktif.
+  - Mengirim payload `bill_to` dan `client_id` yang terpisah secara presisi ke endpoint `/api/v1/invoices`.
+- **Invoice Management, Preview & PDF Export ([InvoiceManagement.vue](./vue/src/components/InvoiceManagement.vue))**:
+  - Kolom daftar tabel invoice kini menampilkan `Bill To / Client`, menampilkan `bill_to` dan sub-label `Client: <nama>` jika keduanya berbeda.
+  - Pada drawer Invoice Details: menampilkan kartu informasi `Bill To` dan kartu `Client` (jika berbeda dari bill_to).
+  - Pada Document View / Printable Preview / Export PDF (`printable-area`):
+    - Master Header Information menampilkan baris `Bill To: <bill_to>`.
+    - Jika `client_name` ada dan berbeda dengan `bill_to` (khususnya untuk Brink's CH), menampilkan baris `Client: <client_name>`.
+- **Verification**:
+  - `docker exec logistic_bgs_vite npx vue-tsc --noEmit` lulus dengan 0 error.
+  - `docker exec logistic_bgs_api go test -v ./pkg/services -run "TestInvoiceService"` lulus semua (PASS).
+
+### Build & Infrastructure: Shared Go Build Cache Volumes, Non-TTY Background Execution & golangci-lint Support ([docker-compose.yml](./docker-compose.yml), [production/scripts/build-images.sh](./production/scripts/build-images.sh), [read_after_write_test.go](./gin/pkg/middleware/read_after_write_test.go))
+- **Fix Background Execution Raw Terminal IO Error**:
+  - Menambahkan flag `-T` (`--no-TTY`) pada semua pemanggilan `docker compose run --rm` di [build-images.sh](./production/scripts/build-images.sh).
+  - Mengatasi error `unable to setup input stream: unable to set IO streams as raw terminal: interrupted system call` saat deploy/build dijalankan di background job (`&`), subshell, atau CI/CD tanpa terminal interaktif.
+- **Fix External Volume Not Found**:
+  - Mengubah konfigurasi `volumes:` pada `docker-compose.yml` dari `external: true` menjadi explicit volume names `name: go-compiler-cache` dan `name: go-modules-cache`.
+  - Hal ini memungkinkan Docker Compose untuk otomatis membuat volume cache bersama (*shared un-prefixed volume*) jika belum ada pada host, sekaligus dapat digunakan bersama (*shared cache*) lintas project (`logistic_bgs`, `GuangJiApps`, `pos`).
+- **Fix golangci-lint `go.work` Typechecking Error & SA1012**:
+  - Menambahkan entrypoint wrapper pintar pada service `golangci-lint` di `docker-compose.yml` agar saat perintah `golangci-lint run` dijalankan tanpa modul spesifik, secara dinamis membaca path modul dari `go.work` (misal `./apps/... ./pkg/...`) untuk menghindari error `directory prefix . does not contain modules listed in go.work`.
+  - Memperbaiki staticcheck SA1012 di `pkg/middleware/read_after_write_test.go` dengan menggunakan `context.Background()` alih-alih `nil` pada pemanggilan `database.PinWriterForUser` dan `database.ClearWriterPinForUser`.
+  - Verifikasi: `golangci-lint` dan unit test `TestReadAfterWriteMiddleware` lulus 100% PASS (0 issues).
+  - Menambahkan inisialisasi volume idempoten (`docker volume create go-compiler-cache` & `docker volume create go-modules-cache`) pada `compile_go()` di [production/scripts/build-images.sh](./production/scripts/build-images.sh) agar kompilasi binary selalu sukses tanpa error missing volume.
+
+## \[Done\] - 2026-11-12
+
+### Client, Activity, Proforma & Invoice: Quotation Client Mapping (`quotation_client_id`, `bill_to_name`, & `bill_to_1` Proforma Filter)
+- **Clients (`bill_to_name`)**:
+  - Menambahkan kolom `bill_to_name` pada tabel `clients` ([client.go](./gin/pkg/models/client.go)) dengan backfill otomatis `bill_to_name = nama` pada migrasi ([database.go](./gin/pkg/database/database.go)) dan index pencarian.
+  - Pada create/update client ([handlers/client.go](./gin/pkg/handlers/client.go), [services/client.go](./gin/pkg/services/client.go)), jika `bill_to_name` diisi namun `nama` kosong maka `nama` disamakan dengan `bill_to_name`, dan sebaliknya.
+  - Memperbarui [ClientManagement.vue](./vue/src/components/ClientManagement.vue) untuk menampilkan `bill_to_name ?: nama` pada kolom tabel serta form input `Bill To Name`.
+- **Activities (`quotation_client_id`)**:
+  - Menambahkan kolom `quotation_client_id` pada tabel `activities` ([activity.go](./gin/pkg/models/activity.go)) beserta relasi `QuotationClientDetail`.
+  - Memperbarui `Create`, `Update`, dan `ImportExcel` di [services/activity.go](./gin/pkg/services/activity.go):
+    - Mapping `quotation_client_id`: untuk `bill_to1` yang cocok pola `Brink%s Global Service%-%CH` dimapping dari `activities.client` ke `clients.nama ?: clients.bill_to_name`; selain itu dimapping dari `activities.bill_to1` ke `clients.bill_to_name ?: clients.nama`.
+    - Tanpa auto-create client baru (dibiarkan `NULL` jika tidak ditemukan).
+  - Memperbarui [ActivityManagement.vue](./vue/src/components/ActivityManagement.vue) untuk menyembunyikan input `client_id` (allow null), menambahkan dropdown `Quotation Client` (`quotation_client_id`) dari master client, serta mengganti status badge & detail link ke `quotation_client_id`.
+- **Proforma & Invoice**:
+  - Menambahkan endpoint `GET /api/v1/proforma/filter-billto` ([handlers/proforma.go](./gin/pkg/handlers/proforma.go), [router.go](./gin/apps/server/router.go)) yang mengembalikan distinct `activities.bill_to1` berdasarkan range `start_date` dan `end_date` opsional.
+  - Menambahkan endpoint `GET /api/v1/proforma/filter-clients` ([handlers/proforma.go](./gin/pkg/handlers/proforma.go), [services/proforma.go](./gin/pkg/services/proforma.go)) untuk mengembalikan daftar distinct `clients` (`client_id`, `nama`) terkait `bill_to_1` dan periode yang dipilih; pada [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), jika `bill_to_1` cocok pola `Brink%s Global Service%-%CH`, dropdown kedua `Client (Name)` otomatis tampil dan dapat memfilter spesifik `client_id`.
+  - Memperbarui [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) untuk menggunakan dropdown `bill_to_1` dari endpoint `/proforma/filter-billto` serta meneruskan `bill_to_1` ke generate Proforma, Excel report, dan pembuatan Invoice.
+  - Memperbarui `match_quotation_routes_by_activity_ids` di [database.go](./gin/pkg/database/database.go) agar menggunakan `LEFT JOIN clients c ON c.client_id = a.quotation_client_id AND c.deleted_at IS NULL` dan kondisi `q.client_id = a.quotation_client_id` pada LATERAL join.
+  - Menyesuaikan [services/proforma.go](./gin/pkg/services/proforma.go) dan [services/invoice.go](./gin/pkg/services/invoice.go) (`InvoiceDetail.QuotationClientID` & `GenerateInvoiceRequest.BillTo1`).
+- **Verification**:
+  - `npx vue-tsc --noEmit` di `vue/` passed dengan 0 errors.
+  - Targeted unit tests `go test -v ./pkg/services/... -run 'TestQuotationClientMapping|TestProformaService_FilterBillTo|TestActivityService|TestClientService|TestInvoiceService'` serta `pkg/handlers` dan `pkg/models` passed.
+- **Data Migration & Staging Sync**:
+  - Mengekstrak 105 distinct `activities.bill_to1` dan mencocokkan ke master `clients`: 86 `clients.bill_to_name` diperbarui (ditambah 15 exact match, dan sisanya dibiarkan bila tidak ada kecocokan).
+  - Backfill `activities.quotation_client_id` sesuai rule `Brink%s Global Service%-%CH` (`activities.client` → `clients.nama ?: clients.bill_to_name`) dan non-Brinks (`activities.bill_to1` → `clients.bill_to_name ?: clients.nama`):
+    - Local DB (`logistic_bgs`): 6,526 dari 6,529 activities ter-link (5,933 non-Brinks + 593 Brinks-CH; 3 unlinked).
+    - Staging DB (`10.228.73.54` / `logistic_bgs_prod`): 86 `clients.bill_to_name` tersinkronisasi, dan 3,184 dari 3,186 activities ter-link (2,974 non-Brinks + 210 Brinks-CH; 2 unlinked).
+
+## [Done] - 2026-11-12
+
+### Activities & Clients: Disable Auto-Create on Excel Import & Unlink Activities on Client Soft Delete ([gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/client.go](./gin/pkg/services/client.go), [gin/pkg/services/activity_test.go](./gin/pkg/services/activity_test.go))
+- **Disable Auto-Create Client on Excel Import**:
+  - Pada `ImportExcel` di `activity.go`, sistem tidak lagi membuat client baru secara otomatis jika client tidak ditemukan di master.
+  - Data activity tetap disimpan dengan `client_id = nil` (*unlinked client*) sehingga tidak mengotori tabel master clients dengan data vendor/third-party.
+- **Unlink Activities on Client Soft Delete**:
+  - Pada `clientServiceImpl.Delete`, setelah client di-soft delete, seluruh activities yang tertaut ke client tersebut secara otomatis di-unlink (`client_id = NULL`).
+  - Menjalankan migrasi one-off pada database untuk meng-unlink 4 activity riil yang sebelumnya masih mengarah ke client terhapus.
+  - Client yang sudah di-soft delete tidak pernah muncul di dropdown form activity karena query client aktif selalu memfilter `deleted_at IS NULL`.
+- **Verification**:
+  - Seluruh unit tests service `go test -v ./pkg/services -run "TestActivity|TestClient"` passed 100%.
+  - Vue build `npm run build` passed 100% tanpa error.
+
+## \[Done\] - 2026-11-11
+
+### Dependencies: Upgrade klauspost/compress to v1.20.2 & golang.org/x/net to v0.62.0 (gin/)
+- **Dependency Upgrades Across Microservices & Packages**:
+  - `github.com/klauspost/compress`: diperbarui ke `v1.20.2` pada seluruh modul (`apps/auth-fasthttp`, `apps/spa-fasthttp`, `apps/auth`, `apps/server`, `apps/worker`, `pkg`, `e2e`).
+  - `golang.org/x/net`: diperbarui ke `v0.62.0` (beserta paket terkait: `golang.org/x/crypto` ke `v0.58.0`, `golang.org/x/sys` ke `v0.49.0`).
+  - Menjalankan `go work sync` dan `go mod tidy` pada seluruh workspace Go.
+- **Verification**:
+  - Build seluruh microservices (`go build ./apps/auth ./apps/auth-fasthttp ./apps/server ./apps/spa-fasthttp ./apps/worker ./pkg/...`): **PASS** (zero compilation errors).
+  - Unit tests `go test -v ./pkg/services -run TestProformaService_MultiCommodityRouteMatching`: **PASS** (1.40s).
+
+### Activities: Conditional Overwrite of Address & Postal Code on Excel Re-Import ([gin/pkg/services/activity.go](./gin/pkg/services/activity.go), [gin/pkg/services/activity_test.go](./gin/pkg/services/activity_test.go))
+- **Preserve Existing Address on Re-Import**:
+  - Diimplementasikan perlindungan alamat dan kode pos pada batch upsert Excel (`ImportExcel`):
+    - Jika baris Excel yang di-import ulang hanya berisi nama kota/area tanpa detail jalan (misal hanya `"Jakarta"` atau `"Surabaya"`), alamat detail (`from_address`, `to_address`) dan kode pos (`from_post_code`, `to_post_code`) yang telah ada di database **tetap dipertahankan (tidak tertimpa string kosong / null)**.
+    - Menggunakan SQL conditional expression:
+      `CASE WHEN EXCLUDED.from_address IS NOT NULL AND EXCLUDED.from_address != '' THEN EXCLUDED.from_address ELSE activities.from_address END`
+    - Jika data Excel baru secara eksplisit mencantumkan alamat jalan baru, data alamat di database akan diperbarui ke alamat baru.
+  - Menambahkan in-memory deduplication fallback untuk menjaga konsistensi data jika beberapa baris dengan `instruction_no` yang sama muncul dalam file Excel yang sama.
+- **Verification**:
+  - Menambahkan unit test `TestImportActivityAddressPreservationOnOverwrite` di [activity_test.go](file:///Users/xicond/Workspace/www/logistic_bgs/gin/pkg/services/activity_test.go) yang memverifikasi 3 tahap: import awal dengan alamat, re-import tanpa alamat (alamat lama tetap utuh), dan re-import dengan alamat baru (alamat berhasil diupdate).
+  - Seluruh pengujian `go test -v ./pkg/services -run TestActivity` lulus 100%.
+
+### Quotation: Carrier Code Dropdown with Allow-Create & Custom Search Filter ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue))
+- **Carrier Code Select Component**:
+  - Mengubah input `carrier_code` rute dari `el-input` biasa menjadi `<el-select>` dengan fitur:
+    - `filterable` & `allow-create`: Memungkinkan user memilih opsi yang ada atau mengetik/menambah kode carrier baru secara langsung.
+    - `default-first-option` & `clearable`: Memilih opsi pertama saat menekan enter dan memudahkan menghapus pilihan.
+  - Menambahkan list carrier preset `vendorOptions` (`SQ`, `GA`, `CX`, `EK`, `TK`, `Land`, `Handcarry`) lengkap dengan nama lengkap carrier.
+  - Mengimplementasikan `handleCarrierFilter`: pencarian case-insensitive mencakup kode (`value`), label (`label`), dan nama lengkap maskapai/transportir (`fullName`).
+- **Verification**:
+  - Build Vue PWA via `vue-tsc && vite build` lulus 100% tanpa error.
+
+### Infrastructure: Background Services CPU Throttling, HAProxy & Nginx Keep-Alive Tuning ([production/docker-stack.infra.yml](./production/docker-stack.infra.yml), [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml), [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg), [vue/nginx.dev.conf](./vue/nginx.dev.conf), [vue/nginx.prod.conf](./vue/nginx.prod.conf))
+- **Prioritas CPU & Resource Isolation untuk Server**:
+  - Diterapkan pembatasan CPU dan memori pada service latar belakang di `docker-stack.infra.yml`:
+    - **`bgs_infra_loki`**: Ditambahkan pembatas `limits.cpus: "0.5"`, `limits.memory: 256M`, `reservations.cpus: "0.05"`, `reservations.memory: 64M` (sebelumnya tanpa batas/unbounded yang dapat memakan memori hingga 3.85 GiB).
+    - **`bgs_infra_worker`**: Dibatasi `limits.cpus: "0.5"` (dipangkas dari 1.0) dan `reservations.cpus: "0.05"`, `reservations.memory: 16M` untuk mencegah perebutan siklus CPU terhadap `bgs_blue_server` pada host 2 vCPU.
+- **Optimasi Koneksi HAProxy Gateway**:
+  - Pada [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg) backend `be_server_blue`, `be_server_green`, `be_auth_fast_blue`, dan `be_auth_fast_green`, ditambahkan:
+    - `option http-keep-alive`: Mempertahankan koneksi TCP persisten antara HAProxy dan microservice (termasuk subrequest autentikasi FastHTTP pada setiap request API).
+    - `option prefer-last-server`: Memprioritaskan instance backend yang koneksi TCP-nya sudah terbuka, meniadakan overhead 3-way handshake berulang pada request API & verifikasi auth.
+    - Menyesuaikan `pool-purge-delay 10s` untuk efisiensi koneksi pool.
+  - Memperbarui Swarm config mapping ke `gateway_haproxy_cfg_v8` di [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml).
+- **Optimasi Nginx Reverse Proxy (Dev & Prod)**:
+  - Pada [vue/nginx.dev.conf](./vue/nginx.dev.conf) dan [vue/nginx.prod.conf](./vue/nginx.prod.conf):
+    - Ditambahkan `proxy_http_version 1.1;` dan `proxy_set_header Connection "";` pada `location = /_check_auth` untuk subrequest autentikasi FastHTTP agar memanfaatkan upstream keep-alive.
+    - Ditambahkan `proxy_set_header Connection "";` pada `location = /api/ping`.
+    - Validasi sintaks Nginx berhasil (`nginx: configuration file /etc/nginx/nginx.conf test is successful`).
+- **Deployment & Verifikasi Staging**:
+  - File compose dan config disinkronkan ke staging (`~/docker/staging/`).
+  - Stack `bgs_infra` dan `bgs_gateway` berhasil di-deploy ulang dan konvergen (`1/1 Running`).
+  - Verifikasi live routing `curl -i http://localhost:8085/api/ping`: status `200 OK`, `x-served-by-pool: blue`.
+
+### Quotation Multi-Select Commodity & Enhanced Route Commodity Matching ([vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue), [gin/pkg/database/database.go](./gin/pkg/database/database.go), [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/proforma_test.go](./gin/pkg/services/proforma_test.go))
+- **Multi-Select Commodity di Quotation Management**:
+  - Mengubah input commodity pada form dialog New & Edit Quotation menjadi multi-select (`multiple filterable collapse-tags collapse-tags-tooltip :max-collapse-tags="3"`) dengan badge tag Element Plus (`el-select__tags-text`).
+  - **Serialisasi ke Backend**: Array pilihan commodity otomatis digabungkan menjadi string dipisahkan koma (`join(', ')`) saat dikirim ke API backend (misal: `"Gold Jewellery, Gold Bars, Gold Granules"`).
+  - **Deserialisasi dari Backend**: String dipisahkan koma dari backend otomatis dipecah (`splitCommodities`) menjadi array untuk ditampilkan kembali sebagai tag multi-select saat membuka dialog edit.
+  - **Penyempurnaan Tampilan Tabel**: Kolom commodity pada tabel kini merender setiap komoditas sebagai badge `el-tag` individual yang rapi (`commodity-tags-cell`).
+- **Enhanced Multi-Commodity Route Matching**:
+  - Memperbarui fungsi PostgreSQL `is_commodity_match` pada [gin/pkg/database/database.go](./gin/pkg/database/database.go) dan fungsi Go `isCommodityMatch` pada [gin/pkg/services/proforma.go](./gin/pkg/services/proforma.go).
+  - Menggunakan pemisahan otomatis berbasis koma dan titik-koma (`string_to_array(REPLACE(q, ';', ','), ',')`) yang melakukan pencocokan item-per-item secara cross-match terhadap kategori aktivitas.
+  - Mendukung alias Bank Notes (`'valas'`, `'bank notes'`, `'bank note'`, `'cash'`), wildcard/generic cargo (`'valuable cargo'`, `'general cargo'`, `'general'`, `'cargo'`, `'all'`), dan menjaga komoditas majemuk seperti `'bag / pouch'` tetap utuh.
+  - Filter commodity pada `QuotationService.List` di [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go) disesuaikan agar pencarian komoditas mencocokkan quotation baik yang berdiri sendiri maupun bagian dari multi-select commodity.
+- **Pengujian**:
+  - Unit test `TestProformaService_MultiCommodityRouteMatching` (PASS, 0.98s).
+  - Build frontend Vite `npm run build` (PASS, 0 error).
+
 ## \[Done\] - 2026-11-10
 
 ### Quotation Header Validity & Pricing Item Cleanup ([gin/pkg/models/quotation.go](./gin/pkg/models/quotation.go), [gin/pkg/handlers/quotation.go](./gin/pkg/handlers/quotation.go), [gin/pkg/services/quotation.go](./gin/pkg/services/quotation.go), [gin/pkg/services/quotation_test.go](./gin/pkg/services/quotation_test.go))
@@ -1188,7 +1609,7 @@ All notable changes to the Logistic BGS project will be documented in this file.
 
 ### Build & Docker: Optimize Builder Stage & Resolve Build Failure ([gin/Dockerfile](./gin/Dockerfile))
 - **Decoupled Builder Stage from Redundant Python Packages**:
-  - Removed unnecessary `python3`, `py3-pip`, `pillow`, and `tesseract-ocr` installations from the `golang:1.27.3-alpine3.24` Go builder stage (these dependencies belong exclusively to `server-runtime-py`).
+  - Removed unnecessary `python3`, `py3-pip`, `pillow`, and `tesseract-ocr` installations from the `golang:1.27.4-alpine3.23` Go builder stage (these dependencies belong exclusively to `server-runtime-py`).
   - Eliminated build fragility and I/O download failures caused by Alpine mirrors (`dl-4.alpinelinux.org`).
 - **GOPROXY Fallback Integration**:
   - Configured `ENV GOPROXY=https://goproxy.io,https://proxy.golang.org,direct` to prevent TLS handshake timeouts against `storage.googleapis.com` behind corporate proxies.

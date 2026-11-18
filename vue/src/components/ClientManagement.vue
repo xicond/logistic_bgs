@@ -51,7 +51,7 @@
         <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (filter.page - 1) * filter.limit + i + 1"
           label="No." width="65" align="center" />
 
-        <el-table-column prop="nama" label="Client Name" min-width="200">
+        <el-table-column prop="bill_to_name" label="Name" min-width="200">
           <template #default="{ row }">
             <div class="name-cell">
               <div class="avatar-icon">
@@ -60,7 +60,10 @@
                 </el-icon>
               </div>
               <div class="name-info">
-                <span class="client-name">{{ row.nama }}</span>
+                <span class="client-name">{{ row.bill_to_name || row.nama }}</span>
+                <span v-if="row.bill_to_name && row.nama && row.bill_to_name !== row.nama" class="meta-sub">
+                  Name: {{ row.nama }}
+                </span>
                 <span class="meta-sub">Modified by: {{ row.modified_by || 'system' }}</span>
               </div>
             </div>
@@ -108,6 +111,9 @@
             <el-tag v-else-if="row.inst_combine === 'base_additional'" size="small" type="warning" effect="plain">
               Base + Additional
             </el-tag>
+            <el-tag v-else-if="row.inst_combine === 'unique_trip_commodity_precedence'" size="small" type="primary" effect="plain">
+              Unique Trip + Commodity Precedence
+            </el-tag>
             <span v-else class="text-muted">-</span>
           </template>
         </el-table-column>
@@ -149,10 +155,8 @@
       <div class="pagination-footer">
         <span class="total-text">Showing {{ clients.length }} of {{ total }} clients</span>
         <el-pagination v-model:current-page="filter.page" v-model:page-size="filter.limit" :page-sizes="[10, 20, 50]"
-          :total="total"
-          :layout="paginationLayout"
-          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
-          @current-change="handlePageChange" />
+          :total="total" :layout="paginationLayout" :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background
+          @size-change="handleSizeChange" @current-change="handlePageChange" />
       </div>
     </div>
 
@@ -160,9 +164,14 @@
     <el-dialog v-model="dialogVisible" :title="isEditing ? 'Edit Client Profile' : 'Register New Client'"
       :width="isMobile ? '92%' : '540px'" destroy-on-close class="client-modal">
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="client-form">
-        <el-form-item label="Company / Client Name" prop="nama">
-          <el-input v-model="form.nama" placeholder="e.g. PT Mitra Logistik Utama" maxlength="255" show-word-limit
-            tabindex="10" />
+        <el-form-item label="Bill To Name" prop="bill_to_name">
+          <el-input v-model="form.bill_to_name" placeholder="e.g. PT Mitra Logistik Utama" maxlength="255"
+            show-word-limit tabindex="9" />
+        </el-form-item>
+
+        <el-form-item label="Company / Client Name (Legacy)" prop="nama">
+          <el-input v-model="form.nama" placeholder="Defaults to Bill To Name if left blank" maxlength="255"
+            show-word-limit tabindex="10" />
         </el-form-item>
 
         <el-form-item label="NPWP (Tax Identification)" prop="npwp">
@@ -193,7 +202,7 @@
 
         <el-form-item v-if="form.weight_type === 'troyounce'" label="Troy Ounce Rate (per Kg)" prop="troyounce_rate">
           <el-input-number v-model="form.troyounce_rate" :precision="3" :step="0.001" :min="32.001" :max="32.700"
-            placeholder="32.151" style="width: 100%" tabindex="15" />
+            placeholder="32.XXX" style="width: 100%" tabindex="15" />
         </el-form-item>
 
         <el-form-item label="Instruction Combine Mode" prop="inst_combine">
@@ -202,6 +211,7 @@
             <el-option label="None (Default)" :value="null" />
             <el-option label="Split Flat (split_flat)" value="split_flat" />
             <el-option label="Base + Additional (base_additional)" value="base_additional" />
+            <el-option label="Unique Trip + Commodity Precedence (unique_trip_commodity_precedence)" value="unique_trip_commodity_precedence" />
           </el-select>
         </el-form-item>
 
@@ -282,6 +292,7 @@ const syncUrl = () => {
 
 const form = reactive<{
   nama: string
+  bill_to_name: string
   npwp: string
   kurs: KursType
   carrier_code: string
@@ -291,6 +302,7 @@ const form = reactive<{
   alamat: string
 }>({
   nama: '',
+  bill_to_name: '',
   npwp: '',
   kurs: 'kmk',
   carrier_code: '',
@@ -301,9 +313,12 @@ const form = reactive<{
 })
 
 const rules: FormRules = {
+  bill_to_name: [
+    { required: true, message: 'Bill To Name is required', trigger: 'blur' },
+    { min: 2, max: 255, message: 'Bill To Name must be between 2 and 255 characters', trigger: 'blur' },
+  ],
   nama: [
-    { required: true, message: 'Client name is required', trigger: 'blur' },
-    { min: 2, max: 255, message: 'Name must be between 2 and 255 characters', trigger: 'blur' },
+    { max: 255, message: 'Name must be at most 255 characters', trigger: 'blur' },
   ],
   kurs: [
     { required: true, message: 'Kurs selection is required', trigger: 'change' },
@@ -315,8 +330,8 @@ const rules: FormRules = {
     {
       validator: (_rule, value, callback) => {
         if (form.weight_type === 'troyounce') {
-          if (value === null || value === undefined || value <= 3) {
-            callback(new Error('Troy ounce rate must be greater than 3'))
+          if (value === null || value === undefined || value <= 32 || value >= 32.7) {
+            callback(new Error('Troy ounce rate must be greater than 32 and less than 32.7'))
             return
           }
         }
@@ -354,7 +369,7 @@ function getWeightTagType(w: WeightType): 'primary' | 'success' | 'warning' | 'i
 }
 
 function handleWeightTypeChange(val: WeightType) {
-  if (val === 'troyounce' && (!form.troyounce_rate || form.troyounce_rate <= 32 || form.troyounce_rate >= 33)) {
+  if (val === 'troyounce' && (!form.troyounce_rate || form.troyounce_rate <= 32 || form.troyounce_rate >= 32.7)) {
     form.troyounce_rate = 32.151
   }
 }
@@ -494,6 +509,7 @@ function openCreateDialog() {
   isEditing.value = false
   editingId.value = null
   form.nama = ''
+  form.bill_to_name = ''
   form.npwp = ''
   form.kurs = 'kmk'
   form.carrier_code = ''
@@ -508,6 +524,7 @@ function openEditDialog(row: Client) {
   isEditing.value = true
   editingId.value = row.client_id
   form.nama = row.nama
+  form.bill_to_name = row.bill_to_name || row.nama || ''
   form.npwp = row.npwp || ''
   form.kurs = row.kurs
   form.carrier_code = row.carrier_code || ''
@@ -537,9 +554,11 @@ async function submitForm() {
 
     submitLoading.value = true
     try {
+      const effectiveNama = form.nama.trim() || form.bill_to_name.trim()
       if (isEditing.value && editingId.value) {
         await clientService.update(editingId.value, {
-          nama: form.nama,
+          nama: effectiveNama,
+          bill_to_name: form.bill_to_name.trim(),
           npwp: form.npwp,
           kurs: form.kurs,
           carrier_code: form.carrier_code || null,
@@ -551,7 +570,8 @@ async function submitForm() {
         ElMessage.success('Client profile updated successfully')
       } else {
         await clientService.create({
-          nama: form.nama,
+          nama: effectiveNama,
+          bill_to_name: form.bill_to_name.trim(),
           npwp: form.npwp,
           kurs: form.kurs,
           carrier_code: form.carrier_code || null,

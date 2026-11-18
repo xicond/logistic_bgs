@@ -593,6 +593,49 @@ func TestActivityEndpoints(t *testing.T) {
 	if actUpdated.ToLocation != "Semarang" {
 		t.Errorf("Expected ToLocation 'Semarang', got '%s'", actUpdated.ToLocation)
 	}
+
+	// 11. Multi-file upload test (max 3 files): upload 2 Excel files simultaneously
+	fMulti1 := excelize.NewFile()
+	fMulti1.SetSheetName("Sheet1", sheet)
+	fMulti1.SetCellValue(sheet, "B3", "Client")
+	fMulti1.SetCellValue(sheet, "P3", "Instruction No.")
+	fMulti1.SetCellValue(sheet, "B6", "PT. Bank CIMB Niaga, Tbk")
+	fMulti1.SetCellValue(sheet, "P6", "CGO_MULTI_001")
+	var multi1Buf bytes.Buffer
+	fMulti1.Write(&multi1Buf)
+
+	fMulti2 := excelize.NewFile()
+	fMulti2.SetSheetName("Sheet1", sheet)
+	fMulti2.SetCellValue(sheet, "B3", "Client")
+	fMulti2.SetCellValue(sheet, "P3", "Instruction No.")
+	fMulti2.SetCellValue(sheet, "B6", "PT. Bank CIMB Niaga, Tbk")
+	fMulti2.SetCellValue(sheet, "P6", "CGO_MULTI_002")
+	var multi2Buf bytes.Buffer
+	fMulti2.Write(&multi2Buf)
+
+	multiBody := &bytes.Buffer{}
+	writerMulti := multipart.NewWriter(multiBody)
+	p1, _ := writerMulti.CreateFormFile("files", "multi_1.xlsx")
+	p1.Write(multi1Buf.Bytes())
+	p2, _ := writerMulti.CreateFormFile("files", "multi_2.xlsx")
+	p2.Write(multi2Buf.Bytes())
+	writerMulti.Close()
+
+	req, _ = http.NewRequest(http.MethodPost, "/api/v1/activities/import", multiBody)
+	setTestAuth(req, token)
+	req.Header.Set("Content-Type", writerMulti.FormDataContentType())
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 for multi-file Excel import, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var multiResp map[string]interface{}
+	json.Unmarshal(w.Body.Bytes(), &multiResp)
+	multiData := multiResp["data"].(map[string]interface{})
+	if multiData["imported_count"].(float64) != 2 {
+		t.Errorf("Expected 2 imported records from 2 files, got %v", multiData["imported_count"])
+	}
 }
 
 func TestQuotationEndpoints_CompleteFlow(t *testing.T) {

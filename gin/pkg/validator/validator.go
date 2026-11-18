@@ -42,11 +42,6 @@ func SetDefaultDB(db *gorm.DB) {
 	}
 }
 
-// GetDefaultDB returns the current global default database instance.
-func GetDefaultDB() *gorm.DB {
-	return defaultDB.Load()
-}
-
 // WithDB attaches a GORM DB instance to context.Context for request-scoped or transactional validation.
 func WithDB(ctx context.Context, db *gorm.DB) context.Context {
 	return context.WithValue(ctx, dbContextKey, db)

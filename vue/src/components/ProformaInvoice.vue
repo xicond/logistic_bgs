@@ -14,36 +14,22 @@
         </div>
       </div>
 
-      <div class="filter-grid">
+      <div class="filter-grid" :class="{ 'filter-grid-with-client': isBrinksCHSelected }">
         <div class="filter-item">
-          <label class="filter-label">Client Name <span class="required">*</span></label>
-          <el-select v-model="filter.client_id" placeholder="Select client..." clearable filterable remote
-            :remote-method="handleClientSearch" :loading="clientLoading" tabindex="1" class="full-width"
-            @change="handleClientChange" @clear="handleClientClear">
-            <el-option v-for="c in clients" :key="c.client_id" :label="c.nama" :value="c.client_id">
-              <div class="client-option">
-                <span>{{ c.nama }}</span>
-                <el-tag size="small" type="info" effect="plain">{{ c.kurs.toUpperCase() }}</el-tag>
-              </div>
-            </el-option>
-            <template #footer>
-              <div class="select-pagination">
-                <el-button size="small" text :disabled="clientPage <= 1 || clientLoading" @click.stop="prevClientPage">
-                  <el-icon>
-                    <ArrowLeft />
-                  </el-icon>
-                </el-button>
-                <span class="pagination-info">
-                  Page {{ clientPage }} / {{ totalClientPages }} ({{ clientTotal }})
-                </span>
-                <el-button size="small" text :disabled="clientPage >= totalClientPages || clientLoading"
-                  @click.stop="nextClientPage">
-                  <el-icon>
-                    <ArrowRight />
-                  </el-icon>
-                </el-button>
-              </div>
-            </template>
+          <label class="filter-label">Bill To / Client <span class="required">*</span></label>
+          <el-select v-model="filter.bill_to_1" placeholder="Select Bill To..." clearable filterable
+            :loading="billToLoading" tabindex="1" class="full-width"
+            @change="handleBillToChange" @clear="handleBillToClear">
+            <el-option v-for="b in billToOptions" :key="b" :label="b" :value="b" />
+          </el-select>
+        </div>
+
+        <div v-if="isBrinksCHSelected" class="filter-item">
+          <label class="filter-label">Client (Name)</label>
+          <el-select v-model="filter.client_id" placeholder="All Clients (Optional)" clearable filterable remote
+            :remote-method="handleBrinksClientSearch" :loading="clientLoading" tabindex="1" class="full-width"
+            @change="handleBrinksClientChange" @clear="handleBrinksClientClear">
+            <el-option v-for="c in clients" :key="c.client_id" :label="c.nama" :value="c.client_id" />
           </el-select>
         </div>
 
@@ -844,8 +830,12 @@
         <div class="invoice-summary-preview"
           style="padding: 12px 16px; margin-bottom: 16px; background: var(--bg-box, rgba(0, 0, 0, 0.04)); border: 1px solid var(--border-color); border-radius: 8px;">
           <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
+            <span style="font-size: 12px; color: var(--el-text-color-secondary);">Bill To:</span>
+            <span class="font-bold" style="font-size: 13px;">{{ filter.bill_to_1 || '-' }}</span>
+          </div>
+          <div v-if="selectedClient || (filter.client_id && filter.client_name)" style="display: flex; justify-content: space-between; margin-bottom: 6px;">
             <span style="font-size: 12px; color: var(--el-text-color-secondary);">Client:</span>
-            <span class="font-bold" style="font-size: 13px;">{{ proformaResult?.client_name }}</span>
+            <span class="font-bold" style="font-size: 13px;">{{ selectedClient?.nama || filter.client_name }}</span>
           </div>
           <div style="display: flex; justify-content: space-between; margin-bottom: 6px;">
             <span style="font-size: 12px; color: var(--el-text-color-secondary);">Due Date Range:</span>
@@ -870,6 +860,13 @@
         </div>
 
         <el-form label-position="top">
+          <el-form-item v-if="isBrinksCHSelected" label="Client (Specific Entity)" required>
+            <el-select v-model="filter.client_id" placeholder="Select client..." filterable style="width: 100%"
+              @change="handleBrinksClientChange">
+              <el-option v-for="c in clients" :key="c.client_id" :label="c.nama" :value="c.client_id" />
+            </el-select>
+          </el-form-item>
+
           <el-form-item label="Invoice Number" required>
             <el-input v-model="invoiceForm.invoice_number" placeholder="e.g. INV/2026/06/001" tabindex="1" />
           </el-form-item>
@@ -884,7 +881,7 @@
         <div class="dialog-footer" style="display: flex; justify-content: flex-end; gap: 10px;">
           <el-button :disabled="invoiceSubmitting" @click="invoiceDialogVisible = false">Cancel</el-button>
           <el-button type="primary" :loading="invoiceSubmitting"
-            :disabled="!invoiceForm.invoice_number || !invoiceForm.period || selectedActivityIds.length === 0"
+            :disabled="!invoiceForm.invoice_number || !invoiceForm.period || selectedActivityIds.length === 0 || (isBrinksCHSelected && !filter.client_id)"
             @click="submitGenerateInvoice">
             <el-icon>
               <Tickets />
@@ -986,8 +983,6 @@ import {
   Coin,
   Money,
   Download,
-  ArrowLeft,
-  ArrowRight,
   Tickets,
 } from '@element-plus/icons-vue'
 import { clientService } from '@/services/client.service'
@@ -1028,7 +1023,6 @@ const clientPage = ref(1)
 const clientTotal = ref(0)
 const clientSearch = ref('')
 const selectedClient = ref<Client | null>(null)
-const totalClientPages = computed(() => Math.max(1, Math.ceil(clientTotal.value / 10)))
 
 const proformaResult = ref<ProformaResult | null>(null)
 
@@ -1153,6 +1147,8 @@ function isValidDateRange(startDateStr?: string, dueDateStr?: string): boolean {
   return diffDays >= 0 && diffDays <= 31
 }
 
+const initialBillTo1 =
+  getQueryString('bill_to_1') || getQueryString('bill_to1') || ''
 const initialClientId =
   props.initialClientId ?? getQueryNumber('client_id') ?? null
 const initialClientName =
@@ -1181,11 +1177,82 @@ const viewMode = ref<'both' | 'usd' | 'idr'>(
 const filter = ref<ProformaFilter>({
   client_id: initialClientId,
   client_name: initialClientName,
+  bill_to_1: initialBillTo1,
   start_date: initialStart,
   due_date: initialDue,
   shipment: initialShipment,
   exchange_rate: initialRate,
 })
+
+const billToOptions = ref<string[]>([])
+const billToLoading = ref(false)
+let billToAbortController: AbortController | null = null
+
+const brinksCHRegex = /brink.*s\s+global\s+service.*-.*ch/i
+const isBrinksCHSelected = computed(() => brinksCHRegex.test((filter.value.bill_to_1 || '').trim()))
+
+async function fetchBillToOptions() {
+  if (billToAbortController) {
+    billToAbortController.abort()
+  }
+  billToAbortController = new AbortController()
+  const controller = billToAbortController
+
+  billToLoading.value = true
+  try {
+    const res = await proformaService.filterBillTo(
+      filter.value.start_date || undefined,
+      filter.value.due_date || undefined,
+      controller.signal
+    )
+    if (res.status && Array.isArray(res.data)) {
+      billToOptions.value = res.data
+    } else {
+      billToOptions.value = []
+    }
+  } catch (err) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
+    console.error('Failed to load bill_to1 options:', err)
+  } finally {
+    if (billToAbortController === controller) {
+      billToLoading.value = false
+    }
+  }
+}
+
+function handleBillToChange(val: string | undefined) {
+  selectedActivityIds.value = []
+  selectedClient.value = null
+  filter.value.client_id = null
+  filter.value.client_name = ''
+  if (val && brinksCHRegex.test(val.trim()) && clients.value.length === 0) {
+    fetchClients(1, '')
+  }
+}
+
+function handleBillToClear() {
+  selectedActivityIds.value = []
+  selectedClient.value = null
+  filter.value.client_id = null
+  filter.value.bill_to_1 = ''
+  filter.value.client_name = ''
+}
+
+function handleBrinksClientSearch(query: string) {
+  fetchClients(1, query)
+}
+
+function handleBrinksClientChange(clientId: number | null) {
+  selectedActivityIds.value = []
+  selectedClient.value = clientId ? (clients.value.find((c: Client) => c.client_id === clientId) || null) : null
+}
+
+function handleBrinksClientClear() {
+  selectedActivityIds.value = []
+  selectedClient.value = null
+  filter.value.client_id = null
+  fetchClients(1, '')
+}
 
 const dateRange = ref<[string, string] | null>(
   initialStart || initialDue ? [initialStart || '', initialDue || ''] : null
@@ -1271,6 +1338,7 @@ const handleDateRangeChange = (val: [string, string] | null) => {
     filter.value.start_date = ''
     filter.value.due_date = ''
   }
+  fetchBillToOptions()
   syncUrl()
 }
 
@@ -1279,6 +1347,7 @@ const syncUrl = () => {
     {
       client_id: filter.value.client_id,
       client_name: filter.value.client_name,
+      bill_to_1: filter.value.bill_to_1,
       start_date: filter.value.start_date,
       due_date: filter.value.due_date,
       shipment: filter.value.shipment,
@@ -1306,7 +1375,7 @@ watch(viewMode, () => {
 
 // Client selection & Invoice Generation permissions
 const hasSelectedClient = computed(() => {
-  return Boolean(filter.value.client_id)
+  return Boolean(filter.value.bill_to_1 || filter.value.client_id)
 })
 
 const canCreateInvoice = computed(() => {
@@ -1314,9 +1383,9 @@ const canCreateInvoice = computed(() => {
 })
 
 watch(
-  () => filter.value.client_id,
-  (cId) => {
-    if (!cId) {
+  () => [filter.value.bill_to_1, filter.value.client_id],
+  ([billTo, cId]) => {
+    if (!billTo && !cId) {
       if (proformaResult.value) {
         proformaResult.value.client = undefined
       }
@@ -1375,11 +1444,23 @@ async function submitGenerateInvoice() {
 
   invoiceSubmitting.value = true
   try {
+    const effectiveBillTo = filter.value.bill_to_1 || undefined
+    const effectiveClientId = filter.value.client_id || undefined
+    let effectiveClientName: string | undefined
+
+    if (selectedClient.value?.nama) {
+      effectiveClientName = selectedClient.value.nama
+    } else if (filter.value.client_id && filter.value.client_name) {
+      effectiveClientName = filter.value.client_name
+    }
+
     const req = {
       invoice_number: invoiceForm.invoice_number.trim(),
       period: invoiceForm.period.trim(),
-      client_id: filter.value.client_id ?? undefined,
-      client_name: filter.value.client_name ?? undefined,
+      client_id: effectiveClientId,
+      client_name: effectiveClientName,
+      bill_to: effectiveBillTo,
+      bill_to_1: effectiveBillTo,
       start_date: filter.value.start_date,
       due_date: filter.value.due_date,
       shipment: filter.value.shipment,
@@ -1509,7 +1590,7 @@ function isInsuranceCol(col: string): boolean {
 function isBankNotes(row: ProformaActivityRow | any): boolean {
   if (!row) return false
   const cat = (row.category || row.commodity || '').toLowerCase().trim()
-  if (cat.includes('bank note') || cat.includes('valas')) return true
+  if (cat.includes('bank note') || cat.includes('banknote') || cat.includes('valas')) return true
   if (!cat && typeof row.cur_amount === 'string' && row.cur_amount.trim().length > 0) return true
   return false
 }
@@ -1527,6 +1608,7 @@ function shouldShowInsuranceBadge(row: ProformaActivityRow, col: string): boolea
 
 function shouldShowValasBadge(row: ProformaActivityRow): boolean {
   if (!row.cur_amount) return false
+  if (!isBankNotes(row)) return false
 
   const isUsdMode = viewMode.value === 'usd' || proformaResult.value?.currency === 'USD'
   if (!isUsdMode) {
@@ -1749,44 +1831,6 @@ async function fetchClients(page = 1, search = '') {
   }
 }
 
-function handleClientSearch(query: string) {
-  fetchClients(1, query)
-}
-
-function handleClientClear() {
-  selectedClient.value = null
-  filter.value.client_id = null
-  filter.value.client_name = ''
-  selectedActivityIds.value = []
-  fetchClients(1, '')
-}
-
-function prevClientPage() {
-  if (clientPage.value > 1) {
-    fetchClients(clientPage.value - 1, clientSearch.value)
-  }
-}
-
-function nextClientPage() {
-  if (clientPage.value < totalClientPages.value) {
-    fetchClients(clientPage.value + 1, clientSearch.value)
-  }
-}
-
-function handleClientChange(clientId: number | null) {
-  selectedActivityIds.value = []
-  if (!clientId) {
-    selectedClient.value = null
-    filter.value.client_name = ''
-    return
-  }
-  const found = clients.value.find((c: Client) => c.client_id === clientId)
-  if (found) {
-    selectedClient.value = found
-    filter.value.client_name = found.nama
-  }
-}
-
 async function handleGenerate() {
   if (!filter.value.start_date || !filter.value.due_date) {
     ElMessage.warning('Please select Due Date Range')
@@ -1860,6 +1904,7 @@ function resetFilter() {
   filter.value = {
     client_id: null,
     client_name: '',
+    bill_to_1: '',
     start_date: '',
     due_date: '',
     shipment: 'domestic',
@@ -1872,6 +1917,7 @@ function resetFilter() {
   invoiceForm.period = ''
   viewMode.value = 'both'
   dateRange.value = null
+  fetchBillToOptions()
   syncUrl()
 }
 
@@ -2015,7 +2061,7 @@ watch(
 )
 
 onMounted(async () => {
-  await fetchClients()
+  await Promise.all([fetchBillToOptions(), fetchClients()])
   if (filter.value.client_id && !selectedClient.value) {
     const found = clients.value.find((c: Client) => c.client_id === filter.value.client_id)
     if (found) {
@@ -2038,7 +2084,7 @@ onMounted(async () => {
     }
   }
   // Auto-generate if props or URL query were passed
-  if ((filter.value.client_id || filter.value.client_name) && filter.value.start_date && filter.value.due_date) {
+  if ((filter.value.bill_to_1 || filter.value.client_id || filter.value.client_name) && filter.value.start_date && filter.value.due_date) {
     if (isValidDateRange(filter.value.start_date, filter.value.due_date)) {
       await handleGenerate()
     } else {
@@ -2103,8 +2149,29 @@ onUnmounted(() => {
   align-items: flex-end;
 }
 
+.filter-grid-with-client {
+  grid-template-columns: minmax(160px, 1.1fr) minmax(160px, 1.1fr) minmax(220px, 1.4fr) minmax(120px, 0.8fr) minmax(140px, 0.9fr) auto;
+}
+
+.filter-item {
+  min-width: 0;
+}
+
 .filter-item-daterange {
-  min-width: 260px;
+  min-width: 0;
+}
+
+.filter-item-daterange :deep(.el-date-editor) {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+
+@media (max-width: 1520px) {
+  .filter-grid-with-client {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 .filter-label {
@@ -2482,7 +2549,7 @@ html.dark .vat-11-cell {
 
 html.dark .vat-11-bg {
   background-color: rgba(234, 179, 8, 0.18) !important;
-  color: #fef08a !important;
+  color: #fde047 !important;
   font-weight: 700;
 }
 
@@ -2547,8 +2614,8 @@ html.dark .total-row td {
 }
 
 html.dark .total-row td:last-child {
-  background-color: rgba(234, 179, 8, 0.2) !important;
-  color: #fef08a !important;
+  background-color: rgba(234, 179, 8, 0.25) !important;
+  color: #fde047 !important;
 }
 
 html.dark .route-badge {

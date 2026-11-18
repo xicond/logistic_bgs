@@ -1,6 +1,6 @@
 # Development Runner for Go Microservices (API & Auth)
 # Pure runtime environment: source code is supplied via volume mounting (no COPY)
-FROM golang:1.27.3-alpine3.24
+FROM golang:1.27.4-alpine3.23
 
 WORKDIR /workspace
 

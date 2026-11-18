@@ -157,11 +157,15 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="commodity" label="Commodity" width="130">
+        <el-table-column prop="commodity" label="Commodity" min-width="160">
           <template #default="{ row }">
-            <el-tag :type="row.commodity === 'Gold' ? 'warning' : 'info'" effect="plain">
-              {{ row.commodity }}
-            </el-tag>
+            <div class="commodity-tags-cell">
+              <el-tag v-for="c in splitCommodities(row.commodity)" :key="c"
+                :type="c.toLowerCase().includes('gold') ? 'warning' : 'info'" effect="plain" size="small"
+                class="commodity-tag-pill">
+                {{ c }}
+              </el-tag>
+            </div>
           </template>
         </el-table-column>
 
@@ -248,8 +252,8 @@
               <el-tooltip v-if="canDelete('quotation')"
                 :content="!isQuotationAdmin && !canDeleteStatus(row.status) ? 'Hanya quotation berstatus Draft yang dapat dihapus' : 'Delete Quotation'"
                 placement="top">
-                <el-button size="small" type="danger" plain circle :disabled="!isQuotationAdmin && !canDeleteStatus(row.status)"
-                  @click="confirmDelete(row)">
+                <el-button size="small" type="danger" plain circle
+                  :disabled="!isQuotationAdmin && !canDeleteStatus(row.status)" @click="confirmDelete(row)">
                   <el-icon>
                     <Delete />
                   </el-icon>
@@ -487,8 +491,8 @@
         title="Quotation ini berstatus Archived. Semua data dan status terkunci permanen." type="info" :closable="false"
         show-icon style="margin-bottom: 16px;" />
       <el-alert v-else-if="isEditing && isQuotationAdmin && (isExpired || isArchived)"
-        title="Mode Administrator: Anda memiliki izin quotation:admin untuk mengubah data dan status tanpa batasan." type="info" :closable="false"
-        show-icon style="margin-bottom: 16px;" />
+        title="Mode Administrator: Anda memiliki izin quotation:admin untuk mengubah data dan status tanpa batasan."
+        type="info" :closable="false" show-icon style="margin-bottom: 16px;" />
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top" class="quotation-form"
         v-loading="editDialogLoading" :disabled="!isQuotationAdmin && isEditing && (isExpired || isArchived)">
         <!-- Header Info Group -->
@@ -549,7 +553,8 @@
           </el-form-item>
 
           <el-form-item label="Commodity" prop="commodity" required>
-            <el-select v-model="form.commodity" placeholder="Select commodity" filterable style="width: 100%">
+            <el-select v-model="formCommodities" multiple filterable collapse-tags collapse-tags-tooltip
+              :max-collapse-tags="3" placeholder="Select commodity" style="width: 100%" @change="handleCommodityChange">
               <el-option v-for="item in formCommodityOptions" :key="item" :label="item" :value="item" />
             </el-select>
           </el-form-item>
@@ -711,10 +716,19 @@
                 <el-option label="Domestic" value="domestic" />
                 <el-option label="Export" value="export" />
                 <el-option label="Import" value="import" />
-                <el-option label="Vaulting" value="vaulting" />
+                <!-- <el-option label="Vaulting" value="vaulting" /> hid -->
               </el-select>
-              <el-input v-model="r.carrier_code" placeholder="Carrier (SQ, GA, CX)" class="route-input-carrier"
-                :disabled="isLocked" />
+              <el-select v-model="r.carrier_code" filterable allow-create default-first-option clearable
+                :filter-method="handleCarrierFilter" placeholder="Carrier (SQ, GA, CX)" class="route-input-carrier"
+                :disabled="isLocked">
+                <el-option v-for="item in filteredCarrierOptions" :key="item.value" :label="item.label"
+                  :value="item.value">
+                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                    <span style="font-weight: bold; font-family: monospace;">{{ item.label }}</span>
+                    <span style="color: var(--el-text-color-secondary); font-size: 12px;">{{ item.fullName }}</span>
+                  </div>
+                </el-option>
+              </el-select>
               <el-input v-model="r.origin" placeholder="Origin" class="route-input-origin"
                 @input="(val: string) => handleOriginInput(r, val)" :disabled="isLocked" />
               <el-input v-model="r.destination" placeholder="Destination" class="route-input-dest"
@@ -895,7 +909,8 @@
           </el-icon> Archive
         </el-button>
         <el-button type="primary" :loading="submitLoading"
-          :disabled="editDialogLoading || (!isQuotationAdmin && isEditing && (isExpired || isArchived))" @click="submitForm">
+          :disabled="editDialogLoading || (!isQuotationAdmin && isEditing && (isExpired || isArchived))"
+          @click="submitForm">
           <el-icon>
             <Check />
           </el-icon> {{ isEditing ? 'Save Changes' : 'Create Quotation' }}
@@ -1152,13 +1167,34 @@ const authStore = useAuthStore()
 
 
 const commodityOptions = ref<string[]>([])
+const formCommodities = ref<string[]>([])
 
 const formCommodityOptions = computed(() => {
-  if (form.commodity && !commodityOptions.value.includes(form.commodity)) {
-    return [form.commodity, ...commodityOptions.value]
+  const options = new Set<string>(commodityOptions.value)
+  if (formCommodities.value && formCommodities.value.length > 0) {
+    for (const c of formCommodities.value) {
+      if (c && c.trim()) {
+        options.add(c.trim())
+      }
+    }
   }
-  return commodityOptions.value
+  return Array.from(options)
 })
+
+function splitCommodities(val?: string | string[] | null): string[] {
+  if (!val) return []
+  if (Array.isArray(val)) {
+    return val.map((s) => s.trim()).filter(Boolean)
+  }
+  return val
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
+function handleCommodityChange(vals: string[]) {
+  form.commodity = (vals || []).map((s) => s.trim()).filter(Boolean).join(', ')
+}
 
 let commodityLookupAbortController: AbortController | null = null
 
@@ -1578,7 +1614,18 @@ const formRules: FormRules = {
   ],
   client_name: [{ required: true, message: 'Client name is required', trigger: 'blur' }],
   shipping_method: [{ required: true, message: 'Shipping method is required', trigger: 'change' }],
-  commodity: [{ required: true, message: 'Commodity is required', trigger: 'change' }],
+  commodity: [
+    {
+      validator: (_rule, _value, callback) => {
+        if (!formCommodities.value || formCommodities.value.length === 0) {
+          callback(new Error('Commodity is required'))
+        } else {
+          callback()
+        }
+      },
+      trigger: 'change',
+    },
+  ],
 }
 
 let currentAbortController: AbortController | null = null
@@ -2356,6 +2403,7 @@ function openCreateDialog() {
   form.client_name = ''
   form.quotation_no = ''
   form.shipping_method = 'Air Domestic'
+  formCommodities.value = ['Silver']
   form.commodity = 'Silver'
   form.quotation_validity = '30 Days from issuance'
   form.validity_date = null
@@ -2469,6 +2517,7 @@ async function openEditDialog(row: Quotation) {
   }
   form.quotation_no = row.quotation_no || ''
   form.shipping_method = row.shipping_method || ''
+  formCommodities.value = splitCommodities(row.commodity)
   form.commodity = row.commodity || ''
   form.quotation_validity = row.quotation_validity || ''
   form.validity_date = row.validity_date ? row.validity_date.substring(0, 10) : null
@@ -2509,6 +2558,7 @@ async function openEditDialog(row: Quotation) {
         }
         form.quotation_no = detail.quotation_no || ''
         form.shipping_method = detail.shipping_method || ''
+        formCommodities.value = splitCommodities(detail.commodity)
         form.commodity = detail.commodity || ''
         form.quotation_validity = detail.quotation_validity || ''
         form.validity_date = detail.validity_date ? detail.validity_date.substring(0, 10) : null
@@ -2699,6 +2749,38 @@ function collapseAllRoutes() {
 
 function toggleRouteCollapse(r: QuotationRoute) {
   r.collapsed = !r.collapsed
+}
+
+interface CarrierOption {
+  value: string
+  label: string
+  fullName: string
+}
+
+const vendorOptions: CarrierOption[] = [
+  { value: 'SQ', label: 'SQ', fullName: 'Singapore Airlines' },
+  { value: 'GA', label: 'GA', fullName: 'Garuda Indonesia' },
+  { value: 'CX', label: 'CX', fullName: 'Cathay Pacific' },
+  { value: 'EK', label: 'EK', fullName: 'Emirates' },
+  { value: 'TK', label: 'TK', fullName: 'Turkish Airlines' },
+  { value: 'Land', label: 'Land', fullName: 'Land Transport / Darat' },
+  { value: 'Hand Carried', label: 'Hand Carried', fullName: 'Hand Carried' },
+  { value: 'Air Cargo', label: 'Air Cargo', fullName: 'Other Air Cargo' },
+]
+
+const filteredCarrierOptions = ref<CarrierOption[]>([...vendorOptions])
+
+const handleCarrierFilter = (query: string) => {
+  if (!query) {
+    filteredCarrierOptions.value = [...vendorOptions]
+    return
+  }
+  const lowerQuery = query.toLowerCase()
+  filteredCarrierOptions.value = vendorOptions.filter((item) =>
+    item.value.toLowerCase().includes(lowerQuery) ||
+    item.label.toLowerCase().includes(lowerQuery) ||
+    item.fullName.toLowerCase().includes(lowerQuery)
+  )
 }
 
 function moveRoute(idx: number, direction: 'up' | 'down') {
@@ -3121,11 +3203,14 @@ async function submitForm() {
         }
       })
 
+      const formattedCommodity = (formCommodities.value || []).map((s) => s.trim()).filter(Boolean).join(', ')
+      form.commodity = formattedCommodity
+
       const payload: Record<string, any> = {
         client_id: form.client_id,
         client_name: form.client_name,
         shipping_method: form.shipping_method,
-        commodity: form.commodity,
+        commodity: formattedCommodity,
         quotation_validity: form.quotation_validity,
         validity_date: form.validity_date,
         remark: form.remark,
@@ -4333,5 +4418,16 @@ function getStatusTagType(status: string): string {
   align-items: center;
   font-weight: 600;
   letter-spacing: 0.3px;
+}
+
+.commodity-tags-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+
+.commodity-tag-pill {
+  white-space: nowrap;
 }
 </style>

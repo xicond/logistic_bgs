@@ -1,10 +1,11 @@
 export type KursType = 'kmk' | 'jisdor' | 'ondemand'
 export type WeightType = 'net' | 'gross' | 'troyounce'
-export type InstCombineType = 'split_flat' | 'base_additional'
+export type InstCombineType = 'split_flat' | 'base_additional' | 'unique_trip'
 
 export interface Client {
   client_id: number
   nama: string
+  bill_to_name?: string
   npwp?: string
   kurs: KursType
   alamat?: string
@@ -33,7 +34,8 @@ export interface ClientPagination {
 }
 
 export interface CreateClientDTO {
-  nama: string
+  nama?: string
+  bill_to_name?: string
   npwp?: string
   kurs: KursType
   alamat?: string
@@ -45,6 +47,7 @@ export interface CreateClientDTO {
 
 export interface UpdateClientDTO {
   nama?: string
+  bill_to_name?: string
   npwp?: string
   kurs?: KursType
   alamat?: string

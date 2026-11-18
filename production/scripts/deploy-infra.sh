@@ -138,7 +138,11 @@ if [[ "${REPLICAS_WORKER:-1}" -gt 0 ]]; then
   fi
 fi
 
-# Secure Loki port 3100: Block external / intranet (eth0) access while allowing localhost/internal
+# Secure Loki port: Block external / intranet access while allowing localhost/internal
+TARGET_LOKI_PORT="${LOKI_PORT:-3100}"
+EXT_IFACE=$(ip route show default 2>/dev/null | awk '/default/ {print $5}' | head -n1)
+EXT_IFACE="${EXT_IFACE:-eth0}"
+
 if command -v iptables >/dev/null 2>&1; then
   SUDO_CMD=""
   CAN_RUN_IPTABLES=false
@@ -160,15 +164,20 @@ if command -v iptables >/dev/null 2>&1; then
   fi
 
   if [ "${CAN_RUN_IPTABLES}" = "true" ]; then
-    echo "==> Hardening firewall: Verifying intranet block on Loki port 3100 (eth0)..."
+    echo "==> Hardening firewall: Verifying intranet block on Loki port ${TARGET_LOKI_PORT} (${EXT_IFACE})..."
     # Idempotent check: -C verifies rule existence to prevent duplicate entries
-    if ! ${SUDO_CMD} iptables -C INPUT -i eth0 -p tcp --dport 3100 -j DROP 2>/dev/null; then
-      ${SUDO_CMD} iptables -I INPUT 1 -i eth0 -p tcp --dport 3100 -j DROP 2>/dev/null || true
+    if ! ${SUDO_CMD} iptables -C INPUT -i "${EXT_IFACE}" -p tcp --dport "${TARGET_LOKI_PORT}" -j DROP 2>/dev/null; then
+      ${SUDO_CMD} iptables -I INPUT 1 -i "${EXT_IFACE}" -p tcp --dport "${TARGET_LOKI_PORT}" -j DROP 2>/dev/null || true
     fi
-    if ! ${SUDO_CMD} iptables -C DOCKER-USER -i eth0 -p tcp --dport 3100 -j DROP 2>/dev/null; then
-      ${SUDO_CMD} iptables -I DOCKER-USER 1 -i eth0 -p tcp --dport 3100 -j DROP 2>/dev/null || true
+    if ! ${SUDO_CMD} iptables -C DOCKER-USER -i "${EXT_IFACE}" -p tcp --dport "${TARGET_LOKI_PORT}" -j DROP 2>/dev/null; then
+      ${SUDO_CMD} iptables -I DOCKER-USER 1 -i "${EXT_IFACE}" -p tcp --dport "${TARGET_LOKI_PORT}" -j DROP 2>/dev/null || true
     fi
-    echo "==> Firewall rules verified: Loki port 3100 restricted to localhost/internal only."
+    if command -v ip6tables >/dev/null 2>&1; then
+      if ! ${SUDO_CMD} ip6tables -C INPUT -i "${EXT_IFACE}" -p tcp --dport "${TARGET_LOKI_PORT}" -j DROP 2>/dev/null; then
+        ${SUDO_CMD} ip6tables -I INPUT 1 -i "${EXT_IFACE}" -p tcp --dport "${TARGET_LOKI_PORT}" -j DROP 2>/dev/null || true
+      fi
+    fi
+    echo "==> Firewall rules verified: Loki port ${TARGET_LOKI_PORT} restricted to localhost/internal only."
   else
     echo "==> [Notice] Sudo access for iptables not available; skipping automated firewall hardening."
   fi

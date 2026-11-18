@@ -247,7 +247,13 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 			q = q.Where("LOWER(shipping_method) = ?", strings.ToLower(strings.TrimSpace(filter.ShippingMethod)))
 		}
 		if filter.Commodity != "" {
-			q = q.Where("LOWER(commodity) = ?", strings.ToLower(strings.TrimSpace(filter.Commodity)))
+			comm := strings.ToLower(strings.TrimSpace(filter.Commodity))
+			q = q.Where("LOWER(commodity) = ? OR LOWER(commodity) LIKE ? OR LOWER(commodity) LIKE ? OR LOWER(commodity) LIKE ?",
+				comm,
+				comm+",%",
+				"%, "+comm+",%",
+				"%, "+comm,
+			)
 		}
 		if filter.Status != "" {
 			q = q.Where("LOWER(status) = ?", strings.ToLower(strings.TrimSpace(filter.Status)))

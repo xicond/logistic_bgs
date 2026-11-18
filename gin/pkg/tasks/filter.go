@@ -101,13 +101,10 @@ func ShouldCrawlActivity(ctx context.Context, db *database.DBInstance, act *mode
 	// 3. Check if quotation route contains matrix: per_kg, per_additional_kg, per_excess_weight
 	var count int64
 	query := db.DB.WithContext(ctx).
-		Table("quotation_pricing_items qpi").
-		Joins("JOIN quotation_routes qr ON qr.route_id = qpi.route_id AND qr.deleted_at IS NULL").
-		Joins("JOIN quotations q ON q.quotation_id = qr.quotation_id AND q.deleted_at IS NULL").
-		Where("(q.client_id = ? OR LOWER(q.client_name) = LOWER(?))", clientID, client.Nama).
-		Where("q.status NOT IN ('Rejected', 'Archived', 'Archieved')").
-		Where("qpi.charge_matrix IN ('per_kg', 'per_additional_kg', 'per_excess_weight')").
-		Where("qpi.deleted_at IS NULL")
+		Table("quotation_routes qr").
+		Where("qr.deleted_at IS NULL").
+		Where("EXISTS (SELECT 1 FROM quotations q WHERE q.quotation_id = qr.quotation_id AND q.deleted_at IS NULL AND (q.client_id = ? OR LOWER(q.client_name) = LOWER(?)) AND q.status NOT IN ('Rejected', 'Archived', 'Archieved'))", clientID, client.Nama).
+		Where("EXISTS (SELECT 1 FROM quotation_pricing_items qpi WHERE qpi.route_id = qr.route_id AND qpi.deleted_at IS NULL AND qpi.charge_matrix IN ('per_kg', 'per_additional_kg', 'per_excess_weight'))")
 
 	// If activity specifies from_location & to_location, prioritize matching routes
 	fromLoc := strings.TrimSpace(act.FromLocation)

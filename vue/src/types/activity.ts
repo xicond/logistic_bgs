@@ -6,6 +6,8 @@ export interface Activity {
   id: number
   client_id?: number | null
   client_detail?: Client
+  quotation_client_id?: number | null
+  quotation_client_detail?: Client
   client: string
   sub_client?: string
   category?: string
@@ -77,6 +79,7 @@ export interface ActivityPagination {
 
 export interface CreateActivityDTO {
   client_id?: number | null
+  quotation_client_id?: number | null
   client: string
   sub_client?: string
   category?: string

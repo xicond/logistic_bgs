@@ -57,9 +57,11 @@ case "${CMD}" in
     "${SCRIPTS_DIR}/init-swarm.sh"
     ;;
   build)
+    export DOCKER_CONTEXT="${DOCKER_BUILD_CONTEXT:-default}"
     "${SCRIPTS_DIR}/build-images.sh" "$@"
     ;;
   push)
+    export DOCKER_CONTEXT="${DOCKER_PUSH_CONTEXT:-${DOCKER_BUILD_CONTEXT:-default}}"
     "${SCRIPTS_DIR}/push-images.sh" "$@"
     ;;
   infra)

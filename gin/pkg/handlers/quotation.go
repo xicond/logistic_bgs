@@ -129,9 +129,6 @@ type QuotationRequest struct {
 	Routes            []QuotationRouteRequest `json:"routes" validate:"omitempty,dive"`
 }
 
-// CreateQuotationRequest is an alias for QuotationRequest for backwards compatibility.
-type CreateQuotationRequest = QuotationRequest
-
 // UpdateQuotationRequest is an alias for QuotationRequest for backwards compatibility.
 type UpdateQuotationRequest = QuotationRequest
 

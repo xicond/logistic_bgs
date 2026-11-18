@@ -152,20 +152,22 @@ func (w *WeightType) Scan(value any) error {
 type InstCombineType string
 
 const (
-	InstCombineSplitFlat      InstCombineType = "split_flat"
-	InstCombineBaseAdditional InstCombineType = "base_additional"
+	InstCombineSplitFlat                     InstCombineType = "split_flat"
+	InstCombineBaseAdditional                InstCombineType = "base_additional"
+	InstCombineUniqueTripCommodityPrecedence InstCombineType = "unique_trip_commodity_precedence"
 )
 
 // AllInstCombineTypes lists all valid InstCombineType enum values for migrations and validations.
 var AllInstCombineTypes = []InstCombineType{
 	InstCombineSplitFlat,
 	InstCombineBaseAdditional,
+	InstCombineUniqueTripCommodityPrecedence,
 }
 
 // IsValidInstCombineType checks if a given string matches one of the valid InstCombineType enum values.
 func IsValidInstCombineType(t InstCombineType) bool {
 	switch t {
-	case InstCombineSplitFlat, InstCombineBaseAdditional:
+	case InstCombineSplitFlat, InstCombineBaseAdditional, InstCombineUniqueTripCommodityPrecedence:
 		return true
 	default:
 		return false
@@ -230,8 +232,8 @@ func (t *InstCombineType) UnmarshalJSON(data []byte) error {
 	}
 	parsed := InstCombineType(str)
 	if !IsValidInstCombineType(parsed) {
-		log.Printf("[ERROR] must be one of: split_flat, base_additional, or null")
-		return fmt.Errorf("must be one of: split_flat, base_additional, or null")
+		log.Printf("[ERROR] must be one of: split_flat, base_additional, unique_trip_commodity_precedence, or null")
+		return fmt.Errorf("must be one of: split_flat, base_additional, unique_trip_commodity_precedence, or null")
 	}
 	*t = parsed
 	return nil
@@ -242,6 +244,7 @@ func (t *InstCombineType) UnmarshalJSON(data []byte) error {
 type Client struct {
 	ClientID      uint             `gorm:"primaryKey;autoIncrement;column:client_id" json:"client_id"`
 	Nama          string           `gorm:"type:varchar(255);not null;index:idx_clients_nama" json:"nama"`
+	BillToName    string           `gorm:"column:bill_to_name;type:varchar(255);index:idx_clients_bill_to_name" json:"bill_to_name"`
 	NPWP          string           `gorm:"type:varchar(64);index:idx_clients_npwp" json:"npwp"`
 	Kurs          KursType         `gorm:"type:kurs_type;not null;default:'kmk';index:idx_clients_kurs" json:"kurs"`
 	Alamat        string           `gorm:"type:text" json:"alamat"`
@@ -269,11 +272,12 @@ func (Client) TableName() string {
 // ClientRequest defines the unified schema for client create and update request payloads.
 type ClientRequest struct {
 	Nama          *string          `json:"nama" validate:"omitempty,min=2,max=255"`
+	BillToName    *string          `json:"bill_to_name" validate:"omitempty,max=255"`
 	NPWP          *string          `json:"npwp" validate:"omitempty,max=64"`
 	Kurs          *KursType        `json:"kurs" validate:"omitempty,oneof=kmk jisdor ondemand"`
 	Alamat        *string          `json:"alamat" validate:"omitempty,max=1000"`
 	CarrierCode   *string          `json:"carrier_code" validate:"omitempty,max=32"`
 	WeightType    *WeightType      `json:"weight_type" validate:"omitempty,oneof=net gross troyounce"`
 	TroyounceRate *float64         `json:"troyounce_rate" validate:"omitempty,gte=0"`
-	InstCombine   *InstCombineType `json:"inst_combine" validate:"omitempty,oneof=split_flat base_additional"`
+	InstCombine   *InstCombineType `json:"inst_combine" validate:"omitempty,oneof=split_flat base_additional unique_trip_commodity_precedence"`
 }

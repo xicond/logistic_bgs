@@ -37,45 +37,41 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	var dbInstance *database.DBInstance
-	if cfg.PkgConfig != nil && cfg.PkgConfig.DBHost != "" {
-		db, err := database.Connect(cfg.PkgConfig)
-		if err != nil {
-			log.Printf("[Auth-FastHTTP] Warning: DB connection unavailable at startup: %v. Will retry in background...", err)
-		} else {
-			dbInstance = db
-			log.Println("[Auth-FastHTTP] Connected to database with RBAC permission cache enabled")
-		}
-	}
-
-	// Initialize Redis Singleton for JWT and RBAC caching
+	// Initialize Redis Singleton for JWT and RBAC caching (non-blocking graceful fallback)
 	if cfg.PkgConfig != nil {
 		_ = redis.GetRedisClient(cfg.PkgConfig)
 		log.Println("[Auth-FastHTTP] Initialized Redis singleton for JWT and RBAC caching")
 	}
 
-	authServer := NewAuthFastHTTPServer(cfg, dbInstance)
+	authServer := NewAuthFastHTTPServer(cfg, nil)
 
-	// If DB connection failed at startup, retry in background until connected or context cancelled
-	if dbInstance == nil && cfg.PkgConfig != nil && cfg.PkgConfig.DBHost != "" {
+	// Connect to database asynchronously in the background so FastHTTP listener starts immediately
+	if cfg.PkgConfig != nil && cfg.PkgConfig.DBHost != "" {
 		go func() {
-			ticker := time.NewTicker(3 * time.Second)
-			defer ticker.Stop()
 			for {
 				select {
 				case <-ctx.Done():
 					return
-				case <-ticker.C:
-					db, err := database.Connect(cfg.PkgConfig)
-					if err == nil {
-						authServer.SetDBInstance(db)
-						log.Println("[Auth-FastHTTP] Background reconnect to database succeeded!")
-						return
-					}
+				default:
+				}
+
+				db, err := database.Connect(cfg.PkgConfig)
+				if err == nil {
+					authServer.SetDBInstance(db)
+					log.Println("[Auth-FastHTTP] Connected to database with RBAC permission cache enabled")
+					return
+				}
+				log.Printf("[Auth-FastHTTP] Warning: DB connection unavailable: %v. Retrying in 3s...", err)
+
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(3 * time.Second):
 				}
 			}
 		}()
 	}
+
 	addr := fmt.Sprintf(":%s", cfg.Port)
 
 	server := &fasthttp.Server{
@@ -91,6 +87,12 @@ func main() {
 		DisableHeaderNamesNormalizing: false,
 	}
 
+	// Bind TCP listener synchronously so port is listening immediately on process start
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		log.Fatalf("[Auth-FastHTTP] Failed to listen on %s: %v", addr, err)
+	}
+
 	stopChan := make(chan os.Signal, 1)
 	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
 
@@ -99,7 +101,7 @@ func main() {
 	go func() {
 		log.Printf("[Auth-FastHTTP] Server v%s listening on %s (env: %s, endpoint: /api/v1/auth/validate-token)",
 			AppVersion, addr, cfg.AppEnv)
-		if err := server.ListenAndServe(addr); err != nil && !isShuttingDown.Load() && !errors.Is(err, net.ErrClosed) {
+		if err := server.Serve(ln); err != nil && !isShuttingDown.Load() && !errors.Is(err, net.ErrClosed) {
 			log.Fatalf("[Auth-FastHTTP] Server fatal error: %v", err)
 		}
 	}()

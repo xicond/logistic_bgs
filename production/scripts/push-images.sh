@@ -12,6 +12,9 @@ elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   source "${PROD_DIR}/.env.example"
 fi
 
+# Force docker CLI to use default context for push (bypasses non-default contexts like Kiri for insecure registry compatibility)
+export DOCKER_CONTEXT="${DOCKER_PUSH_CONTEXT:-${DOCKER_BUILD_CONTEXT:-default}}"
+
 ARG1="${1:-}"
 ARG2="${2:-}"
 ARG3="${3:-}"
@@ -84,6 +87,7 @@ echo "=========================================================="
 echo "Pushing Production Image(s) to Registry for Version: ${VERSION}"
 echo "Target Service:  ${SERVICE}"
 echo "Registry Prefix: ${REGISTRY}"
+echo "Docker Context:  ${DOCKER_CONTEXT}"
 echo "=========================================================="
 
 push_one() {

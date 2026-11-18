@@ -31,6 +31,7 @@ export const invoiceService = {
     if (filter.limit) params.append('limit', String(filter.limit))
     if (filter.invoice_number) params.append('invoice_number', filter.invoice_number)
     if (filter.client_name) params.append('client_name', filter.client_name)
+    if (filter.bill_to) params.append('bill_to', filter.bill_to)
     if (filter.period) params.append('period', filter.period)
     if (filter.start_date) params.append('start_date', filter.start_date)
     if (filter.due_date) params.append('due_date', filter.due_date)

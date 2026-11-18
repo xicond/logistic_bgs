@@ -95,7 +95,7 @@ func (s *clientServiceImpl) List(ctx context.Context, filter ClientFilter) (*Cli
 		q := db.Model(&models.Client{})
 		if filter.Search != "" {
 			searchTerm := "%" + strings.ToLower(strings.TrimSpace(filter.Search)) + "%"
-			q = q.Where("LOWER(nama) LIKE ? OR LOWER(npwp) LIKE ?", searchTerm, searchTerm)
+			q = q.Where("LOWER(nama) LIKE ? OR LOWER(bill_to_name) LIKE ? OR LOWER(npwp) LIKE ?", searchTerm, searchTerm, searchTerm)
 		}
 		if filter.Kurs != "" {
 			q = q.Where("kurs = ?", filter.Kurs)
@@ -186,6 +186,13 @@ func (s *clientServiceImpl) Create(ctx context.Context, client *models.Client) e
 		return err
 	}
 
+	if strings.TrimSpace(client.Nama) == "" && strings.TrimSpace(client.BillToName) != "" {
+		client.Nama = strings.TrimSpace(client.BillToName)
+	}
+	if strings.TrimSpace(client.BillToName) == "" && strings.TrimSpace(client.Nama) != "" {
+		client.BillToName = strings.TrimSpace(client.Nama)
+	}
+
 	if !models.IsValidKurs(client.Kurs) {
 		log.Printf("[ERROR] %v: invalid kurs %q", ErrInvalidClientData, client.Kurs)
 		return fmt.Errorf("%w: invalid kurs %q", ErrInvalidClientData, client.Kurs)
@@ -242,6 +249,14 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 		}
 		log.Printf("[ERROR] failed to find client for update: %v", err)
 		return nil, fmt.Errorf("failed to find client for update: %w", err)
+	}
+
+	if billToRaw, ok := updates["bill_to_name"].(string); ok {
+		billToTrimmed := strings.TrimSpace(billToRaw)
+		namaRaw, hasNama := updates["nama"].(string)
+		if (!hasNama || strings.TrimSpace(namaRaw) == "") && strings.TrimSpace(client.Nama) == "" && billToTrimmed != "" {
+			updates["nama"] = billToTrimmed
+		}
 	}
 
 	if kVal, ok := updates["kurs"]; ok {
@@ -386,6 +401,13 @@ func (s *clientServiceImpl) Delete(ctx context.Context, id uint, deletedBy strin
 	if err := s.dbInstance.DB.WithContext(ctx).Delete(&client).Error; err != nil {
 		log.Printf("[ERROR] failed to soft delete client: %v", err)
 		return fmt.Errorf("failed to soft delete client: %w", err)
+	}
+
+	// Unlink all activities referencing this deleted client (set client_id = NULL)
+	if err := s.dbInstance.DB.WithContext(ctx).Model(&models.Activity{}).
+		Where("client_id = ?", id).
+		Update("client_id", nil).Error; err != nil {
+		log.Printf("[WARN] failed to unlink activities for deleted client_id %d: %v", id, err)
 	}
 
 	InvalidateClientCache()

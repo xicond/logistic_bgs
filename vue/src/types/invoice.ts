@@ -7,6 +7,7 @@ export interface InvoiceDetail {
   invoice_id: number
   activity_id?: number
   client_id?: number
+  quotation_client_id?: number
   client: string
   sub_client?: string
   category?: string
@@ -52,6 +53,8 @@ export interface InvoiceDetail {
   branch_incoming?: string
   vehicle_list?: string
   matched_route_name?: string
+  quotation_id?: number | null
+  quotation_route_id?: number | null
 
   charges: Record<string, any>
   vat_type: string
@@ -104,9 +107,12 @@ export interface Invoice {
   id: number
   invoice_number: string
   period: string
-  client_id?: number
+  client_id?: number | null
   client_detail?: Client
-  client_name: string
+  client_name?: string | null
+  bill_to_id?: number | null
+  bill_to_detail?: Client
+  bill_to?: string
   start_date?: string
   due_date?: string
   shipment?: string
@@ -124,7 +130,6 @@ export interface Invoice {
   subtotal_vat_11_idr?: number
   grand_total_idr?: number
   total_activities: number
-  status: string
   details?: InvoiceDetail[]
   modified_by?: string
   created_at: string
@@ -134,8 +139,11 @@ export interface Invoice {
 export interface GenerateInvoiceRequest {
   invoice_number: string
   period: string
-  client_id?: number
-  client_name?: string
+  client_id?: number | null
+  client_name?: string | null
+  bill_to_id?: number | null
+  bill_to?: string
+  bill_to_1?: string
   start_date: string
   due_date: string
   shipment?: string
@@ -147,7 +155,10 @@ export interface InvoiceFilter {
   page?: number
   limit?: number
   invoice_number?: string
+  client_id?: number | null
   client_name?: string
+  bill_to_id?: number | null
+  bill_to?: string
   period?: string
   start_date?: string
   due_date?: string

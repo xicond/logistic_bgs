@@ -1,5 +1,5 @@
 export { api } from './api'
-export { authStorage, AUTH_KEYS } from './authStorage'
+export { authStorage } from './authStorage'
 export { authService, AuthService } from './auth.service'
 export type { LoginPayload, UpdateProfilePayload, ChangePasswordPayload } from './auth.service'
 export { systemService, SystemService } from './system.service'

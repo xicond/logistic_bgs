@@ -68,11 +68,19 @@ export const activityService = {
   },
 
   /**
-   * Uploads and imports activities from an Excel (.xlsx or .xls) file.
+   * Uploads and imports activities from up to 3 Excel (.xlsx or .xls) files.
    */
-  async importExcel(file: File): Promise<ApiResponse<ActivityImportResult>> {
+  async importExcel(files: File | File[], signal?: AbortSignal): Promise<ApiResponse<ActivityImportResult>> {
     const formData = new FormData()
-    formData.append('file', file)
+    if (Array.isArray(files)) {
+      files.forEach((f) => formData.append('files', f))
+      if (files.length > 0) {
+        formData.append('file', files[0])
+      }
+    } else {
+      formData.append('files', files)
+      formData.append('file', files)
+    }
 
     const response = await api.post<ApiResponse<ActivityImportResult>>(
       '/api/v1/activities/import',
@@ -81,6 +89,7 @@ export const activityService = {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
+        signal,
       }
     )
     return response.data

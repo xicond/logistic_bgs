@@ -65,7 +65,7 @@ var knownRouteCities = []string{
 	"Banjarnegara", "Tabalong", "Cianjur", "Garut", "Indramayu", "Pati",
 	"Lampung", "Siantar", "Makasar", "Dumai", "Duri", "Sei Panas",
 	"Mendrisio", "Chennai", "Bangkok", "Nusa Tenggara Barat", "Riau",
-	"Mojokerto", "Yogyakarta", "Banyuwangi", "Sorong", "Bitung",
+	"Mojokerto", "Banyuwangi", "Sorong", "Bitung",
 	"Tanjung Perak", "Jailolo", "Morotai", "Timika", "Nunukan",
 	"Denpasar", "Pare Pare", "Sukoharjo", "Sukorejo",
 
@@ -228,6 +228,87 @@ func normalizeCompanyName(name string) string {
 	fields := strings.Fields(s)
 	sort.Strings(fields)
 	return strings.Join(fields, " ")
+}
+
+var brinksCHBillToRegex = regexp.MustCompile(`(?i)brink.*s\s+global\s+service.*-.*ch`)
+
+// isBrinksCHBillTo checks if bill_to1 matches the Brink's Global Service - CH pattern
+// corresponding to SQL LIKE 'Brink%s Global Service%-%CH'.
+func isBrinksCHBillTo(billTo1 string) bool {
+	return brinksCHBillToRegex.MatchString(strings.TrimSpace(billTo1))
+}
+
+// resolveQuotationClientFromSlice resolves the quotation client ID from a list of clients
+// based on bill_to1 and clientName.
+// Rules:
+//   - If bill_to1 matches "Brink%s Global Service%-%CH": match clientName against clients.nama (fallback clients.bill_to_name if nama empty).
+//   - Otherwise: match bill_to1 against clients.bill_to_name (fallback clients.nama if bill_to_name empty).
+func resolveQuotationClientFromSlice(clients []*models.Client, billTo1, clientName string) *models.Client {
+	isBrinks := isBrinksCHBillTo(billTo1)
+	var searchTerm string
+	if isBrinks {
+		searchTerm = strings.TrimSpace(clientName)
+	} else {
+		searchTerm = strings.TrimSpace(billTo1)
+	}
+	if searchTerm == "" {
+		return nil
+	}
+
+	getField := func(c *models.Client) string {
+		if isBrinks {
+			if n := strings.TrimSpace(c.Nama); n != "" {
+				return n
+			}
+			return strings.TrimSpace(c.BillToName)
+		}
+		if b := strings.TrimSpace(c.BillToName); b != "" {
+			return b
+		}
+		return strings.TrimSpace(c.Nama)
+	}
+
+	lowerTarget := strings.ToLower(searchTerm)
+	for _, c := range clients {
+		if strings.ToLower(getField(c)) == lowerTarget {
+			return c
+		}
+	}
+
+	normTarget := normalizeCompanyName(searchTerm)
+	if normTarget != "" {
+		for _, c := range clients {
+			if normalizeCompanyName(getField(c)) == normTarget {
+				return c
+			}
+		}
+	}
+	return nil
+}
+
+// resolveQuotationClientID resolves the quotation_client_id for an activity based on bill_to1 and clientName.
+func (s *activityServiceImpl) resolveQuotationClientID(ctx context.Context, billTo1, clientName string) *uint {
+	var clients []*models.Client
+	if clientMap, err := getCachedClients(ctx, s.dbInstance.DB); err == nil && clientMap != nil {
+		clients = make([]*models.Client, 0, len(clientMap))
+		for _, c := range clientMap {
+			clients = append(clients, c)
+		}
+	} else {
+		var dbClients []models.Client
+		if err := s.dbInstance.DB.WithContext(ctx).Find(&dbClients).Error; err == nil {
+			clients = make([]*models.Client, len(dbClients))
+			for i := range dbClients {
+				clients[i] = &dbClients[i]
+			}
+		}
+	}
+
+	if matched := resolveQuotationClientFromSlice(clients, billTo1, clientName); matched != nil {
+		id := matched.ClientID
+		return &id
+	}
+	return nil
 }
 
 // matchClient looks up the clients table by exact match or normalized company name.
@@ -463,12 +544,17 @@ func (s *activityServiceImpl) List(ctx context.Context, filter models.ActivityFi
 			return nil, fmt.Errorf("failed to query activities: %w", findErr)
 		}
 
-		// 3. Populate ClientDetail from in-memory Client cache (137 rows, zero DB queries)
+		// 3. Populate ClientDetail and QuotationClientDetail from in-memory Client cache (zero DB queries)
 		if clientMap, cErr := getCachedClients(ctx, s.dbInstance.DB); cErr == nil && clientMap != nil {
 			for i := range items {
 				if items[i].ClientID != nil {
 					if c, ok := clientMap[*items[i].ClientID]; ok {
 						items[i].ClientDetail = c
+					}
+				}
+				if items[i].QuotationClientID != nil {
+					if qc, ok := clientMap[*items[i].QuotationClientID]; ok {
+						items[i].QuotationClientDetail = qc
 					}
 				}
 			}
@@ -490,7 +576,7 @@ func (s *activityServiceImpl) GetByID(ctx context.Context, id uint) (*models.Act
 	}
 
 	var act models.Activity
-	if err := s.dbInstance.DB.WithContext(ctx).Preload("ClientDetail").First(&act, "id = ?", id).Error; err != nil {
+	if err := s.dbInstance.DB.WithContext(ctx).Preload("ClientDetail").Preload("QuotationClientDetail").First(&act, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrActivityNotFound
 		}
@@ -528,7 +614,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.ActivityRe
 
 	clientName := strings.TrimSpace(strVal(req.Client))
 	var matchedClientID *uint
-	// Lookup client
+	// Lookup client (no auto-create)
 	if req.ClientID != nil && *req.ClientID > 0 {
 		var c models.Client
 		if err := s.dbInstance.DB.WithContext(ctx).First(&c, "client_id = ?", *req.ClientID).Error; err == nil {
@@ -541,6 +627,18 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.ActivityRe
 			matchedClientID = &matchedClient.ClientID
 			clientName = matchedClient.Nama
 		}
+	}
+
+	var quotationClientID *uint
+	if req.QuotationClientID != nil {
+		if *req.QuotationClientID > 0 {
+			var qc models.Client
+			if err := s.dbInstance.DB.WithContext(ctx).First(&qc, "client_id = ?", *req.QuotationClientID).Error; err == nil {
+				quotationClientID = &qc.ClientID
+			}
+		}
+	} else {
+		quotationClientID = s.resolveQuotationClientID(ctx, strVal(req.BillTo1), clientName)
 	}
 
 	var startDate, dueDate *time.Time
@@ -582,6 +680,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *models.ActivityRe
 
 	act := models.Activity{
 		ClientID:            matchedClientID,
+		QuotationClientID:   quotationClientID,
 		Client:              clientName,
 		SubClient:           strVal(req.SubClient),
 		Category:            strVal(req.Category),
@@ -694,6 +793,29 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *models.A
 			updates["client_id"] = nil
 			updates["client"] = clientName
 		}
+	}
+
+	if req.QuotationClientID != nil {
+		if *req.QuotationClientID == 0 {
+			updates["quotation_client_id"] = nil
+		} else {
+			var qc models.Client
+			if err := s.dbInstance.DB.WithContext(ctx).First(&qc, "client_id = ?", *req.QuotationClientID).Error; err == nil {
+				updates["quotation_client_id"] = qc.ClientID
+			} else {
+				updates["quotation_client_id"] = nil
+			}
+		}
+	} else if req.BillTo1 != nil || req.Client != nil {
+		effBillTo1 := act.BillTo1
+		if req.BillTo1 != nil {
+			effBillTo1 = *req.BillTo1
+		}
+		effClient := act.Client
+		if req.Client != nil {
+			effClient = *req.Client
+		}
+		updates["quotation_client_id"] = s.resolveQuotationClientID(ctx, effBillTo1, effClient)
 	}
 
 	if req.SubClient != nil {
@@ -1032,8 +1154,10 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 
 	clientExactMap := make(map[string]*models.Client, len(allClients))
 	clientNormMap := make(map[string]*models.Client, len(allClients))
+	clientPtrs := make([]*models.Client, len(allClients))
 	for i := range allClients {
 		c := &allClients[i]
+		clientPtrs[i] = c
 		clientExactMap[strings.ToLower(strings.TrimSpace(c.Nama))] = c
 		norm := normalizeCompanyName(c.Nama)
 		if norm != "" {
@@ -1125,43 +1249,22 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 			toPostCode = ExtractPostCode(rawTo)
 		}
 
-		// Client lookup and auto-create rule:
-		// Look up in cache. If missing, automatically add new client to clients table
-		// with address extracted from From (col 8) or To (col 9).
+		// Client lookup (no auto-create: leave client_id nil if not matched)
 		var clientID *uint
 		if client != "" {
 			matchedClient := matchClientFromCache(client)
 			if matchedClient != nil {
 				clientID = &matchedClient.ClientID
 				client = matchedClient.Nama
-			} else {
-				bestAddr := fromAddr
-				if bestAddr == "" {
-					bestAddr = toAddr
-				}
-				if bestAddr == "" {
-					bestAddr = rawFrom
-					if bestAddr == "" {
-						bestAddr = rawTo
-					}
-				}
-				newClient := models.Client{
-					Nama:       strings.TrimSpace(client),
-					Alamat:     strings.TrimSpace(bestAddr),
-					Kurs:       models.KursKMK,
-					WeightType: models.WeightNet,
-					ModifiedBy: importedBy,
-				}
-				if errCreate := s.dbInstance.DB.WithContext(ctx).Create(&newClient).Error; errCreate == nil {
-					clientID = &newClient.ClientID
-					client = newClient.Nama
-					clientExactMap[strings.ToLower(strings.TrimSpace(newClient.Nama))] = &newClient
-					norm := normalizeCompanyName(newClient.Nama)
-					if norm != "" {
-						clientNormMap[norm] = &newClient
-					}
-				}
 			}
+		}
+
+		// QuotationClientID lookup (no auto-create: leave quotation_client_id nil if not matched)
+		billTo1 := getCell(row, 5)
+		var quotationClientID *uint
+		if matchedQC := resolveQuotationClientFromSlice(clientPtrs, billTo1, client); matchedQC != nil {
+			qcID := matchedQC.ClientID
+			quotationClientID = &qcID
 		}
 
 		startDate, errStart := parseExcelDate(getCell(row, 31))
@@ -1184,10 +1287,11 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 
 		act := models.Activity{
 			ClientID:            clientID,
+			QuotationClientID:   quotationClientID,
 			Client:              client,
 			SubClient:           getCell(row, 3),
 			Category:            getCell(row, 4),
-			BillTo1:             getCell(row, 5),
+			BillTo1:             billTo1,
 			BillTo2:             getCell(row, 6),
 			RefNo:               getCell(row, 7),
 			FromLocation:        fromCity,
@@ -1237,7 +1341,21 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 	actMap := make(map[string]models.Activity, len(activitiesToInsert))
 	actOrder := make([]string, 0, len(activitiesToInsert))
 	for _, act := range activitiesToInsert {
-		if _, exists := actMap[act.InstructionNo]; !exists {
+		if existing, exists := actMap[act.InstructionNo]; exists {
+			// If later row in the same Excel file does not provide address / post code, preserve from earlier row
+			if act.FromAddress == "" && existing.FromAddress != "" {
+				act.FromAddress = existing.FromAddress
+			}
+			if act.FromPostCode == nil && existing.FromPostCode != nil {
+				act.FromPostCode = existing.FromPostCode
+			}
+			if act.ToAddress == "" && existing.ToAddress != "" {
+				act.ToAddress = existing.ToAddress
+			}
+			if act.ToPostCode == nil && existing.ToPostCode != nil {
+				act.ToPostCode = existing.ToPostCode
+			}
+		} else {
 			actOrder = append(actOrder, act.InstructionNo)
 		}
 		actMap[act.InstructionNo] = act
@@ -1249,17 +1367,39 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 	}
 
 	importedCount := 0
+	standardCols := []string{
+		"client_id", "quotation_client_id", "client", "sub_client", "category", "bill_to1", "bill_to2",
+		"ref_no", "from_location", "to_location", "method", "shipment", "shipment_no",
+		"cash_advance_no", "req_form", "or_number", "uo_m", "crews_outgoing", "crews_incoming",
+		"weight_netto", "weight_gross", "box", "cur_amount", "value_usd", "metal_type",
+		"troy_ounce", "metal_cur", "metal_price", "metal_value_id_r", "awbsmu", "start_date",
+		"due_date", "expenses_ticket", "expenses_freight", "expenses_others", "expenses_non_recovery",
+		"expenses_total", "branch_outgoing", "branch_incoming", "vehicle_list", "modified_by", "modified_at", "deleted_at",
+	}
+
+	assignments := clause.AssignmentColumns(standardCols)
+	assignments = append(assignments,
+		clause.Assignment{
+			Column: clause.Column{Name: "from_address"},
+			Value:  gorm.Expr("CASE WHEN EXCLUDED.from_address IS NOT NULL AND EXCLUDED.from_address != '' THEN EXCLUDED.from_address ELSE activities.from_address END"),
+		},
+		clause.Assignment{
+			Column: clause.Column{Name: "to_address"},
+			Value:  gorm.Expr("CASE WHEN EXCLUDED.to_address IS NOT NULL AND EXCLUDED.to_address != '' THEN EXCLUDED.to_address ELSE activities.to_address END"),
+		},
+		clause.Assignment{
+			Column: clause.Column{Name: "from_post_code"},
+			Value:  gorm.Expr("CASE WHEN EXCLUDED.from_post_code IS NOT NULL AND EXCLUDED.from_post_code != '' THEN EXCLUDED.from_post_code ELSE activities.from_post_code END"),
+		},
+		clause.Assignment{
+			Column: clause.Column{Name: "to_post_code"},
+			Value:  gorm.Expr("CASE WHEN EXCLUDED.to_post_code IS NOT NULL AND EXCLUDED.to_post_code != '' THEN EXCLUDED.to_post_code ELSE activities.to_post_code END"),
+		},
+	)
+
 	onConflictClause := clause.OnConflict{
-		Columns: []clause.Column{{Name: "instruction_no"}},
-		DoUpdates: clause.AssignmentColumns([]string{
-			"client_id", "client", "sub_client", "category", "bill_to1", "bill_to2",
-			"ref_no", "from_location", "to_location", "from_address", "to_address", "from_post_code", "to_post_code", "method", "shipment", "shipment_no",
-			"cash_advance_no", "req_form", "or_number", "uo_m", "crews_outgoing", "crews_incoming",
-			"weight_netto", "weight_gross", "box", "cur_amount", "value_usd", "metal_type",
-			"troy_ounce", "metal_cur", "metal_price", "metal_value_id_r", "awbsmu", "start_date",
-			"due_date", "expenses_ticket", "expenses_freight", "expenses_others", "expenses_non_recovery",
-			"expenses_total", "branch_outgoing", "branch_incoming", "vehicle_list", "modified_by", "modified_at", "deleted_at",
-		}),
+		Columns:   []clause.Column{{Name: "instruction_no"}},
+		DoUpdates: assignments,
 	}
 
 	// Batch upsert to minimize memory footprint and DB roundtrips

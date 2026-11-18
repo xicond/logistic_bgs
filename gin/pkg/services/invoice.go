@@ -100,9 +100,15 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 	}
 
 	// 2. Generate single-source-of-truth proforma results strictly filtered to selected activity IDs
+	proformaClientName := ""
+	if req.ClientName != nil {
+		proformaClientName = strings.TrimSpace(*req.ClientName)
+	}
+
 	proformaFilter := models.ProformaFilter{
 		ClientID:     req.ClientID,
-		ClientName:   req.ClientName,
+		ClientName:   proformaClientName,
+		BillTo1:      req.BillTo1,
 		StartDate:    strings.TrimSpace(req.StartDate),
 		DueDate:      strings.TrimSpace(req.DueDate),
 		Shipment:     strings.TrimSpace(req.Shipment),
@@ -237,20 +243,58 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 		modBy = &u
 	}
 
-	clientID := req.ClientID
-	if clientID == nil && proformaResult.Client != nil {
-		clientID = &proformaResult.Client.ClientID
+	billTo := strings.TrimSpace(req.BillTo)
+	if billTo == "" {
+		billTo = strings.TrimSpace(req.BillTo1)
 	}
-	clientName := proformaResult.ClientName
-	if clientName == "" && proformaResult.Client != nil {
-		clientName = proformaResult.Client.Nama
+	if billTo == "" && proformaFilter.BillTo1 != "" {
+		billTo = strings.TrimSpace(proformaFilter.BillTo1)
 	}
+
+	var clientID = req.ClientID
+	var clientName *string
+
+	if req.ClientName != nil && strings.TrimSpace(*req.ClientName) != "" {
+		trimmed := strings.TrimSpace(*req.ClientName)
+		clientName = &trimmed
+	}
+
+	// If clientID is explicitly provided but clientName was not, resolve clientName from client record
+	if clientID != nil && *clientID > 0 && clientName == nil {
+		var c models.Client
+		if err := s.dbInstance.DB.WithContext(ctx).First(&c, *clientID).Error; err == nil {
+			clientName = &c.Nama
+		}
+	}
+
+	var billToID = req.BillToID
+	// If billTo was omitted but client was specified, default billTo to client
+	if billTo == "" && clientName != nil && *clientName != "" {
+		billTo = *clientName
+		if billToID == nil {
+			billToID = clientID
+		}
+	}
+
+	if billToID == nil && billTo != "" {
+		var matchedClient models.Client
+		if err := s.dbInstance.DB.WithContext(ctx).
+			Where("LOWER(TRIM(nama)) = LOWER(TRIM(?)) OR LOWER(TRIM(bill_to_name)) = LOWER(TRIM(?))", billTo, billTo).
+			First(&matchedClient).Error; err == nil && matchedClient.ClientID > 0 {
+			billToID = &matchedClient.ClientID
+		}
+	}
+
+	// NOTE: By default from proforma, if no client was selected, client_id and client_name remain nil!
+	// (Previously client_name & client_id were filled with bill_to & bill_to_id)
 
 	invoice := models.Invoice{
 		InvoiceNumber:     cleanNumber,
 		Period:            cleanPeriod,
 		ClientID:          clientID,
 		ClientName:        clientName,
+		BillToID:          billToID,
+		BillTo:            billTo,
 		StartDate:         parsedStart,
 		DueDate:           parsedDue,
 		Shipment:          req.Shipment,
@@ -268,7 +312,6 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 		SubtotalVAT11IDR:  subtotalVAT11IDR,
 		GrandTotalIDR:     grandTotalIDR,
 		TotalActivities:   len(proformaResult.Rows),
-		Status:            "draft",
 		ModifiedBy:        modBy,
 	}
 
@@ -312,6 +355,7 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 				InvoiceID:           invoice.ID,
 				ActivityID:          &actID,
 				ClientID:            origAct.ClientID,
+				QuotationClientID:   origAct.QuotationClientID,
 				Client:              origAct.Client,
 				SubClient:           origAct.SubClient,
 				Category:            origAct.Category,
@@ -357,6 +401,8 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req model
 				BranchIncoming:      origAct.BranchIncoming,
 				VehicleList:         origAct.VehicleList,
 				MatchedRouteName:    row.MatchedRouteName,
+				QuotationID:         row.QuotationID,
+				QuotationRouteID:    row.QuotationRouteID,
 
 				Charges:          datatypes.JSON(rowChargesBytes),
 				VATType:          vatType,
@@ -420,7 +466,17 @@ func (s *invoiceServiceImpl) List(ctx context.Context, filter models.InvoiceFilt
 		query = query.Where("LOWER(invoice_number) LIKE ?", "%"+strings.ToLower(num)+"%")
 	}
 	if client := strings.TrimSpace(filter.ClientName); client != "" {
-		query = query.Where("LOWER(client_name) LIKE ?", "%"+strings.ToLower(client)+"%")
+		cPattern := "%" + strings.ToLower(client) + "%"
+		query = query.Where("LOWER(client_name) LIKE ? OR LOWER(bill_to) LIKE ?", cPattern, cPattern)
+	}
+	if filter.ClientID != nil && *filter.ClientID > 0 {
+		query = query.Where("client_id = ?", *filter.ClientID)
+	}
+	if filter.BillToID != nil && *filter.BillToID > 0 {
+		query = query.Where("bill_to_id = ?", *filter.BillToID)
+	}
+	if billTo := strings.TrimSpace(filter.BillTo); billTo != "" {
+		query = query.Where("LOWER(bill_to) LIKE ?", "%"+strings.ToLower(billTo)+"%")
 	}
 	if period := strings.TrimSpace(filter.Period); period != "" {
 		query = query.Where("LOWER(period) LIKE ?", "%"+strings.ToLower(period)+"%")
@@ -490,6 +546,8 @@ func (s *invoiceServiceImpl) GetByID(ctx context.Context, id uint) (*models.Invo
 
 	var invoice models.Invoice
 	if err := s.dbInstance.DB.WithContext(ctx).
+		Preload("ClientDetail").
+		Preload("BillToDetail").
 		Preload("Details", func(db *gorm.DB) *gorm.DB {
 			return db.Order("id ASC")
 		}).

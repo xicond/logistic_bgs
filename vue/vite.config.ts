@@ -21,14 +21,17 @@ export default defineConfig({
     vue(),
     AutoImport({
       resolvers: [ElementPlusResolver()],
+      dts: false,
     }),
     Components({
       resolvers: [ElementPlusResolver()],
+      dts: false,
     }),
     VitePWA({
       registerType: 'prompt',
       devOptions: {
         enabled: true,
+        suppressWarnings: true,
       },
       includeAssets: ['favicon.ico', 'favicon.svg', 'logo.svg'],
       manifest: {
@@ -136,8 +139,8 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     watch: {
-      usePolling: true,
-      interval: 100,
+      usePolling: false,
+      ignored: ['**/node_modules/**', '**/dist/**', '**/dev-dist/**', '**/.git/**', '**/*.d.ts', '**/.gemini/**'],
     },
     hmr: {
       clientPort: Number(process.env.VITE_HMR_PORT) || 80,

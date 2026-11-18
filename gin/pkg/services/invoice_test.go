@@ -113,7 +113,7 @@ func TestInvoiceService_GenerateFromProforma_Success(t *testing.T) {
 		InvoiceNumber: "INV-2026-06-001",
 		Period:        "Juni 2026",
 		ClientID:      &client.ClientID,
-		ClientName:    client.Nama,
+		ClientName:    &client.Nama,
 		StartDate:     "2026-06-01",
 		DueDate:       "2026-06-30",
 		Shipment:      "domestic",
@@ -130,6 +130,13 @@ func TestInvoiceService_GenerateFromProforma_Success(t *testing.T) {
 	assert.Equal(t, 500000.0, invoice.GrandTotal)
 	assert.NotNil(t, invoice.ModifiedBy)
 	assert.Equal(t, "test-user", *invoice.ModifiedBy)
+	assert.NotNil(t, invoice.ClientID)
+	assert.Equal(t, client.ClientID, *invoice.ClientID)
+	assert.NotNil(t, invoice.ClientName)
+	assert.Equal(t, client.Nama, *invoice.ClientName)
+	assert.NotNil(t, invoice.BillToID)
+	assert.Equal(t, client.ClientID, *invoice.BillToID)
+	assert.Equal(t, client.Nama, invoice.BillTo)
 
 	// Verify frozen details
 	require.Len(t, invoice.Details, 1)
@@ -141,6 +148,10 @@ func TestInvoiceService_GenerateFromProforma_Success(t *testing.T) {
 	assert.Equal(t, "AWB-111", detail.AWBSMU)
 	assert.Equal(t, 500000.0, detail.Total)
 	assert.NotEmpty(t, detail.Charges)
+	require.NotNil(t, detail.QuotationID)
+	assert.Equal(t, quotation.QuotationID, *detail.QuotationID)
+	require.NotNil(t, detail.QuotationRouteID)
+	assert.Equal(t, route.RouteID, *detail.QuotationRouteID)
 
 	// Verify unmarshalling frozen charges
 	var detailCharges map[string]any
@@ -210,4 +221,97 @@ func TestInvoiceService_ValidationFailures(t *testing.T) {
 
 func TestInvoiceService_ErrInvoiceNegativeGrandTotal(t *testing.T) {
 	assert.Equal(t, "invoice grand total must be strictly non-negative", services.ErrInvoiceNegativeGrandTotal.Error())
+}
+
+func TestInvoiceService_GenerateFromProforma_NoClientDefault(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+
+	// Seed client for Bill To entity
+	billToClient := models.Client{
+		Nama:       "PT. Pihak Pembayar",
+		NPWP:       "01.222.333.4-555.000",
+		Kurs:       models.KursKMK,
+		Alamat:     "Jakarta Pusat",
+		WeightType: models.WeightNet,
+		ModifiedBy: "admin",
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&billToClient).Error)
+
+	// Seed quotation for the bill to entity
+	validityDate := time.Date(2027, 12, 31, 0, 0, 0, 0, time.UTC)
+	quotation := models.Quotation{
+		QuotationNo:  "QUO-2026-BILLTO-001",
+		ClientID:     &billToClient.ClientID,
+		ClientName:   billToClient.Nama,
+		ValidityDate: models.DateOnlyPtr(validityDate),
+		Status:       "Accepted",
+		ModifiedBy:   "admin",
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&quotation).Error)
+
+	route := models.QuotationRoute{
+		QuotationID:     quotation.QuotationID,
+		RouteName:       "Jakarta - Bali",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Jakarta",
+		DestinationName: "Bali",
+		Viseverse:       true,
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&route).Error)
+
+	rateAmt := 750000.0
+	pricingItem := models.QuotationPricingItem{
+		RouteID:      route.RouteID,
+		ChargeName:   "Base Charge",
+		ChargeMatrix: models.ChargeMatrixPerShipment,
+		ChargeDenom:  models.ChargeDenomIDR,
+		RateAmount:   &rateAmt,
+		SortOrder:    1,
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&pricingItem).Error)
+
+	startDate := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	dueDate := time.Date(2026, 6, 5, 10, 0, 0, 0, time.UTC)
+	uomKg := models.ActivityUoMKg
+
+	act := models.Activity{
+		InstructionNo: "CGO-NOCLIENT-001",
+		FromLocation:  "Jakarta",
+		ToLocation:    "Bali",
+		Shipment:      "domestic",
+		WeightNetto:   10.0,
+		WeightGross:   12.0,
+		UoM:           &uomKg,
+		StartDate:     &startDate,
+		DueDate:       &dueDate,
+		BillTo1:       billToClient.Nama,
+	}
+	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&act).Error)
+
+	proformaService := services.NewProformaService(dbInstance)
+	invoiceService := services.NewInvoiceService(dbInstance, proformaService)
+
+	// No client_id and no client_name provided in request
+	req := models.GenerateInvoiceRequest{
+		InvoiceNumber: "INV-NOCLIENT-001",
+		Period:        "Juni 2026",
+		BillTo1:       billToClient.Nama,
+		StartDate:     "2026-06-01",
+		DueDate:       "2026-06-30",
+		Shipment:      "domestic",
+		ActivityIDs:   []uint{act.ID},
+	}
+
+	invoice, err := invoiceService.GenerateFromProforma(ctx, req, "admin")
+	require.NoError(t, err)
+	assert.NotZero(t, invoice.ID)
+	assert.Equal(t, "INV-NOCLIENT-001", invoice.InvoiceNumber)
+	// ClientID and ClientName must be NIL by default when not specified
+	assert.Nil(t, invoice.ClientID, "client_id must be nil when no client is specified")
+	assert.Nil(t, invoice.ClientName, "client_name must be nil when no client is specified")
+	// BillTo and BillToID must be populated
+	assert.Equal(t, billToClient.Nama, invoice.BillTo)
+	assert.NotNil(t, invoice.BillToID)
+	assert.Equal(t, billToClient.ClientID, *invoice.BillToID)
 }

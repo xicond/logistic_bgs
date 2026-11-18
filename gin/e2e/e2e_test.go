@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"logistic_bgs/pkg/auth"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/handlers"
 	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/models"
 	v1 "logistic_bgs/pkg/proto/v1"
@@ -172,7 +172,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 
 		var loginRes struct {
 			Success bool                       `json:"success"`
-			Data    handlers.LoginResponseData `json:"data"`
+			Data    auth.LoginResponseData `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		if err := json.Unmarshal(bodyBytes, &loginRes); err != nil {
@@ -371,7 +371,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 
 		var meRes struct {
 			Success bool             `json:"success"`
-			Data    handlers.UserDTO `json:"data"`
+			Data    auth.UserDTO `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = json.Unmarshal(bodyBytes, &meRes)
@@ -398,7 +398,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 
 		var refreshRes struct {
 			Success bool                       `json:"success"`
-			Data    handlers.LoginResponseData `json:"data"`
+			Data    auth.LoginResponseData `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = json.Unmarshal(bodyBytes, &refreshRes)
@@ -472,7 +472,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 
 		var res struct {
-			Data handlers.LoginResponseData `json:"data"`
+			Data auth.LoginResponseData `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = json.Unmarshal(bodyBytes, &res)
@@ -586,7 +586,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 
 		var updateRes struct {
-			Data handlers.UserDTO `json:"data"`
+			Data auth.UserDTO `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = json.Unmarshal(bodyBytes, &updateRes)
@@ -832,7 +832,7 @@ func TestRBACE2EFlow(t *testing.T) {
 	}
 
 	var loginData struct {
-		Data handlers.LoginResponseData `json:"data"`
+		Data auth.LoginResponseData `json:"data"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&loginData)
 	token := loginData.Data.AccessToken

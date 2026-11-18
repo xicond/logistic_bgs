@@ -1,5 +1,7 @@
 .PHONY: help init build-v1 build-v2 infra gateway deploy-blue deploy-green switch-green switch-blue switch-split rollback status stop-blue stop-green stop-all
 
+export DOCKER_CONTEXT ?= default
+
 help:
 	@echo "Logistic BGS - Blue/Green Docker Swarm Management"
 	@echo "  make init          - Initialize Docker Swarm & overlay network"

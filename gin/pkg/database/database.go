@@ -927,10 +927,8 @@ func (d *DBInstance) GetRolePermissions(ctx context.Context, roleName string) ([
 
 	var slugs []string
 	err := d.DB.WithContext(ctx).Table("permissions").
-		Joins("INNER JOIN role_permissions ON role_permissions.permission_id = permissions.id").
-		Joins("INNER JOIN roles ON roles.id = role_permissions.role_id").
-		Where("roles.name = ?", roleName).
-		Pluck("permissions.slug", &slugs).Error
+		Where("EXISTS (SELECT 1 FROM role_permissions WHERE role_permissions.permission_id = permissions.id AND EXISTS (SELECT 1 FROM roles WHERE roles.id = role_permissions.role_id AND roles.name = ?))", roleName).
+		Pluck("slug", &slugs).Error
 
 	if err != nil {
 		return nil, err
@@ -1103,6 +1101,7 @@ func runSchemaMigrations(db *gorm.DB) error {
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_address text`)
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_post_code varchar(32)`)
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_post_code varchar(32)`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS quotation_client_id bigint`)
 		} else {
 			if m.HasColumn(&models.Activity{}, "line_no") {
 				_ = m.DropColumn(&models.Activity{}, "line_no")
@@ -1111,6 +1110,11 @@ func runSchemaMigrations(db *gorm.DB) error {
 				_ = m.DropColumn(&models.Activity{}, "period")
 			}
 		}
+	}
+
+	// 6b. Clients: backfill bill_to_name with nama when empty
+	if m.HasTable(&models.Client{}) && m.HasColumn(&models.Client{}, "bill_to_name") {
+		db.Exec(`UPDATE clients SET bill_to_name = nama WHERE bill_to_name IS NULL OR TRIM(bill_to_name) = ''`)
 	}
 
 	// 7. QuotationRoutes: ensure origin_post_code and dest_post_code exist
@@ -1127,6 +1131,34 @@ func runSchemaMigrations(db *gorm.DB) error {
 			db.Exec(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS troyounce_rate numeric(15,4)`)
 			db.Exec(`UPDATE clients SET weight_type = 'troyounce' WHERE weight_type::text = 'tryounce'`)
 			db.Exec(`UPDATE clients SET troyounce_rate = 32.151 WHERE weight_type::text = 'troyounce' AND (troyounce_rate IS NULL OR troyounce_rate <= 0)`)
+		}
+	}
+
+	// 9. Invoices: ensure bill_to and bill_to_id exist, client_name is nullable, drop status
+	if m.HasTable(&models.Invoice{}) {
+		if db.Name() == "postgres" {
+			db.Exec(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS bill_to varchar(255)`)
+			db.Exec(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS bill_to_id bigint`)
+			db.Exec(`ALTER TABLE invoices ALTER COLUMN client_name DROP NOT NULL`)
+			db.Exec(`ALTER TABLE invoices DROP COLUMN IF EXISTS status`)
+			db.Exec(`CREATE INDEX IF NOT EXISTS idx_invoices_bill_to_id ON invoices(bill_to_id)`)
+			db.Exec(`
+				UPDATE invoices i 
+				SET bill_to_id = c.client_id 
+				FROM clients c 
+				WHERE i.bill_to_id IS NULL 
+				  AND (LOWER(TRIM(c.nama)) = LOWER(TRIM(i.bill_to)) OR LOWER(TRIM(c.bill_to_name)) = LOWER(TRIM(i.bill_to)))
+			`)
+		}
+	}
+
+	// 9b. InvoiceDetails: ensure quotation_id and quotation_route_id exist
+	if m.HasTable(&models.InvoiceDetail{}) {
+		if db.Name() == "postgres" {
+			db.Exec(`ALTER TABLE invoice_details ADD COLUMN IF NOT EXISTS quotation_id bigint`)
+			db.Exec(`ALTER TABLE invoice_details ADD COLUMN IF NOT EXISTS quotation_route_id bigint`)
+			db.Exec(`CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_id ON invoice_details(quotation_id)`)
+			db.Exec(`CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_route_id ON invoice_details(quotation_route_id)`)
 		}
 	}
 
@@ -1166,11 +1198,18 @@ RETURNS BOOLEAN AS $$
 DECLARE
     q VARCHAR := LOWER(TRIM(COALESCE(p_quotation_commodity, '')));
     a VARCHAR := LOWER(TRIM(COALESCE(p_activity_category, '')));
-    part TEXT;
+    q_part TEXT;
+    a_part TEXT;
+    q_arr TEXT[];
+    a_arr TEXT[];
+    is_q_bn BOOLEAN;
+    is_a_bn BOOLEAN;
 BEGIN
     IF q = '' OR a = '' THEN
         RETURN TRUE;
     END IF;
+
+    -- Generic Cargo check
     IF q IN ('valuable cargo', 'general cargo', 'general', 'cargo', 'all') OR 
        a IN ('valuable cargo', 'general cargo', 'general', 'cargo', 'all') THEN
         RETURN TRUE;
@@ -1181,26 +1220,61 @@ BEGIN
         RETURN TRUE;
     END IF;
 
-    -- Comma / Slash separated multiple commodities in quotation (e.g. 'Gold Bars, Gold Jewellery')
-    IF POSITION(',' IN q) > 0 THEN
-        FOREACH part IN ARRAY string_to_array(q, ',') LOOP
-            IF is_commodity_match(TRIM(part), a) THEN
-                RETURN TRUE;
-            END IF;
-        END LOOP;
-    END IF;
-    IF POSITION('/' IN q) > 0 THEN
-        FOREACH part IN ARRAY string_to_array(q, '/') LOOP
-            IF is_commodity_match(TRIM(part), a) THEN
-                RETURN TRUE;
-            END IF;
-        END LOOP;
-    END IF;
-
-    -- Bank Notes / Valas alias
+    -- Bank Notes / Valas alias for full string
     IF q IN ('valas', 'bank notes', 'bank note', 'cash') AND a IN ('valas', 'bank notes', 'bank note', 'cash') THEN
         RETURN TRUE;
     END IF;
+
+    -- Split quotation commodity and activity category by comma or semicolon
+    q_arr := string_to_array(REPLACE(q, ';', ','), ',');
+    a_arr := string_to_array(REPLACE(a, ';', ','), ',');
+
+    -- Check each quotation commodity part
+    FOREACH q_part IN ARRAY q_arr LOOP
+        q_part := TRIM(q_part);
+        IF q_part <> '' THEN
+            IF q_part = a THEN
+                RETURN TRUE;
+            END IF;
+
+            is_q_bn := q_part IN ('valas', 'bank notes', 'bank note', 'cash');
+            is_a_bn := a IN ('valas', 'bank notes', 'bank note', 'cash');
+            IF is_q_bn AND is_a_bn THEN
+                RETURN TRUE;
+            END IF;
+
+            -- If activity category also has multiple parts (or commas)
+            IF array_length(a_arr, 1) > 1 THEN
+                FOREACH a_part IN ARRAY a_arr LOOP
+                    a_part := TRIM(a_part);
+                    IF a_part <> '' THEN
+                        IF q_part = a_part THEN
+                            RETURN TRUE;
+                        END IF;
+                        IF is_q_bn AND a_part IN ('valas', 'bank notes', 'bank note', 'cash') THEN
+                            RETURN TRUE;
+                        END IF;
+                    END IF;
+                END LOOP;
+            END IF;
+
+            -- Check slash parts if not exact match (preserving 'bag / pouch')
+            IF POSITION('/' IN q_part) > 0 AND q_part <> 'bag / pouch' THEN
+                DECLARE
+                    sub_part TEXT;
+                BEGIN
+                    FOREACH sub_part IN ARRAY string_to_array(q_part, '/') LOOP
+                        sub_part := TRIM(sub_part);
+                        IF sub_part <> '' THEN
+                            IF sub_part = a OR (is_q_bn AND sub_part IN ('valas', 'bank notes', 'bank note', 'cash')) THEN
+                                RETURN TRUE;
+                            END IF;
+                        END IF;
+                    END LOOP;
+                END;
+            END IF;
+        END IF;
+    END LOOP;
 
     RETURN FALSE;
 END;
@@ -1294,7 +1368,7 @@ BEGIN
         matched.precedence_level    AS matched_precedence,
         matched.precedence_desc
     FROM activities a
-    LEFT JOIN clients c ON c.client_id = a.client_id AND c.deleted_at IS NULL
+    LEFT JOIN clients c ON c.client_id = a.quotation_client_id AND c.deleted_at IS NULL
     LEFT JOIN LATERAL (
         SELECT 
             qr.route_id,
@@ -1383,6 +1457,7 @@ BEGIN
         FROM quotation_routes qr
         JOIN quotations q ON q.quotation_id = qr.quotation_id AND q.deleted_at IS NULL
         WHERE qr.quotation_id = p_quotation_id
+          AND q.client_id = a.quotation_client_id
           AND qr.deleted_at IS NULL
           AND is_commodity_match(q.commodity, a.category)
           AND (
@@ -1819,6 +1894,30 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	}
 
 	// 10. Create or ensure inst_combine_type enum
+	cleanupInstCombineSQL := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_enum e 
+				JOIN pg_type t ON t.oid = e.enumtypid 
+				WHERE t.typname = 'inst_combine_type' AND e.enumlabel IN ('total_commodity_precedence', 'unique_trip')
+			) THEN
+				ALTER TYPE inst_combine_type RENAME TO inst_combine_type_old;
+				CREATE TYPE inst_combine_type AS ENUM ('split_flat', 'base_additional', 'unique_trip_commodity_precedence');
+				ALTER TABLE clients ALTER COLUMN inst_combine DROP DEFAULT;
+				ALTER TABLE clients ALTER COLUMN inst_combine TYPE inst_combine_type 
+					USING (
+						CASE 
+							WHEN inst_combine::text IN ('total_commodity_precedence', 'unique_trip', 'unique_trip_commodity_precedence') THEN 'unique_trip_commodity_precedence'::inst_combine_type
+							ELSE inst_combine::text::inst_combine_type 
+						END
+					);
+				DROP TYPE inst_combine_type_old;
+			END IF;
+		END$$;
+	`
+	_ = db.Exec(cleanupInstCombineSQL).Error
+
 	var instCombineVals []string
 	for _, ic := range models.AllInstCombineTypes {
 		instCombineVals = append(instCombineVals, fmt.Sprintf("'%s'", ic))
@@ -1859,6 +1958,8 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_activities_id_active ON activities (id DESC) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_activities_client_active ON activities (client) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_activities_client_id ON activities (client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_quotation_client_id ON activities (quotation_client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_bill_to1_active ON activities (bill_to1) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_activities_from ON activities (from_location)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_to ON activities (to_location)",
 		"CREATE INDEX IF NOT EXISTS idx_activities_or_number ON activities (or_number)",
@@ -1873,6 +1974,8 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_clients_nama ON clients (nama)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_nama_active ON clients (nama) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_clients_lower_nama_active ON clients (LOWER(nama)) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_bill_to_name ON clients (bill_to_name)",
+		"CREATE INDEX IF NOT EXISTS idx_clients_lower_bill_to_name_active ON clients (LOWER(bill_to_name)) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_clients_lower_npwp_active ON clients (LOWER(npwp)) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_clients_npwp ON clients (npwp)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_kurs ON clients (kurs)",
@@ -1934,10 +2037,13 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		// Invoices & Invoice Details
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_number_active ON invoices (invoice_number) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_invoices_client_id ON invoices (client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoices_bill_to ON invoices (bill_to)",
 		"CREATE INDEX IF NOT EXISTS idx_invoices_period ON invoices (period)",
 		"CREATE INDEX IF NOT EXISTS idx_invoices_deleted ON invoices (deleted_at)",
 		"CREATE INDEX IF NOT EXISTS idx_invoice_details_invoice_id ON invoice_details (invoice_id)",
 		"CREATE INDEX IF NOT EXISTS idx_invoice_details_activity_id ON invoice_details (activity_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_id ON invoice_details (quotation_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_route_id ON invoice_details (quotation_route_id)",
 		"CREATE INDEX IF NOT EXISTS idx_invoice_details_deleted ON invoice_details (deleted_at)",
 	}
 

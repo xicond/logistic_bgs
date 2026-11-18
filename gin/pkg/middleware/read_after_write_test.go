@@ -1,6 +1,7 @@
 package middleware_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -78,8 +79,8 @@ func TestReadAfterWriteMiddleware_PinnedUserRoutesToWriter(t *testing.T) {
 	})
 
 	// Pre-pin user 88
-	database.PinWriterForUser(nil, 88, 1*time.Second)
-	defer database.ClearWriterPinForUser(nil, 88)
+	database.PinWriterForUser(context.Background(), 88, 1*time.Second)
+	defer database.ClearWriterPinForUser(context.Background(), 88)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/quotations", nil)
 	req.Header.Set("X-User-Id", "88")

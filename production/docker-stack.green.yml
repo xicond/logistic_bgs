@@ -78,7 +78,7 @@ services:
         delay: 5s
         order: stop-first
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 5s
         max_attempts: 5
         window: 60s
@@ -94,7 +94,7 @@ services:
       interval: 20s
       timeout: 3s
       retries: 3
-      start_period: 10s
+      start_period: 30s
 
   # Green Auth FastHTTP Microservice (Ultra-fast Zero-Copy Token Validation)
   auth-fasthttp:
@@ -157,7 +157,7 @@ services:
         delay: 2s
         order: stop-first
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 5s
         max_attempts: 6
         window: 60s
@@ -173,7 +173,7 @@ services:
       interval: 10s
       timeout: 3s
       retries: 3
-      start_period: 5s
+      start_period: 30s
 
   # Green Server Microservice (Business Logic, Quotations, Proformas, Clients, RBAC)
   server:
@@ -244,7 +244,7 @@ services:
         delay: 5s
         order: stop-first
       restart_policy:
-        condition: on-failure
+        condition: any
         delay: 2s
         max_attempts: 5
         window: 60s
@@ -260,7 +260,7 @@ services:
       interval: 12s
       timeout: 3s
       retries: 3
-      start_period: 10s
+      start_period: 30s
 
   # Green Client Microservice (Vue 3 SPA & PWA via High-Performance Go FastHTTP)
   # client:
@@ -290,7 +290,7 @@ services:
   #       delay: 5s
   #       order: stop-first
   #     restart_policy:
-  #       condition: on-failure
+  #       condition: any
   #       delay: 5s
   #       max_attempts: 3
   #       window: 60s
@@ -306,7 +306,7 @@ services:
   #     interval: 10s
   #     timeout: 3s
   #     retries: 3
-  #     start_period: 5s
+  #     start_period: 30s
 
 secrets:
   jwt_access_private_pem:
