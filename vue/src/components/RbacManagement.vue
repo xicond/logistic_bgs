@@ -3,12 +3,6 @@
     <!-- Sub-tab Navigation -->
     <div class="glass-panel rbac-header-tabs">
       <el-radio-group v-model="activeSection" :size="isMobile ? 'default' : 'large'" class="section-switch">
-        <el-radio-button v-if="canAccessUserManagement" value="users">
-          <el-icon>
-            <User />
-          </el-icon>
-          <span>User Management</span>
-        </el-radio-button>
         <el-radio-button value="roles">
           <el-icon>
             <Management />
@@ -35,13 +29,6 @@
     <!-- ========================================== -->
     <div v-if="activeSection === 'roles'" class="section-content">
       <RoleManagement @roles-changed="onRolesChanged" />
-    </div>
-
-    <!-- ========================================== -->
-    <!-- SECTION 0: USER MANAGEMENT                 -->
-    <!-- ========================================== -->
-    <div v-if="activeSection === 'users' && canAccessUserManagement" class="section-content">
-      <UserManagement />
     </div>
 
     <!-- ========================================== -->
@@ -81,7 +68,9 @@
       <div class="glass-panel table-panel">
         <el-table v-loading="loadingRolePerms" :data="pagedRolePermissions" style="width: 100%"
           empty-text="No role-permission mappings found" class="custom-table">
-          <el-table-column v-if="!isMobile" type="index" :index="(i: number) => (rolePermPagination.page - 1) * rolePermPagination.limit + i + 1" label="No." width="60" align="center" />
+          <el-table-column v-if="!isMobile" type="index"
+            :index="(i: number) => (rolePermPagination.page - 1) * rolePermPagination.limit + i + 1" label="No."
+            width="60" align="center" />
           <el-table-column label="Role" min-width="160">
             <template #default="{ row }">
               <el-tag effect="dark" type="primary" round class="role-badge">
@@ -118,7 +107,8 @@
             </template>
           </el-table-column>
 
-          <el-table-column label="Action" width="100" align="center" :fixed="isDesktop ? 'right' : false">
+          <el-table-column v-if="canDelete('user_login')" label="Action" width="100" align="center"
+            :fixed="isDesktop ? 'right' : false">
             <template #default="{ row }">
               <el-popconfirm title="Revoke this permission from the role?" confirm-button-text="Revoke"
                 cancel-button-text="Cancel" confirm-button-type="danger"
@@ -137,19 +127,12 @@
 
         <!-- Pagination Footer -->
         <div class="pagination-footer">
-          <span class="total-text">Showing {{ pagedRolePermissions.length }} of {{ rolePermissions.length }} mappings</span>
-          <el-pagination
-            v-model:current-page="rolePermPagination.page"
-            v-model:page-size="rolePermPagination.limit"
-            :page-sizes="[10, 20, 50]"
-            :total="rolePermissions.length"
-            :layout="paginationLayout"
-            :small="!isDesktop"
-            :pager-count="isDesktop ? 7 : 5"
-            background
-            @size-change="handlePermSizeChange"
-            @current-change="handlePermPageChange"
-          />
+          <span class="total-text">Showing {{ pagedRolePermissions.length }} of {{ rolePermissions.length }}
+            mappings</span>
+          <el-pagination v-model:current-page="rolePermPagination.page" v-model:page-size="rolePermPagination.limit"
+            :page-sizes="[10, 20, 50]" :total="rolePermissions.length" :layout="paginationLayout" :small="!isDesktop"
+            :pager-count="isDesktop ? 7 : 5" background @size-change="handlePermSizeChange"
+            @current-change="handlePermPageChange" />
         </div>
       </div>
     </div>
@@ -227,7 +210,8 @@
             </template>
           </el-table-column>
 
-          <el-table-column label="Action" width="100" align="center" :fixed="isDesktop ? 'right' : false">
+          <el-table-column v-if="canDelete('user_login')" label="Action" width="100" align="center"
+            :fixed="isDesktop ? 'right' : false">
             <template #default="{ row }">
               <el-popconfirm title="Remove this role from the user?" confirm-button-text="Remove"
                 cancel-button-text="Cancel" confirm-button-type="danger"
@@ -371,10 +355,8 @@ import {
   Plus,
   Delete,
   Setting,
-  User,
   Management,
 } from '@element-plus/icons-vue'
-import UserManagement from '@/components/UserManagement.vue'
 import RoleManagement from '@/components/RoleManagement.vue'
 import { rbacService } from '@/services/rbac.service'
 import { userService } from '@/services/user.service'
@@ -384,17 +366,15 @@ import { useQuerySync } from '@/composables/useQuerySync'
 import type { Role, Permission, RolePermission, UserRole, UserItem } from '@/types/rbac'
 
 const { isMobile, isDesktop } = useResponsive()
-const { canAccessUserManagement } = usePermissions()
+const { canDelete } = usePermissions()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 
-const validSections = ['users', 'roles', 'role_permissions', 'user_roles'] as const
+const validSections = ['roles', 'role_permissions', 'user_roles'] as const
 type RbacSection = typeof validSections[number]
 
 const initialSection = getQueryString('section', '') as RbacSection
 const activeSection = ref<RbacSection>(
-  validSections.includes(initialSection)
-    ? (initialSection === 'users' && !canAccessUserManagement.value ? 'roles' : initialSection)
-    : (canAccessUserManagement.value ? 'users' : 'roles')
+  validSections.includes(initialSection) ? initialSection : 'roles'
 )
 
 const onRolesChanged = async () => {
@@ -430,7 +410,7 @@ const syncUrl = () => {
       perm_limit: activeSection.value === 'role_permissions' ? rolePermPagination.limit : undefined,
     },
     {
-      section: canAccessUserManagement.value ? 'users' : 'roles',
+      section: 'roles',
       perm_page: 1,
       perm_limit: 10,
     }

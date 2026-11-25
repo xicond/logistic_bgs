@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"logistic_bgs/pkg/config"
-	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/redis"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -162,31 +161,60 @@ type TokenPair struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
+// TokenUser represents any authenticated entity whose identity can be encoded into JWT claims.
+type TokenUser interface {
+	GetID() uint
+	GetUsername() string
+	GetRole() string
+}
+
+// UserInfo provides a lightweight concrete implementation of TokenUser for JWT token generation.
+type UserInfo struct {
+	ID       uint
+	Username string
+	Role     string
+}
+
+// GetID returns user identifier.
+func (u *UserInfo) GetID() uint {
+	return u.ID
+}
+
+// GetUsername returns user username.
+func (u *UserInfo) GetUsername() string {
+	return u.Username
+}
+
+// GetRole returns user role.
+func (u *UserInfo) GetRole() string {
+	return u.Role
+}
+
 // GenerateTokenPair creates and cryptographically signs a new pair of RS256 access and refresh tokens for a user,
 // and automatically caches the access token into Redis for low-latency session validation.
 //
 // Params:
-//   - user: *models.User representing the authenticated user to encode into token claims.
+//   - user: TokenUser representing the authenticated user to encode into token claims.
 //   - ctx (optional): context.Context for Redis caching operations.
 //
 // Returns:
 //   - *TokenPair: access and refresh tokens with expiration metadata.
 //   - error: cryptographic signing or key loading error if any.
-func (s *JWTService) GenerateTokenPair(user *models.User, ctx ...context.Context) (*TokenPair, error) {
+func (s *JWTService) GenerateTokenPair(user TokenUser, ctx ...context.Context) (*TokenPair, error) {
 	now := time.Now()
 	accessExpiry := now.Add(s.accessTTL)
 	refreshExpiry := now.Add(s.refreshTTL)
 
 	// Access Token
 	accessClaims := CustomClaims{
-		UserID:    user.ID,
-		Username:  user.Username,
-		Role:      user.Role,
+		UserID:    user.GetID(),
+		Username:  user.GetUsername(),
+		Role:      user.GetRole(),
 		TokenType: "access",
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        uuid.New().String(),
 			Issuer:    s.issuer,
-			Subject:   fmt.Sprintf("%d", user.ID),
+			Subject:   fmt.Sprintf("%d", user.GetID()),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(accessExpiry),
@@ -202,14 +230,14 @@ func (s *JWTService) GenerateTokenPair(user *models.User, ctx ...context.Context
 
 	// Refresh Token
 	refreshClaims := CustomClaims{
-		UserID:    user.ID,
-		Username:  user.Username,
-		Role:      user.Role,
+		UserID:    user.GetID(),
+		Username:  user.GetUsername(),
+		Role:      user.GetRole(),
 		TokenType: "refresh",
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        uuid.New().String(),
 			Issuer:    s.issuer,
-			Subject:   fmt.Sprintf("%d", user.ID),
+			Subject:   fmt.Sprintf("%d", user.GetID()),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(refreshExpiry),
@@ -229,9 +257,9 @@ func (s *JWTService) GenerateTokenPair(user *models.User, ctx ...context.Context
 		reqCtx = ctx[0]
 	}
 	cachedJwt := &redis.CachedJWT{
-		UserID:          user.ID,
-		Username:        user.Username,
-		Role:            user.Role,
+		UserID:          user.GetID(),
+		Username:        user.GetUsername(),
+		Role:            user.GetRole(),
 		IssuedAt:        now,
 		ExpiresAt:       accessExpiry,
 		LastValidatedAt: now,

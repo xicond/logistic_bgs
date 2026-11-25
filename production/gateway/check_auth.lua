@@ -14,9 +14,9 @@ core.register_action("check_auth", { "http-req" }, function(txn)
         return
     end
 
-    -- 2. Bypass public, ping, healthcheck, login, and refresh routes
+    -- 2. Bypass public, ping, probe, healthcheck, login, and refresh routes
     local path = txn.sf:path()
-    if path == "/api/ping" or path == "/ping" or path == "/gateway-healthz" or path == "/_check_auth" or path == "/api/v1/auth/login" or path == "/api/v1/auth/refresh" then
+    if path == "/api/ping" or path == "/ping" or path == "/api/probe" or path == "/probe" or path == "/gateway-healthz" or path == "/_check_auth" or path == "/api/v1/auth/login" or path == "/api/v1/auth/refresh" then
         txn:set_var("txn.auth_ok", true)
         return
     end
@@ -50,6 +50,18 @@ core.register_action("check_auth", { "http-req" }, function(txn)
     end
 
     -- 5. Non-blocking subrequest to FastHTTP microservice
+    local query = txn.sf:query()
+    local full_uri = path
+    if query and query ~= "" then
+        full_uri = path .. "?" .. query
+    end
+
+    local client_ip = txn.sf:req_hdr("x-forwarded-for")
+    if not client_ip or client_ip == "" then
+        client_ip = tostring(txn.sf:src())
+    end
+    local referer = txn.sf:req_hdr("referer") or ""
+
     local hc = core.httpclient()
     local ok, res = pcall(function()
         return hc:get{
@@ -57,7 +69,9 @@ core.register_action("check_auth", { "http-req" }, function(txn)
             headers = {
                 ["authorization"] = { auth },
                 ["x-original-method"] = { method },
-                ["x-original-uri"] = { path }
+                ["x-original-uri"] = { full_uri },
+                ["x-forwarded-for"] = { client_ip },
+                ["referer"] = { referer }
             }
         }
     end)

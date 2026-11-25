@@ -63,7 +63,7 @@ func (c *EmiratesCrawler) Crawl(ctx context.Context, awb string) (float64, error
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("Emirates SkyCargo API returned status %d: %s", resp.StatusCode, string(body))
+		return 0, fmt.Errorf("crawl Emirates SkyCargo API returned status %d: %s", resp.StatusCode, string(body))
 	}
 
 	var rawData map[string]interface{}

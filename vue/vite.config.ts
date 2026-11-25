@@ -59,7 +59,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api/, /^\/ping/],
+        navigateFallbackDenylist: [/^\/api/, /^\/ping/, /^\/probe/],
         runtimeCaching: [
           {
             urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
@@ -153,6 +153,11 @@ export default defineConfig({
         timeout: 120000,
       },
       '/ping': {
+        target: process.env.VITE_BACKEND_URL || 'http://api:8080',
+        changeOrigin: true,
+        agent: keepAliveAgent,
+      },
+      '/probe': {
         target: process.env.VITE_BACKEND_URL || 'http://api:8080',
         changeOrigin: true,
         agent: keepAliveAgent,

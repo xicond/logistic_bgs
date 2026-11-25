@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"logistic_bgs/pkg/config"
-	"logistic_bgs/pkg/models"
 
 	"github.com/sony/gobreaker"
 	"github.com/stretchr/testify/assert"
@@ -74,10 +73,11 @@ func TestCircuitBreaker_QueriesWorkInClosedState(t *testing.T) {
 
 	dbInstance, err := Connect(cfg)
 	require.NoError(t, err)
+	require.NoError(t, dbInstance.AutoMigrate(&testUser{}))
 	db := dbInstance.DB
 
 	// 1. Create
-	user := models.User{
+	user := testUser{
 		Username: "cb_user_1",
 		FullName: "CB User 1",
 		Role:     "staff",
@@ -88,7 +88,7 @@ func TestCircuitBreaker_QueriesWorkInClosedState(t *testing.T) {
 	assert.NotZero(t, user.ID)
 
 	// 2. Query / Find
-	var fetchedUser models.User
+	var fetchedUser testUser
 	err = db.Where("username = ?", "cb_user_1").First(&fetchedUser).Error
 	assert.NoError(t, err)
 	assert.Equal(t, "CB User 1", fetchedUser.FullName)
@@ -106,7 +106,7 @@ func TestCircuitBreaker_QueriesWorkInClosedState(t *testing.T) {
 
 	// 5. Transaction
 	err = db.Transaction(func(tx *gorm.DB) error {
-		u := models.User{
+		u := testUser{
 			Username: "cb_tx_user",
 			FullName: "CB Tx User",
 			Role:     "staff",
@@ -117,7 +117,7 @@ func TestCircuitBreaker_QueriesWorkInClosedState(t *testing.T) {
 	assert.NoError(t, err)
 
 	// 6. Delete
-	err = db.Where("username = ?", "cb_user_1").Delete(&models.User{}).Error
+	err = db.Where("username = ?", "cb_user_1").Delete(&testUser{}).Error
 	assert.NoError(t, err)
 
 	// State should still be closed and operational
@@ -152,6 +152,7 @@ func TestCircuitBreaker_TripsOnFailuresAndBlocksQueries(t *testing.T) {
 
 	dbInstance, err := Connect(cfg)
 	require.NoError(t, err)
+	require.NoError(t, dbInstance.AutoMigrate(&testUser{}))
 	db := dbInstance.DB
 
 	// Trigger 3 simulated failures to trip the circuit breaker
@@ -164,18 +165,18 @@ func TestCircuitBreaker_TripsOnFailuresAndBlocksQueries(t *testing.T) {
 	assert.Equal(t, gobreaker.StateOpen, testCB.State())
 
 	// When breaker is Open, queries must immediately fail with ErrOpenState
-	var users []models.User
+	var users []testUser
 	queryErr := db.Find(&users).Error
 	assert.ErrorIs(t, queryErr, gobreaker.ErrOpenState)
 
-	createErr := db.Create(&models.User{Username: "blocked"}).Error
+	createErr := db.Create(&testUser{Username: "blocked"}).Error
 	assert.ErrorIs(t, createErr, gobreaker.ErrOpenState)
 
 	execErr := db.Exec("DELETE FROM users").Error
 	assert.ErrorIs(t, execErr, gobreaker.ErrOpenState)
 
 	txErr := db.Transaction(func(tx *gorm.DB) error {
-		return tx.Create(&models.User{Username: "tx_blocked"}).Error
+		return tx.Create(&testUser{Username: "tx_blocked"}).Error
 	})
 	assert.ErrorIs(t, txErr, gobreaker.ErrOpenState)
 
@@ -185,7 +186,7 @@ func TestCircuitBreaker_TripsOnFailuresAndBlocksQueries(t *testing.T) {
 
 	// Successful query in half-open should close the breaker
 	var count int64
-	err = db.Model(&models.User{}).Count(&count).Error
+	err = db.Model(&testUser{}).Count(&count).Error
 	assert.NoError(t, err)
 	assert.Equal(t, gobreaker.StateClosed, testCB.State())
 }

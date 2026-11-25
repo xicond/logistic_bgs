@@ -8,8 +8,14 @@ ARG3="${3:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-# Ensure cluster & network exist
-"${SCRIPT_DIR}/init-swarm.sh"
+CLI_DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-}"
+CLI_STACK_NAME_INFRA="${STACK_NAME_INFRA:-}"
+CLI_SWARM_NETWORK="${SWARM_NETWORK:-}"
+CLI_DB_EXPOSE_PORT="${DB_EXPOSE_PORT:-}"
+CLI_LOKI_PORT="${LOKI_PORT:-}"
+CLI_ASYNCQMON_EXPOSE_PORT="${ASYNCQMON_EXPOSE_PORT:-}"
+CLI_REPLICAS_LOKI="${REPLICAS_LOKI:-}"
+CLI_REPLICAS_WORKER="${REPLICAS_WORKER:-}"
 
 # Load environment configuration (.env first, then .env.example fallback)
 if [[ -f "${PROD_DIR}/.env" ]]; then
@@ -23,6 +29,30 @@ elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   source "${PROD_DIR}/.env.example"
   set +a
 fi
+
+if [[ -n "${CLI_DEPLOY_CONTEXT}" ]]; then
+  DEPLOY_CONTEXT="${CLI_DEPLOY_CONTEXT}"
+fi
+DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-default}"
+export DOCKER_CONTEXT="${DEPLOY_CONTEXT}"
+
+[[ -n "${CLI_STACK_NAME_INFRA}" ]] && export STACK_NAME_INFRA="${CLI_STACK_NAME_INFRA}"
+[[ -n "${CLI_SWARM_NETWORK}" ]] && export SWARM_NETWORK="${CLI_SWARM_NETWORK}"
+[[ -n "${CLI_DB_EXPOSE_PORT}" ]] && export DB_EXPOSE_PORT="${CLI_DB_EXPOSE_PORT}"
+[[ -n "${CLI_LOKI_PORT}" ]] && export LOKI_PORT="${CLI_LOKI_PORT}"
+[[ -n "${CLI_ASYNCQMON_EXPOSE_PORT}" ]] && export ASYNCQMON_EXPOSE_PORT="${CLI_ASYNCQMON_EXPOSE_PORT}"
+[[ -n "${CLI_REPLICAS_LOKI}" ]] && export REPLICAS_LOKI="${CLI_REPLICAS_LOKI}"
+[[ -n "${CLI_REPLICAS_WORKER}" ]] && export REPLICAS_WORKER="${CLI_REPLICAS_WORKER}"
+
+if ! docker context inspect "${DEPLOY_CONTEXT}" >/dev/null 2>&1; then
+  echo "==> Error: Docker context '${DEPLOY_CONTEXT}' not found."
+  echo "==> Available contexts:"
+  docker context ls
+  exit 1
+fi
+
+# Ensure cluster & network exist
+"${SCRIPT_DIR}/init-swarm.sh"
 
 STACK_NAME="${STACK_NAME_INFRA:-bgs_infra}"
 
@@ -64,6 +94,7 @@ if [[ "${SERVICE}" == "worker" ]]; then
 
   echo "=========================================================="
   echo "Deploying Single Infra Service [worker]"
+  echo "Docker Context: ${DEPLOY_CONTEXT}"
   echo "Stack Name:     ${STACK_NAME}"
   echo "Swarm Service:  ${SWARM_SVC}"
   echo "Target Image:   ${TARGET_IMAGE}"
@@ -92,6 +123,7 @@ fi
 
 echo "=========================================================="
 echo "Deploying Infrastructure Stack (${STACK_NAME})..."
+echo "Docker Context: ${DEPLOY_CONTEXT}"
 echo "Postgres Port:  ${DB_EXPOSE_PORT} (Published: ${DB_EXPOSE_PORT}->5432)"
 echo "Worker Image:   ${TARGET_REGISTRY}/worker:${TARGET_VERSION}"
 echo "=========================================================="
@@ -140,7 +172,10 @@ fi
 
 # Secure Loki port: Block external / intranet access while allowing localhost/internal
 TARGET_LOKI_PORT="${LOKI_PORT:-3100}"
-EXT_IFACE=$(ip route show default 2>/dev/null | awk '/default/ {print $5}' | head -n1)
+EXT_IFACE=""
+if command -v ip >/dev/null 2>&1; then
+  EXT_IFACE=$(ip route show default 2>/dev/null | awk '/default/ {print $5}' | head -n1 || echo "")
+fi
 EXT_IFACE="${EXT_IFACE:-eth0}"
 
 if command -v iptables >/dev/null 2>&1; then

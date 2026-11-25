@@ -3,13 +3,13 @@ package main
 import (
 	"net/http/pprof"
 
+	"logistic_bgs/apps/server/handlers"
+	"logistic_bgs/apps/server/models"
+	"logistic_bgs/apps/server/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/handlers"
 	"logistic_bgs/pkg/middleware"
-	"logistic_bgs/pkg/models"
 	v1 "logistic_bgs/pkg/proto/v1"
-	"logistic_bgs/pkg/services"
 
 	"github.com/gin-gonic/gin"
 	"github.com/redis/go-redis/v9"
@@ -53,6 +53,9 @@ func SetupRouter(
 	commodityService := services.NewCommodityService(dbInstance)
 	commodityHandler := handlers.NewCommodityHandler(commodityService)
 
+	chargeNameService := services.NewChargeNameService(dbInstance)
+	chargeNameHandler := handlers.NewChargeNameHandler(chargeNameService)
+
 	basePath := ""
 	if cfg != nil {
 		basePath = cfg.GetBasePath()
@@ -63,7 +66,7 @@ func SetupRouter(
 	baseGroup.GET("/ping", handlers.Ping)
 
 	apiV1 := baseGroup.Group("/v1")
-	registerV1Routes(apiV1, dbInstance, authClient, clientHandler, activityHandler, quotationHandler, proformaHandler, invoiceHandler, commodityHandler)
+	registerV1Routes(apiV1, dbInstance, authClient, clientHandler, activityHandler, quotationHandler, proformaHandler, invoiceHandler, commodityHandler, chargeNameHandler)
 
 	// Development profiling with go tool pprof
 	if cfg != nil && cfg.AppEnv != "production" {
@@ -84,6 +87,7 @@ func registerV1Routes(
 	proformaHandler *handlers.ProformaHandler,
 	invoiceHandler *handlers.InvoiceHandler,
 	commodityHandler *handlers.CommodityHandler,
+	chargeNameHandler *handlers.ChargeNameHandler,
 ) {
 	// Protected commodity lookup endpoints for dropdowns
 	commodityGroup := apiV1.Group("/commodities")
@@ -91,6 +95,23 @@ func registerV1Routes(
 	{
 		commodityGroup.GET("", commodityHandler.List)
 		commodityGroup.GET("/lookup", commodityHandler.List)
+	}
+
+	// Protected charge names lookup endpoints for dropdowns
+	chargeNamesGroup := apiV1.Group("/charge-names")
+	chargeNamesGroup.Use(middleware.AuthMiddleware(authClient))
+	{
+		chargeNamesGroup.GET("", chargeNameHandler.List)
+		chargeNamesGroup.GET("/lookup", chargeNameHandler.List)
+		chargeNamesGroup.POST("", chargeNameHandler.Create)
+	}
+
+	chargeNamesUnderscore := apiV1.Group("/charge_names")
+	chargeNamesUnderscore.Use(middleware.AuthMiddleware(authClient))
+	{
+		chargeNamesUnderscore.GET("", chargeNameHandler.List)
+		chargeNamesUnderscore.GET("/lookup", chargeNameHandler.List)
+		chargeNamesUnderscore.POST("", chargeNameHandler.Create)
 	}
 	// Protected client CRUD endpoints
 	clientGroup := apiV1.Group("/clients")

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"logistic_bgs/pkg/config"
-	"logistic_bgs/pkg/models"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -26,11 +25,13 @@ func TestDBResolver_AllowWithoutReplication(t *testing.T) {
 
 	inst, err := Connect(cfg)
 	require.NoError(t, err)
+	_ = inst.AutoMigrate(&testUser{})
 	require.NotNil(t, inst)
+	_ = inst.AutoMigrate(&testUser{})
 	require.NotNil(t, inst.DB)
 
 	// 1. Create a user (Writer)
-	user := models.User{
+	user := testUser{
 		Username: "no_rep_user",
 		FullName: "No Replica User",
 		Role:     "staff",
@@ -41,20 +42,20 @@ func TestDBResolver_AllowWithoutReplication(t *testing.T) {
 	assert.NotZero(t, user.ID)
 
 	// 2. Read user (Routes smoothly to fallback primary replica)
-	var found models.User
+	var found testUser
 	err = inst.DB.Where("username = ?", "no_rep_user").First(&found).Error
 	assert.NoError(t, err)
 	assert.Equal(t, "No Replica User", found.FullName)
 
 	// 3. Read with explicit Write clause
-	var foundWriter models.User
+	var foundWriter testUser
 	err = inst.UseWriter(inst.DB).Where("username = ?", "no_rep_user").First(&foundWriter).Error
 	assert.NoError(t, err)
 	assert.Equal(t, "No Replica User", foundWriter.FullName)
 
 	// 4. ReadDB / WriteDB helpers
 	ctx := context.Background()
-	var foundReadDB models.User
+	var foundReadDB testUser
 	err = inst.ReadDB(ctx).Where("username = ?", "no_rep_user").First(&foundReadDB).Error
 	assert.NoError(t, err)
 	assert.Equal(t, "No Replica User", foundReadDB.FullName)
@@ -74,10 +75,12 @@ func TestDBResolver_ConfiguredReplicas(t *testing.T) {
 
 	inst, err := Connect(cfg)
 	require.NoError(t, err)
+	_ = inst.AutoMigrate(&testUser{})
 	require.NotNil(t, inst)
+	_ = inst.AutoMigrate(&testUser{})
 
 	// The primary has the migrations and tables
-	user := models.User{
+	user := testUser{
 		Username: "multi_user",
 		FullName: "Multi Replica User",
 		Role:     "staff",
@@ -87,7 +90,7 @@ func TestDBResolver_ConfiguredReplicas(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Querying primary via WriteDB works
-	var found models.User
+	var found testUser
 	err = inst.WriteDB(context.Background()).Where("username = ?", "multi_user").First(&found).Error
 	assert.NoError(t, err)
 	assert.Equal(t, "Multi Replica User", found.FullName)
@@ -102,6 +105,7 @@ func TestDBResolver_ReadAfterWrite_InRequestAutoTracking(t *testing.T) {
 
 	inst, err := Connect(cfg)
 	require.NoError(t, err)
+	_ = inst.AutoMigrate(&testUser{})
 
 	// Create a request-scoped context with WriteTracker
 	ctx := WithReadAfterWriteTracker(context.Background())
@@ -111,13 +115,13 @@ func TestDBResolver_ReadAfterWrite_InRequestAutoTracking(t *testing.T) {
 	assert.False(t, ShouldRouteToWriter(ctx))
 
 	// Initial Read before any mutation
-	var users []models.User
+	var users []testUser
 	err = inst.DB.WithContext(ctx).Find(&users).Error
 	assert.NoError(t, err)
 	assert.False(t, tracker.HasWritten())
 
 	// Mutation: Create
-	newUser := models.User{
+	newUser := testUser{
 		Username: "raw_track_user",
 		FullName: "RAW Track",
 		Role:     "staff",
@@ -131,7 +135,7 @@ func TestDBResolver_ReadAfterWrite_InRequestAutoTracking(t *testing.T) {
 	assert.True(t, ShouldRouteToWriter(ctx))
 
 	// Subsequent Read in same context routes to Writer automatically
-	var found models.User
+	var found testUser
 	tx := inst.DB.WithContext(ctx).Where("username = ?", "raw_track_user").First(&found)
 	assert.NoError(t, tx.Error)
 	assert.Equal(t, "RAW Track", found.FullName)
@@ -147,11 +151,12 @@ func TestDBResolver_ReadAfterWrite_ExplicitWithWriter(t *testing.T) {
 
 	inst, err := Connect(cfg)
 	require.NoError(t, err)
+	_ = inst.AutoMigrate(&testUser{})
 
 	ctxWriter := WithWriter(context.Background())
 	assert.True(t, ShouldRouteToWriter(ctxWriter))
 
-	var users []models.User
+	var users []testUser
 	tx := inst.DB.WithContext(ctxWriter).Find(&users)
 	assert.NoError(t, tx.Error)
 	mode := tx.Statement.Context.Value(dbresolver.ResolverModeKey("dbresolver:resolver_mode_key"))
@@ -191,16 +196,17 @@ func TestDBResolver_ReadAfterTransaction_AutoTracking(t *testing.T) {
 
 	inst, err := Connect(cfg)
 	require.NoError(t, err)
+	_ = inst.AutoMigrate(&testUser{})
 
 	ctx := WithReadAfterWriteTracker(context.Background())
 	tracker := WriteTrackerFromContext(ctx)
 	require.NotNil(t, tracker)
 	assert.False(t, tracker.HasWritten())
 
-	var user models.User
+	var user testUser
 	// Perform transaction with Create
 	err = inst.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		u := models.User{
+		u := testUser{
 			Username: "tx_user",
 			FullName: "Tx User",
 			Role:     "staff",
@@ -219,7 +225,7 @@ func TestDBResolver_ReadAfterTransaction_AutoTracking(t *testing.T) {
 	assert.True(t, ShouldRouteToWriter(ctx))
 
 	// Subsequent Read outside transaction (e.g. s.GetByID(ctx, user.ID))
-	var fetched models.User
+	var fetched testUser
 	queryTx := inst.DB.WithContext(ctx).First(&fetched, user.ID)
 	assert.NoError(t, queryTx.Error)
 	assert.Equal(t, "Tx User", fetched.FullName)
@@ -279,5 +285,7 @@ func TestDBResolver_PerReplicaMaxOpenConns(t *testing.T) {
 
 	inst, err := Connect(cfg)
 	require.NoError(t, err)
+	_ = inst.AutoMigrate(&testUser{})
 	require.NotNil(t, inst)
+	_ = inst.AutoMigrate(&testUser{})
 }

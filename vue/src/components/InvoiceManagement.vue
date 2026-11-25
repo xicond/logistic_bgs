@@ -919,6 +919,7 @@
               <!-- Document Header (Brand & Reference) -->
               <div class="doc-header">
                 <div class="doc-brand">
+                  <BrandLogo :size="44" :adaptive="false" color="#1e3a8a" :glow="false" class="doc-logo" />
                   <div class="brand-badge-box">
                     <span class="brinks-logo-text">BRINKS</span>
                     <span class="sub-brand">Secure Logistics. Worldwide.</span>
@@ -1710,6 +1711,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, nextTick, onMounted } from 'vue'
+import BrandLogo from '@/components/BrandLogo.vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Tickets,
@@ -2809,10 +2811,25 @@ onMounted(() => {
 .doc-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   padding-bottom: 16px;
   border-bottom: 2px solid #1e3a8a;
   margin-bottom: 18px;
+}
+
+.doc-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-badge-box {
+  display: flex;
+  flex-direction: column;
+}
+
+.doc-logo {
+  flex-shrink: 0;
 }
 
 .brinks-logo-text {
@@ -3384,6 +3401,12 @@ html.dark .insurance-modal-table td {
     border: none !important;
     background: #ffffff !important;
     color: #000000 !important;
+  }
+
+  .doc-logo,
+  .doc-logo svg {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   .doc-table-wrapper {

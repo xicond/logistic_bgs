@@ -8,7 +8,7 @@
           </el-icon>
         </div>
         <h2>API Gateway Health Check</h2>
-        <p>Public probe testing the Gin Gonic <code>GET /ping</code> endpoint</p>
+        <p>Public probe testing the Gin Gonic <code>GET /api/probe</code> endpoint</p>
       </div>
 
       <div class="status-display" :class="{ success: isSuccess }">

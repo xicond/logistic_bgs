@@ -3,6 +3,10 @@ auth_enabled: false
 server:
   http_listen_port: 3100
   grpc_listen_port: 9096
+  log_level: warn
+
+analytics:
+  reporting_enabled: false      # Disable background analytics reporting
 
 common:
   instance_addr: 127.0.0.1
@@ -24,14 +28,21 @@ ingester:
         store: inmemory
       replication_factor: 1
     final_sleep: 0s
-  # Write-Ahead Log (WAL) ensures unwritten memory chunks survive crashes and restarts
+  # Disable WAL ring buffer to eliminate idle memory pre-allocation
   wal:
-    enabled: true
-    dir: /loki/wal
-    checkpoint_duration: 5m
-    flush_on_shutdown: true  # Flushes all memory chunks to persistent disk upon SIGTERM
-  chunk_idle_period: 2m      # Flushes inactive streams faster
-  max_chunk_age: 1h          # Forces flush of older chunks
+    enabled: false
+  chunk_idle_period: 30s        # Flush inactive streams
+  max_chunk_age: 10m            # Flush chunks every 10m
+  chunk_target_size: 131072     # Lean chunk target 128KB (avoids micro-compression CPU churn)
+  chunk_retain_period: 0s       # Immediately release memory after disk flush
+  concurrent_flushes: 2         # Balanced flush concurrency
+
+compactor:
+  working_directory: /loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  delete_request_store: filesystem
 
 schema_config:
   configs:
@@ -42,6 +53,12 @@ schema_config:
       index:
         prefix: index_
         period: 24h
+
 limits_config:
   reject_old_samples: true
   reject_old_samples_max_age: 168h
+  retention_period: 72h         # Retain logs for 3 days
+  max_query_parallelism: 1      # Minimal query concurrency
+  max_entries_limit_per_query: 1000
+  ingestion_rate_mb: 1
+  ingestion_burst_size_mb: 2

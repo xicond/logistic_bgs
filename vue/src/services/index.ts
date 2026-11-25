@@ -8,3 +8,5 @@ export { rbacService } from './rbac.service'
 export { userService } from './user.service'
 export { activityService } from './activity.service'
 export { commodityService } from './commodity.service'
+export { chargeNameService } from './chargeName.service'
+

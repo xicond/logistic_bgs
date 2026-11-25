@@ -81,7 +81,7 @@ func (c *GarudaCrawler) Crawl(ctx context.Context, awb string) (float64, error) 
 
 	if resp.StatusCode != http.StatusOK {
 		respBytes, _ := io.ReadAll(resp.Body)
-		return 0, fmt.Errorf("Garuda Indonesia API returned status %d: %s", resp.StatusCode, string(respBytes))
+		return 0, fmt.Errorf("crawl Garuda Indonesia API returned status %d: %s", resp.StatusCode, string(respBytes))
 	}
 
 	bodyBytes, err := io.ReadAll(resp.Body)

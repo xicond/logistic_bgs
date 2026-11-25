@@ -4554,6 +4554,167 @@
 					]
 				}
 			]
+		},
+		{
+			"name": "Charge Names Lookup",
+			"item": [
+				{
+					"name": "[GET] List Charge Names (Dropdown Lookup)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 200 OK', function () {",
+									"    pm.response.to.have.status(200);",
+									"});",
+									"pm.test('Response contains success and charge_names array', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data).to.be.an('array');",
+									"    pm.expect(jsonData.data.length).to.be.at.least(1);",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/charge-names",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"charge-names"
+							]
+						},
+						"description": "Retrieves list of active charge names alphabetically sorted for dropdown selection with allow-create."
+					},
+					"response": [
+						{
+							"name": "200 OK - Charge Names Retrieved",
+							"status": "OK",
+							"code": 200,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Charge names retrieved successfully\",\n    \"data\": [\n        {\n            \"id\": 1,\n            \"nama\": \"ADD COST\",\n            \"created_at\": \"2026-11-20T11:03:17.000Z\",\n            \"modified_at\": \"2026-11-20T11:03:17.000Z\"\n        },\n        {\n            \"id\": 2,\n            \"nama\": \"Additional Charge\",\n            \"created_at\": \"2026-11-20T11:03:17.000Z\",\n            \"modified_at\": \"2026-11-20T11:03:17.000Z\"\n        },\n        {\n            \"id\": 7,\n            \"nama\": \"Airfreight\",\n            \"created_at\": \"2026-11-20T11:03:17.000Z\",\n            \"modified_at\": \"2026-11-20T11:03:17.000Z\"\n        },\n        {\n            \"id\": 8,\n            \"nama\": \"Base Charge\",\n            \"created_at\": \"2026-11-20T11:03:17.000Z\",\n            \"modified_at\": \"2026-11-20T11:03:17.000Z\"\n        }\n    ]\n}"
+						}
+					]
+				},
+				{
+					"name": "[POST] Create Charge Name",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status code is 201 Created', function () {",
+									"    pm.response.to.have.status(201);",
+									"});",
+									"pm.test('Response contains created charge name data', function () {",
+									"    var jsonData = pm.response.json();",
+									"    pm.expect(jsonData.success).to.be.true;",
+									"    pm.expect(jsonData.data.nama).to.eql('Terminal Security Fee');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "bearer",
+							"bearer": [
+								{
+									"key": "token",
+									"value": "{{accessToken}}",
+									"type": "string"
+								}
+							]
+						},
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"nama\": \"Terminal Security Fee\"\n}"
+						},
+						"url": {
+							"raw": "{{baseUrl}}/api/v1/charge-names",
+							"host": [
+								"{{baseUrl}}"
+							],
+							"path": [
+								"api",
+								"v1",
+								"charge-names"
+							]
+						},
+						"description": "Creates a new charge name record if it does not already exist."
+					},
+					"response": [
+						{
+							"name": "201 Created - Charge Name Created Successfully",
+							"status": "Created",
+							"code": 201,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": true,\n    \"message\": \"Charge name created successfully\",\n    \"data\": {\n        \"id\": 19,\n        \"nama\": \"Terminal Security Fee\",\n        \"created_at\": \"2026-11-20T11:03:17.000Z\",\n        \"modified_at\": \"2026-11-20T11:03:17.000Z\"\n    }\n}"
+						},
+						{
+							"name": "400 Bad Request - Missing Name",
+							"status": "Bad Request",
+							"code": 400,
+							"_postman_previewlanguage": "json",
+							"header": [
+								{
+									"key": "Content-Type",
+									"value": "application/json; charset=utf-8"
+								}
+							],
+							"body": "{\n    \"success\": false,\n    \"message\": \"Charge name cannot be empty\"\n}"
+						}
+					]
+				}
+			]
 		}
 	]
 }

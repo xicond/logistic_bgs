@@ -19,6 +19,35 @@ fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+CLI_DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-}"
+
+# Load environment configuration (.env first, then .env.example fallback)
+if [[ -f "${PROD_DIR}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env"
+  set +a
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.example"
+  set +a
+fi
+
+if [[ -n "${CLI_DEPLOY_CONTEXT}" ]]; then
+  DEPLOY_CONTEXT="${CLI_DEPLOY_CONTEXT}"
+fi
+DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-default}"
+export DOCKER_CONTEXT="${DEPLOY_CONTEXT}"
+
+if ! docker context inspect "${DEPLOY_CONTEXT}" >/dev/null 2>&1; then
+  echo "==> Error: Docker context '${DEPLOY_CONTEXT}' not found."
+  echo "==> Available contexts:"
+  docker context ls
+  exit 1
+fi
+
 MAPS_DIR="${PROD_DIR}/gateway/maps"
 mkdir -p "${MAPS_DIR}"
 
@@ -31,6 +60,7 @@ if [[ "${TARGET_POOL}" == "split" ]]; then
 else
   echo "Switching Active Gateway Traffic Pool to: [${TARGET_POOL^^}]"
 fi
+echo "Docker Context: ${DEPLOY_CONTEXT}"
 echo "=========================================================="
 
 if [[ "${TARGET_POOL}" == "split" ]]; then
@@ -79,19 +109,6 @@ EOF
 fi
 
 echo "==> Updated active_pool.map and canary.map successfully."
-
-# Load environment configuration (.env first, then .env.example fallback)
-if [[ -f "${PROD_DIR}/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env"
-  set +a
-elif [[ -f "${PROD_DIR}/.env.example" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.example"
-  set +a
-fi
 
 STACK_NAME_GATEWAY="${STACK_NAME_GATEWAY:-bgs_gateway}"
 GATEWAY_SVC="${STACK_NAME_GATEWAY}_gateway"

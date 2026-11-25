@@ -5,13 +5,15 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
+	"log"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/models"
+	"logistic_bgs/apps/auth/models"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/valyala/fasthttp"
@@ -273,6 +275,7 @@ func TestAuthFastHTTPServer_PermissionValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to initialize test DB: %v", err)
 	}
+	_ = dbInstance.AutoMigrate(&models.User{}, &models.Role{}, &models.Permission{}, &models.UserRole{}, &models.RolePermission{})
 
 	fastCfg := &Config{
 		Port:            "8082",
@@ -392,6 +395,127 @@ func TestAuthFastHTTPServer_PermissionValidation(t *testing.T) {
 		serverNoDB.HandleRequest(ctx)
 		if ctx.Response.StatusCode() != fasthttp.StatusServiceUnavailable {
 			t.Fatalf("expected 503 Service Unavailable when DB is disconnected, got %d: %s", ctx.Response.StatusCode(), string(ctx.Response.Body()))
+		}
+	})
+}
+
+func TestAuthFastHTTPServer_LogOn401Or403(t *testing.T) {
+	privKey, pubKey := generateTestRSAKey(t)
+	cfg := config.LoadTestConfig()
+	if cfg.DBDriver == "sqlite" {
+		cfg.DBName = filepath.Join(t.TempDir(), "auth_log_test.db")
+	}
+
+	dbInstance, err := database.Connect(cfg)
+	if err != nil {
+		t.Fatalf("failed to connect to test db: %v", err)
+	}
+	_ = dbInstance.AutoMigrate(&models.User{}, &models.Role{}, &models.Permission{}, &models.UserRole{}, &models.RolePermission{})
+
+	// Seed user with role "staff" and only "client:read" permission
+	u := models.User{Username: "log_user", FullName: "Log User", Role: "staff", IsActive: true}
+	_ = u.SetPassword("password")
+	dbInstance.DB.Create(&u)
+
+	r := models.Role{Name: "staff"}
+	dbInstance.DB.FirstOrCreate(&r, models.Role{Name: "staff"})
+	dbInstance.DB.Create(&models.UserRole{UserID: u.ID, RoleID: r.ID})
+
+	var p models.Permission
+	if err := dbInstance.DB.Where("slug = ?", "client:read").First(&p).Error; err != nil {
+		p = models.Permission{Resource: "client", Action: "read", Slug: "client:read"}
+		dbInstance.DB.Create(&p)
+	}
+	dbInstance.DB.Create(&models.RolePermission{RoleID: r.ID, PermissionID: p.ID})
+
+	fastCfg := &Config{
+		Port:            "8082",
+		AppEnv:          "test",
+		ParsedPublicKey: pubKey,
+	}
+	server := NewAuthFastHTTPServer(fastCfg, dbInstance)
+
+	t.Run("Valid token with missing permission logs [INFO] time ip status url_plus_query referer", func(t *testing.T) {
+		token := createTestToken(t, privKey, u.ID, u.Username, u.Role, "access", 1*time.Hour)
+
+		var buf strings.Builder
+		origLogOut := log.Writer()
+		log.SetOutput(&buf)
+		defer log.SetOutput(origLogOut)
+
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/_check_auth")
+		ctx.Request.Header.Set("Authorization", "Bearer "+token)
+		ctx.Request.Header.Set("X-Original-Method", "POST")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/quotations?type=import&format=xls")
+		ctx.Request.Header.Set("X-Forwarded-For", "10.228.72.4, 192.168.1.1")
+		ctx.Request.Header.Set("Referer", "https://erp.bgs.com/quotations/import")
+
+		server.HandleRequest(ctx)
+
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d", ctx.Response.StatusCode())
+		}
+
+		output := buf.String()
+		expectedLogPart := "[INFO]"
+		if !strings.Contains(output, expectedLogPart) {
+			t.Errorf("expected log output to contain %q, got: %s", expectedLogPart, output)
+		}
+		if !strings.Contains(output, "10.228.72.4 403 /api/v1/quotations?type=import&format=xls https://erp.bgs.com/quotations/import") {
+			t.Errorf("expected log output to contain IP, status, full URI, and referer, got: %s", output)
+		}
+	})
+
+	t.Run("Expired token does not output [INFO] auth rejection log", func(t *testing.T) {
+		token := createTestToken(t, privKey, u.ID, u.Username, u.Role, "access", -1*time.Hour)
+
+		var buf strings.Builder
+		origLogOut := log.Writer()
+		log.SetOutput(&buf)
+		defer log.SetOutput(origLogOut)
+
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/_check_auth")
+		ctx.Request.Header.Set("Authorization", "Bearer "+token)
+		ctx.Request.Header.Set("X-Original-Method", "POST")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/quotations?type=import")
+
+		server.HandleRequest(ctx)
+
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d", ctx.Response.StatusCode())
+		}
+
+		output := buf.String()
+		if strings.Contains(output, "[INFO]") {
+			t.Errorf("expected expired token to NOT log [INFO] auth rejection, got: %s", output)
+		}
+	})
+
+	t.Run("Missing token does not output [INFO] auth rejection log", func(t *testing.T) {
+		var buf strings.Builder
+		origLogOut := log.Writer()
+		log.SetOutput(&buf)
+		defer log.SetOutput(origLogOut)
+
+		ctx := &fasthttp.RequestCtx{}
+		ctx.Request.Header.SetMethod("GET")
+		ctx.Request.SetRequestURI("/_check_auth")
+		ctx.Request.Header.Set("X-Original-Method", "POST")
+		ctx.Request.Header.Set("X-Original-URI", "/api/v1/quotations?type=import")
+
+		server.HandleRequest(ctx)
+
+		if ctx.Response.StatusCode() != fasthttp.StatusForbidden {
+			t.Fatalf("expected 403 Forbidden, got %d", ctx.Response.StatusCode())
+		}
+
+		output := buf.String()
+		if strings.Contains(output, "[INFO]") {
+			t.Errorf("expected missing token to NOT log [INFO] auth rejection, got: %s", output)
 		}
 	})
 }

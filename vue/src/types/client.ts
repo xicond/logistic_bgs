@@ -1,6 +1,6 @@
 export type KursType = 'kmk' | 'jisdor' | 'ondemand'
 export type WeightType = 'net' | 'gross' | 'troyounce'
-export type InstCombineType = 'split_flat' | 'base_additional' | 'unique_trip'
+export type InstCombineType = 'split_flat' | 'base_additional' | 'unique_trip_commodity_precedence'
 
 export interface Client {
   client_id: number

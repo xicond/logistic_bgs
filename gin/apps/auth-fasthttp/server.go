@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/models"
+	"logistic_bgs/apps/auth/models"
 	"logistic_bgs/pkg/redis"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -115,6 +115,63 @@ func (s *AuthFastHTTPServer) HandleRequest(ctx *fasthttp.RequestCtx) {
 	}
 }
 
+// getClientIP extracts the client IP address from proxy headers (X-Forwarded-For, X-Real-IP)
+// or falls back to RemoteIP().
+func getClientIP(ctx *fasthttp.RequestCtx) string {
+	xff := string(ctx.Request.Header.Peek("X-Forwarded-For"))
+	if xff == "" {
+		xff = string(ctx.Request.Header.Peek("x-forwarded-for"))
+	}
+	if xff != "" {
+		if idx := strings.Index(xff, ","); idx != -1 {
+			xff = xff[:idx]
+		}
+		ip := strings.TrimSpace(xff)
+		if ip != "" {
+			return ip
+		}
+	}
+	xri := string(ctx.Request.Header.Peek("X-Real-IP"))
+	if xri == "" {
+		xri = string(ctx.Request.Header.Peek("x-real-ip"))
+	}
+	if xri != "" {
+		return strings.TrimSpace(xri)
+	}
+	if rip := ctx.RemoteIP(); rip != nil {
+		return rip.String()
+	}
+	return "-"
+}
+
+// getTargetURI extracts the intended destination URI including query string from
+// X-Original-URI header, ?uri= query parameter, or ctx.RequestURI().
+func getTargetURI(ctx *fasthttp.RequestCtx) string {
+	uri := string(ctx.Request.Header.Peek("X-Original-URI"))
+	if uri == "" {
+		uri = string(ctx.Request.Header.Peek("x-original-uri"))
+	}
+	if uri == "" {
+		uri = string(ctx.QueryArgs().Peek("uri"))
+	}
+	if uri == "" {
+		uri = string(ctx.RequestURI())
+	}
+	return uri
+}
+
+// getReferer extracts the HTTP Referer from the request headers, returning "-" if empty.
+func getReferer(ctx *fasthttp.RequestCtx) string {
+	ref := string(ctx.Request.Header.Peek("Referer"))
+	if ref == "" {
+		ref = string(ctx.Request.Header.Peek("referer"))
+	}
+	if ref == "" {
+		return "-"
+	}
+	return ref
+}
+
 // handleValidateToken handles Nginx/HAProxy auth_request subrequests by parsing the Bearer token,
 // checking Redis cache to bypass DB queries and RSA decode, validating RS256 signature on cache miss,
 // verifying active status every 30m, checking role permissions via Redis, and returning upstream headers on 200 OK.
@@ -122,6 +179,26 @@ func (s *AuthFastHTTPServer) HandleRequest(ctx *fasthttp.RequestCtx) {
 // Params:
 //   - ctx: *fasthttp.RequestCtx fasthttp context.
 func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
+	var (
+		userID     uint
+		username   string
+		role       string
+		tokenValid bool
+		tokenExp   time.Time
+	)
+
+	defer func() {
+		status := ctx.Response.StatusCode()
+		if status == fasthttp.StatusUnauthorized || status == fasthttp.StatusForbidden {
+			if tokenValid && (tokenExp.IsZero() || time.Now().Before(tokenExp)) && userID > 0 {
+				clientIP := getClientIP(ctx)
+				targetURI := getTargetURI(ctx)
+				referer := getReferer(ctx)
+				log.Printf("[INFO] %s %s %d %s %s", time.Now().Format("2006-01-02 15:04:05"), clientIP, status, targetURI, referer)
+			}
+		}
+	}()
+
 	// 1. Extract token from Authorization header (case-insensitive check), fallback to X-Token or query param
 	authVal := ctx.Request.Header.Peek("Authorization")
 	if len(authVal) == 0 {
@@ -158,13 +235,7 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 		return
 	}
 
-	var (
-		userID   uint
-		username string
-		role     string
-	)
-
-	reqCtx, reqCancel := context.WithTimeout(context.Background(), 1*time.Second)
+	reqCtx, reqCancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer reqCancel()
 
 	// 3. Check Redis cache first to bypass DB queries and RSA signature decode
@@ -178,6 +249,14 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 			ctx.SetContentType("application/json; charset=utf-8")
 			ctx.SetBodyString(`{"status":false,"message":"Invalid or expired access token"}`)
 			return
+		}
+
+		tokenExp = cached.ExpiresAt
+		userID = cached.UserID
+		username = cached.Username
+		role = cached.Role
+		if userID > 0 {
+			tokenValid = true
 		}
 
 		// Active or deleted user status check: only validate to DB using fast count/exists query every 30m from jwt created
@@ -198,10 +277,6 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 				}
 			}
 		}
-
-		userID = cached.UserID
-		username = cached.Username
-		role = cached.Role
 	} else {
 		// Cache Miss: Cryptographically parse and validate RS256 token against the public key
 		var claims CustomClaims
@@ -218,6 +293,16 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 			ctx.SetContentType("application/json; charset=utf-8")
 			ctx.SetBodyString(`{"status":false,"message":"Invalid or expired access token"}`)
 			return
+		}
+
+		if claims.ExpiresAt != nil {
+			tokenExp = claims.ExpiresAt.Time
+		}
+		if claims.UserID > 0 && (tokenExp.IsZero() || time.Now().Before(tokenExp)) {
+			tokenValid = true
+			userID = claims.UserID
+			username = claims.Username
+			role = claims.Role
 		}
 
 		if claims.TokenType != "access" {
@@ -264,10 +349,6 @@ func (s *AuthFastHTTPServer) handleValidateToken(ctx *fasthttp.RequestCtx) {
 			LastValidatedAt: now,
 		}
 		_ = redis.CacheJWT(reqCtx, tokenStr, newCached, remainingTTL)
-
-		userID = claims.UserID
-		username = claims.Username
-		role = claims.Role
 	}
 
 	// 4. Evaluate Method and URI Permissions (sent by Nginx/HAProxy via X-Original-Method and X-Original-URI)

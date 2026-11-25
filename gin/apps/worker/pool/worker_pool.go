@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"logistic_bgs/apps/server/models"
 	"logistic_bgs/apps/worker/crawler"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/models"
 
 	"gorm.io/gorm"
 )

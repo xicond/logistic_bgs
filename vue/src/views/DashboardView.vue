@@ -330,10 +330,10 @@
                     <Connection />
                   </el-icon>
                 </div>
-                <h3>Gateway Ping Latency Test</h3>
+                <h3>Gateway Probe Latency Test</h3>
               </div>
               <div class="card-body">
-                <p class="description-text">Tests roundtrip HTTP latency to <code class="success">/ping</code> Endpoint.
+                <p class="description-text">Tests roundtrip HTTP latency to <code class="success">/api/probe</code> Endpoint.
                 </p>
                 <div class="ping-status-box" :class="{ 'is-ok': pingStatus === 'pong' }">
                   <div class="ping-label">Server Response:</div>
@@ -347,7 +347,7 @@
                     <el-icon>
                       <Lightning />
                     </el-icon>
-                    Run Ping Test
+                    Run Probe Test
                   </el-button>
                 </div>
               </div>

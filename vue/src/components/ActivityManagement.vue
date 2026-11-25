@@ -125,7 +125,8 @@
             <div class="client-cell">
               <span class="client-name">{{ row.client }}</span>
               <div class="client-tags">
-                <el-tag v-if="row.quotation_client_id && row.quotation_client_detail" size="small" type="success" effect="light" round>
+                <el-tag v-if="row.quotation_client_id && row.quotation_client_detail" size="small" type="success"
+                  effect="light" round>
                   <el-icon>
                     <Check />
                   </el-icon> Client Linked
@@ -265,7 +266,8 @@
         </p>
 
         <el-upload ref="uploadRef" drag action="#" accept=".xlsx,.xls" :auto-upload="false" :multiple="true" :limit="3"
-          :on-exceed="handleExcelExceed" :on-change="handleFileChange" :on-remove="handleFileRemove" class="upload-area">
+          :on-exceed="handleExcelExceed" :on-change="handleFileChange" :on-remove="handleFileRemove"
+          class="upload-area">
           <el-icon class="el-icon--upload">
             <UploadFilled />
           </el-icon>
@@ -306,7 +308,8 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="importDialogVisible = false">Close</el-button>
-          <el-button type="primary" :loading="importLoading" :disabled="selectedFiles.length === 0" @click="executeImport">
+          <el-button type="primary" :loading="importLoading" :disabled="selectedFiles.length === 0"
+            @click="executeImport">
             Start Import<span v-if="selectedFiles.length > 0">&nbsp;({{ selectedFiles.length }})</span>
           </el-button>
         </span>
@@ -330,9 +333,10 @@
               </el-col>
               <el-col :xs="24" :sm="12">
                 <el-form-item label="Quotation Client (Optional Link)" prop="quotation_client_id">
-                  <el-select v-model="form.quotation_client_id" placeholder="Select quotation client (optional)" clearable filterable
-                    style="width: 100%" tabindex="11">
-                    <el-option v-for="c in clientsList" :key="c.client_id" :label="c.bill_to_name || c.nama" :value="c.client_id" />
+                  <el-select v-model="form.quotation_client_id" placeholder="Select quotation client (optional)"
+                    clearable filterable style="width: 100%" tabindex="11">
+                    <el-option v-for="c in clientsList" :key="c.client_id" :label="c.bill_to_name || c.nama"
+                      :value="c.client_id" />
                   </el-select>
                 </el-form-item>
               </el-col>
@@ -686,26 +690,28 @@
               selectedActivity.or_number ||
               '-' }}</span></div>
             <div class="kv-item"><span class="k">Client:</span><span class="v font-bold">{{ selectedActivity.client
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item"><span class="k">Sub Client:</span><span class="v">{{ selectedActivity.sub_client || '-'
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item">
               <span class="k">Quotation Client:</span>
               <span class="v">
-                {{ selectedActivity.quotation_client_detail ? (selectedActivity.quotation_client_detail.bill_to_name || selectedActivity.quotation_client_detail.nama) + ' (ID #' +
-                  selectedActivity.quotation_client_id + ')' : (selectedActivity.quotation_client_id ? 'ID #' + selectedActivity.quotation_client_id :
-                    'Not Linked') }}
+                {{ selectedActivity.quotation_client_detail ? (selectedActivity.quotation_client_detail.bill_to_name ||
+                  selectedActivity.quotation_client_detail.nama) + ' (ID #' +
+                  selectedActivity.quotation_client_id + ')' : (selectedActivity.quotation_client_id ? 'ID #' +
+                    selectedActivity.quotation_client_id :
+                'Not Linked') }}
               </span>
             </div>
             <div class="kv-item"><span class="k">Category:</span><span class="v">{{ selectedActivity.category || '-'
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item"><span class="k">Ref No:</span><span class="v">{{ selectedActivity.ref_no || '-'
-            }}</span>
+                }}</span>
             </div>
             <div class="kv-item"><span class="k">Bill To 1:</span><span class="v">{{ selectedActivity.bill_to_1 || '-'
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item"><span class="k">Bill To 2:</span><span class="v">{{ selectedActivity.bill_to_2 || '-'
-            }}</span></div>
+                }}</span></div>
           </div>
         </div>
 
@@ -714,11 +720,11 @@
           <h4>Logistics & Movement</h4>
           <div class="kv-grid">
             <div class="kv-item"><span class="k">Shipment:</span><span class="v">{{ selectedActivity.shipment || '-'
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item"><span class="k">Shipment No:</span><span class="v font-mono">{{
               selectedActivity.shipment_no || '-' }}</span></div>
             <div class="kv-item"><span class="k">Method:</span><span class="v">{{ selectedActivity.method || '-'
-            }}</span>
+                }}</span>
             </div>
             <div class="kv-item"><span class="k">Cash Advance:</span><span class="v font-mono">{{
               selectedActivity.cash_advance_no || '-' }}</span></div>
@@ -726,9 +732,9 @@
               ||
               '-' }}</span></div>
             <div class="kv-item"><span class="k">From (City):</span><span class="v">{{ selectedActivity.from || '-'
-                }}</span></div>
+            }}</span></div>
             <div class="kv-item"><span class="k">To (City):</span><span class="v">{{ selectedActivity.to || '-'
-                }}</span>
+            }}</span>
             </div>
             <div v-if="selectedActivity.from_post_code || selectedActivity.to_post_code" class="kv-item full-width">
               <span class="k">Postal Codes:</span>
@@ -745,9 +751,9 @@
               <span class="v text-muted">{{ selectedActivity.to_address }}</span>
             </div>
             <div class="kv-item"><span class="k">Start Date:</span><span class="v">{{ formatDate(selectedActivity.start)
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item"><span class="k">Due Date:</span><span class="v">{{ formatDate(selectedActivity.due)
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item"><span class="k">AWB / SMU:</span><span class="v font-mono">{{ selectedActivity.awb_smu
               ||
               '-' }}</span></div>
@@ -777,10 +783,10 @@
               0
                 }} {{ selectedActivity.uom || 'Kg' }}</span></div>
             <div class="kv-item"><span class="k">Net Weight:</span><span class="v">{{ selectedActivity.weight_netto || 0
-            }}
+                }}
                 {{ selectedActivity.uom || 'Kg' }}</span></div>
             <div class="kv-item"><span class="k">Boxes / Qty:</span><span class="v">{{ selectedActivity.box || 0
-            }}</span>
+                }}</span>
             </div>
             <div class="kv-item"><span class="k">Value (USD):</span><span class="v font-mono font-bold">${{
               Number(selectedActivity.value_usd || 0).toLocaleString() }}</span></div>
@@ -794,12 +800,12 @@
           <h4>Precious Metals Valuation</h4>
           <div class="kv-grid">
             <div class="kv-item"><span class="k">Metal Type:</span><span class="v">{{ selectedActivity.metal_type || '-'
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item"><span class="k">Troy Ounce:</span><span class="v font-bold">{{
               selectedActivity.troy_ounce
               || '-' }}</span></div>
             <div class="kv-item"><span class="k">Currency:</span><span class="v">{{ selectedActivity.metal_cur || '-'
-            }}</span></div>
+                }}</span></div>
             <div class="kv-item"><span class="k">Unit Price:</span><span class="v">{{ selectedActivity.metal_price ||
               '-'
                 }}</span></div>

@@ -6,8 +6,12 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc && vite build",
-    "build:staging": "vue-tsc && VITE_API_BASE_URL=http://dev.api.bgs.brinks.co.id/api vite build --outDir ./dist/staging/",
-    "build:production": "vue-tsc && VITE_API_BASE_URL=http://api.bgs.brinks.co.id/api vite build --outDir ./dist/production/",
+    "build:staging": "vue-tsc && VITE_API_BASE_URL=https://dev.api.bgs.brinks.co.id/api vite build --outDir ./dist/staging/ && ./scripts/deploy.sh staging",
+    "build:staging:local": "vue-tsc && VITE_API_BASE_URL=https://dev.api.bgs.brinks.co.id/api vite build --outDir ./dist/staging/",
+    "build:production": "vue-tsc && VITE_API_BASE_URL=https://api.bgs.brinks.co.id/api vite build --outDir ./dist/production/ && ./scripts/deploy.sh production",
+    "build:production:local": "vue-tsc && VITE_API_BASE_URL=https://api.bgs.brinks.co.id/api vite build --outDir ./dist/production/",
+    "deploy:staging": "./scripts/deploy.sh staging",
+    "deploy:production": "./scripts/deploy.sh production",
     "preview": "vite preview"
   },
   "dependencies": {

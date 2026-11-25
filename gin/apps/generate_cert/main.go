@@ -30,7 +30,7 @@ func main() {
 
 	// 1. Access Token Key Pair
 	if shouldGenerate(accessPrivPath, accessPubPath, *forceFlag) {
-		fmt.Printf("Generating Access Token RSA key pair (%d-bit)...\n", *bitsFlag)
+		fmt.Printf("[INFO] Generating Access Token RSA key pair (%d-bit)...\n", *bitsFlag)
 		if err := generateKeyPair(*bitsFlag, accessPrivPath, accessPubPath); err != nil {
 			fmt.Fprintf(os.Stderr, "Failed to generate access token keys: %v\n", err)
 			os.Exit(1)

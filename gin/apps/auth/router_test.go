@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -9,17 +10,18 @@ import (
 	"path/filepath"
 	"testing"
 
-	"logistic_bgs/pkg/auth"
+	authDatabase "logistic_bgs/apps/auth/database"
+	"logistic_bgs/apps/auth/models"
+	"logistic_bgs/apps/auth/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/jwt"
-	"logistic_bgs/pkg/models"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func setupTestApp(t *testing.T) (*config.Config, *database.DBInstance, *jwt.JWTService, *auth.AuthGRPCServer) {
+func setupTestApp(t *testing.T) (*config.Config, *database.DBInstance, *jwt.JWTService, *services.AuthGRPCServer) {
 	cfg := config.LoadTestConfig()
 	cfg.DBDriver = "sqlite"
 	cfg.DBName = filepath.Join(t.TempDir(), "auth_test.db")
@@ -27,10 +29,13 @@ func setupTestApp(t *testing.T) (*config.Config, *database.DBInstance, *jwt.JWTS
 	dbInstance, err := database.Connect(cfg)
 	require.NoError(t, err)
 
+	err = authDatabase.AutoMigrate(context.Background(), dbInstance)
+	require.NoError(t, err)
+
 	jwtService, err := jwt.NewJWTService(cfg)
 	require.NoError(t, err)
 
-	grpcServer := auth.NewAuthGRPCServer(dbInstance, jwtService, nil)
+	grpcServer := services.NewAuthGRPCServer(dbInstance, jwtService, nil)
 	return cfg, dbInstance, jwtService, grpcServer
 }
 

@@ -10,6 +10,8 @@ require (
 	github.com/xuri/excelize/v2 v2.11.1
 	google.golang.org/grpc v1.84.0
 	google.golang.org/protobuf v1.36.12
+	logistic_bgs/apps/auth v0.0.0
+	logistic_bgs/apps/server v0.0.0
 	logistic_bgs/pkg v0.0.0
 )
 
@@ -94,3 +96,7 @@ require (
 )
 
 replace logistic_bgs/pkg => ../pkg
+
+replace logistic_bgs/apps/auth => ../apps/auth
+
+replace logistic_bgs/apps/server => ../apps/server

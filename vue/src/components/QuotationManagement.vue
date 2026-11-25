@@ -99,11 +99,14 @@
             <Plus />
           </el-icon>&nbsp;New Quotation
         </el-button>
+        <!-- Import PDF Button (Disabled/Commented per user request) -->
+        <!--
         <el-button v-if="canImportQuotation" type="success" plain tabindex="9" @click="openImportPdfDialog">
           <el-icon>
             <Upload />
           </el-icon>&nbsp;Import PDF
         </el-button>
+        -->
         <el-button v-if="canImportQuotation" type="warning" plain tabindex="10" @click="openImportExcelDialog">
           <el-icon>
             <UploadFilled />
@@ -114,6 +117,8 @@
             <Download />
           </el-icon>&nbsp;Excel Template
         </el-button>
+        <!-- Background SSE Import Jobs Notification & Drawer (Disabled/Commented per user request) -->
+        <!--
         <el-badge v-if="canImportQuotation" :value="pendingJobsCount" :hidden="pendingJobsCount === 0" type="primary">
           <el-button plain tabindex="12" @click="openJobsDrawer">
             <el-icon>
@@ -121,6 +126,7 @@
             </el-icon>&nbsp;Import Jobs ({{ pendingJobsCount }})
           </el-button>
         </el-badge>
+        -->
       </div>
     </div>
 
@@ -311,6 +317,7 @@
               <!-- Document Header -->
               <div class="doc-header">
                 <div class="doc-brand">
+                  <BrandLogo :size="44" :adaptive="false" color="#1e3a8a" :glow="false" class="doc-logo" />
                   <div class="brand-badge-box">
                     <span class="brinks-logo-text">BRINKS</span>
                     <span class="sub-brand">Secure Logistics. Worldwide.</span>
@@ -369,7 +376,7 @@
                 <div v-for="(route, rIdx) in previewItem.routes" :key="route.route_id || rIdx"
                   class="route-pricing-block">
                   <div class="route-pricing-header">
-                    <span class="route-title-text">{{ route.route_name }}</span>
+                    <span class="route-title-text">{{ formatRouteTitle(route.route_name, rIdx) }}</span>
                     <el-tag v-if="route.route_type" size="small" effect="plain" type="info" class="ml-2 font-mono">
                       {{ route.route_type.toUpperCase() }}
                     </el-tag>
@@ -383,7 +390,7 @@
                       VICE VERSA
                     </el-tag>
                     <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                    }}</span>
+                      }}</span>
                   </div>
 
                   <table class="doc-price-table">
@@ -776,9 +783,11 @@
                 <div class="pi-header-row">
                   <span class="pi-badge">#{{ pIdx + 1 }}</span>
                   <div class="pi-name-field">
-                    <el-input v-model="pi.charge_name"
-                      placeholder="Charge Name (e.g. Handling Charge 500Kgs-2000Kgs, Base price, Vaulting)" size="small"
-                      clearable :disabled="isLocked" />
+                    <el-select v-model="pi.charge_name" filterable allow-create default-first-option clearable
+                      placeholder="Select or enter charge name" size="small" style="width: 100%" :disabled="isLocked">
+                      <el-option v-for="name in getChargeNameSelectOptions(pi.charge_name)" :key="name" :label="name"
+                        :value="name" />
+                    </el-select>
                   </div>
                   <div class="pi-action-buttons">
                     <el-tooltip v-if="canAddDeleteRouteAndPricing" content="Remove Item" placement="top"
@@ -918,7 +927,8 @@
       </template>
     </el-dialog>
 
-    <!-- Import PDF Dialog -->
+    <!-- Import PDF Dialog (Disabled/Commented per user request) -->
+    <!--
     <el-dialog v-if="importPdfMounted" v-model="importPdfVisible"
       :title="isImporting ? 'Processing Quotation Import' : 'Import Quotation PDF'" width="560px"
       :close-on-click-modal="!isImporting" class="import-pdf-dialog">
@@ -955,7 +965,6 @@
         </el-form>
       </div>
 
-      <!-- Real-time SSE Progress View -->
       <div v-else class="import-progress-container">
         <div class="progress-status-header">
           <el-icon class="is-loading" :size="28" color="#409eff" v-if="progressStatus === ''">
@@ -1010,6 +1019,7 @@
         </template>
       </template>
     </el-dialog>
+    -->
 
     <!-- Import Excel Modal -->
     <el-dialog v-if="importExcelMounted" v-model="importExcelVisible" title="Import Quotations from Excel" width="650px"
@@ -1064,7 +1074,8 @@
       </template>
     </el-dialog>
 
-    <!-- Active / Pending Import Jobs Drawer -->
+    <!-- Active / Pending Import Jobs Drawer (Disabled/Commented per user request) -->
+    <!--
     <el-drawer v-if="jobsDrawerMounted" v-model="jobsDrawerVisible" title="Quotation PDF Import Jobs" size="440px"
       direction="rtl">
       <div class="jobs-drawer-content">
@@ -1114,12 +1125,14 @@
         </div>
       </div>
     </el-drawer>
+    -->
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import axios from 'axios'
+import BrandLogo from '@/components/BrandLogo.vue'
 import { ElMessage, ElMessageBox, ElNotification, type FormInstance, type FormRules } from 'element-plus'
 import {
   Search,
@@ -1136,7 +1149,6 @@ import {
   Upload,
   UploadFilled,
   Download,
-  Timer,
   Loading,
   ArrowLeft,
   ArrowRight,
@@ -1152,18 +1164,19 @@ import {
 import { quotationService } from '@/services/quotation.service'
 import { clientService } from '@/services/client.service'
 import { commodityService } from '@/services/commodity.service'
+import { chargeNameService } from '@/services/chargeName.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
-import { useAuthStore } from '@/stores/auth'
-import type { Quotation, QuotationFilter, QuotationRoute, ImportJobStatus, QuotationImportResult } from '@/types/quotation'
+// import { useAuthStore } from '@/stores/auth'
+import type { Quotation, QuotationFilter, QuotationRoute, QuotationImportResult } from '@/types/quotation'
 import type { Client } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete, canImportQuotation, hasPermission, isAdmin } = usePermissions()
 const isQuotationAdmin = computed(() => isAdmin.value || hasPermission('quotation:admin'))
 const { isMobile, isTabletOrMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
-const authStore = useAuthStore()
+// const authStore = useAuthStore()
 
 
 const commodityOptions = ref<string[]>([])
@@ -1211,6 +1224,54 @@ async function loadCommoditiesList() {
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && err.name === 'CanceledError')) return
     console.warn('Failed to load commodities from backend:', err)
+  }
+}
+
+const DEFAULT_CHARGE_NAMES = [
+  'Base Charge',
+  'Closing Charge',
+  'Opening Charge',
+  'Insurance Base',
+  'Insurance Closing',
+  'Insurance Opening',
+  'Airfreight',
+  'Insurance',
+  'Vaulting',
+  'Holiday Charge',
+  'Additional Charge',
+  'Additional Charge 10%',
+  'Additional Charge 50%',
+  'Additional per kg',
+  'ADD COST',
+  'Excess Weight Charge',
+  'MAWB Fee',
+  'DOM TO JKT',
+]
+
+const chargeNameOptions = ref<string[]>([...DEFAULT_CHARGE_NAMES])
+
+function getChargeNameSelectOptions(currentVal?: string): string[] {
+  if (currentVal && currentVal.trim() && !chargeNameOptions.value.includes(currentVal.trim())) {
+    return [currentVal.trim(), ...chargeNameOptions.value]
+  }
+  return chargeNameOptions.value
+}
+
+let chargeNameLookupAbortController: AbortController | null = null
+
+async function loadChargeNamesList() {
+  if (chargeNameLookupAbortController) {
+    chargeNameLookupAbortController.abort()
+  }
+  chargeNameLookupAbortController = new AbortController()
+  try {
+    const res = await chargeNameService.list(undefined, chargeNameLookupAbortController.signal)
+    if (res?.data && res.data.length > 0) {
+      chargeNameOptions.value = res.data.map((c) => c.nama)
+    }
+  } catch (err: unknown) {
+    if (axios.isCancel(err) || (err instanceof Error && err.name === 'CanceledError')) return
+    console.warn('Failed to load charge names from backend:', err)
   }
 }
 
@@ -1285,7 +1346,8 @@ const isCollapsingRoutes = ref(false)
 const currentRouteBatchIndex = ref(0)
 const routeBatchTargetCount = ref(0)
 
-// PDF Import & Background SSE State (Lazy Mounted)
+// PDF Import & Background SSE State (Lazy Mounted) - Disabled per user request
+/*
 const importPdfMounted = ref(false)
 const importPdfVisible = ref(false)
 const isImporting = ref(false)
@@ -1296,6 +1358,7 @@ const activeJobId = ref('')
 const completedQuotationId = ref<number | null>(null)
 const importPdfFile = ref<File | null>(null)
 const importPdfClientId = ref<number | undefined>(undefined)
+*/
 
 // Excel Template, Export & Import State
 const templateLoading = ref(false)
@@ -1308,7 +1371,8 @@ let importExcelAbortController: AbortController | null = null
 const importExcelResult = ref<QuotationImportResult | null>(null)
 const excelUploadRef = ref<{ clearFiles: () => void }>()
 
-// Background Jobs Drawer State (Lazy Mounted)
+// Background Jobs Drawer State (Lazy Mounted) - Disabled per user request
+/*
 const jobsDrawerMounted = ref(false)
 const jobsDrawerVisible = ref(false)
 const activeJobs = ref<ImportJobStatus[]>([])
@@ -1319,12 +1383,15 @@ const pendingJobsCount = computed(() =>
 )
 let eventSource: EventSource | null = null
 let jobsEventSource: EventSource | null = null
+*/
 
+/*
 function resolveApiUrl(path: string): string {
   if (path.startsWith('http://') || path.startsWith('https://')) return path
   const base = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/api\/?$/, '')
   return `${base}${path.startsWith('/') ? path : '/' + path}`
 }
+*/
 
 function scheduleIdle(cb: () => void, timeout = 1500) {
   if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
@@ -1384,17 +1451,10 @@ function closeAllSSE() {
   cancelIdle(idleRouteTimer)
   idleRouteTimer = null
   cancelRouteBatch()
-
-  if (eventSource) {
-    eventSource.close()
-    eventSource = null
-  }
-  if (jobsEventSource) {
-    jobsEventSource.close()
-    jobsEventSource = null
-  }
 }
 
+// Background Jobs SSE Monitor (Disabled per user request)
+/*
 function listenJobsSSE() {
   if (!canImportQuotation.value) return
   if (jobsEventSource) {
@@ -1452,6 +1512,7 @@ watch(() => authStore.accessToken, (newToken, oldToken) => {
     listenJobsSSE()
   }
 })
+*/
 
 const form = reactive({
   client_id: null as number | null,
@@ -1630,24 +1691,20 @@ const formRules: FormRules = {
 
 let currentAbortController: AbortController | null = null
 let clientLookupAbortController: AbortController | null = null
-let jobsAbortController: AbortController | null = null
+// let jobsAbortController: AbortController | null = null
 
 onMounted(() => {
   window.addEventListener('beforeunload', closeAllSSE)
   loadQuotations()
 
-  // Defer non-critical client list, commodity list, SSE streaming, and dialog pre-warming to idle time
+  // Defer non-critical client list, commodity list, and dialog pre-warming to idle time
   scheduleIdle(() => {
     loadClientsList()
     loadCommoditiesList()
-    if (canImportQuotation.value) {
-      listenJobsSSE()
-    }
+    loadChargeNamesList()
     // Pre-warm dialog components during idle time so first open has zero compile lag
     editDialogMounted.value = true
     previewDialogMounted.value = true
-    importPdfMounted.value = true
-    jobsDrawerMounted.value = true
   }, 400)
 })
 
@@ -1660,8 +1717,9 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', closeAllSSE)
   if (currentAbortController) currentAbortController.abort()
   if (clientLookupAbortController) clientLookupAbortController.abort()
-  if (jobsAbortController) jobsAbortController.abort()
+  // if (jobsAbortController) jobsAbortController.abort()
   if (commodityLookupAbortController) commodityLookupAbortController.abort()
+  if (chargeNameLookupAbortController) chargeNameLookupAbortController.abort()
 })
 
 async function loadClientsList(page = 1, search = '') {
@@ -2007,6 +2065,8 @@ async function openPreviewDialog(row: Quotation) {
   }
 }
 
+// PDF Handlers (Disabled per user request)
+/*
 function openImportPdfDialog() {
   if (!canImportQuotation.value) return
   importPdfMounted.value = true
@@ -2027,6 +2087,7 @@ function handlePdfFileChange(uploadFile: { raw?: File }) {
     importPdfFile.value = uploadFile.raw
   }
 }
+*/
 
 // Excel Handlers
 function downloadBlob(blob: Blob, filename: string) {
@@ -2161,11 +2222,31 @@ async function executeImportExcel() {
   try {
     const res = await quotationService.importExcel(importExcelFiles.value, importExcelAbortController.signal)
     if (res.data) {
-      ElMessage.success(res.message || 'Quotation berhasil diimport dari Excel')
       // Requirement: kalau sudah sukses upload excel import, harusnya dialognya menutup dan direset
       importExcelVisible.value = false
       resetImportExcelState()
       loadQuotations()
+
+      const warnings = res.data.warnings || []
+      if (warnings.length > 0) {
+        const warningItems = warnings
+          .map((w: any) => {
+            const rowInfo = `Baris ${w.row}`
+            const quoInfo = w.quotation_no ? ` [${w.quotation_no}]` : ''
+            return `<li style="margin-bottom: 6px;"><strong>${rowInfo}${quoInfo}:</strong> ${w.warning}</li>`
+          })
+          .join('')
+
+        ElNotification({
+          title: `Import Berhasil (${warnings.length} Catatan/Peringatan)`,
+          dangerouslyUseHTMLString: true,
+          message: `<div style="max-height: 280px; overflow-y: auto; font-size: 12.5px; line-height: 1.6;"><ul style="margin: 0; padding-left: 18px;">${warningItems}</ul></div>`,
+          type: 'warning',
+          duration: 15000,
+        })
+      } else {
+        ElMessage.success(res.message || 'Quotation berhasil diimport dari Excel')
+      }
     }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err as any)?.name === 'CanceledError') {
@@ -2194,6 +2275,7 @@ async function executeImportExcel() {
   }
 }
 
+/*
 function openJobsDrawer() {
   if (!canImportQuotation.value) return
   jobsDrawerMounted.value = true
@@ -2380,6 +2462,7 @@ function formatTimeAgo(dateStr?: string): string {
     return dateStr
   }
 }
+*/
 
 function handleClientSelectChange(clientId?: number | null) {
   if (!clientId) {
@@ -3301,6 +3384,12 @@ function formatMatrix(matrix: string): string {
   return matrix.replace(/_/g, ' ')
 }
 
+function formatRouteTitle(name: string, index: number): string {
+  const trimmed = (name || '').trim()
+  const clean = trimmed.replace(/^\d+[\.\)]\s*/, '')
+  return `${index + 1}. ${clean || trimmed || 'Unnamed Route'}`
+}
+
 const archivingId = ref<number | null>(null)
 
 async function confirmArchive(row: Quotation) {
@@ -3551,10 +3640,25 @@ function getStatusTagType(status: string): string {
 .doc-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   padding-bottom: 20px;
   border-bottom: 2px solid #1e3a8a;
   margin-bottom: 20px;
+}
+
+.doc-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.brand-badge-box {
+  display: flex;
+  flex-direction: column;
+}
+
+.doc-logo {
+  flex-shrink: 0;
 }
 
 .brinks-logo-text {
@@ -4397,6 +4501,23 @@ function getStatusTagType(status: string): string {
     box-shadow: none !important;
     border: none !important;
     padding: 0 !important;
+  }
+
+  .route-pricing-block {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  .doc-logo,
+  .doc-logo svg {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .route-pricing-header {
+    background: #f3f4f6 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 }
 

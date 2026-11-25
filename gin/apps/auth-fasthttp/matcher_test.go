@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"logistic_bgs/pkg/models"
+	"logistic_bgs/apps/auth/models"
 )
 
 func TestResolveRequiredPermission(t *testing.T) {

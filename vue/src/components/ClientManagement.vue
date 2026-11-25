@@ -111,7 +111,8 @@
             <el-tag v-else-if="row.inst_combine === 'base_additional'" size="small" type="warning" effect="plain">
               Base + Additional
             </el-tag>
-            <el-tag v-else-if="row.inst_combine === 'unique_trip_commodity_precedence'" size="small" type="primary" effect="plain">
+            <el-tag v-else-if="row.inst_combine === 'unique_trip_commodity_precedence'" size="small" type="primary"
+              effect="plain">
               Unique Trip + Commodity Precedence
             </el-tag>
             <span v-else class="text-muted">-</span>
@@ -211,7 +212,8 @@
             <el-option label="None (Default)" :value="null" />
             <el-option label="Split Flat (split_flat)" value="split_flat" />
             <el-option label="Base + Additional (base_additional)" value="base_additional" />
-            <el-option label="Unique Trip + Commodity Precedence (unique_trip_commodity_precedence)" value="unique_trip_commodity_precedence" />
+            <el-option label="Unique Trip + Commodity Precedence (unique_trip_commodity_precedence)"
+              value="unique_trip_commodity_precedence" />
           </el-select>
         </el-form-item>
 

@@ -4,6 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+CLI_DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-}"
+
 # Load environment configuration (.env first, then .env.example fallback)
 if [[ -f "${PROD_DIR}/.env" ]]; then
   # shellcheck disable=SC1090,SC1091
@@ -13,10 +15,17 @@ elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   source "${PROD_DIR}/.env.example"
 fi
 
+if [[ -n "${CLI_DEPLOY_CONTEXT}" ]]; then
+  DEPLOY_CONTEXT="${CLI_DEPLOY_CONTEXT}"
+fi
+DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-default}"
+export DOCKER_CONTEXT="${DEPLOY_CONTEXT}"
+
 NETWORK_NAME="${SWARM_NETWORK:-bgs-net}"
 
 echo "=========================================================="
 echo "Initializing Docker Swarm & Overlay Network"
+echo "Docker Context: ${DEPLOY_CONTEXT}"
 echo "=========================================================="
 
 # Check if Docker Swarm is active

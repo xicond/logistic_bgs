@@ -107,8 +107,9 @@ const routes = [
     },
   },
   {
-    path: '/ping',
-    name: 'Ping',
+    path: '/probe',
+    alias: '/ping',
+    name: 'Probe',
     component: PingView,
     meta: { public: true },
   },
@@ -133,6 +134,25 @@ router.beforeEach((to, _from) => {
   } else if (to.meta.requiresAdmin && authStore.user?.role !== 'admin') {
     return { path: '/dashboard' }
   }
+})
+
+// Auto-recover from missing/outdated chunk hashes after new deployments
+router.onError((error, to) => {
+  const message = error?.message || ''
+  if (
+    message.includes('Failed to fetch dynamically imported module') ||
+    message.includes('Importing a module script failed') ||
+    message.includes('error loading dynamically imported module')
+  ) {
+    if (!sessionStorage.getItem('chunk_reload_lock')) {
+      sessionStorage.setItem('chunk_reload_lock', '1')
+      window.location.href = to.fullPath
+    }
+  }
+})
+
+router.afterEach(() => {
+  sessionStorage.removeItem('chunk_reload_lock')
 })
 
 export default router

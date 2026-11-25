@@ -19,6 +19,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # Load environment configuration (.env first, then .env.example fallback)
+CLI_DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-}"
+
+# Load environment configuration (.env first, then .env.example fallback)
 if [[ -f "${PROD_DIR}/.env" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -31,6 +34,19 @@ elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   set +a
 fi
 
+if [[ -n "${CLI_DEPLOY_CONTEXT}" ]]; then
+  DEPLOY_CONTEXT="${CLI_DEPLOY_CONTEXT}"
+fi
+DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-default}"
+export DOCKER_CONTEXT="${DEPLOY_CONTEXT}"
+
+if ! docker context inspect "${DEPLOY_CONTEXT}" >/dev/null 2>&1; then
+  echo "==> Error: Docker context '${DEPLOY_CONTEXT}' not found."
+  echo "==> Available contexts:"
+  docker context ls
+  exit 1
+fi
+
 if [[ -n "${REGISTRY}" ]]; then
   export IMAGE_REGISTRY="${REGISTRY}"
 fi
@@ -41,6 +57,7 @@ export HTTP_PORT="${TARGET_PORT}"
 
 echo "=========================================================="
 echo "Deploying Gateway Router Stack (${STACK_NAME})..."
+echo "Docker Context: ${DEPLOY_CONTEXT}"
 echo "Published Port: HTTP:${TARGET_PORT}"
 echo "Registry:       ${IMAGE_REGISTRY:-logistic_bgs}"
 echo "=========================================================="

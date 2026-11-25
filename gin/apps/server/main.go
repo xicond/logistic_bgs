@@ -13,10 +13,11 @@ import (
 	"syscall"
 	"time"
 
+	serverDatabase "logistic_bgs/apps/server/database"
+	"logistic_bgs/apps/server/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/redis"
-	"logistic_bgs/pkg/services"
 	"logistic_bgs/pkg/tasks"
 
 	"github.com/gin-gonic/gin"
@@ -44,6 +45,11 @@ func main() {
 	dbInstance, err := database.Connect(cfg)
 	if err != nil {
 		log.Fatalf("[FATAL] [Database] Failed to initialize database: %v", err)
+	}
+
+	// Run Server Database Migrations & Seeding
+	if err := serverDatabase.AutoMigrate(context.Background(), dbInstance, cfg.DBDriver); err != nil {
+		log.Printf("[WARN] [Server] Failed to migrate and seed server database: %v", err)
 	}
 
 	// Initialize Singleton Auth gRPC Client (connected to apps/auth v1.AuthService/Validate)

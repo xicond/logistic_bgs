@@ -6,8 +6,11 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/valyala/bytebufferpool v1.0.0
 	github.com/valyala/fasthttp v1.70.0
+	logistic_bgs/apps/auth v0.0.0
 	logistic_bgs/pkg v0.0.0
 )
+
+replace logistic_bgs/apps/auth => ../auth
 
 require (
 	filippo.io/edwards25519 v1.1.1 // indirect

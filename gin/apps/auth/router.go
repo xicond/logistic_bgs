@@ -3,14 +3,13 @@ package main
 import (
 	"context"
 
-	"logistic_bgs/pkg/auth"
+	"logistic_bgs/apps/auth/handlers"
+	"logistic_bgs/apps/auth/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/handlers"
 	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/middleware"
 	v1 "logistic_bgs/pkg/proto/v1"
-	"logistic_bgs/pkg/services"
 
 	"github.com/gin-gonic/gin"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -26,7 +25,7 @@ func SetupRouter(
 	dbInstance *database.DBInstance,
 	jwtService *jwt.JWTService,
 	rdb *redis.Client,
-	authGRPCServer *auth.AuthGRPCServer,
+	authGRPCServer *services.AuthGRPCServer,
 ) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
@@ -36,7 +35,7 @@ func SetupRouter(
 		c.Next()
 	})
 
-	authHandler := auth.NewAuthHandler(dbInstance, jwtService)
+	authHandler := handlers.NewAuthHandler(dbInstance, jwtService)
 	userService := services.NewUserService(dbInstance)
 	userHandler := handlers.NewUserHandler(userService)
 	rbacService := services.NewRBACService(dbInstance)

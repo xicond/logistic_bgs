@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -138,6 +139,9 @@ func CacheJWTKey(tokenStr string) string {
 // CacheJWT stores token metadata in Redis with the token's remaining TTL.
 func CacheJWT(ctx context.Context, tokenStr string, data *CachedJWT, ttl time.Duration) error {
 	rdb := GetClient()
+	if !IsAvailable() {
+		return errors.New("redis unavailable")
+	}
 	if rdb == nil || ttl <= 0 || data == nil {
 		return nil
 	}
@@ -158,6 +162,9 @@ func CacheJWT(ctx context.Context, tokenStr string, data *CachedJWT, ttl time.Du
 // GetCachedJWT retrieves cached JWT metadata from Redis. Returns nil, nil on cache miss.
 func GetCachedJWT(ctx context.Context, tokenStr string) (*CachedJWT, error) {
 	rdb := GetClient()
+	if !IsAvailable() {
+		return nil, errors.New("redis unavailable")
+	}
 	if rdb == nil || tokenStr == "" {
 		return nil, nil
 	}
@@ -182,6 +189,9 @@ func GetCachedJWT(ctx context.Context, tokenStr string) (*CachedJWT, error) {
 // DeleteCachedJWT removes a JWT token entry from Redis on logout.
 func DeleteCachedJWT(ctx context.Context, tokenStr string) error {
 	rdb := GetClient()
+	if !IsAvailable() {
+		return errors.New("redis unavailable")
+	}
 	if rdb == nil || tokenStr == "" {
 		return nil
 	}
@@ -195,9 +205,48 @@ func DeleteCachedJWT(ctx context.Context, tokenStr string) error {
 	return nil
 }
 
+// InvalidateUserJWT deletes all cached JWT metadata in Redis associated with the given userID.
+func InvalidateUserJWT(ctx context.Context, userID uint) error {
+	rdb := GetClient()
+	if !IsAvailable() {
+		return errors.New("redis unavailable")
+	}
+	if rdb == nil || userID == 0 {
+		return nil
+	}
+	tCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
+	defer cancel()
+
+	var cursor uint64
+	for {
+		keys, nextCursor, err := rdb.Scan(tCtx, cursor, JWTAccessCachePrefix+"*", 100).Result()
+		if err != nil {
+			MarkUnavailable()
+			return err
+		}
+		for _, key := range keys {
+			val, err := rdb.Get(tCtx, key).Result()
+			if err == nil {
+				var cached CachedJWT
+				if err := json.Unmarshal([]byte(val), &cached); err == nil && cached.UserID == userID {
+					_ = rdb.Del(tCtx, key).Err()
+				}
+			}
+		}
+		cursor = nextCursor
+		if cursor == 0 {
+			break
+		}
+	}
+	return nil
+}
+
 // UpdateCachedJWTValidation updates the LastValidatedAt timestamp for a cached JWT without changing its remaining TTL.
 func UpdateCachedJWTValidation(ctx context.Context, tokenStr string, data *CachedJWT) error {
 	rdb := GetClient()
+	if !IsAvailable() {
+		return errors.New("redis unavailable")
+	}
 	if rdb == nil || tokenStr == "" || data == nil {
 		return nil
 	}
@@ -220,14 +269,22 @@ func UpdateCachedJWTValidation(ctx context.Context, tokenStr string, data *Cache
 	return nil
 }
 
+// rolePermKey returns normalized lowercase redis key for role permission caching.
+func rolePermKey(roleName string) string {
+	return RolePermissionsPrefix + strings.ToLower(strings.TrimSpace(roleName))
+}
+
 // GetRolePermissions retrieves cached permission slugs for a role from Redis.
 // Returns nil, nil on cache miss.
 func GetRolePermissions(ctx context.Context, roleName string) ([]string, error) {
 	rdb := GetClient()
-	if rdb == nil || roleName == "" {
+	if !IsAvailable() {
+		return nil, errors.New("redis unavailable")
+	}
+	if rdb == nil || strings.TrimSpace(roleName) == "" {
 		return nil, nil
 	}
-	key := RolePermissionsPrefix + roleName
+	key := rolePermKey(roleName)
 	tCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
 	val, err := rdb.Get(tCtx, key).Result()
@@ -248,13 +305,16 @@ func GetRolePermissions(ctx context.Context, roleName string) ([]string, error) 
 // SetRolePermissions stores permission slugs for a role into Redis with a specified TTL.
 func SetRolePermissions(ctx context.Context, roleName string, slugs []string, ttl time.Duration) error {
 	rdb := GetClient()
-	if rdb == nil || roleName == "" {
+	if !IsAvailable() {
+		return errors.New("redis unavailable")
+	}
+	if rdb == nil || strings.TrimSpace(roleName) == "" {
 		return nil
 	}
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
-	key := RolePermissionsPrefix + roleName
+	key := rolePermKey(roleName)
 	data, err := json.Marshal(slugs)
 	if err != nil {
 		return err
@@ -271,6 +331,9 @@ func SetRolePermissions(ctx context.Context, roleName string, slugs []string, tt
 // InvalidateRolePermissions clears cached permissions for one or more roles (or all if none specified).
 func InvalidateRolePermissions(ctx context.Context, roleNames ...string) error {
 	rdb := GetClient()
+	if !IsAvailable() {
+		return errors.New("redis unavailable")
+	}
 	if rdb == nil {
 		return nil
 	}
@@ -294,13 +357,23 @@ func InvalidateRolePermissions(ctx context.Context, roleNames ...string) error {
 		}
 		return nil
 	}
-	keys := make([]string, len(roleNames))
-	for i, r := range roleNames {
-		keys[i] = RolePermissionsPrefix + r
+	keys := make([]string, 0, len(roleNames)*2)
+	for _, r := range roleNames {
+		trimmed := strings.TrimSpace(r)
+		if trimmed != "" {
+			keys = append(keys, rolePermKey(trimmed))
+			// Also delete raw case in case legacy key exists
+			legacyKey := RolePermissionsPrefix + trimmed
+			if legacyKey != rolePermKey(trimmed) {
+				keys = append(keys, legacyKey)
+			}
+		}
 	}
-	if err := rdb.Del(tCtx, keys...).Err(); err != nil {
-		MarkUnavailable()
-		return err
+	if len(keys) > 0 {
+		if err := rdb.Del(tCtx, keys...).Err(); err != nil {
+			MarkUnavailable()
+			return err
+		}
 	}
 	return nil
 }

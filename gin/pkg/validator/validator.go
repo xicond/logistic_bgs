@@ -16,8 +16,6 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"gorm.io/gorm"
-
-	"logistic_bgs/pkg/models"
 )
 
 type contextKey string
@@ -108,29 +106,18 @@ func GetValidator() *validator.Validate {
 		// Custom rule: "db_exists" (verifies foreign key exists in database table)
 		_ = globalValidate.RegisterValidationCtx("db_exists", dbExistsValidation)
 
-		// Custom type registration for DateOnly
-		globalValidate.RegisterCustomTypeFunc(func(field reflect.Value) interface{} {
-			if d, ok := field.Interface().(models.DateOnly); ok {
-				if d.IsZero() {
-					return nil
-				}
-				return d.Time
-			}
-			return nil
-		}, models.DateOnly{})
-
-		// Custom type registration for FlexFloat
-		globalValidate.RegisterCustomTypeFunc(func(field reflect.Value) interface{} {
-			if f, ok := field.Interface().(models.FlexFloat); ok {
-				if f.FloatPtr() == nil {
-					return nil
-				}
-				return *f.FloatPtr()
-			}
-			return nil
-		}, models.FlexFloat{})
 	})
 	return globalValidate
+}
+
+// DateValuer represents a custom type that can format itself as a calendar date string.
+type DateValuer interface {
+	DateString() string
+}
+
+// RegisterCustomTypeFunc registers a custom type extractor on the global validator instance.
+func RegisterCustomTypeFunc(fn validator.CustomTypeFunc, types ...interface{}) {
+	GetValidator().RegisterCustomTypeFunc(fn, types...)
 }
 
 // extractString extracts string from reflect.Value supporting string and *string.
@@ -147,11 +134,12 @@ func extractString(val reflect.Value) (string, bool) {
 	if val.Kind() == reflect.String {
 		return val.String(), true
 	}
-	if d, ok := val.Interface().(models.DateOnly); ok {
-		if d.IsZero() {
-			return "", false
+	if dv, ok := val.Interface().(DateValuer); ok {
+		str := dv.DateString()
+		if str != "" {
+			return str, true
 		}
-		return d.Format("2006-01-02"), true
+		return "", false
 	}
 	if s, ok := val.Interface().(fmt.Stringer); ok {
 		str := s.String()

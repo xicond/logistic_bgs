@@ -117,9 +117,8 @@
       <div class="pagination-footer">
         <span class="total-text">Showing {{ pagedRoles.length }} of {{ filteredRoles.length }} roles</span>
         <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit"
-          :page-sizes="[10, 20, 50]" :total="filteredRoles.length"
-          :layout="paginationLayout"
-          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
+          :page-sizes="[10, 20, 50]" :total="filteredRoles.length" :layout="paginationLayout" :small="!isDesktop"
+          :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
           @current-change="handlePageChange" />
       </div>
     </div>
@@ -460,8 +459,8 @@ const openEditDialog = (role: Role) => {
   const assignedPermIds = role.permissions && role.permissions.length > 0
     ? role.permissions.map((p) => p.id)
     : rolePermissions.value
-        .filter((rp) => rp.role_id === role.id)
-        .map((rp) => rp.permission_id)
+      .filter((rp) => rp.role_id === role.id)
+      .map((rp) => rp.permission_id)
   roleForm.permission_ids = [...assignedPermIds]
   permSearchQuery.value = ''
   roleDialogVisible.value = true
@@ -473,8 +472,8 @@ const openPermissionsDialog = (role: Role) => {
   const assignedPermIds = role.permissions && role.permissions.length > 0
     ? role.permissions.map((p) => p.id)
     : rolePermissions.value
-        .filter((rp) => rp.role_id === role.id)
-        .map((rp) => rp.permission_id)
+      .filter((rp) => rp.role_id === role.id)
+      .map((rp) => rp.permission_id)
   quickSelectedPermIds.value = [...assignedPermIds]
   permDialogVisible.value = true
 }

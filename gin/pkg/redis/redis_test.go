@@ -69,7 +69,14 @@ func TestCachedJWT_Serialization(t *testing.T) {
 }
 
 func TestRedisHelpers_UnreachableHandling(t *testing.T) {
+	// Ensure singleton client is initialized before marking unavailable
+	_ = GetClient()
+
 	// With unreachable Redis connection, helpers should handle gracefully and not panic
+	origState := isConnected.Load()
+	MarkUnavailable()
+	defer isConnected.Store(origState)
+
 	ctx := context.Background()
 
 	cached, err := GetCachedJWT(ctx, "nonexistent-token")

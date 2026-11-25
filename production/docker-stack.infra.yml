@@ -2,7 +2,7 @@ version: "3.8"
 
 services:
   postgres:
-    image: dhi.io/postgres:16-alpine3.23
+    image: postgres:19-alpine
     environment:
       POSTGRES_USER: ${DB_USER:-bgs_admin}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-SuperSecretSecureDBPassword2026!}
@@ -10,7 +10,8 @@ services:
       PGDATA: /var/lib/postgresql/data
     command: >
       -c synchronous_commit=off
-      -c wal_writer_delay=20ms
+      -c wal_writer_delay=50ms
+      -c wal_compression=zstd
       -c checkpoint_timeout=15min
       -c checkpoint_completion_target=0.9
       -c max_connections=1500
@@ -24,6 +25,9 @@ services:
       -c default_statistics_target=100
       -c random_page_cost=1.1
       -c effective_io_concurrency=200
+      -c io_method=worker
+      -c io_min_workers=2
+      -c io_max_workers=4
       -c max_worker_processes=4
       -c max_parallel_workers=2
       -c max_parallel_workers_per_gather=1
@@ -31,7 +35,7 @@ services:
       -c autovacuum_vacuum_scale_factor=0.05
       -c autovacuum_analyze_scale_factor=0.02
       -c autovacuum_max_workers=2
-      -c autovacuum_vacuum_cost_limit=500
+      -c autovacuum_vacuum_cost_limit=1000
       -c autovacuum_vacuum_cost_delay=2ms
       -c idle_in_transaction_session_timeout=60000
       -c statement_timeout=120000
@@ -39,7 +43,7 @@ services:
       -c pg_stat_statements.track=top
       -c track_io_timing=on
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data_v19:/var/lib/postgresql/data
     ports:
       - target: 5432
         published: ${DB_EXPOSE_PORT:-5432}
@@ -193,17 +197,20 @@ services:
 
   loki:
     image: grafana/loki:latest
+    environment:
+      - GOMEMLIMIT=64MiB
+      - GOGC=80
     ports:
       - target: 3100
         published: ${LOKI_PORT:-3100}
         protocol: tcp
         mode: host
     command: -config.file=/etc/loki/loki-config.yaml
-    stop_grace_period: 30s # Allows Loki to complete flush_on_shutdown to disk before SIGKILL
+    stop_grace_period: 15s
     volumes:
       - log-data:/loki
     configs:
-      - source: loki_config_v2
+      - source: loki_config_v6
         target: /etc/loki/loki-config.yaml
     networks:
       bgs-net:
@@ -222,11 +229,11 @@ services:
         window: 60s
       resources:
         limits:
-          cpus: "0.5"
-          memory: 256M
+          cpus: "0.25"
+          memory: 96M
         reservations:
-          cpus: "0.05"
-          memory: 64M
+          cpus: "0.02"
+          memory: 16M
 
   grafana:
     image: grafana/grafana:latest
@@ -284,13 +291,15 @@ services:
           memory: 64M
 
 configs:
-  loki_config_v2:
+  loki_config_v6:
     file: ./loki/loki-config.yaml
   grafana_datasource_loki:
     file: ./grafana/provisioning/datasources/loki.yml
 
 volumes:
   postgres_data:
+    driver: local
+  postgres_data_v19:
     driver: local
   redis_data:
     driver: local

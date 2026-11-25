@@ -6,8 +6,11 @@ require (
 	github.com/hibiken/asynq v0.26.0
 	github.com/hibiken/asynqmon v0.7.2
 	gorm.io/gorm v1.31.2
+	logistic_bgs/apps/server v0.0.0
 	logistic_bgs/pkg v0.0.0
 )
+
+replace logistic_bgs/apps/server => ../server
 
 require (
 	filippo.io/edwards25519 v1.1.1 // indirect

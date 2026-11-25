@@ -12,8 +12,8 @@ import (
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/models"
-	"logistic_bgs/pkg/services"
+	"logistic_bgs/apps/server/models"
+	"logistic_bgs/apps/server/services"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -201,43 +201,49 @@ func TestPostgreSql_MatchQuotationRoutesByActivityIDs(t *testing.T) {
 	activities := []models.Activity{
 		// Act 1: Matches R1 (Precedence 1: Post-Post)
 		{
-			ClientID:      &testClient.ClientID,
-			Client:        clientName,
-			InstructionNo: fmt.Sprintf("INS-E2E-1-%d", time.Now().UnixNano()),
-			FromLocation:  "Jakarta",
-			ToLocation:    "Surabaya",
-			FromPostCode:  &fromPost,
-			ToPostCode:    &toPost,
-			Shipment:      "Domestic",
-			StartDate:     &actDate,
-			DueDate:       &actDate,
-			WeightGross:   50.0,
+			ClientID:          &testClient.ClientID,
+			QuotationClientID: &testClient.ClientID,
+			Client:            clientName,
+			InstructionNo:     fmt.Sprintf("INS-E2E-1-%d", time.Now().UnixNano()),
+			Category:          "GENERAL",
+			FromLocation:      "Jakarta",
+			ToLocation:        "Surabaya",
+			FromPostCode:      &fromPost,
+			ToPostCode:        &toPost,
+			Shipment:          "Domestic",
+			StartDate:         &actDate,
+			DueDate:           &actDate,
+			WeightGross:       50.0,
 		},
 		// Act 2: Matches R3 via Regional Alias 'Bogor' in Jabodetabek (Precedence 3: Name-Post)
 		{
-			ClientID:      &testClient.ClientID,
-			Client:        clientName,
-			InstructionNo: fmt.Sprintf("INS-E2E-2-%d", time.Now().UnixNano()),
-			FromLocation:  "Bogor",
-			ToLocation:    "Surabaya",
-			FromPostCode:  nil, // No from postcode, so Post-Post and Post-Name fail
-			ToPostCode:    &toPost,
-			Shipment:      "Domestic",
-			StartDate:     &actDate,
-			DueDate:       &actDate,
-			WeightGross:   50.0,
+			ClientID:          &testClient.ClientID,
+			QuotationClientID: &testClient.ClientID,
+			Client:            clientName,
+			InstructionNo:     fmt.Sprintf("INS-E2E-2-%d", time.Now().UnixNano()),
+			Category:          "GENERAL",
+			FromLocation:      "Bogor",
+			ToLocation:        "Surabaya",
+			FromPostCode:      nil, // No from postcode, so Post-Post and Post-Name fail
+			ToPostCode:        &toPost,
+			Shipment:          "Domestic",
+			StartDate:         &actDate,
+			DueDate:           &actDate,
+			WeightGross:       50.0,
 		},
 		// Act 3: Matches R4 via Regional Alias 'Bekasi' in Jabodetabek (Precedence 4: Name-Name)
 		{
-			ClientID:      &testClient.ClientID,
-			Client:        clientName,
-			InstructionNo: fmt.Sprintf("INS-E2E-3-%d", time.Now().UnixNano()),
-			FromLocation:  "Bekasi",
-			ToLocation:    "Surabaya",
-			FromPostCode:  nil,
-			ToPostCode:    nil,
-			Shipment:      "Domestic",
-			StartDate:     &actDate,
+			ClientID:          &testClient.ClientID,
+			QuotationClientID: &testClient.ClientID,
+			Client:            clientName,
+			InstructionNo:     fmt.Sprintf("INS-E2E-3-%d", time.Now().UnixNano()),
+			Category:          "GENERAL",
+			FromLocation:      "Bekasi",
+			ToLocation:        "Surabaya",
+			FromPostCode:      nil,
+			ToPostCode:        nil,
+			Shipment:          "Domestic",
+			StartDate:         &actDate,
 			DueDate:       &actDate,
 			WeightGross:   50.0,
 		},

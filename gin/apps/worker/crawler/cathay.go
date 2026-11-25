@@ -55,7 +55,7 @@ func (c *CathayCrawler) Crawl(ctx context.Context, awb string) (float64, error) 
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("Cathay Pacific API returned status %d: %s", resp.StatusCode, string(bodyBytes))
+		return 0, fmt.Errorf("crawl Cathay Pacific API returned status %d: %s", resp.StatusCode, string(bodyBytes))
 	}
 
 	// Parse JSON looking for weight

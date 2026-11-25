@@ -14,7 +14,8 @@ import (
 	"syscall"
 	"time"
 
-	"logistic_bgs/pkg/auth"
+	authDatabase "logistic_bgs/apps/auth/database"
+	"logistic_bgs/apps/auth/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/jwt"
@@ -51,6 +52,11 @@ func main() {
 		log.Fatalf("[FATAL] [Database] Failed to initialize database: %v", err)
 	}
 
+	// Run Auth domain migrations and seeds
+	if err := authDatabase.AutoMigrate(context.Background(), dbInstance); err != nil {
+		log.Fatalf("[FATAL] [Database] Failed to migrate auth models: %v", err)
+	}
+
 	// Initialize JWT Service
 	jwtService, err := jwt.NewJWTService(cfg)
 	if err != nil {
@@ -62,7 +68,7 @@ func main() {
 	defer redis.CloseGracefully()
 
 	// 1. Initialize and start gRPC Server (AuthService.Validate)
-	authGRPCServer := auth.NewAuthGRPCServer(dbInstance, jwtService, rdb)
+	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, rdb)
 	grpcPort := cfg.GRPCPort
 	if grpcPort == "" {
 		grpcPort = "50051"

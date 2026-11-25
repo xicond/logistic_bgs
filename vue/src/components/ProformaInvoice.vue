@@ -57,6 +57,16 @@
             style="width: 100%" tabindex="4" />
         </div>
 
+        <div v-if="hasInvoicedComponents" class="filter-item">
+          <label class="filter-label">Invoice Status</label>
+          <el-select v-model="filter.invoice_status" placeholder="Select status..." class="full-width" tabindex="4"
+            @change="handleInvoiceStatusChange">
+            <el-option label="Uninvoiced Only" value="uninvoiced" />
+            <el-option label="All Activities" value="all" />
+            <el-option label="Invoiced Only" value="invoiced" />
+          </el-select>
+        </div>
+
         <div class="filter-actions">
           <el-button type="primary" :loading="loading" class="generate-btn" tabindex="5" @click="handleGenerate">
             <el-icon>
@@ -95,11 +105,21 @@
           <span class="meta-label">Activities Found:</span>
           <el-tag size="small" type="primary" effect="plain" round>
             {{ proformaResult.rows.length }} Records
+            <template v-if="hasInvoicedComponents">
+              ({{ proformaResult.uninvoiced_count || 0 }} Uninvoiced, {{ proformaResult.invoiced_count || 0 }} Invoiced)
+            </template>
           </el-tag>
         </div>
       </div>
 
       <div class="toolbar-actions">
+        <el-radio-group v-if="hasInvoicedComponents" v-model="filter.invoice_status" size="small"
+          style="margin-right: 8px;" @change="handleInvoiceStatusChange">
+          <el-radio-button value="uninvoiced">Uninvoiced ({{ proformaResult.uninvoiced_count || 0 }})</el-radio-button>
+          <el-radio-button value="all">All ({{ (proformaResult.uninvoiced_count || 0) + (proformaResult.invoiced_count || 0) }})</el-radio-button>
+          <el-radio-button value="invoiced">Invoiced ({{ proformaResult.invoiced_count || 0 }})</el-radio-button>
+        </el-radio-group>
+
         <el-tag v-if="proformaResult" size="default" :type="proformaResult.currency === 'USD' ? 'success' : 'warning'"
           effect="dark" style="margin-right: 8px; font-weight: bold;">
           Currency: {{ proformaResult.currency }}
@@ -244,10 +264,20 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="(row, idx) in pagedRows" :key="'row-' + row.activity_id" class="data-row">
+            <tr v-for="(row, idx) in pagedRows" :key="'row-' + row.activity_id" class="data-row"
+              :class="{ 'is-invoiced-row': row.is_invoiced }">
               <td v-if="canCreateInvoice" class="text-center" style="width: 44px;">
                 <el-checkbox v-if="isRowSelectable(row)" :model-value="selectedActivityIdSet.has(row.activity_id)"
                   @change="(val: boolean) => toggleActivitySelect(row.activity_id, val)" />
+                <el-tooltip v-else-if="row.is_invoiced"
+                  :content="`Already Invoiced: ${row.invoice_number || 'INV'}`" placement="top">
+                  <div class="invoiced-col-cell">
+                    <el-checkbox :model-value="false" disabled />
+                    <el-icon class="text-success invoiced-icon">
+                      <CircleCheckFilled />
+                    </el-icon>
+                  </div>
+                </el-tooltip>
                 <el-tooltip v-else-if="row.is_expired_route"
                   :content="row.expired_warning || 'Quotation expired - cannot be invoiced'" placement="top">
                   <el-icon class="text-warning" style="font-size: 16px; vertical-align: middle;">
@@ -258,7 +288,13 @@
               <td class="text-center font-mono">
                 {{ tablePageSize === -1 ? idx + 1 : (tablePage - 1) * tablePageSize + idx + 1 }}
               </td>
-              <td class="font-mono font-bold">{{ row.instruction_no }}</td>
+              <td class="font-mono font-bold">
+                {{ row.instruction_no }}
+                <el-tag v-if="row.is_invoiced" size="small" type="success" effect="plain" class="invoiced-tag">
+                  <el-icon style="margin-right: 2px;"><Tickets /></el-icon>
+                  {{ row.invoice_number || 'Invoiced' }}
+                </el-tag>
+              </td>
               <td class="font-mono text-secondary">
                 <span v-if="!row._orNumbers || row._orNumbers.length === 0">-</span>
                 <span v-else-if="row._orNumbers.length <= 3">{{ row._orNumbers.join(', ') }}</span>
@@ -984,6 +1020,8 @@ import {
   Money,
   Download,
   Tickets,
+  CircleCheckFilled,
+  WarningFilled,
 } from '@element-plus/icons-vue'
 import { clientService } from '@/services/client.service'
 import { proformaService } from '@/services/proforma.service'
@@ -1079,6 +1117,7 @@ const invoiceForm = reactive({
 
 function isRowSelectable(row: ProformaActivityRow | undefined | null): boolean {
   if (!row) return false
+  if (row.is_invoiced) return false // Invoiced: cannot be selected for new invoice
   if (row.is_expired_route) return false // Quotation expired: cannot be selected for invoice
   const total = Number(row.total) || 0
   if (total <= 0) return false
@@ -1174,6 +1213,8 @@ const viewMode = ref<'both' | 'usd' | 'idr'>(
   ['both', 'usd', 'idr'].includes(initialViewMode) ? initialViewMode : 'both'
 )
 
+const initialInvoiceStatus = getQueryString('invoice_status') || 'uninvoiced'
+
 const filter = ref<ProformaFilter>({
   client_id: initialClientId,
   client_name: initialClientName,
@@ -1182,7 +1223,19 @@ const filter = ref<ProformaFilter>({
   due_date: initialDue,
   shipment: initialShipment,
   exchange_rate: initialRate,
+  invoice_status: initialInvoiceStatus,
 })
+
+const hasInvoicedComponents = computed(() => {
+  return Boolean(
+    proformaResult.value?.has_invoiced ||
+    (proformaResult.value?.invoiced_count && proformaResult.value.invoiced_count > 0)
+  )
+})
+
+function handleInvoiceStatusChange() {
+  handleGenerate()
+}
 
 const billToOptions = ref<string[]>([])
 const billToLoading = ref(false)
@@ -1909,6 +1962,7 @@ function resetFilter() {
     due_date: '',
     shipment: 'domestic',
     exchange_rate: 17717,
+    invoice_status: 'uninvoiced',
   }
   proformaResult.value = null
   tablePage.value = 1
@@ -2869,6 +2923,31 @@ html.dark .insurance-modal-table td {
   padding: 0 4px;
   height: 18px;
   line-height: 16px;
+}
+
+.data-row.is-invoiced-row {
+  background-color: rgba(16, 185, 129, 0.05);
+}
+
+.invoiced-col-cell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
+.invoiced-icon {
+  font-size: 15px;
+  color: #10b981;
+}
+
+.invoiced-tag {
+  margin-left: 6px;
+  font-size: 10px;
+  padding: 0 4px;
+  height: 20px;
+  line-height: 18px;
+  vertical-align: middle;
 }
 
 .or-more-btn {

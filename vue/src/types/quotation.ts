@@ -132,6 +132,7 @@ export interface ImportJobStatus {
 export interface QuotationImportWarning {
   row: number
   quotation_no?: string
+  route_name?: string
   warning: string
 }
 

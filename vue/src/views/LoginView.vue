@@ -78,11 +78,11 @@
       </el-form>
 
       <div class="login-footer">
-        <router-link to="/ping" class="ping-link">
+        <router-link to="/probe" class="ping-link">
           <el-icon>
             <Connection />
           </el-icon>
-          Check API Gateway Ping
+          Check API Gateway Probe
         </router-link>
       </div>
     </div>

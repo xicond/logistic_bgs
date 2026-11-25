@@ -17,13 +17,17 @@ import (
 	"testing"
 	"time"
 
-	"logistic_bgs/pkg/auth"
+	authDatabase "logistic_bgs/apps/auth/database"
+	authDtos "logistic_bgs/apps/auth/dtos"
+	authHandlers "logistic_bgs/apps/auth/handlers"
+	authModels "logistic_bgs/apps/auth/models"
+	authServices "logistic_bgs/apps/auth/services"
+	serverDatabase "logistic_bgs/apps/server/database"
+	serverModels "logistic_bgs/apps/server/models"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/jwt"
-	"logistic_bgs/pkg/models"
 	v1 "logistic_bgs/pkg/proto/v1"
-	"logistic_bgs/pkg/services"
 
 	"github.com/xuri/excelize/v2"
 	"google.golang.org/grpc"
@@ -83,6 +87,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("E2E database connection failed: %v", err)
 	}
+	_ = authDatabase.AutoMigrate(context.Background(), dbInstance)
+	_ = serverDatabase.AutoMigrate(context.Background(), dbInstance, cfg.DBDriver)
 
 	jwtService, err := jwt.NewJWTService(cfg)
 	if err != nil {
@@ -166,15 +172,15 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 		defer resp.Body.Close()
 
+		bodyBytes, _ := io.ReadAll(resp.Body)
 		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("Expected 200, got %d", resp.StatusCode)
+			t.Fatalf("Expected 200, got %d. Body: %s", resp.StatusCode, string(bodyBytes))
 		}
 
 		var loginRes struct {
 			Success bool                       `json:"success"`
-			Data    auth.LoginResponseData `json:"data"`
+			Data    authHandlers.LoginResponseData `json:"data"`
 		}
-		bodyBytes, _ := io.ReadAll(resp.Body)
 		if err := json.Unmarshal(bodyBytes, &loginRes); err != nil {
 			t.Fatalf("Parse login body error: %v", err)
 		}
@@ -318,7 +324,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		defer grpcLis.Close()
 
 		grpcServer := grpc.NewServer()
-		authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, nil)
+		authGRPCServer := authServices.NewAuthGRPCServer(dbInstance, jwtService, nil)
 		v1.RegisterAuthServiceServer(grpcServer, authGRPCServer)
 
 		go func() {
@@ -371,7 +377,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 
 		var meRes struct {
 			Success bool             `json:"success"`
-			Data    auth.UserDTO `json:"data"`
+			Data    authDtos.UserDTO `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = json.Unmarshal(bodyBytes, &meRes)
@@ -398,7 +404,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 
 		var refreshRes struct {
 			Success bool                       `json:"success"`
-			Data    auth.LoginResponseData `json:"data"`
+			Data    authHandlers.LoginResponseData `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = json.Unmarshal(bodyBytes, &refreshRes)
@@ -472,7 +478,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 
 		var res struct {
-			Data auth.LoginResponseData `json:"data"`
+			Data authHandlers.LoginResponseData `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = json.Unmarshal(bodyBytes, &res)
@@ -586,7 +592,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 
 		var updateRes struct {
-			Data auth.UserDTO `json:"data"`
+			Data authDtos.UserDTO `json:"data"`
 		}
 		bodyBytes, _ := io.ReadAll(resp.Body)
 		_ = json.Unmarshal(bodyBytes, &updateRes)
@@ -658,7 +664,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 
 		var createRes struct {
-			Data models.Client `json:"data"`
+			Data serverModels.Client `json:"data"`
 		}
 		createBytes, _ := io.ReadAll(createResp.Body)
 		_ = json.Unmarshal(createBytes, &createRes)
@@ -666,7 +672,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		if clientID == 0 {
 			t.Fatalf("Expected clientID > 0, got 0")
 		}
-		if createRes.Data.Kurs != models.KursOnDemand {
+		if createRes.Data.Kurs != serverModels.KursOnDemand {
 			t.Errorf("Expected kurs 'ondemand', got '%s'", createRes.Data.Kurs)
 		}
 
@@ -703,14 +709,14 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 
 		var patchRes struct {
-			Data models.Client `json:"data"`
+			Data serverModels.Client `json:"data"`
 		}
 		patchBytes, _ := io.ReadAll(patchResp.Body)
 		_ = json.Unmarshal(patchBytes, &patchRes)
-		if patchRes.Data.Kurs != models.KursOnDemand {
+		if patchRes.Data.Kurs != serverModels.KursOnDemand {
 			t.Errorf("Expected Kurs=ondemand, got %s", patchRes.Data.Kurs)
 		}
-		if patchRes.Data.WeightType != models.WeightTroyounce {
+		if patchRes.Data.WeightType != serverModels.WeightTroyounce {
 			t.Errorf("Expected WeightType=troyounce, got %s", patchRes.Data.WeightType)
 		}
 		if patchRes.Data.TroyounceRate == nil || *patchRes.Data.TroyounceRate != 32.151 {
@@ -775,7 +781,7 @@ func TestEndToEndApiFlow(t *testing.T) {
 		}
 
 		// Restore admin user so development environment and manual logins remain functional
-		_ = dbInstance.DB.Unscoped().Model(&models.User{}).Where("username = ?", "admin").Update("deleted_at", nil).Error
+		_ = dbInstance.DB.Unscoped().Model(&authModels.User{}).Where("username = ?", "admin").Update("deleted_at", nil).Error
 	})
 }
 
@@ -793,6 +799,8 @@ func TestRBACE2EFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RBAC E2E database connection failed: %v", err)
 	}
+	_ = authDatabase.AutoMigrate(context.Background(), dbInstance)
+	_ = serverDatabase.AutoMigrate(context.Background(), dbInstance, cfg.DBDriver)
 
 	jwtService, err := jwt.NewJWTService(cfg)
 	if err != nil {
@@ -806,12 +814,12 @@ func TestRBACE2EFlow(t *testing.T) {
 	client := newGatewayTestClient(jwtService)
 
 	// Seed test role "Staff" and test user "staff_user"
-	staffRole := models.Role{Name: "Staff", Description: "Support staff"}
+	staffRole := authModels.Role{Name: "Staff", Description: "Support staff"}
 	if err := dbInstance.DB.Create(&staffRole).Error; err != nil {
 		t.Fatalf("Failed to create staff role: %v", err)
 	}
 
-	staffUser := models.User{Username: "staff_user", FullName: "Staff User", PasswordHash: "hashed", Role: "user"}
+	staffUser := authModels.User{Username: "staff_user", FullName: "Staff User", PasswordHash: "hashed", Role: "user"}
 	if err := dbInstance.DB.Create(&staffUser).Error; err != nil {
 		t.Fatalf("Failed to create staff user: %v", err)
 	}
@@ -832,7 +840,7 @@ func TestRBACE2EFlow(t *testing.T) {
 	}
 
 	var loginData struct {
-		Data auth.LoginResponseData `json:"data"`
+		Data authHandlers.LoginResponseData `json:"data"`
 	}
 	_ = json.NewDecoder(resp.Body).Decode(&loginData)
 	token := loginData.Data.AccessToken
@@ -1248,7 +1256,7 @@ func TestRBACE2EFlow(t *testing.T) {
 			t.Errorf("Expected 1 imported/updated record on re-upload, got %v", resUpdData["imported_count"])
 		}
 
-		var actCheck models.Activity
+		var actCheck serverModels.Activity
 		if err := dbInstance.DB.First(&actCheck, "instruction_no = ?", "CGO_E2E_001").Error; err != nil {
 			t.Fatalf("Failed to fetch upserted activity in e2e: %v", err)
 		}
@@ -1468,19 +1476,19 @@ func TestRBACE2EFlow(t *testing.T) {
 
 		// 5. Test Hierarchical Permission Matching in E2E:
 		// Create a user with role granted "quotation:*"
-		userWildcard := models.User{Username: "wildcard_quo_e2e", Role: "officer", IsActive: true}
+		userWildcard := authModels.User{Username: "wildcard_quo_e2e", Role: "officer", IsActive: true}
 		_ = userWildcard.SetPassword("password")
 		dbInstance.DB.Create(&userWildcard)
-		roleQuo := models.Role{Name: "QuotationAllRole"}
+		roleQuo := authModels.Role{Name: "QuotationAllRole"}
 		dbInstance.DB.Create(&roleQuo)
-		dbInstance.DB.Create(&models.UserRole{UserID: userWildcard.ID, RoleID: roleQuo.ID})
+		dbInstance.DB.Create(&authModels.UserRole{UserID: userWildcard.ID, RoleID: roleQuo.ID})
 
-		var pQuoStar models.Permission
+		var pQuoStar authModels.Permission
 		if err := dbInstance.DB.Where("slug = ?", "quotation:*").First(&pQuoStar).Error; err != nil {
-			pQuoStar = models.Permission{Resource: "quotation", Action: "all", Slug: "quotation:*"}
+			pQuoStar = authModels.Permission{Resource: "quotation", Action: "all", Slug: "quotation:*"}
 			dbInstance.DB.Create(&pQuoStar)
 		}
-		dbInstance.DB.Create(&models.RolePermission{RoleID: roleQuo.ID, PermissionID: pQuoStar.ID})
+		dbInstance.DB.Create(&authModels.RolePermission{RoleID: roleQuo.ID, PermissionID: pQuoStar.ID})
 
 		tokPair, _ := jwtService.GenerateTokenPair(&userWildcard)
 		wildcardToken := tokPair.AccessToken

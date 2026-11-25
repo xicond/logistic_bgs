@@ -42,6 +42,8 @@ export const proformaService = {
     if (filter.due_date) params.append('due_date', filter.due_date)
     if (filter.shipment) params.append('shipment', filter.shipment)
     if (filter.exchange_rate) params.append('exchange_rate', String(filter.exchange_rate))
+    if (filter.invoice_status) params.append('invoice_status', filter.invoice_status)
+    if (filter.view_mode) params.append('view_mode', filter.view_mode)
 
     const response = await api.get<ApiResponse<ProformaResult>>(
       `/api/v1/proforma/generate?${params.toString()}`,
@@ -62,6 +64,8 @@ export const proformaService = {
     if (filter.due_date) params.append('due_date', filter.due_date)
     if (filter.shipment) params.append('shipment', filter.shipment)
     if (filter.exchange_rate) params.append('exchange_rate', String(filter.exchange_rate))
+    if (filter.invoice_status) params.append('invoice_status', filter.invoice_status)
+    if (filter.view_mode) params.append('view_mode', filter.view_mode)
 
     const response = await api.get(
       `/api/v1/proforma/report?${params.toString()}`,

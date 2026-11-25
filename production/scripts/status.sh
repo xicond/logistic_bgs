@@ -3,11 +3,41 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+CLI_DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-}"
+
+# Load environment configuration (.env first, then .env.example fallback)
+if [[ -f "${PROD_DIR}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env"
+  set +a
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
+  set -a
+  # shellcheck disable=SC1090
+  source "${PROD_DIR}/.env.example"
+  set +a
+fi
+
+if [[ -n "${CLI_DEPLOY_CONTEXT}" ]]; then
+  DEPLOY_CONTEXT="${CLI_DEPLOY_CONTEXT}"
+fi
+DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-default}"
+export DOCKER_CONTEXT="${DEPLOY_CONTEXT}"
+
+if ! docker context inspect "${DEPLOY_CONTEXT}" >/dev/null 2>&1; then
+  echo "==> Error: Docker context '${DEPLOY_CONTEXT}' not found."
+  echo "==> Available contexts:"
+  docker context ls
+  exit 1
+fi
+
 MAP_FILE="${PROD_DIR}/gateway/maps/active_pool.map"
 CANARY_FILE="${PROD_DIR}/gateway/maps/canary.map"
 
 echo "=========================================================="
 echo "LOGISTIC BGS - DOCKER SWARM DEPLOYMENT STATUS"
+echo "Docker Context: ${DEPLOY_CONTEXT}"
 echo "=========================================================="
 
 echo -n "==> Active Gateway Pool: "
@@ -30,19 +60,6 @@ echo "    - Client Cookie client_version: 1.x   -> Pinned to BLUE"
 echo "    - Client Cookie client_version: 2.x   -> Pinned to GREEN"
 echo "    - Gateway Protocol: Port 80 (HTTP/1.1 & cleartext HTTP/2 h2c fallback)"
 echo ""
-
-# Load environment configuration (.env first, then .env.example fallback)
-if [[ -f "${PROD_DIR}/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env"
-  set +a
-elif [[ -f "${PROD_DIR}/.env.example" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.example"
-  set +a
-fi
 
 echo "==> Swarm Stacks & Services:"
 docker service ls || echo "No services currently active."

@@ -150,9 +150,8 @@
       <div class="pagination-footer">
         <span class="total-text">Showing {{ users.length }} of {{ pagination.total }} users</span>
         <el-pagination v-model:current-page="pagination.page" v-model:page-size="pagination.limit"
-          :page-sizes="[10, 20, 50]" :total="pagination.total"
-          :layout="paginationLayout"
-          :small="!isDesktop" :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
+          :page-sizes="[10, 20, 50]" :total="pagination.total" :layout="paginationLayout" :small="!isDesktop"
+          :pager-count="isDesktop ? 7 : 5" background @size-change="handleSizeChange"
           @current-change="handlePageChange" />
       </div>
     </div>

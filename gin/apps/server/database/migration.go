@@ -1,0 +1,1231 @@
+package database
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+
+	"logistic_bgs/apps/server/models"
+	"logistic_bgs/pkg/database"
+
+	"gorm.io/gorm"
+)
+
+// DefaultCommodities defines default standard commodities.
+var DefaultCommodities = []string{
+	"Aloy Bar",
+	"Aloy Gold",
+	"Bag / Pouch",
+	"Bank Notes",
+	"Blue Box",
+	"Credit Card",
+	"Crucible",
+	"Diamond",
+	"Document",
+	"Dore",
+	"Fine Gold Sheets",
+	"Gold",
+	"Gold Bars",
+	"Gold Cast Bars",
+	"Gold Coin",
+	"Gold Granules",
+	"Gold Jewellery",
+	"Gold Pendant",
+	"Gold Scrap",
+	"Hologram",
+	"Jewelery",
+	"Luxury Goods",
+	"Luxury Watch",
+	"Pearls",
+	"Platinum Bars",
+	"Precious Stone",
+	"Sample",
+	"Sample Dore",
+	"Sample Gold & Silver",
+	"Sapphire",
+	"Security Items",
+	"Silver",
+	"Silver Bars",
+	"Silver Granules",
+	"Slag/Sample",
+	"Spare Part",
+	"Tax Stamp",
+}
+
+// DefaultChargeNames defines the initial standard charge names for quotation pricing items.
+var DefaultChargeNames = []string{
+	"Base Charge",
+	"Closing Charge",
+	"Opening Charge",
+	"Insurance Base",
+	"Insurance Closing",
+	"Insurance Opening",
+	"Airfreight",
+	"Insurance",
+	"Vaulting",
+	"Holiday Charge",
+	"Additional Charge",
+	"Additional Charge 10%",
+	"Additional Charge 50%",
+	"Additional per kg",
+	"ADD COST",
+	"Excess Weight Charge",
+	"MAWB Fee",
+	"DOM TO JKT",
+}
+
+var (
+	allChargeMatrices   = []string{"flat", "per_kg", "per_additional_kg", "per_excess_weight", "minimum_charge"}
+	allChargeDenoms     = []string{"idr", "usd"}
+	allKursTypes        = []string{"kmk", "jisdor", "ondemand"}
+	allWeightTypes      = []string{"net", "gross", "troyounce"}
+	allActivityUoMs     = []string{"Kg", "Gram"}
+	allVatTypes         = []string{"include", "exclude", "non_vat"}
+	allInstCombineTypes = []string{"split_flat", "base_additional", "unique_trip_commodity_precedence"}
+)
+
+// AutoMigrate performs complete auto migration, enum initialization, legacy schema updates,
+// stored route matching functions, index synchronization, and default seeding for Server domain entities.
+func AutoMigrate(ctx context.Context, d *database.DBInstance, driver ...string) error {
+	if d == nil || d.DB == nil {
+		return errors.New("nil database handle")
+	}
+
+	dbDriver := d.DB.Name()
+	if len(driver) > 0 && driver[0] != "" {
+		dbDriver = driver[0]
+	}
+
+	// 1. Initialize Enums for PostgreSQL before GORM AutoMigrate
+	if err := initDatabaseEnums(d.DB, dbDriver); err != nil {
+		log.Printf("[WARN] [Server Migration] Failed to init database enums: %v", err)
+	}
+
+	// 2. AutoMigrate Server Models
+	if err := d.AutoMigrate(
+		&models.Client{},
+		&models.Activity{},
+		&models.Commodity{},
+		&models.ChargeName{},
+		&models.Quotation{},
+		&models.QuotationRoute{},
+		&models.QuotationPricingItem{},
+		&models.ExchangeRate{},
+		&models.Holiday{},
+		&models.Invoice{},
+		&models.InvoiceDetail{},
+	); err != nil {
+		return fmt.Errorf("failed to auto migrate server models: %w", err)
+	}
+
+	// 3. Run Schema Migrations (drop deprecated columns, backfill, install route matching functions)
+	if err := runSchemaMigrations(d.DB); err != nil {
+		log.Printf("[WARN] [Server Migration] Failed to run schema migrations: %v", err)
+	}
+
+	// 4. Ensure mission-critical performance indexes in PostgreSQL
+	if err := syncDatabaseIndexes(d.DB); err != nil {
+		log.Printf("[WARN] [Server Migration] Failed to sync database indexes: %v", err)
+	}
+
+	// 5. Ensure active unique partial indexes
+	d.DB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_exchange_rates_active ON exchange_rates (kurs_type, date_validity, currency_code) WHERE deleted_at IS NULL`)
+	d.DB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_holidays_date_active ON holidays (date) WHERE deleted_at IS NULL`)
+	d.DB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_active ON commodities (nama) WHERE deleted_at IS NULL`)
+	d.DB.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_charge_names_nama_active ON charge_names (nama) WHERE deleted_at IS NULL`)
+
+	// 6. Seed Default Commodities & Charge Names
+	SeedCommodities(ctx, d)
+	SeedChargeNames(ctx, d)
+
+	return nil
+}
+
+// MigrateAndSeed is an alias for AutoMigrate for backward compatibility.
+func MigrateAndSeed(ctx context.Context, d *database.DBInstance, driver ...string) error {
+	return AutoMigrate(ctx, d, driver...)
+}
+
+func initDatabaseEnums(db *gorm.DB, driver string) error {
+	if driver != "postgres" && db.Name() != "postgres" {
+		return nil
+	}
+
+	// 1. Rename charge_formula enum to charge_matrix if old type exists and new one does not, or create charge_matrix
+	var matrixVals []string
+	for _, m := range allChargeMatrices {
+		matrixVals = append(matrixVals, fmt.Sprintf("'%s'", m))
+	}
+	createMatrixSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'charge_formula') AND NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'charge_matrix') THEN
+				ALTER TYPE charge_formula RENAME TO charge_matrix;
+			ELSIF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'charge_matrix') THEN
+				CREATE TYPE charge_matrix AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(matrixVals, ", "))
+
+	if err := db.Exec(createMatrixSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to create or rename charge_matrix enum type: %v", err)
+		return fmt.Errorf("failed to create or rename charge_matrix enum type: %w", err)
+	}
+
+	for _, m := range allChargeMatrices {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE charge_matrix ADD VALUE IF NOT EXISTS '%s'", m)).Error
+	}
+
+	// 2. Rename charge_unit enum to charge_denom if old type exists and new one does not, or create charge_denom
+	var denomVals []string
+	for _, d := range allChargeDenoms {
+		denomVals = append(denomVals, fmt.Sprintf("'%s'", d))
+	}
+	createDenomSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_enum e 
+				JOIN pg_type t ON t.oid = e.enumtypid 
+				WHERE t.typname = 'charge_unit' AND e.enumlabel = 'USD'
+			) AND NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'charge_denom') THEN
+				ALTER TYPE charge_unit RENAME TO charge_denom;
+			ELSIF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'charge_denom') THEN
+				CREATE TYPE charge_denom AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(denomVals, ", "))
+
+	if err := db.Exec(createDenomSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to create or rename charge_denom enum type: %v", err)
+		return fmt.Errorf("failed to create or rename charge_denom enum type: %w", err)
+	}
+
+	for _, d := range allChargeDenoms {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE charge_denom ADD VALUE IF NOT EXISTS '%s'", d)).Error
+	}
+
+	// 3. Migrate quotation_pricing_items columns to charge_matrix and charge_denom
+	migrateColsSQL := `
+		DO $$
+		BEGIN
+			-- A. Migrate formula -> matrix
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' AND column_name = 'charge_formula'
+			) AND NOT EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' AND column_name = 'charge_matrix'
+			) THEN
+				ALTER TABLE quotation_pricing_items RENAME COLUMN charge_formula TO charge_matrix;
+			ELSIF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' AND column_name = 'charge_unit'
+			) AND NOT EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' AND column_name = 'charge_matrix'
+			) THEN
+				ALTER TABLE quotation_pricing_items ADD COLUMN charge_matrix charge_matrix DEFAULT 'per_shipment'::charge_matrix;
+				UPDATE quotation_pricing_items SET charge_matrix = charge_unit::text::charge_matrix;
+				ALTER TABLE quotation_pricing_items ALTER COLUMN charge_matrix SET NOT NULL;
+			END IF;
+
+			-- Rename index if exists
+			ALTER INDEX IF EXISTS idx_items_formula RENAME TO idx_items_matrix;
+
+			-- B. Migrate unit -> denom
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' AND column_name = 'charge_unit'
+			) AND NOT EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' AND column_name = 'charge_denom'
+			) THEN
+				ALTER TABLE quotation_pricing_items RENAME COLUMN charge_unit TO charge_denom;
+			END IF;
+
+			-- Rename index if exists
+			ALTER INDEX IF EXISTS idx_items_unit RENAME TO idx_items_denom;
+
+			-- C. Purge legacy currency and is_percentage columns if still present
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' AND column_name = 'currency'
+			) THEN
+				ALTER TABLE quotation_pricing_items DROP COLUMN currency;
+			END IF;
+
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' AND column_name = 'is_percentage'
+			) THEN
+				ALTER TABLE quotation_pricing_items DROP COLUMN is_percentage;
+			END IF;
+		END$$;
+	`
+	if err := db.Exec(migrateColsSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to migrate quotation_pricing_items columns: %v", err)
+		return fmt.Errorf("failed to migrate quotation_pricing_items columns: %w", err)
+	}
+
+	// 4. Create or ensure kurs_type enum
+	var kursVals []string
+	for _, k := range allKursTypes {
+		kursVals = append(kursVals, fmt.Sprintf("'%s'", k))
+	}
+	createKursSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'kurs_type') THEN
+				CREATE TYPE kurs_type AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(kursVals, ", "))
+
+	if err := db.Exec(createKursSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to create kurs_type enum type: %v", err)
+		return fmt.Errorf("failed to create kurs_type enum type: %w", err)
+	}
+
+	for _, k := range allKursTypes {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE kurs_type ADD VALUE IF NOT EXISTS '%s'", k)).Error
+	}
+
+	// 5. Create or ensure weight_type enum (net, gross, troyounce)
+	pruneLegacyWeightSQL := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_enum e 
+				JOIN pg_type t ON e.enumtypid = t.oid 
+				WHERE t.typname = 'weight_type' AND e.enumlabel = 'tryounce'
+			) THEN
+				IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'clients') THEN
+					ALTER TABLE clients ALTER COLUMN weight_type DROP DEFAULT;
+					ALTER TABLE clients ALTER COLUMN weight_type TYPE varchar(32) USING weight_type::varchar;
+					UPDATE clients SET weight_type = 'troyounce' WHERE weight_type = 'tryounce';
+					UPDATE clients SET weight_type = 'net' WHERE weight_type IS NULL OR weight_type NOT IN ('net', 'gross', 'troyounce');
+				END IF;
+
+				DROP TYPE IF EXISTS weight_type CASCADE;
+
+				CREATE TYPE weight_type AS ENUM ('net', 'gross', 'troyounce');
+
+				IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'clients') THEN
+					ALTER TABLE clients ALTER COLUMN weight_type TYPE weight_type USING weight_type::weight_type;
+					ALTER TABLE clients ALTER COLUMN weight_type SET DEFAULT 'net'::weight_type;
+					ALTER TABLE clients ALTER COLUMN weight_type SET NOT NULL;
+					CREATE INDEX IF NOT EXISTS idx_clients_weight_type ON clients (weight_type);
+				END IF;
+			END IF;
+		END$$;
+	`
+	_ = db.Exec(pruneLegacyWeightSQL).Error
+
+	var weightVals []string
+	for _, w := range allWeightTypes {
+		weightVals = append(weightVals, fmt.Sprintf("'%s'", w))
+	}
+	createWeightSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'weight_type') THEN
+				CREATE TYPE weight_type AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(weightVals, ", "))
+
+	if err := db.Exec(createWeightSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to create weight_type enum type: %v", err)
+		return fmt.Errorf("failed to create weight_type enum type: %w", err)
+	}
+
+	for _, w := range allWeightTypes {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE weight_type ADD VALUE IF NOT EXISTS '%s'", w)).Error
+	}
+
+	// 6. Migrate clients and exchange_rates columns to kurs_type and weight_type
+	migrateClientColsSQL := `
+		DO $$
+		BEGIN
+			-- A. Migrate clients.kurs
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'clients' AND column_name = 'kurs' AND udt_name != 'kurs_type'
+			) THEN
+				ALTER TABLE clients ALTER COLUMN kurs DROP DEFAULT;
+				UPDATE clients SET kurs = 'kmk' WHERE kurs IS NULL OR kurs::text NOT IN ('kmk', 'jisdor', 'ondemand');
+				ALTER TABLE clients ALTER COLUMN kurs TYPE kurs_type USING kurs::kurs_type;
+				ALTER TABLE clients ALTER COLUMN kurs SET DEFAULT 'kmk'::kurs_type;
+				ALTER TABLE clients ALTER COLUMN kurs SET NOT NULL;
+			END IF;
+
+			-- B. Migrate clients.weight_type
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'clients' AND column_name = 'weight_type' AND udt_name != 'weight_type'
+			) THEN
+				ALTER TABLE clients ALTER COLUMN weight_type DROP DEFAULT;
+				UPDATE clients SET weight_type = 'net' WHERE weight_type IS NULL OR weight_type::text NOT IN ('net', 'gross', 'troyounce');
+				ALTER TABLE clients ALTER COLUMN weight_type TYPE weight_type USING weight_type::weight_type;
+				ALTER TABLE clients ALTER COLUMN weight_type SET DEFAULT 'net'::weight_type;
+				ALTER TABLE clients ALTER COLUMN weight_type SET NOT NULL;
+			END IF;
+
+			-- C. Migrate exchange_rates.kurs_type
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'exchange_rates' AND column_name = 'kurs_type' AND udt_name != 'kurs_type'
+			) THEN
+				UPDATE exchange_rates SET kurs_type = 'kmk' WHERE kurs_type IS NULL OR kurs_type::text NOT IN ('kmk', 'jisdor', 'ondemand');
+				ALTER TABLE exchange_rates ALTER COLUMN kurs_type TYPE kurs_type USING kurs_type::kurs_type;
+				ALTER TABLE exchange_rates ALTER COLUMN kurs_type SET NOT NULL;
+			END IF;
+		END$$;
+	`
+	if err := db.Exec(migrateClientColsSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to migrate clients and exchange_rates enum columns: %v", err)
+		return fmt.Errorf("failed to migrate clients and exchange_rates enum columns: %w", err)
+	}
+
+	// 7. Create or ensure activity_uom enum
+	var uomVals []string
+	for _, u := range allActivityUoMs {
+		uomVals = append(uomVals, fmt.Sprintf("'%s'", u))
+	}
+	createUomSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'activity_uom') THEN
+				CREATE TYPE activity_uom AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(uomVals, ", "))
+
+	if err := db.Exec(createUomSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to create activity_uom enum type: %v", err)
+		return fmt.Errorf("failed to create activity_uom enum type: %w", err)
+	}
+
+	for _, u := range allActivityUoMs {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE activity_uom ADD VALUE IF NOT EXISTS '%s'", u)).Error
+	}
+
+	// 8. Migrate activities.uo_m column to activity_uom
+	migrateActivityUoMSQL := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'activities' AND column_name = 'uo_m' AND udt_name != 'activity_uom'
+			) THEN
+				ALTER TABLE activities ALTER COLUMN uo_m DROP DEFAULT;
+				UPDATE activities 
+				SET uo_m = CASE 
+					WHEN LOWER(TRIM(uo_m::text)) IN ('kg', 'kgs', 'kilogram', 'kilograms') THEN 'Kg'
+					WHEN LOWER(TRIM(uo_m::text)) IN ('gr', 'gram', 'grams', 'g') THEN 'Gram'
+					ELSE NULL 
+				END;
+
+				ALTER TABLE activities 
+				ALTER COLUMN uo_m TYPE activity_uom 
+				USING (
+					CASE 
+					WHEN LOWER(TRIM(uo_m::text)) IN ('kg', 'kgs', 'kilogram', 'kilograms') THEN 'Kg'::activity_uom
+					WHEN LOWER(TRIM(uo_m::text)) IN ('gr', 'gram', 'grams', 'g') THEN 'Gram'::activity_uom
+					ELSE NULL 
+					END
+				);
+			END IF;
+		END$$;
+	`
+	if err := db.Exec(migrateActivityUoMSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to migrate activities.uo_m column to activity_uom: %v", err)
+		return fmt.Errorf("failed to migrate activities.uo_m column to activity_uom: %w", err)
+	}
+
+	// 9. Create or ensure vat_type enum and migrate quotation_pricing_items.is_include_vat
+	var vatVals []string
+	for _, v := range allVatTypes {
+		vatVals = append(vatVals, fmt.Sprintf("'%s'", v))
+	}
+	createVatSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'vat_type') THEN
+				CREATE TYPE vat_type AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(vatVals, ", "))
+
+	if err := db.Exec(createVatSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to create vat_type enum type: %v", err)
+		return fmt.Errorf("failed to create vat_type enum type: %w", err)
+	}
+
+	for _, v := range allVatTypes {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE vat_type ADD VALUE IF NOT EXISTS '%s'", v)).Error
+	}
+
+	migrateVatColsSQL := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM information_schema.columns 
+				WHERE table_name = 'quotation_pricing_items' 
+				  AND column_name = 'is_include_vat' 
+				  AND data_type = 'boolean'
+			) THEN
+				ALTER TABLE quotation_pricing_items ALTER COLUMN is_include_vat DROP DEFAULT;
+				ALTER TABLE quotation_pricing_items 
+					ALTER COLUMN is_include_vat TYPE vat_type 
+					USING (
+						CASE 
+							WHEN is_include_vat = false THEN '1_1'::vat_type
+							WHEN is_include_vat = true THEN NULL::vat_type
+							ELSE NULL::vat_type
+						END
+					);
+			END IF;
+		END$$;
+	`
+	if err := db.Exec(migrateVatColsSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to migrate quotation_pricing_items.is_include_vat column: %v", err)
+		return fmt.Errorf("failed to migrate quotation_pricing_items.is_include_vat column: %w", err)
+	}
+
+	// 10. Create or ensure inst_combine_type enum
+	cleanupInstCombineSQL := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_enum e 
+				JOIN pg_type t ON t.oid = e.enumtypid 
+				WHERE t.typname = 'inst_combine_type' AND e.enumlabel IN ('total_commodity_precedence', 'unique_trip')
+			) THEN
+				ALTER TYPE inst_combine_type RENAME TO inst_combine_type_old;
+				CREATE TYPE inst_combine_type AS ENUM ('split_flat', 'base_additional', 'unique_trip_commodity_precedence');
+				ALTER TABLE clients ALTER COLUMN inst_combine DROP DEFAULT;
+				ALTER TABLE clients ALTER COLUMN inst_combine TYPE inst_combine_type 
+					USING (
+						CASE 
+							WHEN inst_combine::text IN ('total_commodity_precedence', 'unique_trip', 'unique_trip_commodity_precedence') THEN 'unique_trip_commodity_precedence'::inst_combine_type
+							ELSE inst_combine::text::inst_combine_type 
+						END
+					);
+				DROP TYPE inst_combine_type_old;
+			END IF;
+		END$$;
+	`
+	_ = db.Exec(cleanupInstCombineSQL).Error
+
+	var instCombineVals []string
+	for _, ic := range allInstCombineTypes {
+		instCombineVals = append(instCombineVals, fmt.Sprintf("'%s'", ic))
+	}
+	createInstCombineSQL := fmt.Sprintf(`
+		DO $$ 
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'inst_combine_type') THEN
+				CREATE TYPE inst_combine_type AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(instCombineVals, ", "))
+
+	if err := db.Exec(createInstCombineSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to create inst_combine_type enum type: %v", err)
+		return fmt.Errorf("failed to create inst_combine_type enum type: %w", err)
+	}
+
+	for _, ic := range allInstCombineTypes {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE inst_combine_type ADD VALUE IF NOT EXISTS '%s'", ic)).Error
+	}
+
+	return nil
+}
+
+// runSchemaMigrations safely drops deprecated columns and backfills existing records.
+func runSchemaMigrations(db *gorm.DB) error {
+	m := db.Migrator()
+
+	// 1. Quotations: drop deprecated service_term column if it exists, ensure accepted_date exists
+	if m.HasColumn("quotations", "service_term") {
+		_ = m.DropColumn("quotations", "service_term")
+	}
+	if !m.HasColumn("quotations", "accepted_date") {
+		_ = m.AddColumn("quotations", "accepted_date")
+	}
+
+	// 2. QuotationRoutes: backfill origin_name / destination_name and drop obsolete codes
+	if m.HasColumn("quotation_routes", "origin_code") {
+		db.Exec(`UPDATE quotation_routes SET origin_name = origin_code WHERE (origin_name IS NULL OR origin_name = '') AND origin_code IS NOT NULL`)
+		_ = m.DropColumn("quotation_routes", "origin_code")
+	}
+	if m.HasColumn("quotation_routes", "destination_code") {
+		db.Exec(`UPDATE quotation_routes SET destination_name = destination_code WHERE (destination_name IS NULL OR destination_name = '') AND destination_code IS NOT NULL`)
+		_ = m.DropColumn("quotation_routes", "destination_code")
+	}
+	if m.HasColumn("quotation_routes", "description") {
+		_ = m.DropColumn("quotation_routes", "description")
+	}
+
+	// 3. QuotationPricingItems: backfill charge_name and tiers before dropping deprecated columns
+	if m.HasColumn("quotation_pricing_items", "charge_category") || m.HasColumn("quotation_pricing_items", "charge_variable") {
+		db.Exec(`UPDATE quotation_pricing_items SET charge_name = COALESCE(NULLIF(charge_name, ''), NULLIF(charge_variable, ''), charge_category, 'Charge') WHERE charge_name IS NULL OR charge_name = ''`)
+	}
+	if m.HasColumn("quotation_pricing_items", "min_weight") {
+		db.Exec(`UPDATE quotation_pricing_items SET min_value_tier = min_weight WHERE min_value_tier IS NULL AND min_weight IS NOT NULL`)
+		_ = m.DropColumn("quotation_pricing_items", "min_weight")
+	}
+	if m.HasColumn("quotation_pricing_items", "max_weight") {
+		db.Exec(`UPDATE quotation_pricing_items SET max_value_tier = max_weight WHERE max_value_tier IS NULL AND max_weight IS NOT NULL`)
+		_ = m.DropColumn("quotation_pricing_items", "max_weight")
+	}
+	db.Exec(`UPDATE quotation_pricing_items SET max_value_tier = NULL WHERE max_value_tier = 0`)
+	db.Exec(`UPDATE quotation_pricing_items SET min_value_tier = NULL WHERE min_value_tier = 0 AND charge_matrix = 'per_shipment'`)
+	if m.HasColumn("quotation_pricing_items", "rate_formula") {
+		db.Exec(`UPDATE quotation_pricing_items SET is_percentage = true WHERE rate_formula ILIKE '%percent%'`)
+		_ = m.DropColumn("quotation_pricing_items", "rate_formula")
+	}
+	if m.HasColumn("quotation_pricing_items", "is_optional") {
+		_ = m.DropColumn("quotation_pricing_items", "is_optional")
+	}
+	if m.HasColumn("quotation_pricing_items", "remarks") {
+		_ = m.DropColumn("quotation_pricing_items", "remarks")
+	}
+	if m.HasColumn("quotation_pricing_items", "charge_category") {
+		_ = m.DropColumn("quotation_pricing_items", "charge_category")
+	}
+	if m.HasColumn("quotation_pricing_items", "charge_variable") {
+		_ = m.DropColumn("quotation_pricing_items", "charge_variable")
+	}
+
+	// 4. ExchangeRates: ensure active unique constraint on (kurs_type, date_validity, currency_code) WHERE deleted_at IS NULL
+	if m.HasTable("exchange_rates") {
+		db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_exchange_rates_active ON exchange_rates (kurs_type, date_validity, currency_code) WHERE deleted_at IS NULL`)
+	}
+
+	// 5. Holidays: ensure active unique constraint on date WHERE deleted_at IS NULL
+	if m.HasTable("holidays") {
+		db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_holidays_date_active ON holidays (date) WHERE deleted_at IS NULL`)
+	}
+
+	// 5b. Commodities: ensure active unique constraint on nama WHERE deleted_at IS NULL
+	if m.HasTable("commodities") {
+		db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_active ON commodities (nama) WHERE deleted_at IS NULL`)
+	}
+
+	// 5c. ChargeNames: ensure active unique constraint on nama WHERE deleted_at IS NULL
+	if m.HasTable("charge_names") {
+		db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_charge_names_nama_active ON charge_names (nama) WHERE deleted_at IS NULL`)
+	}
+
+	// 6. Activities: ensure from_address, to_address exist, awbsmu is text, and prune line_no/period
+	if m.HasTable("activities") {
+		if db.Name() == "postgres" {
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_address text`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_address text`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_post_code varchar(32)`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_post_code varchar(32)`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS quotation_client_id bigint`)
+		} else {
+			if m.HasColumn("activities", "line_no") {
+				_ = m.DropColumn("activities", "line_no")
+			}
+			if m.HasColumn("activities", "period") {
+				_ = m.DropColumn("activities", "period")
+			}
+		}
+	}
+
+	// 6b. Clients: backfill bill_to_name with nama when empty
+	if m.HasTable("clients") && m.HasColumn("clients", "bill_to_name") {
+		db.Exec(`UPDATE clients SET bill_to_name = nama WHERE bill_to_name IS NULL OR TRIM(bill_to_name) = ''`)
+	}
+
+	// 7. QuotationRoutes: ensure origin_post_code and dest_post_code exist
+	if m.HasTable("quotation_routes") {
+		if db.Name() == "postgres" {
+			db.Exec(`ALTER TABLE quotation_routes ADD COLUMN IF NOT EXISTS origin_post_code varchar(32)`)
+			db.Exec(`ALTER TABLE quotation_routes ADD COLUMN IF NOT EXISTS dest_post_code varchar(32)`)
+		}
+	}
+
+	// 8. Clients: ensure troyounce_rate exists and migrate tryounce to troyounce
+	if m.HasTable("clients") {
+		if db.Name() == "postgres" {
+			db.Exec(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS troyounce_rate numeric(15,4)`)
+			db.Exec(`UPDATE clients SET weight_type = 'troyounce' WHERE weight_type::text = 'tryounce'`)
+			db.Exec(`UPDATE clients SET troyounce_rate = 32.151 WHERE weight_type::text = 'troyounce' AND (troyounce_rate IS NULL OR troyounce_rate <= 0)`)
+		}
+	}
+
+	// 9. Invoices: ensure bill_to and bill_to_id exist, client_name is nullable, drop status
+	if m.HasTable("invoices") {
+		if db.Name() == "postgres" {
+			db.Exec(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS bill_to varchar(255)`)
+			db.Exec(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS bill_to_id bigint`)
+			db.Exec(`ALTER TABLE invoices ALTER COLUMN client_name DROP NOT NULL`)
+			db.Exec(`ALTER TABLE invoices DROP COLUMN IF EXISTS status`)
+			db.Exec(`CREATE INDEX IF NOT EXISTS idx_invoices_bill_to_id ON invoices(bill_to_id)`)
+			db.Exec(`
+				UPDATE invoices i 
+				SET bill_to_id = c.client_id 
+				FROM clients c 
+				WHERE i.bill_to_id IS NULL 
+				  AND (LOWER(TRIM(c.nama)) = LOWER(TRIM(i.bill_to)) OR LOWER(TRIM(c.bill_to_name)) = LOWER(TRIM(i.bill_to)))
+			`)
+		}
+	}
+
+	// 9b. InvoiceDetails: ensure quotation_id and quotation_route_id exist
+	if m.HasTable("invoice_details") {
+		if db.Name() == "postgres" {
+			db.Exec(`ALTER TABLE invoice_details ADD COLUMN IF NOT EXISTS quotation_id bigint`)
+			db.Exec(`ALTER TABLE invoice_details ADD COLUMN IF NOT EXISTS quotation_route_id bigint`)
+			db.Exec(`CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_id ON invoice_details(quotation_id)`)
+			db.Exec(`CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_route_id ON invoice_details(quotation_route_id)`)
+		}
+	}
+
+	// 10. Install stored functions for quotation route matching if PostgreSQL
+	if db.Name() == "postgres" {
+		if err := initRouteMatchingFunctions(db); err != nil {
+			if isPgProcUniqueConstraintErr(err) {
+				log.Printf("[INFO] [Server Migration] Route matching functions already created concurrently by another replica: %v", err)
+			} else {
+				log.Printf("[WARN] [Server Migration] Failed to initialize route matching functions: %v", err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// isPgProcUniqueConstraintErr checks if error is caused by concurrent insertion into pg_proc system catalog.
+func isPgProcUniqueConstraintErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	errStr := strings.ToLower(err.Error())
+	return strings.Contains(errStr, "pg_proc_proname_args_nsp_index") ||
+		(strings.Contains(errStr, "23505") && strings.Contains(errStr, "pg_proc"))
+}
+
+// initRouteMatchingFunctions installs or updates is_city_match and match_quotation_routes_by_activity_ids in PostgreSQL.
+func initRouteMatchingFunctions(db *gorm.DB) error {
+	if db.Name() != "postgres" {
+		return nil
+	}
+
+	isCommodityMatchSQL := `
+CREATE OR REPLACE FUNCTION is_commodity_match(p_quotation_commodity VARCHAR, p_activity_category VARCHAR)
+RETURNS BOOLEAN AS $$
+DECLARE
+    q VARCHAR := LOWER(TRIM(COALESCE(p_quotation_commodity, '')));
+    a VARCHAR := LOWER(TRIM(COALESCE(p_activity_category, '')));
+    q_part TEXT;
+    a_part TEXT;
+    q_arr TEXT[];
+    a_arr TEXT[];
+    is_q_bn BOOLEAN;
+    is_a_bn BOOLEAN;
+BEGIN
+    IF a = '' THEN
+        RETURN TRUE;
+    END IF;
+
+    -- Strict Exact Match
+    IF q = a THEN
+        RETURN TRUE;
+    END IF;
+
+    -- Bank Notes / Valas alias for full string
+    IF q IN ('valas', 'bank notes', 'bank note', 'cash') AND a IN ('valas', 'bank notes', 'bank note', 'cash') THEN
+        RETURN TRUE;
+    END IF;
+
+    -- Split quotation commodity and activity category by comma or semicolon
+    q_arr := string_to_array(REPLACE(q, ';', ','), ',');
+    a_arr := string_to_array(REPLACE(a, ';', ','), ',');
+
+    -- Check each quotation commodity part
+    FOREACH q_part IN ARRAY q_arr LOOP
+        q_part := TRIM(q_part);
+        IF q_part <> '' THEN
+            IF q_part = a THEN
+                RETURN TRUE;
+            END IF;
+
+            is_q_bn := q_part IN ('valas', 'bank notes', 'bank note', 'cash');
+            is_a_bn := a IN ('valas', 'bank notes', 'bank note', 'cash');
+            IF is_q_bn AND is_a_bn THEN
+                RETURN TRUE;
+            END IF;
+
+            -- If activity category also has multiple parts (or commas)
+            IF array_length(a_arr, 1) > 1 THEN
+                FOREACH a_part IN ARRAY a_arr LOOP
+                    a_part := TRIM(a_part);
+                    IF a_part <> '' THEN
+                        IF q_part = a_part THEN
+                            RETURN TRUE;
+                        END IF;
+                        IF is_q_bn AND a_part IN ('valas', 'bank notes', 'bank note', 'cash') THEN
+                            RETURN TRUE;
+                        END IF;
+                    END IF;
+                END LOOP;
+            END IF;
+
+            -- Check slash parts if not exact match (preserving 'bag / pouch')
+            IF POSITION('/' IN q_part) > 0 AND q_part <> 'bag / pouch' THEN
+                DECLARE
+                    sub_part TEXT;
+                BEGIN
+                    FOREACH sub_part IN ARRAY string_to_array(q_part, '/') LOOP
+                        sub_part := TRIM(sub_part);
+                        IF sub_part <> '' THEN
+                            IF sub_part = a OR (is_q_bn AND sub_part IN ('valas', 'bank notes', 'bank note', 'cash')) THEN
+                                RETURN TRUE;
+                            END IF;
+                        END IF;
+                    END LOOP;
+                END;
+            END IF;
+        END IF;
+    END LOOP;
+
+    RETURN FALSE;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+`
+
+	isCityMatchSQL := `
+CREATE OR REPLACE FUNCTION is_city_match(city1 TEXT, city2 TEXT) 
+RETURNS BOOLEAN AS $$
+DECLARE
+    c1 TEXT := LOWER(TRIM(COALESCE(city1, '')));
+    c2 TEXT := LOWER(TRIM(COALESCE(city2, '')));
+    part TEXT;
+BEGIN
+    IF c1 = '' OR c2 = '' THEN
+        RETURN FALSE;
+    END IF;
+
+    -- 1. Exact Match
+    IF c1 = c2 THEN
+        RETURN TRUE;
+    END IF;
+
+    -- 2. Slash delimiter split check (e.g. 'jakarta/surabaya' matching 'jakarta' or 'surabaya')
+    IF POSITION('/' IN c1) > 0 THEN
+        FOREACH part IN ARRAY string_to_array(c1, '/') LOOP
+            IF is_city_match(TRIM(part), c2) THEN
+                RETURN TRUE;
+            END IF;
+        END LOOP;
+    END IF;
+    IF POSITION('/' IN c2) > 0 THEN
+        FOREACH part IN ARRAY string_to_array(c2, '/') LOOP
+            IF is_city_match(c1, TRIM(part)) THEN
+                RETURN TRUE;
+            END IF;
+        END LOOP;
+    END IF;
+
+    RETURN FALSE;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+`
+
+	matchRoutesSQL := `
+CREATE OR REPLACE FUNCTION match_quotation_routes_by_activity_ids(
+    p_quotation_id BIGINT,
+    p_activity_ids BIGINT[],
+    p_ignore_dates BOOLEAN DEFAULT FALSE
+)
+RETURNS TABLE (
+    activity_id            BIGINT,
+    instruction_no         VARCHAR,
+    shipment               VARCHAR,
+    from_location          VARCHAR,
+    to_location            VARCHAR,
+    from_post_code         VARCHAR,
+    to_post_code           VARCHAR,
+    matched_route_id       BIGINT,
+    route_name             VARCHAR,
+    route_type             VARCHAR,
+    origin_name            VARCHAR,
+    destination_name       VARCHAR,
+    origin_post_code       VARCHAR,
+    dest_post_code         VARCHAR,
+    is_viseverse           BOOLEAN,
+    matched_precedence     INT,
+    precedence_desc        TEXT
+) 
+LANGUAGE plpgsql
+STABLE
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT 
+        a.id                        AS activity_id,
+        a.instruction_no,
+        a.shipment,
+        a.from_location,
+        a.to_location,
+        a.from_post_code,
+        a.to_post_code,
+        matched.route_id            AS matched_route_id,
+        matched.route_name,
+        matched.route_type,
+        matched.origin_name,
+        matched.destination_name,
+        matched.origin_post_code,
+        matched.dest_post_code,
+        matched.viseverse           AS is_viseverse,
+        matched.precedence_level    AS matched_precedence,
+        matched.precedence_desc
+    FROM activities a
+    LEFT JOIN clients c ON c.client_id = a.quotation_client_id AND c.deleted_at IS NULL
+    LEFT JOIN LATERAL (
+        SELECT 
+            qr.route_id,
+            qr.route_name,
+            qr.route_type,
+            qr.origin_name,
+            qr.destination_name,
+            qr.origin_post_code,
+            qr.dest_post_code,
+            qr.viseverse,
+            CASE
+                -- 1. OriginPostCode - DestPostCode (Direct)
+                WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
+                     AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) 
+                     AND LOWER(TRIM(qr.dest_post_code))   = LOWER(TRIM(a.to_post_code))
+                    THEN 1
+                -- 1b. OriginPostCode - DestPostCode (Viseverse)
+                WHEN qr.viseverse 
+                     AND NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
+                     AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) 
+                     AND LOWER(TRIM(qr.dest_post_code))   = LOWER(TRIM(a.from_post_code))
+                    THEN 2
+
+                -- 2. OriginPostCode - DestinationName (Direct)
+                WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) 
+                     AND is_city_match(qr.destination_name, a.to_location)
+                    THEN 3
+                -- 2b. OriginPostCode - DestinationName (Viseverse)
+                WHEN qr.viseverse 
+                     AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) 
+                     AND is_city_match(qr.destination_name, a.from_location)
+                    THEN 4
+
+                -- 3. OriginName - DestPostCode (Direct)
+                WHEN NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code))
+                     AND is_city_match(qr.origin_name, a.from_location)
+                    THEN 5
+                -- 3b. OriginName - DestPostCode (Viseverse)
+                WHEN qr.viseverse 
+                     AND NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code))
+                     AND is_city_match(qr.origin_name, a.to_location)
+                    THEN 6
+
+                -- 4. OriginName - DestinationName (Direct)
+                WHEN is_city_match(qr.origin_name, a.from_location) 
+                     AND is_city_match(qr.destination_name, a.to_location)
+                    THEN 7
+                -- 4b. OriginName - DestinationName (Viseverse)
+                WHEN qr.viseverse 
+                     AND is_city_match(qr.origin_name, a.to_location) 
+                     AND is_city_match(qr.destination_name, a.from_location)
+                    THEN 8
+                ELSE 8
+            END AS precedence_level,
+
+            CASE
+                WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code))
+                    THEN '1. OriginPostCode - DestPostCode (Direct)'
+                WHEN qr.viseverse AND NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL 
+                     AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code))
+                    THEN '1. OriginPostCode - DestPostCode (Viseverse)'
+                WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) AND is_city_match(qr.destination_name, a.to_location)
+                    THEN '2. OriginPostCode - DestinationName (Direct, Regional Aliases Supported)'
+                WHEN qr.viseverse AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) AND is_city_match(qr.destination_name, a.from_location)
+                    THEN '2. OriginPostCode - DestinationName (Viseverse, Regional Aliases Supported)'
+                WHEN NULLIF(TRIM(a.to_post_code), '') IS NOT NULL AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code)) AND is_city_match(qr.origin_name, a.from_location)
+                    THEN '3. OriginName - DestPostCode (Direct, Regional Aliases Supported)'
+                WHEN qr.viseverse AND NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code)) AND is_city_match(qr.origin_name, a.to_location)
+                    THEN '3. OriginName - DestPostCode (Viseverse, Regional Aliases Supported)'
+                WHEN is_city_match(qr.origin_name, a.from_location) AND is_city_match(qr.destination_name, a.to_location)
+                    THEN '4. OriginName - DestinationName (Direct, Regional Aliases Supported)'
+                ELSE '4. OriginName - DestinationName (Viseverse, Regional Aliases Supported)'
+            END AS precedence_desc
+
+        FROM quotation_routes qr
+        JOIN quotations q ON q.quotation_id = qr.quotation_id AND q.deleted_at IS NULL
+        WHERE qr.quotation_id = p_quotation_id
+          AND q.client_id = a.quotation_client_id
+          AND qr.deleted_at IS NULL
+          AND is_commodity_match(q.commodity, a.category)
+          AND (
+              p_ignore_dates
+              OR (LOWER(q.status) = 'accepted' AND q.validity_date IS NULL)
+              OR COALESCE(a.start_date, a.due_date) IS NULL
+              OR (
+                  (q.accepted_date IS NULL OR COALESCE(a.start_date, a.due_date)::date >= q.accepted_date::date)
+                  AND (q.validity_date IS NULL OR COALESCE(a.start_date, a.due_date)::date <= q.validity_date)
+              )
+          )
+          AND qr.route_type = CASE 
+              WHEN LOWER(COALESCE(a.shipment, '')) LIKE '%export%' THEN 'export'
+              WHEN LOWER(COALESCE(a.shipment, '')) LIKE '%import%' THEN 'import'
+              ELSE 'domestic'
+          END
+          AND (
+              qr.route_type <> 'export' 
+              OR c.carrier_code IS NULL 
+              OR TRIM(c.carrier_code) = '' 
+              OR LOWER(TRIM(COALESCE(qr.carrier_code, ''))) = LOWER(TRIM(c.carrier_code))
+          )
+          AND (
+              -- Match 1
+              (NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND NULLIF(TRIM(a.to_post_code), '') IS NOT NULL AND
+               NULLIF(TRIM(qr.origin_post_code), '') IS NOT NULL AND NULLIF(TRIM(qr.dest_post_code), '') IS NOT NULL AND
+               ((LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code)))
+                OR (qr.viseverse AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code)))))
+              -- Match 2
+              OR (NULLIF(TRIM(a.from_post_code), '') IS NOT NULL AND NULLIF(TRIM(qr.origin_post_code), '') IS NOT NULL AND
+                  ((LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.from_post_code)) AND is_city_match(qr.destination_name, a.to_location))
+                   OR (qr.viseverse AND LOWER(TRIM(qr.origin_post_code)) = LOWER(TRIM(a.to_post_code)) AND is_city_match(qr.destination_name, a.from_location))))
+              -- Match 3
+              OR (NULLIF(TRIM(a.to_post_code), '') IS NOT NULL AND NULLIF(TRIM(qr.dest_post_code), '') IS NOT NULL AND
+                  ((LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.to_post_code)) AND is_city_match(qr.origin_name, a.from_location))
+                   OR (qr.viseverse AND LOWER(TRIM(qr.dest_post_code)) = LOWER(TRIM(a.from_post_code)) AND is_city_match(qr.origin_name, a.to_location))))
+              -- Match 4
+              OR ((is_city_match(qr.origin_name, a.from_location) AND is_city_match(qr.destination_name, a.to_location))
+                  OR (qr.viseverse AND is_city_match(qr.origin_name, a.to_location) AND is_city_match(qr.destination_name, a.from_location)))
+          )
+        ORDER BY precedence_level ASC
+        LIMIT 1
+    ) matched ON TRUE
+    WHERE a.id = ANY(p_activity_ids)
+      AND a.deleted_at IS NULL
+    ORDER BY a.id ASC;
+END;
+$$;
+`
+
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(718293847192)").Error; err != nil {
+			log.Printf("[ERROR] [Server Migration] failed to acquire route matching advisory lock: %v", err)
+			return fmt.Errorf("failed to acquire route matching advisory lock: %w", err)
+		}
+
+		if err := tx.Exec(isCommodityMatchSQL).Error; err != nil {
+			log.Printf("[ERROR] [Server Migration] failed to create is_commodity_match function: %v", err)
+			return fmt.Errorf("failed to create is_commodity_match function: %w", err)
+		}
+
+		if err := tx.Exec(isCityMatchSQL).Error; err != nil {
+			log.Printf("[ERROR] [Server Migration] failed to create is_city_match function: %v", err)
+			return fmt.Errorf("failed to create is_city_match function: %w", err)
+		}
+
+		if err := tx.Exec("DROP FUNCTION IF EXISTS match_quotation_routes_by_activity_ids(BIGINT, BIGINT[])").Error; err != nil {
+			log.Printf("[WARN] [Server Migration] failed to drop 2-param match_quotation_routes_by_activity_ids: %v", err)
+		}
+
+		if err := tx.Exec(matchRoutesSQL).Error; err != nil {
+			log.Printf("[ERROR] [Server Migration] failed to create match_quotation_routes_by_activity_ids function: %v", err)
+			return fmt.Errorf("failed to create match_quotation_routes_by_activity_ids function: %w", err)
+		}
+
+		return nil
+	})
+}
+
+// syncDatabaseIndexes ensures all mission-critical performance indexes, partial indexes,
+// and compound indexes for Server domain are synchronized in PostgreSQL.
+func syncDatabaseIndexes(db *gorm.DB) error {
+	if db.Name() != "postgres" {
+		return nil
+	}
+
+	indexStatements := []string{
+		// Activities table performance & partial indexes
+		"CREATE INDEX IF NOT EXISTS idx_activities_active ON activities (id) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_start_date_active ON activities (start_date ASC) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_due_date_active ON activities (due_date ASC) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_id_active ON activities (id DESC) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_client_active ON activities (client) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_client_id ON activities (client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_quotation_client_id ON activities (quotation_client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_bill_to1_active ON activities (bill_to1) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_from ON activities (from_location)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_to ON activities (to_location)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_or_number ON activities (or_number)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_uom ON activities (uo_m) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_start ON activities (start_date)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_due ON activities (due_date)",
+		"CREATE INDEX IF NOT EXISTS idx_activities_deleted ON activities (deleted_at)",
+
+		// Clients & Customers
+		"CREATE INDEX IF NOT EXISTS idx_clients_id_active ON clients (client_id DESC) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_active ON clients (client_id) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_nama ON clients (nama)",
+		"CREATE INDEX IF NOT EXISTS idx_clients_nama_active ON clients (nama) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_lower_nama_active ON clients (LOWER(nama)) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_bill_to_name ON clients (bill_to_name)",
+		"CREATE INDEX IF NOT EXISTS idx_clients_lower_bill_to_name_active ON clients (LOWER(bill_to_name)) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_lower_npwp_active ON clients (LOWER(npwp)) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_npwp ON clients (npwp)",
+		"CREATE INDEX IF NOT EXISTS idx_clients_kurs ON clients (kurs)",
+		"CREATE INDEX IF NOT EXISTS idx_clients_kurs_active ON clients (kurs) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_weight_type ON clients (weight_type)",
+		"CREATE INDEX IF NOT EXISTS idx_clients_inst_combine ON clients (inst_combine)",
+		"CREATE INDEX IF NOT EXISTS idx_clients_deleted ON clients (deleted_at)",
+
+		// Exchange Rates
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_exchange_rates_active ON exchange_rates (kurs_type, date_validity, currency_code) WHERE deleted_at IS NULL",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_exchange_rates_kurs_date_curr_deleted ON exchange_rates (kurs_type, date_validity, currency_code, deleted_at)",
+
+		// Holidays
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_holidays_date_active ON holidays (date) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_holidays_deleted ON holidays (deleted_at)",
+
+		// Commodities
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_active ON commodities (nama) WHERE deleted_at IS NULL",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_deleted ON commodities (nama, deleted_at)",
+
+		// Charge Names
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_charge_names_nama_active ON charge_names (nama) WHERE deleted_at IS NULL",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_charge_names_nama_deleted ON charge_names (nama, deleted_at)",
+
+		// Quotations & Routes
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotations_no ON quotations (quotation_no)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotations_no_client ON quotations (quotation_no, client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_client ON quotations (client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_client_name ON quotations (client_name)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_method ON quotations (shipping_method)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_status ON quotations (status)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_validity_date ON quotations (validity_date)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_accepted_date ON quotations (accepted_date)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_deleted ON quotations (deleted_at)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotation_route_carrier ON quotation_routes (quotation_id, route_name, COALESCE(carrier_code, '')) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_routes_quotation ON quotation_routes (quotation_id)",
+		"CREATE INDEX IF NOT EXISTS idx_routes_type ON quotation_routes (route_type)",
+		"CREATE INDEX IF NOT EXISTS idx_quotation_routes_deleted_at ON quotation_routes (deleted_at)",
+		"CREATE INDEX IF NOT EXISTS idx_items_route ON quotation_pricing_items (route_id)",
+		"CREATE INDEX IF NOT EXISTS idx_items_charge_name ON quotation_pricing_items (charge_name)",
+		"CREATE INDEX IF NOT EXISTS idx_items_matrix ON quotation_pricing_items (charge_matrix)",
+		"CREATE INDEX IF NOT EXISTS idx_items_denom ON quotation_pricing_items (charge_denom)",
+		"CREATE INDEX IF NOT EXISTS idx_quotation_pricing_items_deleted_at ON quotation_pricing_items (deleted_at)",
+
+		// Invoices & Invoice Details
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_number_active ON invoices (invoice_number) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_invoices_client_id ON invoices (client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoices_bill_to ON invoices (bill_to)",
+		"CREATE INDEX IF NOT EXISTS idx_invoices_period ON invoices (period)",
+		"CREATE INDEX IF NOT EXISTS idx_invoices_deleted ON invoices (deleted_at)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_invoice_id ON invoice_details (invoice_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_activity_id ON invoice_details (activity_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_id ON invoice_details (quotation_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_route_id ON invoice_details (quotation_route_id)",
+		"CREATE INDEX IF NOT EXISTS idx_invoice_details_deleted ON invoice_details (deleted_at)",
+	}
+
+	for _, stmt := range indexStatements {
+		if err := db.Exec(stmt).Error; err != nil {
+			log.Printf("[WARN] [Server Migration] Failed to execute index statement '%s': %v", stmt, err)
+		}
+	}
+
+	return nil
+}
+
+// SeedCommodities inserts the default commodities if not already present.
+func SeedCommodities(ctx context.Context, d *database.DBInstance) {
+	if d == nil || d.DB == nil {
+		return
+	}
+	if err := ctx.Err(); err != nil {
+		return
+	}
+
+	var existing []string
+	if err := d.DB.WithContext(ctx).Model(&models.Commodity{}).
+		Where("deleted_at IS NULL").
+		Pluck("nama", &existing).Error; err != nil {
+		log.Printf("[WARN] [Server Seed] Failed to fetch existing commodities during seed: %v", err)
+		return
+	}
+
+	existMap := make(map[string]struct{}, len(existing))
+	for _, name := range existing {
+		existMap[name] = struct{}{}
+	}
+
+	toInsert := make([]models.Commodity, 0, len(DefaultCommodities))
+	for _, name := range DefaultCommodities {
+		if _, ok := existMap[name]; !ok {
+			toInsert = append(toInsert, models.Commodity{Nama: name})
+		}
+	}
+
+	if len(toInsert) > 0 {
+		if err := d.DB.WithContext(ctx).Create(&toInsert).Error; err != nil {
+			log.Printf("[WARN] [Server Seed] Failed to seed default commodities: %v", err)
+		} else {
+			log.Printf("[INFO] [Server Seed] Successfully seeded %d default commodities", len(toInsert))
+		}
+	}
+}
+
+// SeedChargeNames inserts the default charge names into the charge_names table if they do not exist.
+func SeedChargeNames(ctx context.Context, d *database.DBInstance) {
+	if d == nil || d.DB == nil {
+		return
+	}
+	if err := ctx.Err(); err != nil {
+		return
+	}
+
+	var existing []string
+	if err := d.DB.WithContext(ctx).Model(&models.ChargeName{}).
+		Where("deleted_at IS NULL").
+		Pluck("nama", &existing).Error; err != nil {
+		log.Printf("[WARN] [Server Seed] Failed to fetch existing charge names during seed: %v", err)
+		return
+	}
+
+	existMap := make(map[string]struct{}, len(existing))
+	for _, name := range existing {
+		existMap[name] = struct{}{}
+	}
+
+	toInsert := make([]models.ChargeName, 0, len(DefaultChargeNames))
+	for _, name := range DefaultChargeNames {
+		if _, ok := existMap[name]; !ok {
+			toInsert = append(toInsert, models.ChargeName{Nama: name})
+		}
+	}
+
+	if len(toInsert) > 0 {
+		if err := d.DB.WithContext(ctx).Create(&toInsert).Error; err != nil {
+			log.Printf("[WARN] [Server Seed] Failed to seed default charge names: %v", err)
+		} else {
+			log.Printf("[INFO] [Server Seed] Successfully seeded %d default charge names", len(toInsert))
+		}
+	}
+}

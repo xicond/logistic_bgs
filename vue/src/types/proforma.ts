@@ -14,6 +14,7 @@ export interface ProformaFilter {
   shipment?: 'domestic' | 'import' | 'export' | string
   exchange_rate?: number
   view_mode?: 'both' | 'usd' | 'idr' | string
+  invoice_status?: 'all' | 'uninvoiced' | 'invoiced' | string
 }
 
 export type ProformaChargeValue = number | { Collect: number; Delivery: number }
@@ -74,6 +75,10 @@ export interface ProformaActivityRow {
   total_idr?: number
   insurance_details?: ProformaInsuranceDetail[]
   _orNumbers?: string[]
+  is_invoiced?: boolean
+  invoice_id?: number | null
+  invoice_number?: string
+  invoice_detail_id?: number | null
 }
 
 export interface ProformaInsuranceDetail {
@@ -122,4 +127,7 @@ export interface ProformaResult {
   summary: ProformaSummary
   warnings?: string[]
   temp_table_name?: string
+  has_invoiced?: boolean
+  invoiced_count?: number
+  uninvoiced_count?: number
 }

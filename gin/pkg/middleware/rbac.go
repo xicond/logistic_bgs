@@ -3,13 +3,59 @@ package middleware
 import (
 	"log"
 	"net/http"
+	"strings"
 
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/models"
 	"logistic_bgs/pkg/response"
 
 	"github.com/gin-gonic/gin"
 )
+
+// GetHierarchicalPermissionCandidates generates all permission patterns that satisfy the required slug.
+func GetHierarchicalPermissionCandidates(slug string) []string {
+	trimmed := strings.TrimSpace(slug)
+	if trimmed == "" {
+		return []string{"*"}
+	}
+
+	candidates := []string{"*"}
+
+	// Wildcard hierarchical check (e.g., 'client:*' for 'client:read')
+	parts := strings.Split(trimmed, ":")
+	for i := 1; i < len(parts); i++ {
+		candidates = append(candidates, strings.Join(parts[:i], ":")+":*")
+	}
+
+	// Exact match
+	candidates = append(candidates, trimmed)
+
+	// Action-specific privilege escalation hierarchy:
+	// if can :generate or :import, can :write
+	// if can :write, can :read
+	// if can :import, can :write
+	lastIdx := strings.LastIndex(trimmed, ":")
+	if lastIdx != -1 {
+		res := trimmed[:lastIdx]
+		act := trimmed[lastIdx+1:]
+		if act == "read" {
+			candidates = append(candidates, res+":write", res+":generate", res+":import")
+		} else if act == "write" {
+			candidates = append(candidates, res+":generate", res+":import")
+		}
+	}
+
+	// Deduplicate candidates while preserving order
+	seen := make(map[string]bool, len(candidates))
+	unique := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		if !seen[c] {
+			seen[c] = true
+			unique = append(unique, c)
+		}
+	}
+
+	return unique
+}
 
 // RequirePermission ensures the authenticated user possesses the specific RBAC permission slug.
 // Evaluates context-cached permissions first (0ms latency fast-path) before querying database.
@@ -44,7 +90,7 @@ func RequirePermission(dbInstance *database.DBInstance, slug string) gin.Handler
 		// Fast Path: Check in-memory permissions returned from gRPC AuthService (0ms latency!)
 		if permsVal, ok := c.Get(ContextKeyPermissions); ok {
 			if perms, ok := permsVal.([]string); ok && len(perms) > 0 {
-				candidates := models.GetHierarchicalPermissionCandidates(slug)
+				candidates := GetHierarchicalPermissionCandidates(slug)
 				permMap := make(map[string]struct{}, len(perms))
 				for _, p := range perms {
 					permMap[p] = struct{}{}
@@ -125,7 +171,7 @@ func RequireAnyPermission(dbInstance *database.DBInstance, slugs ...string) gin.
 					permMap[p] = struct{}{}
 				}
 				for _, slug := range slugs {
-					candidates := models.GetHierarchicalPermissionCandidates(slug)
+					candidates := GetHierarchicalPermissionCandidates(slug)
 					for _, cand := range candidates {
 						if _, found := permMap[cand]; found {
 							c.Next()

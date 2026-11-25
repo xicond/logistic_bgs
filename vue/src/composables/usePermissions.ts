@@ -87,7 +87,7 @@ export function usePermissions() {
 
   /**
    * Rule: read can read all, (List)
-   * User can read/view a resource if they have read or any action on it (write/create/update/delete).
+   * User can read/view a resource if they have read or write/update action on it.
    */
   const canRead = (resource: string): boolean => {
     if (isAdmin.value) return true
@@ -96,7 +96,6 @@ export function usePermissions() {
       `${resource}:write`,
       `${resource}:create`,
       `${resource}:update`,
-      `${resource}:delete`,
       resource,
     ])
   }
@@ -150,7 +149,7 @@ export function usePermissions() {
     if (isAdmin.value) return true
     return hasPermission('quotation:import') || hasPermission('quotation:*')
   })
-  const canAccessProforma = computed<boolean>(() => menus.value.includes('proforma') || canRead('proforma') || canRead('activity') || canRead('quotation'))
+  const canAccessProforma = computed<boolean>(() => menus.value.includes('proforma') || canRead('proforma'))
   const canAccessInvoice = computed<boolean>(() => menus.value.includes('invoices') || canRead('invoice'))
   const canWriteInvoice = computed<boolean>(() => {
     if (isAdmin.value) return true

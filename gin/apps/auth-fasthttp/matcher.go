@@ -4,7 +4,7 @@ import (
 	"path"
 	"strings"
 
-	"logistic_bgs/pkg/models"
+	"logistic_bgs/apps/auth/models"
 )
 
 // ResolveRequiredPermission determines the necessary RBAC permission slug for a given HTTP method and requested URI.

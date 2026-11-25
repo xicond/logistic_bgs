@@ -13,15 +13,41 @@ import (
 	"strings"
 	"testing"
 
+	serverDatabase "logistic_bgs/apps/server/database"
+	"logistic_bgs/apps/server/models"
+	"logistic_bgs/apps/server/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/jwt"
-	"logistic_bgs/pkg/models"
-	"logistic_bgs/pkg/services"
+	v1 "logistic_bgs/pkg/proto/v1"
 
 	"github.com/gin-gonic/gin"
 	"github.com/xuri/excelize/v2"
+	"google.golang.org/grpc"
 )
+
+type mockAuthClient struct {
+	jwtService *jwt.JWTService
+}
+
+func (m *mockAuthClient) Validate(ctx context.Context, req *v1.ValidateRequest, opts ...grpc.CallOption) (*v1.ValidateResponse, error) {
+	if req == nil || strings.TrimSpace(req.AccessToken) == "" {
+		return &v1.ValidateResponse{Valid: false}, nil
+	}
+	tokenStr := strings.TrimSpace(req.AccessToken)
+	if strings.HasPrefix(strings.ToLower(tokenStr), "bearer ") {
+		tokenStr = strings.TrimSpace(tokenStr[7:])
+	}
+	claims, err := m.jwtService.ValidateAccessToken(tokenStr)
+	if err != nil {
+		return &v1.ValidateResponse{Valid: false}, nil
+	}
+	return &v1.ValidateResponse{
+		Valid:       true,
+		UserId:      uint64(claims.UserID),
+		Permissions: []string{"*"},
+	}, nil
+}
 
 func setupTestServerWithDB(t *testing.T) (*gin.Engine, *jwt.JWTService, *database.DBInstance) {
 	gin.SetMode(gin.TestMode)
@@ -36,13 +62,16 @@ func setupTestServerWithDB(t *testing.T) (*gin.Engine, *jwt.JWTService, *databas
 		t.Fatalf("Failed to initialize test DB: %v", err)
 	}
 
+	if err := serverDatabase.AutoMigrate(context.Background(), dbInstance, cfg.DBDriver); err != nil {
+		t.Fatalf("Failed to migrate test DB: %v", err)
+	}
+
 	jwtService, err := jwt.NewJWTService(cfg)
 	if err != nil {
 		t.Fatalf("Failed to initialize test JWT service: %v", err)
 	}
 
-	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, nil)
-	authClient := services.NewInProcessAuthClient(authGRPCServer)
+	authClient := &mockAuthClient{jwtService: jwtService}
 
 	router := SetupRouter(cfg, dbInstance, authClient, nil)
 	return router, jwtService, dbInstance
@@ -54,7 +83,7 @@ func setupTestServer(t *testing.T) (*gin.Engine, *jwt.JWTService) {
 }
 
 func getAdminAccessToken(t *testing.T, jwtService *jwt.JWTService) string {
-	user := &models.User{
+	user := &jwt.UserInfo{
 		ID:       1,
 		Username: "admin",
 		Role:     "admin",
@@ -95,8 +124,7 @@ func TestPingEndpoint(t *testing.T) {
 
 func TestDynamicBaseURLRouting(t *testing.T) {
 	_, jwtService, dbInstance := setupTestServerWithDB(t)
-	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, nil)
-	authClient := services.NewInProcessAuthClient(authGRPCServer)
+	authClient := &mockAuthClient{jwtService: jwtService}
 
 	// Case 1: BASE_URL = /api
 	cfg1 := config.LoadTestConfig()
@@ -374,6 +402,7 @@ func TestActivityEndpoints(t *testing.T) {
 	if err := dbInstance.DB.Create(&client).Error; err != nil {
 		t.Fatalf("Failed to seed client: %v", err)
 	}
+	services.InvalidateClientCache()
 
 	// 2. POST /api/v1/activities - Create activity with matching client name
 	// Client lookup: client and client name match -> ClientID set, client becomes client.Nama
@@ -1044,8 +1073,8 @@ func TestCommoditiesLookupEndpoint(t *testing.T) {
 		t.Fatalf("Failed to parse JSON: %v", err)
 	}
 
-	if len(resp.Data) != len(database.DefaultCommodities) {
-		t.Fatalf("Expected %d commodities, got %d", len(database.DefaultCommodities), len(resp.Data))
+	if len(resp.Data) != len(services.DefaultCommodities) {
+		t.Fatalf("Expected %d commodities, got %d", len(services.DefaultCommodities), len(resp.Data))
 	}
 
 	// 2. GET /api/v1/commodities/lookup?search=silver
@@ -1067,5 +1096,66 @@ func TestCommoditiesLookupEndpoint(t *testing.T) {
 	}
 	if len(lookupResp.Data) == 0 {
 		t.Fatalf("Expected filtered commodities for 'silver', got 0")
+	}
+}
+
+func TestChargeNamesLookupEndpoint(t *testing.T) {
+	router, jwtService, _ := setupTestServerWithDB(t)
+	token := getAdminAccessToken(t, jwtService)
+
+	// 1. GET /api/v1/charge-names
+	req, _ := http.NewRequest(http.MethodGet, "/api/v1/charge-names", nil)
+	setTestAuth(req, token)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for charge names list, got %d: %s", w.Code, w.Body.String())
+	}
+
+	var resp struct {
+		Success bool                `json:"success"`
+		Message string              `json:"message"`
+		Data    []models.ChargeName `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("Failed to parse JSON: %v", err)
+	}
+
+	if len(resp.Data) != len(services.DefaultChargeNames) {
+		t.Fatalf("Expected %d charge names, got %d", len(services.DefaultChargeNames), len(resp.Data))
+	}
+
+	// 2. GET /api/v1/charge-names/lookup?search=insurance
+	reqLookup, _ := http.NewRequest(http.MethodGet, "/api/v1/charge-names/lookup?search=insurance", nil)
+	setTestAuth(reqLookup, token)
+	wLookup := httptest.NewRecorder()
+	router.ServeHTTP(wLookup, reqLookup)
+
+	if wLookup.Code != http.StatusOK {
+		t.Fatalf("Expected 200 OK for charge names lookup, got %d: %s", wLookup.Code, wLookup.Body.String())
+	}
+
+	var lookupResp struct {
+		Success bool                `json:"success"`
+		Data    []models.ChargeName `json:"data"`
+	}
+	if err := json.Unmarshal(wLookup.Body.Bytes(), &lookupResp); err != nil {
+		t.Fatalf("Failed to parse lookup JSON: %v", err)
+	}
+	if len(lookupResp.Data) == 0 {
+		t.Fatalf("Expected filtered charge names for 'insurance', got 0")
+	}
+
+	// 3. POST /api/v1/charge-names
+	createBody := bytes.NewBufferString(`{"nama":"Terminal Security Fee"}`)
+	reqCreate, _ := http.NewRequest(http.MethodPost, "/api/v1/charge-names", createBody)
+	setTestAuth(reqCreate, token)
+	reqCreate.Header.Set("Content-Type", "application/json")
+	wCreate := httptest.NewRecorder()
+	router.ServeHTTP(wCreate, reqCreate)
+
+	if wCreate.Code != http.StatusCreated {
+		t.Fatalf("Expected 201 Created for charge name create, got %d: %s", wCreate.Code, wCreate.Body.String())
 	}
 }

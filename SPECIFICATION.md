@@ -1,6 +1,8 @@
 # Gobal
+
 - this project is mean to migrate other jsp + jasper project to gin gonic + vue3
-- database will use postgre
+- refer to SPEC.md for technical description
+- database will use postgres
 - target deploy linux
 - create Dockerfile for compilation target windows
 - look for popular common library for any feature as possible (so that it's maintainable by community)
@@ -9,6 +11,7 @@
 - validations(input and permission) must both in client and server side, client side may simple validations, but server side must has all client side validations and all more complex validations.
 
 # Golang (server side)
+
 - go version >=1.26.8+
 - my local use 1.24.2, docker 1.27.4, target >=1.26.8+, so use docker compose
 - do code in ./gin folder
@@ -43,8 +46,8 @@
 - use joho/godotenv: to define all configuration, and put in docker compose env
 - use reportbro editor for reporting
 
-
 # HTTP
+
 - configurable baseUrl in env
 - Auth using bearier: secret token
 - JWT_SECRET & REFRESH_SECRET using .pem (only pem file) file of openssl
@@ -56,12 +59,13 @@
 - all Permission of RBAC is handled in `gin/apps/auth-fasthttp/matcher.go`
 
 # Menu / Frontend vue
-- Use Vue3 typescript and use ElementFE and use pwa workbox, 
+
+- Use Vue3 typescript and use ElementFE and use pwa workbox,
 - use best practice in vue3 and typescript also ElementFE
 - use all features from vue3 and ElementFE first before use css or any custom code
 - use typescript strict type, if possible avoid type any
 - optmize vue for LCP, INP, FCP, speed and memory footprint
-- vue: always use latest stable version libraries (no beta) 
+- vue: always use latest stable version libraries (no beta)
 - allow theme light and dark, system default
 - vue form: consider input tab index when user hit tab should go to next field, similar if user hit shift+tab should go to previous field for every input element in web form, use this as default behavior.
 - vue ts: separate and grouping endpoint to hit in services
@@ -75,6 +79,7 @@
 - vue: Direct, ad-hoc calls to `localStorage.getItem()` / `localStorage.setItem()` inside arbitrary UI views or individual components are strictly prohibited.
 
 # Database
+
 - use asymetric password hash encryption in DB with salt
 - create default user login admin/password
 - optimize index
@@ -88,8 +93,8 @@
 - gorm: always optimize n+1 preload() vs join(), if possible using subQuery where exists(subQuery) similar for laraver whereHas
 - minimize latency
 
-
 # Docker Compose
+
 - postgres, utilize stored procedure if possible
 - optimize postgres setting DB for huge concurrency and async in newest version
 - server (gin) if possible use docker-compose.sync.yml for development (watch for api gin changes recompilation)
@@ -99,35 +104,40 @@
 - test: utilize as well manual invoke test tool, go vet, go test, go pprof
 
 # ORM
+
 - still using ORM
 - use lazy load and eager load
 - use transaction if impact multiple insert update query
 
 # Deployment (blue green)
+
 - use blue green deployment for release to production (microservices)
 - blue green may use in load balance transition 50% ~ 50%
 - take care versioning api dan client PWA dan SPA when both blue green exist
 
 ## documentation
- - task that done, immediately put in CHANGELOG.md ( done only )
- - use escape char properly for markdown, example `\[Done\]` instead of `[Done]`
- - create postman json (./gin/docs/postman/), and always update it
- - postman: add sample response 200 for GET, 200 and 400 for POST, PATCH, DELETE
- - postman: grouping GET, POST, PATCH, DELETE to the name of endpoint CRUD
- - postman: add pre-script login, test script for every endpoint
+
+- task that done, immediately put in CHANGELOG.md ( done only )
+- use escape char properly for markdown, example `\[Done\]` instead of `[Done]`
+- create postman json (./gin/docs/postman/), and always update it
+- postman: add sample response 200 for GET, 200 and 400 for POST, PATCH, DELETE
+- postman: grouping GET, POST, PATCH, DELETE to the name of endpoint CRUD
+- postman: add pre-script login, test script for every endpoint
 
 ## Flutter / Mobile app
- - try to use flutter isolates for heavy processing
- - battery save friendly
- - plan to use gRPC
- - ManagedChannel.idleTimeout(2, TimeUnit.MINUTES)
- - Aplikasi Masuk Background: channel.shutdown()
- - Aplikasi Masuk Foreground: Inisialisasi ulang ManagedChannel atau biarkan on-demand saat view pertama memanggil data.
- - Logout must channel.shutdown()
+
+- try to use flutter isolates for heavy processing
+- battery save friendly
+- plan to use gRPC
+- ManagedChannel.idleTimeout(2, TimeUnit.MINUTES)
+- Aplikasi Masuk Background: channel.shutdown()
+- Aplikasi Masuk Foreground: Inisialisasi ulang ManagedChannel atau biarkan on-demand saat view pertama memanggil data.
+- Logout must channel.shutdown()
 
 ## Operation plan
 
 ### Logistics Activities
+
 1. Collection & Door-to-Door Transport: Secure transport managing collection from origin points (e.g., Benete) through to final destination delivery with 24-hour
 2. Packaging & Sealing
 3. Airfreight Execution: Transporting high-value commodities (such as silver bullion) via commercial or specialized carriers (e.g., Seaplane/Garuda domestically, and SQ/CX internationally)
@@ -136,6 +146,7 @@
 6. Armed Security Escort: Optional deployment of additional security assets, including extra secure vehicles, police guard personnel, and airport overnight protection.
 
 ### Pricing Methods
+
 - Fixed Base Price per Shipment: A flat baseline fee charged per routing to cover core logistics and operational overhead.
 - Tiered Weight Brackets (Handling): Fixed handling fee blocks scaled according to total shipment weight ranges (e.g., 500Kgs–2000Kgs, 2000Kgs–3000Kgs, 3000Kgs–5000Kgs UP).
 - Tiered Weight Brackets (Airfreight per Kg): Variable per-kg freight costs that decrease as weight tiers increase (e.g., 10Kg–99Kg, 100Kg–499Kg, 500Kg–999Kg, 1000Kg Up).
@@ -145,11 +156,14 @@
 - Fixed Add-On Fees: Standard flat fees for documentation and terminal handling (e.g., MAWB preparation fee or cargo terminal fees per kg).
 
 ### Mapping Activities to Pricing
+
 End-to-End Transport Execution:
+
 - Mapped to Base Price per Shipment for domestic routes.
 - Mapped to Handling Charge Tiers based on total weight brackets for international routes.
 
 Air Carriage:
+
 - Mapped to Airfreight/kg flat rates (domestic) or Tiered Airfreight Rate per Kg based on weight brackets (international).
 Airport Handling & Documentation:
 - Mapped to Cargo Terminal Fee (billed per kg) and MAWB Fee (fixed flat fee).

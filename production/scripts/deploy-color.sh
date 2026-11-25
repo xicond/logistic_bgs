@@ -56,6 +56,8 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+CLI_DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-}"
+
 if [[ -f "${PROD_DIR}/.env" ]]; then
   set -a
   # shellcheck disable=SC1090
@@ -66,6 +68,19 @@ elif [[ -f "${PROD_DIR}/.env.example" ]]; then
   # shellcheck disable=SC1090
   source "${PROD_DIR}/.env.example"
   set +a
+fi
+
+if [[ -n "${CLI_DEPLOY_CONTEXT}" ]]; then
+  DEPLOY_CONTEXT="${CLI_DEPLOY_CONTEXT}"
+fi
+DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-default}"
+export DOCKER_CONTEXT="${DEPLOY_CONTEXT}"
+
+if ! docker context inspect "${DEPLOY_CONTEXT}" >/dev/null 2>&1; then
+  echo "==> Error: Docker context '${DEPLOY_CONTEXT}' not found."
+  echo "==> Available contexts:"
+  docker context ls
+  exit 1
 fi
 
 # Override IMAGE_REGISTRY if passed
@@ -133,6 +148,7 @@ if [[ "${SERVICE}" != "all" ]]; then
 
   echo "=========================================================="
   echo "Deploying Single Service [${SERVICE}] to [${COLOR^^}] Pool"
+  echo "Docker Context: ${DEPLOY_CONTEXT}"
   echo "Stack Name:     ${STACK_NAME}"
   echo "Swarm Service:  ${SWARM_SVC}"
   echo "Target Image:   ${TARGET_IMAGE}"
@@ -199,6 +215,7 @@ if [[ "${SERVICE}" != "all" ]]; then
 else
   echo "=========================================================="
   echo "Deploying All Microservices in [${COLOR^^}] Stack"
+  echo "Docker Context: ${DEPLOY_CONTEXT}"
   echo "Stack:        ${STACK_NAME}"
   echo "Version:      ${TARGET_VERSION}"
   echo "Registry:     ${IMAGE_REGISTRY}"
