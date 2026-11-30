@@ -23,7 +23,7 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
 # Stage 2a: In-container fallback builder (used when BINARY_SOURCE=builder)
-FROM golang:1.27.4-alpine3.23 AS go-source-builder
+FROM dhi.io/golang:1.27.4 AS go-source-builder
 
 WORKDIR /workspace/apps/spa-fasthttp
 

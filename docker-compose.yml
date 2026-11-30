@@ -36,10 +36,11 @@ services:
       start_period: 10s
 
   api:
-    build:
-      context: .
-      dockerfile: gin/Dockerfile.runner
-    image: logistic_bgs-runner:latest
+    # build:
+    #   context: .
+    #   dockerfile: gin/Dockerfile.runner
+    image: dhi.io/golang:1.27.4
+    # user: "0:0"
     container_name: logistic_bgs_api
     depends_on:
       postgres:
@@ -81,7 +82,7 @@ services:
       - go-compiler-cache:/go-cache
       - go-modules-cache:/go-mod-cache
     working_dir: /workspace/apps/server
-    command: [ "go", "run", "." ]
+    command: [ "sh", "-c", "if [ -x /workspace/dist/server ]; then exec /workspace/dist/server; else exec go run .; fi" ]
     extra_hosts:
       - "www.bi.go.id:103.243.178.111"
       - "bi.go.id:103.243.178.111"
@@ -89,10 +90,11 @@ services:
     restart: unless-stopped
 
   worker:
-    build:
-      context: .
-      dockerfile: gin/Dockerfile.runner
-    image: logistic_bgs-runner:latest
+    # build:
+    #   context: .
+    #   dockerfile: gin/Dockerfile.runner
+    image: dhi.io/golang:1.27.4
+    # user: "0:0"
     container_name: logistic_bgs_worker
     depends_on:
       postgres:
@@ -120,14 +122,15 @@ services:
       - go-compiler-cache:/go-cache
       - go-modules-cache:/go-mod-cache
     working_dir: /workspace/apps/worker
-    command: [ "go", "run", "." ]
+    command: [ "sh", "-c", "if [ -x /workspace/dist/worker ]; then exec /workspace/dist/worker; else exec go run .; fi" ]
     restart: unless-stopped
 
   auth:
-    build:
-      context: .
-      dockerfile: gin/Dockerfile.runner
-    image: logistic_bgs-runner:latest
+    # build:
+    #   context: .
+    #   dockerfile: gin/Dockerfile.runner
+    image: dhi.io/golang:1.27.4
+    # user: "0:0"
     container_name: logistic_bgs_auth
     depends_on:
       postgres:
@@ -166,17 +169,18 @@ services:
       - go-compiler-cache:/go-cache
       - go-modules-cache:/go-mod-cache
     working_dir: /workspace/apps/auth
-    command: [ "go", "run", "." ]
+    command: [ "sh", "-c", "if [ -x /workspace/dist/auth ]; then exec /workspace/dist/auth; else exec go run .; fi" ]
     # ports:
     # - "${AUTH_REST_PORT:-8081}:8081" # only enable when debugging
     # - "${AUTH_GRPC_PORT:-50051}:50051" # only enable when debugging
     restart: unless-stopped
 
   auth-fasthttp:
-    build:
-      context: .
-      dockerfile: gin/Dockerfile.runner
-    image: logistic_bgs-runner:latest
+    # build:
+    #   context: .
+    #   dockerfile: gin/Dockerfile.runner
+    image: dhi.io/golang:1.27.4
+    # user: "0:0"
     container_name: logistic_bgs_auth_fasthttp
     depends_on:
       postgres:
@@ -211,7 +215,7 @@ services:
       - go-compiler-cache:/go-cache
       - go-modules-cache:/go-mod-cache
     working_dir: /workspace/apps/auth-fasthttp
-    command: [ "go", "run", "." ]
+    command: [ "sh", "-c", "if [ -x /workspace/dist/auth-fasthttp ]; then exec /workspace/dist/auth-fasthttp; else exec go run .; fi" ]
     # ports: # only enable when debugging
     #   - "${AUTH_FASTHTTP_PORT:-8082}:8082"
     restart: unless-stopped
@@ -290,7 +294,8 @@ services:
 
   # Binary compiler to production tool (manual invoke only: docker compose run --rm compiler)
   compiler:
-    image: golang:1.27.4-alpine3.23
+    image: dhi.io/golang:1.27.4
+    # user: "0:0"
     container_name: logistic_bgs_compiler
     profiles: [ "tools" ]
     working_dir: /workspace
@@ -409,7 +414,7 @@ services:
 
   # Manual test tool: go vet, go test, pprof profile (manual invoke: docker compose run --rm test)
   test:
-    image: golang:1.27.4-alpine3.23
+    image: dhi.io/golang:1.27.4
     container_name: logistic_bgs_tester
     profiles: [ "test" ]
     working_dir: /workspace

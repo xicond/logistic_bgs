@@ -1,22 +1,32 @@
-# Development Runner for Go Microservices (API & Auth)
-# Pure runtime environment: source code is supplied via volume mounting (no COPY)
-FROM golang:1.27.4-alpine3.23
+# Stage 1: Python & OCR builder from official Debian 13 (Trixie) matching dhi.io/golang glibc
+FROM debian:trixie-slim AS python-builder
 
-WORKDIR /workspace
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
-
-# Install Python & OCR tools needed for PDF quotation parsing with minimal footprint
-RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
-    apk add --no-cache \
-    python3 \
-    py3-pip \
-    py3-pillow \
-    py3-cryptography \
-    py3-cffi \
-    tesseract-ocr \
-    tesseract-ocr-data-eng && \
+RUN apt-get update -qq && \
+    apt-get install -y --no-install-recommends \
+        python3 \
+        python3-pip \
+        tesseract-ocr \
+        tesseract-ocr-eng && \
     pip install --no-cache-dir --break-system-packages pdfplumber pytesseract pypdfium2 && \
     find /usr/lib/python* -name "*.pyc" -delete -o -name "__pycache__" -delete 2>/dev/null || true && \
-    rm -rf /root/.cache /tmp/* /var/tmp/*
+    rm -rf /root/.cache /tmp/* /var/tmp/* /var/lib/apt/lists/*
+
+# Stage 2: Development Runner for Go Microservices using dhi.io/golang:1.27.4
+FROM dhi.io/golang:1.27.4
+
+# Copy Python binaries and standard libraries (including python3.13 stdlib)
+COPY --from=python-builder /usr/bin/python3* /usr/bin/
+COPY --from=python-builder /usr/lib/python3 /usr/lib/python3
+COPY --from=python-builder /usr/lib/python3.13 /usr/lib/python3.13
+COPY --from=python-builder /usr/local/lib/python3.13 /usr/local/lib/python3.13
+
+# Copy Tesseract OCR binary and tessdata models
+COPY --from=python-builder /usr/bin/tesseract /usr/bin/
+COPY --from=python-builder /usr/share/tesseract-ocr /usr/share/tesseract-ocr
+
+# Copy all required dynamic runtime libraries (.so)
+COPY --from=python-builder /usr/lib/x86_64-linux-gnu /usr/lib/x86_64-linux-gnu
+
+USER 0:0
+
+WORKDIR /workspace

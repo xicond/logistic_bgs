@@ -1,7 +1,7 @@
 ARG BINARY_SOURCE=dist
 
 # Stage 1a: In-container fallback builder (used if BINARY_SOURCE=builder)
-FROM golang:1.27.4-alpine3.23 AS source-builder
+FROM dhi.io/golang:1.27.4 AS source-builder
 
 WORKDIR /workspace
 

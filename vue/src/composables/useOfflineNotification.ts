@@ -1,6 +1,7 @@
 import { ref, watch, onMounted, onUnmounted } from 'vue'
 import { useOnline } from '@vueuse/core'
 import { ElNotification } from 'element-plus'
+import { systemService } from '@/services/system.service'
 
 export interface OfflineNotificationOptions {
   offlineTitle?: string
@@ -39,36 +40,34 @@ export function useOfflineNotification(options: OfflineNotificationOptions = {})
       return isOnline.value
     }
 
-    // Try app ping first
+    // Try app ping first via systemService
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 2000)
 
     try {
-      const response = await fetch('/api/ping', {
-        method: 'GET',
-        cache: 'no-store',
-        signal: controller.signal,
-      })
+      await systemService.ping(controller.signal)
       clearTimeout(timer)
-      return response.ok
+      return true
     } catch {
-      // If local /api/ping fails or times out, fallback to Cloudflare 204
-      try {
-        const cfController = new AbortController()
-        const cfTimer = setTimeout(() => cfController.abort(), 1500)
-        await fetch('https://cp.cloudflare.com/generate_204', {
-          method: 'HEAD',
-          mode: 'no-cors',
-          cache: 'no-store',
-          signal: cfController.signal,
-        })
-        clearTimeout(cfTimer)
-        clearTimeout(timer)
-        return true
-      } catch {
-        clearTimeout(timer)
-        return false
+      clearTimeout(timer)
+      // If systemService.ping fails or times out, fallback to Cloudflare 204
+      if (typeof fetch !== 'undefined') {
+        try {
+          const cfController = new AbortController()
+          const cfTimer = setTimeout(() => cfController.abort(), 1500)
+          await fetch('https://cp.cloudflare.com/generate_204', {
+            method: 'HEAD',
+            mode: 'no-cors',
+            cache: 'no-store',
+            signal: cfController.signal,
+          })
+          clearTimeout(cfTimer)
+          return true
+        } catch {
+          return false
+        }
       }
+      return false
     }
   }
 

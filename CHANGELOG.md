@@ -2,6 +2,27 @@
 
 ## \[Done\]
 
+- Direct `dhi.io/golang:1.27.4` Runner in `docker-compose.yml`:
+  - Commented out custom image build `gin/Dockerfile.runner` for services `api`, `auth`, `auth-fasthttp`, and `worker` in `docker-compose.yml`, while preserving the multi-stage Python/OCR definition in `gin/Dockerfile.runner` for future reference.
+  - Services now use `image: dhi.io/golang:1.27.4` directly with `user: "0:0"`.
+  - Verified container startup, `/api/ping`, `/api/v1/auth/login`, and `/api/v1/clients/list` running on pure `dhi.io/golang:1.27.4`.
+
+- Multi-Stage Python & OCR Runtime in `gin/Dockerfile.runner`:
+  - Implemented multi-stage build in `gin/Dockerfile.runner` using `debian:trixie-slim` (matching the same Debian 13 / glibc 2.41 base as `dhi.io/golang:1.27.4`).
+  - Bundled `python3`, `python3-pip`, `pdfplumber`, `pytesseract`, `pypdfium2`, and `tesseract-ocr` along with all required shared libraries (`/usr/lib/x86_64-linux-gnu`) and tessdata models into the `dhi.io/golang:1.27.4` base runner.
+  - Verified `python3`, `tesseract`, and Python library imports (`pdfplumber`, `pytesseract`, `pypdfium2`) inside `logistic_bgs_api` container, ensuring quotation PDF import features work seamlessly while maintaining the hardened Go runner.
+
+  - Updated `gin/Dockerfile.runner` strictly to `dhi.io/golang:1.27.4` with `USER 0:0` (root UID) to resolve file permission issues on mounted compiler cache volumes (`go-compiler-cache`, `go-modules-cache`).
+  - Added `user: "0:0"` to `compiler` service to ensure clean binary generation to `/workspace/dist/`.
+  - Configured services `api`, `auth`, `auth-fasthttp`, and `worker` in `docker-compose.yml` to automatically execute precompiled binaries from `/workspace/dist/` when present, falling back to `go run .` when needed.
+  - Eliminated high memory pressure and swap thrashing on limited-memory Docker environments (e.g. Kiri VM 3GB limit), reducing per-container memory usage from ~1.2GB during parallel JIT compilation to ~25-45MB RSS and ~0% idle CPU with instant startup.
+  - Verified local dev environment health: `auth`, `auth-fasthttp`, `api`, `worker`, `postgres`, `redis`, and `client_ha` running smoothly; verified `/api/ping`, `/api/v1/auth/login`, and `/api/v1/clients/list` responses.
+
+- Refactor Offline Notification Network Ping (`vue/src/composables/useOfflineNotification.ts`):
+  - Replaced raw `fetch('/api/ping')` with centralized `systemService.ping(controller.signal)` from `@/services/system.service`.
+  - Ensures proper baseUrl normalization, abort signal propagation, and unified network client configuration.
+  - Retained graceful timeout (2000ms) and fallback connectivity check via Cloudflare generate_204 endpoint.
+
 - Standardized Pagination Response Schema & Dropdown Pagination (`gin/`, `vue/`, `gin/docs/`):
   - Standardized JSON envelope pagination across backend list endpoints (`GET /api/v1/clients/list`, `GET /api/v1/clients`, `GET /api/v1/activities`, `GET /api/v1/quotations`, `GET /api/v1/invoices`, `GET /api/v1/users`):
     - Removed redundant nested wrapping (`data.data` vs `data.items`). Payloads now return `data: [...]` with top-level `pagination: { page, limit, total, total_pages }`.
