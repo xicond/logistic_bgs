@@ -1348,6 +1348,73 @@ func TestQuotationService_ExcelImport_NegativeValues(t *testing.T) {
 	}
 }
 
+func TestQuotationService_ExcelImport_RejectNonTemplate(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	// Case 1: Arbitrary/random excel without quotation form header (e.g. Invoice / Activities sheet)
+	fRandom := excelize.NewFile()
+	_ = fRandom.SetCellValue("Sheet1", "A1", "Invoice Number")
+	_ = fRandom.SetCellValue("Sheet1", "B1", "Customer")
+	_ = fRandom.SetCellValue("Sheet1", "C1", "Total Amount")
+	_ = fRandom.SetCellValue("Sheet1", "A2", "INV-2026-001")
+	_ = fRandom.SetCellValue("Sheet1", "B2", "PT ABC")
+	_ = fRandom.SetCellValue("Sheet1", "C2", "5000000")
+
+	var bufRandom bytes.Buffer
+	if err := fRandom.Write(&bufRandom); err != nil {
+		t.Fatalf("Failed to write random excel: %v", err)
+	}
+
+	_, err := svc.ImportExcel(ctx, &bufRandom, "invoice.xlsx", "admin")
+	if err == nil {
+		t.Fatal("Expected random Excel to be rejected total, but import succeeded")
+	}
+	if !strings.Contains(err.Error(), "format Excel ditolak") && !strings.Contains(err.Error(), "Bukan format Template") {
+		t.Errorf("Expected rejection error message about non-template format, got: %v", err)
+	}
+
+	// Case 2: Template with empty Quotation No in form header
+	templateBytes, tmplFilename, err := svc.GenerateExcelTemplate()
+	if err != nil {
+		t.Fatalf("GenerateExcelTemplate failed: %v", err)
+	}
+
+	fEmptyQuo, err := excelize.OpenReader(bytes.NewReader(templateBytes))
+	if err != nil {
+		t.Fatalf("Failed to open template: %v", err)
+	}
+	_ = fEmptyQuo.SetCellValue("Quotations", "B2", "") // Clear Quotation No value
+	var bufEmptyQuo bytes.Buffer
+	_ = fEmptyQuo.Write(&bufEmptyQuo)
+
+	_, err = svc.ImportExcel(ctx, &bufEmptyQuo, tmplFilename, "admin")
+	if err == nil {
+		t.Fatal("Expected template with empty Quotation No to be rejected, but succeeded")
+	}
+	if !strings.Contains(err.Error(), "Quotation No") {
+		t.Errorf("Expected error to mention 'Quotation No', got: %v", err)
+	}
+
+	// Case 3: Template with missing required table column (e.g. Rate Amount)
+	fMissingCol, err := excelize.OpenReader(bytes.NewReader(templateBytes))
+	if err != nil {
+		t.Fatalf("Failed to open template: %v", err)
+	}
+	_ = fMissingCol.SetCellValue("Quotations", "J10", "Unrelated Header") // overwrite Rate Amount column
+	var bufMissingCol bytes.Buffer
+	_ = fMissingCol.Write(&bufMissingCol)
+
+	_, err = svc.ImportExcel(ctx, &bufMissingCol, tmplFilename, "admin")
+	if err == nil {
+		t.Fatal("Expected template with missing Rate Amount column to be rejected, but succeeded")
+	}
+	if !strings.Contains(err.Error(), "Rate Amount") {
+		t.Errorf("Expected error to mention missing 'Rate Amount', got: %v", err)
+	}
+}
+
 func TestQuotationRoute_Normalize(t *testing.T) {
 	tests := []struct {
 		name         string

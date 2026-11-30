@@ -36,6 +36,70 @@ func NewClientHandler(service services.ClientService) *ClientHandler {
 	}
 }
 
+// ListReference handles lightweight retrieval of clients for dropdowns and autocompletes,
+// returning only client_id, nama, and kurs, with optional client_id and like nama filters.
+//
+// Params:
+//   - c: *gin.Context representing HTTP request context and response writer.
+func (h *ClientHandler) ListReference(c *gin.Context) {
+	c.Header("X-Accel-Buffering", "no")
+	ctx := c.Request.Context()
+	if ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusRequestTimeout)
+		return
+	}
+
+	var filter dtos.ClientReferenceFilter
+	_ = c.ShouldBindQuery(&filter)
+
+	// Support fallback query parameter names: search, q, name
+	if strings.TrimSpace(filter.Nama) == "" {
+		if search := strings.TrimSpace(c.Query("search")); search != "" {
+			filter.Nama = search
+		} else if q := strings.TrimSpace(c.Query("q")); q != "" {
+			filter.Nama = q
+		} else if name := strings.TrimSpace(c.Query("name")); name != "" {
+			filter.Nama = name
+		}
+	}
+
+	if filter.ClientID == nil {
+		if cidStr := strings.TrimSpace(c.Query("client_id")); cidStr != "" {
+			if cid, err := strconv.ParseUint(cidStr, 10, 64); err == nil && cid > 0 {
+				u := uint(cid)
+				filter.ClientID = &u
+			}
+		}
+	}
+
+	if filter.Page < 1 {
+		if pageStr := strings.TrimSpace(c.Query("page")); pageStr != "" {
+			if p, err := strconv.Atoi(pageStr); err == nil && p > 0 {
+				filter.Page = p
+			}
+		}
+	}
+	if filter.Limit < 1 {
+		if limitStr := strings.TrimSpace(c.Query("limit")); limitStr != "" {
+			if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+				filter.Limit = l
+			}
+		}
+	}
+
+	result, err := h.service.ListReference(ctx, filter)
+	if err != nil {
+		if errors.Is(err, ctx.Err()) {
+			c.AbortWithStatus(http.StatusRequestTimeout)
+			return
+		}
+		response.Error(c, http.StatusInternalServerError, "Failed to retrieve client reference list", err.Error())
+		return
+	}
+
+	response.SuccessWithPagination(c, http.StatusOK, "Client reference list retrieved successfully", result.Items, result.Page, result.Limit, result.Total)
+}
+
 // List handles paginated retrieval of clients with optional search and kurs filtering.
 //
 // Params:
@@ -70,7 +134,7 @@ func (h *ClientHandler) List(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, http.StatusOK, "Clients retrieved successfully", res)
+	response.SuccessWithPagination(c, http.StatusOK, "Clients retrieved successfully", res.Data, res.Page, res.Limit, res.Total)
 }
 
 // Get handles retrieving a single client record by client_id.

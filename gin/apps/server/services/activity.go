@@ -1123,6 +1123,58 @@ func parseFloat(s string) float64 {
 	return 0.0
 }
 
+// ValidateActivityHeaders scans the workbook's initial rows to verify that it matches
+// the Cargo Activity header signature (must contain Instruction No, Client, From, To, OR Number).
+// Returns the 0-based index of the matching header row, or an error if invalid.
+func ValidateActivityHeaders(rows [][]string) (int, error) {
+	if len(rows) == 0 {
+		return -1, errors.New("excel sheet is completely empty")
+	}
+
+	maxScan := len(rows)
+	if maxScan > 15 {
+		maxScan = 15
+	}
+
+	for r := 0; r < maxScan; r++ {
+		row := rows[r]
+		var hasInstruction, hasClient, hasFrom, hasTo, hasOR bool
+
+		for _, cell := range row {
+			lower := strings.ToLower(strings.TrimSpace(cell))
+			if lower == "" {
+				continue
+			}
+			// Normalize inner whitespace and newlines (e.g. "Instruction\nNo." or "Instruction  No.")
+			lower = strings.ReplaceAll(lower, "\n", " ")
+			lower = strings.ReplaceAll(lower, "\r", " ")
+			lower = strings.Join(strings.Fields(lower), " ")
+
+			if strings.Contains(lower, "instruction no") || strings.Contains(lower, "no. instruksi") || strings.Contains(lower, "nomor instruksi") {
+				hasInstruction = true
+			}
+			if lower == "client" || lower == "client name" || lower == "customer" || lower == "nama client" {
+				hasClient = true
+			}
+			if lower == "from" || lower == "asal" || lower == "origin" || lower == "from location" || lower == "from address" {
+				hasFrom = true
+			}
+			if lower == "to" || lower == "tujuan" || lower == "destination" || lower == "to location" || lower == "to address" {
+				hasTo = true
+			}
+			if strings.Contains(lower, "or number") || strings.Contains(lower, "or no") || strings.Contains(lower, "no. or") || strings.Contains(lower, "nomor or") {
+				hasOR = true
+			}
+		}
+
+		if hasInstruction && hasClient && hasFrom && hasTo && hasOR {
+			return r, nil
+		}
+	}
+
+	return -1, errors.New("invalid excel template: file headers do not match cargo activity format (mandatory columns: Instruction No, Client, From, To, OR Number)")
+}
+
 // ImportExcel reads an Excel workbook, maps rows to activities, looks up clients,
 // imports all valid rows, leaves clientId null if unmatched, and collects warnings per Instruction No.
 func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, filename string, importedBy string) (*models.ActivityImportResult, error) {
@@ -1144,6 +1196,12 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 
 	if len(rawRows) == 0 {
 		return nil, errors.New("excel sheet is completely empty")
+	}
+
+	headerIdx, err := ValidateActivityHeaders(rawRows)
+	if err != nil {
+		log.Printf("[WARN] [Activity] Rejected invalid Excel import (%s): %v", filename, err)
+		return nil, err
 	}
 
 	// Pre-fetch all clients to build in-memory lookup cache (O(1) lookup per row, zero N+1 queries)
@@ -1187,7 +1245,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 	activitiesToInsert := make([]models.Activity, 0, len(rawRows))
 	totalDataRows := 0
 
-	for r := 0; r < len(rawRows); r++ {
+	for r := headerIdx + 1; r < len(rawRows); r++ {
 		row := rawRows[r]
 		// Skip completely empty rows
 		hasData := false

@@ -55,7 +55,7 @@ func (h *UserHandler) List(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, http.StatusOK, "Users retrieved successfully", pagination)
+	response.SuccessWithPagination(c, http.StatusOK, "Users retrieved successfully", pagination.Items, pagination.Page, pagination.Limit, pagination.Total)
 }
 
 // Get handles retrieving a single user by ID.

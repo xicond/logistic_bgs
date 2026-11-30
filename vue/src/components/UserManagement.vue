@@ -32,7 +32,7 @@
       </div>
 
       <div class="filter-right">
-        <el-button v-if="canCreate('user_login')" type="primary" class="add-btn" tabindex="5" @click="openCreateDialog">
+        <el-button v-if="canCreate('user_login')" type="primary" class="add-btn" :disabled="!isOnline" tabindex="5" @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New User
@@ -133,7 +133,7 @@
                 <el-popconfirm v-else :title="`Delete user account '${row.username}'?`" confirm-button-text="Delete"
                   cancel-button-text="Cancel" confirm-button-type="danger" @confirm="handleDeleteUser(row.id)">
                   <template #reference>
-                    <el-button type="danger" plain size="small" circle>
+                    <el-button type="danger" plain size="small" circle :disabled="!isOnline">
                       <el-icon>
                         <Delete />
                       </el-icon>
@@ -202,7 +202,7 @@
 
       <template #footer>
         <el-button tabindex="15" @click="createDialogVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" tabindex="16" @click="submitCreateUser">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" tabindex="16" @click="submitCreateUser">
           Create Account
         </el-button>
       </template>
@@ -254,7 +254,7 @@
 
       <template #footer>
         <el-button tabindex="24" @click="editDialogVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" tabindex="25" @click="submitUpdateUser">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" tabindex="25" @click="submitUpdateUser">
           Save Changes
         </el-button>
       </template>
@@ -282,7 +282,7 @@
 
       <template #footer>
         <el-button @click="assignRolesDialogVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitAssignRoles">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" @click="submitAssignRoles">
           Save Roles
         </el-button>
       </template>
@@ -292,6 +292,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { useOnline } from '@vueuse/core'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
   User,
@@ -313,6 +314,7 @@ import axios from 'axios'
 const { isMobile, isDesktop } = useResponsive()
 const { canCreate, canUpdate, canDelete } = usePermissions()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+const isOnline = useOnline()
 
 const users = ref<UserItem[]>([])
 const rolesList = ref<Role[]>([])
@@ -450,10 +452,10 @@ const fetchUsers = async () => {
       controller.signal
     )
     if (res.data) {
-      users.value = res.data.items || []
-      pagination.total = res.data.total
-      pagination.page = res.data.page
-      pagination.limit = res.data.limit
+      users.value = (Array.isArray(res.data) ? res.data : (res.data as any).items || (res.data as any).data) || []
+      pagination.total = res.pagination?.total ?? (res.data as any)?.total ?? 0
+      pagination.page = res.pagination?.page ?? (res.data as any)?.page ?? 1
+      pagination.limit = res.pagination?.limit ?? (res.data as any)?.limit ?? 10
     }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return

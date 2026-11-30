@@ -17,11 +17,13 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
 ## Langkah 1: Buat Microservice di Golang Workspace
 
 1. **Buat folder module baru di [`gin/apps/<service_name>`](file://./gin/apps):**
+
    ```bash
    mkdir -p gin/apps/billing
    ```
 
 2. **Daftarkan module ke [gin/go.work](file://./gin/go.work):**
+
    ```go
    go 1.26.8
 
@@ -35,6 +37,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    ```
 
 3. **Inisialisasi `go.mod` (jika module mandiri):**
+
    ```bash
    cd gin/apps/billing
    go mod init logistic_bgs/apps/billing
@@ -42,6 +45,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
 
 4. **Tanam `AppVersion` di [`gin/apps/billing/main.go`](file://./gin/apps/billing/main.go):**
    Setiap microservice **wajib** menanam konstanta versi:
+
    ```go
    package main
 
@@ -79,6 +83,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    ```
 
 5. **Pasang header version middleware di [`gin/apps/billing/router.go`](file://./gin/apps/billing/router.go):**
+
    ```go
    package main
 
@@ -93,7 +98,14 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    func SetupRouter(cfg *config.Config, db *database.DBInstance) *gin.Engine {
        router := gin.New()
        router.Use(gin.Recovery())
-       router.Use(middleware.CORSMiddleware())
+
+       // Konfigurasi Allow methods mapping per endpoint untuk preflight OPTIONS
+       allowMap := map[string]string{
+           "/api/ping":            "GET, HEAD, OPTIONS",
+           "/api/v1/billing":      "GET, POST, HEAD, OPTIONS",
+           "/api/v1/billing/:id":  "GET, PUT, PATCH, DELETE, HEAD, OPTIONS",
+       }
+       router.Use(middleware.CORSMiddleware(allowMap))
 
        // Sematkan header X-Server-Version di setiap HTTP response
        router.Use(func(c *gin.Context) {
@@ -101,12 +113,24 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
            c.Next()
        })
 
-       // Healthcheck ping
-       router.GET("/ping", handlers.Ping)
+       // Handler ringan untuk tandem HEAD
+       headHandler := func(c *gin.Context) {
+           c.Header("Content-Type", "application/json; charset=utf-8")
+           c.Status(http.StatusOK)
+       }
+
+       // Healthcheck ping (GET + tandem HEAD)
+       router.GET("/api/ping", handlers.Ping)
+       router.HEAD("/api/ping", headHandler)
 
        apiV1 := router.Group("/api/v1/billing")
        {
-           // daftarkan endpoint service di sini
+           // Daftarkan endpoint service dengan tandem HEAD untuk setiap GET:
+           apiV1.GET("", billingHandler.List)
+           apiV1.HEAD("", headHandler)
+           apiV1.GET("/:id", billingHandler.Get)
+           apiV1.HEAD("/:id", headHandler)
+           apiV1.POST("", billingHandler.Create)
        }
 
        return router
@@ -129,12 +153,12 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
        CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/billing .
 
    # --- Pilihan A: Runtime Standar Distroless Tanpa Python (Direkomendasikan) ---
-   FROM gcr.io/distroless/static-debian13 AS billing-runtime
+   FROM gcr.io/distroless/static-debian13:nonroot AS billing-runtime
    ENV TZ=Asia/Jakarta
    WORKDIR /app
    COPY --from=builder /workspace/bin/billing /app/billing
    COPY healthcheck/dist/healthcheck /app/healthcheck
-   COPY gin/certs /app/certs
+   COPY --chown=nonroot:nonroot gin/certs /app/certs
    EXPOSE 8080
    CMD ["/app/billing"]
 
@@ -151,6 +175,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
    ```
 
 2. **Daftarkan image baru di [`production/scripts/build-images.sh`](file://./production/scripts/build-images.sh):**
+
    ```bash
    echo "==> Building Billing Microservice (${AUTH_TARGET:-billing-runtime})..."
    docker build \
@@ -167,6 +192,7 @@ go.work + main.go          build-images.sh             docker-stack.green.yml   
 Tambahkan definisi service ke kedua file stack:
 
 ### A. [`production/docker-stack.blue.yml`](file://./production/docker-stack.blue.yml)
+
 ```yaml
   # Blue Billing Microservice
   billing:
@@ -213,7 +239,9 @@ Tambahkan definisi service ke kedua file stack:
 ```
 
 ### B. [`production/docker-stack.green.yml`](file://./production/docker-stack.green.yml)
+
 Salin konfigurasi yang sama, ubah versi dan alias network:
+
 ```yaml
   billing:
     image: ${IMAGE_REGISTRY:-logistic_bgs}/billing:${VERSION_GREEN:-2.0.0}
@@ -231,6 +259,7 @@ Salin konfigurasi yang sama, ubah versi dan alias network:
 1. **Tambahkan routing & backend di [`production/gateway/haproxy.cfg`](file://./production/gateway/haproxy.cfg):**
 
    Pada section `frontend gateway_http`:
+
    ```haproxy
    # REST API Billing
    acl is_billing path_beg /api/v1/billing/
@@ -244,6 +273,7 @@ Salin konfigurasi yang sama, ubah versi dan alias network:
    ```
 
    Pada section `BACKENDS`:
+
    ```haproxy
    # REST Backends
    backend be_billing_blue
@@ -265,6 +295,7 @@ Salin konfigurasi yang sama, ubah versi dan alias network:
    ```
 
 2. **Deploy / Reload Gateway tanpa downtime:**
+
    ```bash
    cd production
    ./deploy.sh gateway
@@ -283,7 +314,9 @@ curl -i -H "X-Client-Version: 1.0.0" http://localhost/api/v1/billing/ping
 # 2. Test ke pool Green
 curl -i -H "X-Client-Version: 2.0.0" http://localhost/api/v1/billing/ping
 ```
+
 Respon akan mengembalikan header:
+
 ```http
 HTTP/1.1 200 OK
 X-Served-By-Pool: green (atau blue)

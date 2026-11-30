@@ -57,22 +57,35 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 CLI_DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-}"
+CLI_STACK_NAME_BLUE="${STACK_NAME_BLUE:-}"
+CLI_STACK_NAME_GREEN="${STACK_NAME_GREEN:-}"
+CLI_SWARM_NETWORK="${SWARM_NETWORK:-}"
 
-if [[ -f "${PROD_DIR}/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env"
-  set +a
+load_env_file() {
+  local target_file="$1"
+  if [[ -f "${target_file}" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source <(grep -v '^[[:space:]]*#' "${target_file}" | grep -v '^[[:space:]]*$' | tr -d '\r')
+    set +a
+  fi
+}
+
+# Load environment configuration (ENV_FILE first if set, then .env, then .env.example fallback)
+if [[ -n "${ENV_FILE:-}" && -f "${ENV_FILE}" ]]; then
+  load_env_file "${ENV_FILE}"
+elif [[ -f "${PROD_DIR}/.env" ]]; then
+  load_env_file "${PROD_DIR}/.env"
 elif [[ -f "${PROD_DIR}/.env.example" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.example"
-  set +a
+  load_env_file "${PROD_DIR}/.env.example"
 fi
 
 if [[ -n "${CLI_DEPLOY_CONTEXT}" ]]; then
   DEPLOY_CONTEXT="${CLI_DEPLOY_CONTEXT}"
 fi
+[[ -n "${CLI_STACK_NAME_BLUE}" ]] && STACK_NAME_BLUE="${CLI_STACK_NAME_BLUE}"
+[[ -n "${CLI_STACK_NAME_GREEN}" ]] && STACK_NAME_GREEN="${CLI_STACK_NAME_GREEN}"
+[[ -n "${CLI_SWARM_NETWORK}" ]] && SWARM_NETWORK="${CLI_SWARM_NETWORK}"
 DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-default}"
 export DOCKER_CONTEXT="${DEPLOY_CONTEXT}"
 

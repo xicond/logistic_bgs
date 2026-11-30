@@ -33,6 +33,20 @@ export interface ClientPagination {
   items: Client[]
 }
 
+export interface ClientReferenceItem {
+  client_id: number
+  nama: string
+  kurs: KursType
+}
+
+export interface ClientReferenceFilter {
+  client_id?: number
+  nama?: string
+  search?: string
+  page?: number
+  limit?: number
+}
+
 export interface CreateClientDTO {
   nama?: string
   bill_to_name?: string

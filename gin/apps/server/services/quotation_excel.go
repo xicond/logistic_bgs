@@ -973,10 +973,23 @@ func parseQuotationRawFloat(s string) (val float64, isNegative bool, valid bool)
 	return 0.0, false, false
 }
 
-// parseQuotationSheetRows parses rows from a single sheet, supporting both Form-at-Top and flat legacy tables.
-func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
-	if len(sheetRows) == 0 {
-		return nil
+// isSheetEmpty returns true if all rows and cells in a sheet are empty or whitespace only.
+func isSheetEmpty(rows [][]string) bool {
+	for _, row := range rows {
+		for _, cell := range row {
+			if strings.TrimSpace(cell) != "" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// parseQuotationSheetRows parses rows from a single sheet strictly adhering to the official Quotation Template (Form-at-Top layout).
+// Rejects total with a descriptive error if the sheet does not match the official template format.
+func parseQuotationSheetRows(sheetRows [][]string) ([]quotationRowData, error) {
+	if len(sheetRows) == 0 || isSheetEmpty(sheetRows) {
+		return nil, errors.New("sheet kosong atau tidak berisi data")
 	}
 
 	getValueInRow := func(row []string, startCol int) string {
@@ -989,9 +1002,9 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 		return ""
 	}
 
-	// 1. Detect if Form Header exists at the top (scan rows 0-9)
+	// 1. Detect and Validate Form Header at the top (Rows 0-9)
 	var formQuoNo, formClientName, formShippingMethod, formCommodity, formQuotationValidity, formValidityDate, formRemark string
-	var formFound bool
+	var hasQuoNoLabel, hasClientLabel bool
 
 	for r := 0; r < len(sheetRows) && r < 10; r++ {
 		row := sheetRows[r]
@@ -1000,228 +1013,68 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 			cell = strings.TrimSuffix(cell, ":")
 			switch {
 			case cell == "quotation no" || cell == "quotation no." || cell == "quo no":
+				hasQuoNoLabel = true
 				formQuoNo = getValueInRow(row, c+1)
-				formFound = true
 			case cell == "client name" || cell == "customer name" || cell == "client" || cell == "customer":
+				hasClientLabel = true
 				formClientName = getValueInRow(row, c+1)
-				formFound = true
 			case cell == "shipping method" || cell == "shipping mode":
 				formShippingMethod = getValueInRow(row, c+1)
-				formFound = true
 			case cell == "commodity":
 				formCommodity = getValueInRow(row, c+1)
-				formFound = true
 			case cell == "quotation validity" || (cell == "validity" && !strings.Contains(cell, "date")):
 				formQuotationValidity = getValueInRow(row, c+1)
-				formFound = true
 			case cell == "validity date" || cell == "valid until":
 				formValidityDate = getValueInRow(row, c+1)
-				formFound = true
 			case cell == "remark" || cell == "remarks" || cell == "note reference" || cell == "note":
 				formRemark = getValueInRow(row, c+1)
-				formFound = true
 			}
 		}
 	}
 
-	// 2. Parse Form-at-Top layout
-	if formFound && (formQuoNo != "" || formClientName != "") {
-		tableHeaderIdx := -1
-		colMap := map[string]int{
-			"route_name":    0,
-			"carrier_code":  1,
-			"route_type":    2,
-			"origin":        3,
-			"destination":   4,
-			"viseverse":     5,
-			"charge_name":   6,
-			"min_tier":      7,
-			"max_tier":      8,
-			"rate_amount":   9,
-			"currency":      10,
-			"charge_matrix": 11,
-			"include_vat":   12,
-		}
-
-		for r := 0; r < len(sheetRows); r++ {
-			row := sheetRows[r]
-			matchedCount := 0
-			foundRoute := false
-			foundCharge := false
-			tempMap := make(map[string]int)
-
-			for cIdx, cell := range row {
-				headerName := strings.ToLower(strings.TrimSpace(cell))
-				headerName = strings.ReplaceAll(headerName, "_", " ")
-				headerName = strings.ReplaceAll(headerName, "-", " ")
-
-				switch {
-				case strings.Contains(headerName, "route name") || (strings.Contains(headerName, "route") && !strings.Contains(headerName, "type") && !strings.Contains(headerName, "pricing")):
-					tempMap["route_name"] = cIdx
-					foundRoute = true
-					matchedCount++
-				case strings.Contains(headerName, "carrier"):
-					tempMap["carrier_code"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "route type"):
-					tempMap["route_type"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "origin") || strings.Contains(headerName, "from"):
-					tempMap["origin"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "destination") || strings.Contains(headerName, "to"):
-					tempMap["destination"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "vice") || strings.Contains(headerName, "versa") || strings.Contains(headerName, "vise"):
-					tempMap["viseverse"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "charge name") || strings.Contains(headerName, "item name") || (strings.Contains(headerName, "charge") && !strings.Contains(headerName, "matrix")):
-					tempMap["charge_name"] = cIdx
-					foundCharge = true
-					matchedCount++
-				case strings.Contains(headerName, "min"):
-					tempMap["min_tier"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "max"):
-					tempMap["max_tier"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "rate") || strings.Contains(headerName, "amount") || strings.Contains(headerName, "price"):
-					tempMap["rate_amount"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "currency") || strings.Contains(headerName, "denom") || strings.Contains(headerName, "unit"):
-					tempMap["currency"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "matrix"):
-					tempMap["charge_matrix"] = cIdx
-					matchedCount++
-				case strings.Contains(headerName, "vat"):
-					tempMap["include_vat"] = cIdx
-					matchedCount++
-				}
-			}
-
-			if matchedCount >= 3 || (foundRoute && foundCharge) {
-				tableHeaderIdx = r
-				for k, v := range tempMap {
-					colMap[k] = v
-				}
-				break
-			}
-		}
-
-		startRow := 10
-		if tableHeaderIdx >= 0 {
-			startRow = tableHeaderIdx + 1
-		}
-
-		getData := func(row []string, key string) string {
-			if idx, ok := colMap[key]; ok && idx < len(row) {
-				return strings.TrimSpace(row[idx])
-			}
-			return ""
-		}
-
-		var parsed []quotationRowData
-		var lastRouteName, lastCarrierCode, lastRouteType, lastOrigin, lastDestination, lastViseverse string
-		for r := startRow; r < len(sheetRows); r++ {
-			row := sheetRows[r]
-			hasData := false
-			for _, cell := range row {
-				if strings.TrimSpace(cell) != "" {
-					hasData = true
-					break
-				}
-			}
-			if !hasData {
-				continue
-			}
-
-			curRouteName := getData(row, "route_name")
-			curCarrierCode := getData(row, "carrier_code")
-			curRouteType := getData(row, "route_type")
-			curOrigin := getData(row, "origin")
-			curDestination := getData(row, "destination")
-			curViseverse := getData(row, "viseverse")
-
-			// Skip header row if encountered
-			if strings.EqualFold(curRouteName, "route name") || strings.EqualFold(getData(row, "charge_name"), "charge name") {
-				continue
-			}
-
-			if curRouteName != "" {
-				lastRouteName = curRouteName
-				lastCarrierCode = curCarrierCode
-				lastRouteType = curRouteType
-				lastOrigin = curOrigin
-				lastDestination = curDestination
-				lastViseverse = curViseverse
-			} else if getData(row, "charge_name") != "" && lastRouteName != "" {
-				// Merged row inheriting route metadata from above
-				curRouteName = lastRouteName
-				curCarrierCode = lastCarrierCode
-				curRouteType = lastRouteType
-				curOrigin = lastOrigin
-				curDestination = lastDestination
-				curViseverse = lastViseverse
-			}
-
-			parsed = append(parsed, quotationRowData{
-				rowNum:            r + 1,
-				quotationNo:       formQuoNo,
-				clientName:        formClientName,
-				shippingMethod:    formShippingMethod,
-				commodity:         formCommodity,
-				quotationValidity: formQuotationValidity,
-				validityDate:      formValidityDate,
-				status:            "Draft", // Status: auto draft upon import
-				remark:            formRemark,
-				routeName:         curRouteName,
-				carrierCode:       curCarrierCode,
-				routeType:         curRouteType,
-				originName:        curOrigin,
-				destinationName:   curDestination,
-				viseverse:         curViseverse,
-				chargeName:        getData(row, "charge_name"),
-				minTier:           getData(row, "min_tier"),
-				maxTier:           getData(row, "max_tier"),
-				rateAmount:        getData(row, "rate_amount"),
-				chargeDenom:       getData(row, "currency"),
-				chargeMatrix:      getData(row, "charge_matrix"),
-				includeVAT:        getData(row, "include_vat"),
-			})
-		}
-		return parsed
+	if !hasQuoNoLabel && !hasClientLabel {
+		return nil, errors.New("format Excel ditolak: Bukan format Template Quotation resmi (label form 'Quotation No' dan 'Client Name' tidak ditemukan). Silakan gunakan template resmi via tombol 'Download Template'")
+	}
+	if !hasQuoNoLabel {
+		return nil, errors.New("format Excel ditolak: Label form 'Quotation No' tidak ditemukan pada header form template")
+	}
+	if !hasClientLabel {
+		return nil, errors.New("format Excel ditolak: Label form 'Client Name' tidak ditemukan pada header form template")
+	}
+	if strings.TrimSpace(formQuoNo) == "" {
+		return nil, errors.New("format Excel ditolak: Nilai 'Quotation No' pada header form kosong. Harap isi nomor quotation")
+	}
+	if strings.TrimSpace(formClientName) == "" {
+		return nil, errors.New("format Excel ditolak: Nilai 'Client Name' pada header form kosong. Harap isi nama client")
 	}
 
-	// 3. Fallback: Flat Table layout (Legacy)
+	// 2. Detect Table Column Headers
+	tableHeaderIdx := -1
 	colMap := map[string]int{
-		"quotation_no":       0,
-		"client_name":        1,
-		"shipping_method":    2,
-		"commodity":          3,
-		"quotation_validity": 4,
-		"validity_date":      5,
-		"status":             6,
-		"route_name":         7,
-		"carrier_code":       8,
-		"route_type":         9,
-		"origin":             10,
-		"destination":        11,
-		"viseverse":          12,
-		"charge_name":        13,
-		"min_tier":           14,
-		"max_tier":           15,
-		"rate_amount":        16,
-		"currency":           17,
-		"charge_matrix":      18,
-		"include_vat":        19,
+		"route_name":    0,
+		"carrier_code":  1,
+		"route_type":    2,
+		"origin":        3,
+		"destination":   4,
+		"viseverse":     5,
+		"charge_name":   6,
+		"min_tier":      7,
+		"max_tier":      8,
+		"rate_amount":   9,
+		"currency":      10,
+		"charge_matrix": 11,
+		"include_vat":   12,
 	}
 
-	headerRowIdx := -1
-	for rIdx := 0; rIdx < len(sheetRows) && rIdx < 10; rIdx++ {
-		row := sheetRows[rIdx]
-		matchedCount := 0
+	var foundRouteCol, foundChargeCol, foundRateCol, foundMatrixCol bool
+
+	for r := 0; r < len(sheetRows); r++ {
+		row := sheetRows[r]
 		tempMap := make(map[string]int)
+		hasRoute := false
+		hasCharge := false
+		hasRate := false
+		hasMatrix := false
 
 		for cIdx, cell := range row {
 			headerName := strings.ToLower(strings.TrimSpace(cell))
@@ -1229,74 +1082,45 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 			headerName = strings.ReplaceAll(headerName, "-", " ")
 
 			switch {
-			case strings.Contains(headerName, "quotation no") || strings.Contains(headerName, "quo no"):
-				tempMap["quotation_no"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "client") || strings.Contains(headerName, "customer"):
-				tempMap["client_name"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "shipping method") || strings.Contains(headerName, "method"):
-				tempMap["shipping_method"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "commodity"):
-				tempMap["commodity"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "validity date") || strings.Contains(headerName, "valid until"):
-				tempMap["validity_date"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "validity"):
-				tempMap["quotation_validity"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "status"):
-				tempMap["status"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "route name") || (strings.Contains(headerName, "route") && !strings.Contains(headerName, "type")):
+			case strings.Contains(headerName, "route name") || (strings.Contains(headerName, "route") && !strings.Contains(headerName, "type") && !strings.Contains(headerName, "pricing")):
 				tempMap["route_name"] = cIdx
-				matchedCount++
+				hasRoute = true
 			case strings.Contains(headerName, "carrier"):
 				tempMap["carrier_code"] = cIdx
-				matchedCount++
 			case strings.Contains(headerName, "route type"):
 				tempMap["route_type"] = cIdx
-				matchedCount++
 			case strings.Contains(headerName, "origin") || strings.Contains(headerName, "from"):
 				tempMap["origin"] = cIdx
-				matchedCount++
 			case strings.Contains(headerName, "destination") || strings.Contains(headerName, "to"):
 				tempMap["destination"] = cIdx
-				matchedCount++
 			case strings.Contains(headerName, "vice") || strings.Contains(headerName, "versa") || strings.Contains(headerName, "vise"):
 				tempMap["viseverse"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "charge name") || strings.Contains(headerName, "item name") || strings.Contains(headerName, "charge"):
+			case strings.Contains(headerName, "charge name") || strings.Contains(headerName, "item name") || (strings.Contains(headerName, "charge") && !strings.Contains(headerName, "matrix")):
 				tempMap["charge_name"] = cIdx
-				matchedCount++
+				hasCharge = true
 			case strings.Contains(headerName, "min"):
 				tempMap["min_tier"] = cIdx
-				matchedCount++
 			case strings.Contains(headerName, "max"):
 				tempMap["max_tier"] = cIdx
-				matchedCount++
 			case strings.Contains(headerName, "rate") || strings.Contains(headerName, "amount") || strings.Contains(headerName, "price"):
 				tempMap["rate_amount"] = cIdx
-				matchedCount++
+				hasRate = true
 			case strings.Contains(headerName, "currency") || strings.Contains(headerName, "denom") || strings.Contains(headerName, "unit"):
 				tempMap["currency"] = cIdx
-				matchedCount++
 			case strings.Contains(headerName, "matrix"):
 				tempMap["charge_matrix"] = cIdx
-				matchedCount++
+				hasMatrix = true
 			case strings.Contains(headerName, "vat"):
 				tempMap["include_vat"] = cIdx
-				matchedCount++
-			case strings.Contains(headerName, "remark") || strings.Contains(headerName, "note"):
-				tempMap["remark"] = cIdx
-				matchedCount++
 			}
 		}
 
-		if matchedCount >= 3 {
-			headerRowIdx = rIdx
+		if hasRoute && hasCharge {
+			tableHeaderIdx = r
+			foundRouteCol = hasRoute
+			foundChargeCol = hasCharge
+			foundRateCol = hasRate
+			foundMatrixCol = hasMatrix
 			for k, v := range tempMap {
 				colMap[k] = v
 			}
@@ -1304,11 +1128,23 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 		}
 	}
 
-	startRow := 1
-	if headerRowIdx >= 0 {
-		startRow = headerRowIdx + 1
+	if tableHeaderIdx < 0 || !foundRouteCol || !foundChargeCol {
+		return nil, errors.New("format Excel ditolak: Header tabel rute & pricing items tidak ditemukan. Kolom wajib 'Route Name' dan 'Charge Name' harus ada pada tabel")
 	}
 
+	var missingCols []string
+	if !foundRateCol {
+		missingCols = append(missingCols, "Rate Amount")
+	}
+	if !foundMatrixCol {
+		missingCols = append(missingCols, "Charge Matrix")
+	}
+	if len(missingCols) > 0 {
+		return nil, fmt.Errorf("format Excel ditolak: Kolom wajib tabel quotation tidak lengkap. Kolom hilang: %s", strings.Join(missingCols, ", "))
+	}
+
+	// 3. Parse Data Rows
+	startRow := tableHeaderIdx + 1
 	getData := func(row []string, key string) string {
 		if idx, ok := colMap[key]; ok && idx < len(row) {
 			return strings.TrimSpace(row[idx])
@@ -1318,6 +1154,7 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 
 	var parsed []quotationRowData
 	var lastRouteName, lastCarrierCode, lastRouteType, lastOrigin, lastDestination, lastViseverse string
+
 	for r := startRow; r < len(sheetRows); r++ {
 		row := sheetRows[r]
 		hasData := false
@@ -1338,7 +1175,7 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 		curDestination := getData(row, "destination")
 		curViseverse := getData(row, "viseverse")
 
-		// Skip header row if encountered
+		// Skip header row if repeated
 		if strings.EqualFold(curRouteName, "route name") || strings.EqualFold(getData(row, "charge_name"), "charge name") {
 			continue
 		}
@@ -1351,6 +1188,7 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 			lastDestination = curDestination
 			lastViseverse = curViseverse
 		} else if getData(row, "charge_name") != "" && lastRouteName != "" {
+			// Merged row inheriting route metadata from above
 			curRouteName = lastRouteName
 			curCarrierCode = lastCarrierCode
 			curRouteType = lastRouteType
@@ -1361,14 +1199,14 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 
 		parsed = append(parsed, quotationRowData{
 			rowNum:            r + 1,
-			quotationNo:       getData(row, "quotation_no"),
-			clientName:        getData(row, "client_name"),
-			shippingMethod:    getData(row, "shipping_method"),
-			commodity:         getData(row, "commodity"),
-			quotationValidity: getData(row, "quotation_validity"),
-			validityDate:      getData(row, "validity_date"),
-			status:            "Draft", // Auto draft upon import
-			remark:            getData(row, "remark"),
+			quotationNo:       formQuoNo,
+			clientName:        formClientName,
+			shippingMethod:    formShippingMethod,
+			commodity:         formCommodity,
+			quotationValidity: formQuotationValidity,
+			validityDate:      formValidityDate,
+			status:            "Draft", // Status: auto draft upon import
+			remark:            formRemark,
 			routeName:         curRouteName,
 			carrierCode:       curCarrierCode,
 			routeType:         curRouteType,
@@ -1384,7 +1222,12 @@ func parseQuotationSheetRows(sheetRows [][]string) []quotationRowData {
 			includeVAT:        getData(row, "include_vat"),
 		})
 	}
-	return parsed
+
+	if len(parsed) == 0 {
+		return nil, errors.New("format Excel ditolak: Tidak ada baris data rute dan tarif pada tabel template")
+	}
+
+	return parsed, nil
 }
 
 // ImportExcel parses an uploaded Excel (.xlsx or .xls) file, maps routes and pricing items,
@@ -1413,7 +1256,13 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 			}
 			rows, errRows := xlFile.GetRows(sheetName)
 			if errRows == nil && len(rows) > 0 {
-				sheetParsed := parseQuotationSheetRows(rows)
+				if isSheetEmpty(rows) {
+					continue
+				}
+				sheetParsed, errSheet := parseQuotationSheetRows(rows)
+				if errSheet != nil {
+					return nil, fmt.Errorf("sheet '%s': %w", sheetName, errSheet)
+				}
 				parsedRows = append(parsedRows, sheetParsed...)
 			}
 		}
@@ -1424,7 +1273,14 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 			log.Printf("[ERROR] [Quotation] Failed to parse Excel content: open error: %v, legacy error: %v", errXL, errLegacy)
 			return nil, fmt.Errorf("failed to parse Excel content: %w", errLegacy)
 		}
-		parsedRows = parseQuotationSheetRows(rawRows)
+		if isSheetEmpty(rawRows) {
+			return nil, errors.New("file Excel kosong atau tidak berisi data")
+		}
+		sheetParsed, errSheet := parseQuotationSheetRows(rawRows)
+		if errSheet != nil {
+			return nil, errSheet
+		}
+		parsedRows = sheetParsed
 	}
 
 	if len(parsedRows) == 0 {

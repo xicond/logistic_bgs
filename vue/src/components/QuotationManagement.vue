@@ -94,7 +94,7 @@
 
       <!-- Action Toolbar -->
       <div class="action-toolbar">
-        <el-button v-if="canCreate('quotation')" type="primary" class="add-btn" tabindex="8" @click="openCreateDialog">
+        <el-button v-if="canCreate('quotation')" type="primary" class="add-btn" :disabled="!isOnline" tabindex="8" @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New Quotation
@@ -107,7 +107,7 @@
           </el-icon>&nbsp;Import PDF
         </el-button>
         -->
-        <el-button v-if="canImportQuotation" type="warning" plain tabindex="10" @click="openImportExcelDialog">
+        <el-button v-if="canImportQuotation" type="warning" plain :disabled="!isOnline" tabindex="10" @click="openImportExcelDialog">
           <el-icon>
             <UploadFilled />
           </el-icon>&nbsp;Import Excel
@@ -224,7 +224,7 @@
 
               <el-tooltip content="Export to Excel" placement="top">
                 <el-button size="small" type="success" plain circle
-                  :loading="exportingId === (row.quotation_id || row.id)" @click="handleExportExcel(row)">
+                  :loading="exportingId === (row.quotation_id || row.id)" :disabled="!isOnline" @click="handleExportExcel(row)">
                   <el-icon>
                     <Download />
                   </el-icon>
@@ -234,7 +234,7 @@
               <el-tooltip v-if="canUpdate('quotation') && row.status === 'Expired'" content="Archive Quotation"
                 placement="top">
                 <el-button size="small" type="info" plain circle :loading="archivingId === (row.quotation_id || row.id)"
-                  @click="confirmArchive(row)">
+                  :disabled="!isOnline" @click="confirmArchive(row)">
                   <el-icon>
                     <Box />
                   </el-icon>
@@ -259,7 +259,7 @@
                 :content="!isQuotationAdmin && !canDeleteStatus(row.status) ? 'Hanya quotation berstatus Draft yang dapat dihapus' : 'Delete Quotation'"
                 placement="top">
                 <el-button size="small" type="danger" plain circle
-                  :disabled="!isQuotationAdmin && !canDeleteStatus(row.status)" @click="confirmDelete(row)">
+                  :disabled="(!isQuotationAdmin && !canDeleteStatus(row.status)) || !isOnline" @click="confirmDelete(row)">
                   <el-icon>
                     <Delete />
                   </el-icon>
@@ -631,7 +631,7 @@
                 <el-button @click="collapseAllRoutes">Collapse All</el-button>
               </template>
             </el-button-group>
-            <el-button v-if="canAddDeleteRouteAndPricing" type="success" size="small" plain @click="addRoute">
+            <el-button v-if="canAddDeleteRouteAndPricing" type="success" size="small" plain :disabled="!isOnline" @click="addRoute">
               <el-icon>
                 <Plus />
               </el-icon> Add Route
@@ -700,13 +700,13 @@
                   </el-icon>
                 </el-button>
                 <el-button v-if="canAddDeleteRouteAndPricing" size="small" title="Duplicate Route"
-                  aria-label="Duplicate Route" @click.stop="duplicateRoute(getRouteIndex(r))">
+                  aria-label="Duplicate Route" :disabled="!isOnline" @click.stop="duplicateRoute(getRouteIndex(r))">
                   <el-icon>
                     <CopyDocument />
                   </el-icon>
                 </el-button>
                 <el-button v-if="canAddDeleteRouteAndPricing" size="small" type="danger" plain title="Delete Route"
-                  aria-label="Delete Route" @click.stop="removeRoute(getRouteIndex(r))">
+                  aria-label="Delete Route" :disabled="!isOnline" @click.stop="removeRoute(getRouteIndex(r))">
                   <el-icon>
                     <Delete />
                   </el-icon>
@@ -756,7 +756,7 @@
                   </el-tag>
                 </div>
                 <el-button v-if="canAddDeleteRouteAndPricing" type="primary" size="small" plain
-                  @click="addPricingItem(getRouteIndex(r))">
+                  :disabled="!isOnline" @click="addPricingItem(getRouteIndex(r))">
                   <el-icon>
                     <Plus />
                   </el-icon> Add Pricing Item
@@ -793,7 +793,7 @@
                     <el-tooltip v-if="canAddDeleteRouteAndPricing" content="Remove Item" placement="top"
                       :show-after="300">
                       <el-button type="danger" size="small" link class="pi-btn-del" aria-label="Remove Item"
-                        @click="removePricingItem(getRouteIndex(r), pIdx)">
+                        :disabled="!isOnline" @click="removePricingItem(getRouteIndex(r), pIdx)">
                         <el-icon>
                           <Close />
                         </el-icon>
@@ -906,19 +906,19 @@
       <template #footer>
         <el-button @click="editDialogVisible = false">Cancel</el-button>
         <el-button v-if="isEditing && editingId" type="success" plain :loading="exportingId === editingId"
-          @click="handleExportExcelById(editingId)">
+          :disabled="!isOnline" @click="handleExportExcelById(editingId)">
           <el-icon>
             <Download />
           </el-icon> Export Excel
         </el-button>
         <el-button v-if="isEditing && isExpired" type="warning" plain :loading="archivingId === editingId"
-          @click="archiveCurrentQuotation">
+          :disabled="!isOnline" @click="archiveCurrentQuotation">
           <el-icon>
             <Box />
           </el-icon> Archive
         </el-button>
         <el-button type="primary" :loading="submitLoading"
-          :disabled="editDialogLoading || (!isQuotationAdmin && isEditing && (isExpired || isArchived))"
+          :disabled="editDialogLoading || (!isQuotationAdmin && isEditing && (isExpired || isArchived)) || !isOnline"
           @click="submitForm">
           <el-icon>
             <Check />
@@ -1064,7 +1064,7 @@
               <Download />
             </el-icon> Download Template
           </el-button>
-          <el-button type="primary" :loading="importExcelLoading" :disabled="importExcelFiles.length === 0"
+          <el-button type="primary" :loading="importExcelLoading" :disabled="importExcelFiles.length === 0 || !isOnline"
             @click="executeImportExcel">
             <el-icon>
               <Upload />
@@ -1168,14 +1168,16 @@ import { chargeNameService } from '@/services/chargeName.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
+import { useOnline } from '@vueuse/core'
 // import { useAuthStore } from '@/stores/auth'
 import type { Quotation, QuotationFilter, QuotationRoute, QuotationImportResult } from '@/types/quotation'
-import type { Client } from '@/types/client'
+import type { Client, ClientReferenceItem } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete, canImportQuotation, hasPermission, isAdmin } = usePermissions()
 const isQuotationAdmin = computed(() => isAdmin.value || hasPermission('quotation:admin'))
 const { isMobile, isTabletOrMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+const isOnline = useOnline()
 // const authStore = useAuthStore()
 
 
@@ -1279,12 +1281,12 @@ async function loadChargeNamesList() {
 const loading = ref(false)
 const quotations = ref<Quotation[]>([])
 const totalItems = ref(0)
-const clientOptions = ref<Client[]>([])
+const clientOptions = ref<(Client | ClientReferenceItem)[]>([])
 const clientFilterLoading = ref(false)
 const clientFilterPage = ref(1)
 const clientFilterTotal = ref(0)
 const clientFilterSearch = ref('')
-const selectedFilterClient = ref<Client | null>(null)
+const selectedFilterClient = ref<Client | ClientReferenceItem | null>(null)
 const totalClientFilterPages = computed(() => Math.max(1, Math.ceil(clientFilterTotal.value / 10)))
 
 const filter = reactive<QuotationFilter>({
@@ -1730,11 +1732,11 @@ async function loadClientsList(page = 1, search = '') {
   const controller = clientLookupAbortController
   clientFilterLoading.value = true
   try {
-    const res = await clientService.list({ page, limit: 10, search }, controller.signal)
-    if (res.data?.items) {
-      let items = res.data.items
-      clientFilterPage.value = res.data.page || page
-      clientFilterTotal.value = res.data.total || 0
+    const res = await clientService.listReference({ nama: search, page, limit: 10 }, controller.signal)
+    if (res.data) {
+      let items: (Client | ClientReferenceItem)[] = res.data
+      clientFilterPage.value = res.pagination?.page ?? page
+      clientFilterTotal.value = res.pagination?.total ?? items.length
       clientFilterSearch.value = search
       if (selectedFilterClient.value && !items.some((c) => c.client_id === selectedFilterClient.value?.client_id)) {
         items = [selectedFilterClient.value, ...items]
@@ -1744,12 +1746,7 @@ async function loadClientsList(page = 1, search = '') {
           {
             client_id: form.client_id,
             nama: form.client_name,
-            npwp: '',
             kurs: 'kmk',
-            alamat: '',
-            weight_type: 'net',
-            created_at: '',
-            updated_at: '',
           },
           ...items,
         ]
@@ -1758,8 +1755,8 @@ async function loadClientsList(page = 1, search = '') {
 
       if (filter.client_id && !clientOptions.value.some((c) => c.client_id === filter.client_id)) {
         try {
-          const cRes = await clientService.get(filter.client_id, controller.signal)
-          const cData = cRes.data
+          const cRes = await clientService.listReference({ client_id: filter.client_id }, controller.signal)
+          const cData = cRes.data?.[0]
           if (cData && !clientOptions.value.some((c) => c.client_id === cData.client_id)) {
             selectedFilterClient.value = cData
             clientOptions.value = [cData, ...clientOptions.value]
@@ -1824,8 +1821,8 @@ async function loadQuotations() {
   try {
     const res = await quotationService.list(filter, controller.signal)
     if (res.data) {
-      quotations.value = res.data.items || []
-      totalItems.value = res.data.total || 0
+      quotations.value = (Array.isArray(res.data) ? res.data : (res.data as any).items || (res.data as any).data) || []
+      totalItems.value = res.pagination?.total ?? (res.data as any)?.total ?? 0
     }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
@@ -2257,18 +2254,33 @@ async function executeImportExcel() {
     if (axios.isAxiosError(err)) {
       if (err.response?.status === 413 || (typeof err.response?.data === 'string' && err.response.data.includes('Request Entity Too Large'))) {
         errorMsg = 'Gateway Error: Request Entity Too Large (maksimal 20MB per file)'
+      } else if (err.response?.data?.errors) {
+        const detail = typeof err.response.data.errors === 'string' ? err.response.data.errors : JSON.stringify(err.response.data.errors)
+        errorMsg = `${err.response.data.message || 'Import gagal'}: ${detail}`
       } else if (err.response?.data?.message) {
         errorMsg = err.response.data.message
       }
     } else {
-      const resp = (err as { response?: { status?: number; data?: { message?: string } | string } })?.response
+      const resp = (err as { response?: { status?: number; data?: { message?: string; errors?: any } | string } })?.response
       if (resp?.status === 413 || (typeof resp?.data === 'string' && resp.data.includes('Request Entity Too Large'))) {
         errorMsg = 'Gateway Error: Request Entity Too Large (maksimal 20MB per file)'
-      } else if (typeof resp?.data === 'object' && resp?.data && 'message' in resp.data && resp.data.message) {
-        errorMsg = resp.data.message
+      } else if (typeof resp?.data === 'object' && resp?.data) {
+        if (resp.data.errors) {
+          const detail = typeof resp.data.errors === 'string' ? resp.data.errors : JSON.stringify(resp.data.errors)
+          errorMsg = `${resp.data.message || 'Import gagal'}: ${detail}`
+        } else if (resp.data.message) {
+          errorMsg = resp.data.message
+        }
       }
     }
-    ElMessage.error(errorMsg)
+    if (errorMsg.includes('format Excel ditolak') || errorMsg.includes('Bukan format Template Quotation')) {
+      ElMessageBox.alert(errorMsg, 'Format Template Ditolak', {
+        confirmButtonText: 'Tutup',
+        type: 'error',
+      })
+    } else {
+      ElMessage.error(errorMsg)
+    }
   } finally {
     importExcelLoading.value = false
     importExcelAbortController = null

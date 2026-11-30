@@ -14,6 +14,8 @@ func TestResolveRequiredPermission(t *testing.T) {
 		expected string
 	}{
 		// Clients
+		{"GET clients list reference (any permission)", "GET", "/api/v1/clients/list", ""},
+		{"GET clients list reference with query", "GET", "/api/v1/clients/list?nama=Gold&client_id=1", ""},
 		{"GET clients", "GET", "/api/v1/clients", models.PermClientRead},
 		{"GET client by ID", "GET", "/api/v1/clients/123", models.PermClientRead},
 		{"POST client", "POST", "/api/v1/clients", models.PermClientWrite},

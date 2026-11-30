@@ -1,13 +1,13 @@
 import type { Router } from 'vue-router'
 
 const RELOAD_STORAGE_KEY = 'last_chunk_reload'
-const RELOAD_TIMEOUT_MS = 10000
+const RELOAD_TIMEOUT_MS = 15000
 
 /**
  * Checks if the given error is related to failing to load an asset chunk
  * (common during/after a new deployment where hashes change and return 404).
  */
-function isChunkLoadError(error: unknown): boolean {
+export function isChunkLoadError(error: unknown): boolean {
   if (!error) return false
   const msg = typeof error === 'string' ? error : (error as Error).message || String(error)
   return (
@@ -20,33 +20,66 @@ function isChunkLoadError(error: unknown): boolean {
 }
 
 /**
- * Attempts a full page reload or navigation to get the freshest index.html and asset chunks.
- * Includes loop prevention so it does not endlessly reload if the asset is truly missing.
+ * Attempts a clean update and navigation when missing/outdated asset chunks are encountered.
+ * Coordinates with Service Worker (PWA) to ensure stale precached HTML/chunks are bypassed.
  */
-function triggerChunkReload(targetUrl?: string) {
+export async function triggerChunkReload(targetUrl?: string): Promise<void> {
   if (typeof window === 'undefined') return
 
   const lastReload = sessionStorage.getItem(RELOAD_STORAGE_KEY)
   const now = Date.now()
 
-  // Prevent infinite reload loop if asset is permanently broken or server issue
+  // Prevent infinite reload loop if asset is permanently broken or server has continuous errors
   if (lastReload && now - Number(lastReload) < RELOAD_TIMEOUT_MS) {
     console.error(
-      '[ChunkReload] Chunk loading failed repeatedly within 10s. Halting auto-reload to avoid infinite loop.'
+      '[ChunkReload] Chunk loading failed repeatedly within 15s. Halting auto-reload to avoid infinite loop.'
     )
     return
   }
 
   sessionStorage.setItem(RELOAD_STORAGE_KEY, String(now))
   console.warn(
-    '[ChunkReload] Missing asset/chunk hash detected (404). Reloading page to fetch latest version...'
+    '[ChunkReload] Missing asset/chunk hash detected (404/preload error). Synchronizing with Service Worker and reloading...'
   )
 
-  if (targetUrl && targetUrl.startsWith('/') && !targetUrl.startsWith('//')) {
-    window.location.href = targetUrl
-  } else {
-    window.location.reload()
+  const destination =
+    targetUrl && targetUrl.startsWith('/') && !targetUrl.startsWith('//')
+      ? targetUrl
+      : window.location.pathname + window.location.search
+
+  // 1. If Service Worker is controlling the client, force it to skip waiting and activate new version
+  if ('serviceWorker' in navigator) {
+    try {
+      const reg = await navigator.serviceWorker.getRegistration()
+      if (reg) {
+        // If a new worker is waiting, tell it to take over immediately
+        if (reg.waiting) {
+          let hasNavigated = false
+          const navigate = () => {
+            if (!hasNavigated) {
+              hasNavigated = true
+              window.location.href = destination
+            }
+          }
+
+          navigator.serviceWorker.addEventListener('controllerchange', navigate, { once: true })
+          reg.waiting.postMessage({ type: 'SKIP_WAITING' })
+
+          // Safety timeout in case controllerchange doesn't fire
+          setTimeout(navigate, 1000)
+          return
+        }
+
+        // Force check for newest sw.js and manifests from network
+        await reg.update().catch(() => {})
+      }
+    } catch (e) {
+      console.warn('[ChunkReload] Service worker synchronization error:', e)
+    }
   }
+
+  // 2. Fallback direct navigation
+  window.location.href = destination
 }
 
 /**
@@ -59,8 +92,9 @@ export function setupChunkReload(router: Router) {
 
   // Vite's built-in event for dynamic import preload failures
   window.addEventListener('vite:preloadError', (event) => {
+    console.warn('[ChunkReload] vite:preloadError event detected:', event)
     if (event && typeof (event as Event).preventDefault === 'function') {
-      ; (event as Event).preventDefault()
+      ;(event as Event).preventDefault()
     }
     triggerChunkReload()
   })
@@ -68,6 +102,7 @@ export function setupChunkReload(router: Router) {
   // Vue Router error handler for lazy routes
   router.onError((error, to) => {
     if (isChunkLoadError(error)) {
+      console.warn('[ChunkReload] router.onError detected chunk load failure:', error)
       triggerChunkReload(to?.fullPath)
     } else {
       console.error('[Router Error]', error)

@@ -47,6 +47,7 @@ type Config struct {
 	RESTPort                   string
 	AuthGRPCAddr               string
 	EnableGRPCReflection       bool
+	TrustedProxies             []string
 	PythonBin                  string
 	QuotationParserScript      string
 }
@@ -132,6 +133,7 @@ func LoadConfigWithEnvFile(envFile string) *Config {
 		RESTPort:                   getEnv("REST_PORT", getEnv("PORT", "8080")),
 		AuthGRPCAddr:               getEnv("AUTH_GRPC_ADDR", "localhost:50051"),
 		EnableGRPCReflection:       getEnvAsBool("ENABLE_GRPC_REFLECTION", defaultReflection),
+		TrustedProxies:             getEnvAsSlice("TRUSTED_PROXIES", []string{"127.0.0.1", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}),
 		PythonBin:                  resolvePythonBin(getEnv("PYTHON_BIN", "python3")),
 		QuotationParserScript:      resolveFilePath(getEnv("QUOTATION_PARSER_SCRIPT", "python/parse_quotation.py")),
 	}
@@ -197,6 +199,23 @@ func getEnvAsBool(key string, defaultVal bool) bool {
 	if val, ok := os.LookupEnv(key); ok && val != "" {
 		if boolVal, err := strconv.ParseBool(val); err == nil {
 			return boolVal
+		}
+	}
+	return defaultVal
+}
+
+// getEnvAsSlice reads an environment variable and parses it as a comma-separated list of strings.
+func getEnvAsSlice(key string, defaultVal []string) []string {
+	if val := os.Getenv(key); strings.TrimSpace(val) != "" {
+		parts := strings.Split(val, ",")
+		var res []string
+		for _, p := range parts {
+			if trimmed := strings.TrimSpace(p); trimmed != "" {
+				res = append(res, trimmed)
+			}
+		}
+		if len(res) > 0 {
+			return res
 		}
 	}
 	return defaultVal

@@ -3,7 +3,6 @@ import type { ApiResponse } from '@/types/auth'
 import type {
   Activity,
   ActivityFilter,
-  ActivityPagination,
   CreateActivityDTO,
   UpdateActivityDTO,
   ActivityImportResult,
@@ -14,7 +13,7 @@ export const activityService = {
    * Retrieves a paginated list of activities with granular filters:
    * client, instruction_no, or_number, start, due, from, to.
    */
-  async list(filter: ActivityFilter = {}, signal?: AbortSignal): Promise<ApiResponse<ActivityPagination>> {
+  async list(filter: ActivityFilter = {}, signal?: AbortSignal): Promise<ApiResponse<Activity[]>> {
     const params = new URLSearchParams()
     if (filter.page) params.append('page', String(filter.page))
     if (filter.limit) params.append('limit', String(filter.limit))
@@ -28,7 +27,7 @@ export const activityService = {
     if (filter.sort_by) params.append('sort_by', filter.sort_by)
     if (filter.sort_order) params.append('sort_order', filter.sort_order)
 
-    const response = await api.get<ApiResponse<ActivityPagination>>(
+    const response = await api.get<ApiResponse<Activity[]>>(
       `/api/v1/activities${params.toString() ? '?' + params.toString() : ''}`,
       { signal }
     )

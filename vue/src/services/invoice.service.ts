@@ -4,7 +4,6 @@ import type {
   Invoice,
   GenerateInvoiceRequest,
   InvoiceFilter,
-  InvoicePagination,
 } from '@/types/invoice'
 
 export const invoiceService = {
@@ -25,7 +24,7 @@ export const invoiceService = {
   async getInvoices(
     filter: InvoiceFilter,
     signal?: AbortSignal
-  ): Promise<ApiResponse<InvoicePagination>> {
+  ): Promise<ApiResponse<Invoice[]>> {
     const params = new URLSearchParams()
     if (filter.page) params.append('page', String(filter.page))
     if (filter.limit) params.append('limit', String(filter.limit))
@@ -38,7 +37,7 @@ export const invoiceService = {
     if (filter.sort_by) params.append('sort_by', filter.sort_by)
     if (filter.sort_order) params.append('sort_order', filter.sort_order)
 
-    const response = await api.get<ApiResponse<InvoicePagination>>(
+    const response = await api.get<ApiResponse<Invoice[]>>(
       `/api/v1/invoices?${params.toString()}`,
       { signal }
     )

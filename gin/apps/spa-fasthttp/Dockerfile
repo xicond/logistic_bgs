@@ -44,7 +44,7 @@ FROM go-source-${BINARY_SOURCE} AS go-builder
 
 
 # Stage 3: Ultra-lean Production Runtime
-FROM gcr.io/distroless/static-debian13 AS runtime
+FROM gcr.io/distroless/static-debian13:nonroot AS runtime
 
 ENV TZ=Asia/Jakarta \
   PORT=80 \
@@ -63,7 +63,5 @@ COPY healthcheck/dist/healthcheck /app/healthcheck
 COPY --from=vue-builder /app/dist /app/dist
 
 EXPOSE 80
-
-USER nonroot:nonroot
 
 CMD ["/app/spa-fasthttp"]

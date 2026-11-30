@@ -14,7 +14,7 @@ export function setupPWA(router: Router) {
     immediate: true,
     onNeedRefresh() {
       hasUpdateWaiting = true
-      console.log('[PWA] New version detected in background. Will apply on page change.')
+      console.log('[PWA] New version detected in background. Will apply cleanly on page change.')
     },
     onOfflineReady() {
       console.log('[PWA] Application cached and ready for offline use.')
@@ -23,22 +23,49 @@ export function setupPWA(router: Router) {
       if (registration) {
         // Periodically check for updated assets every 60 seconds
         setInterval(() => {
-          registration.update().catch(() => { })
+          registration.update().catch(() => {})
         }, 60 * 1000)
       }
     },
   })
 
   // Intercept route changes: if a new service worker version is waiting,
-  // apply it and perform a clean full-page navigation to the target route.
-  router.beforeEach((to, from) => {
+  // tell it to skipWaiting, wait for it to take control, and then navigate to targetPath.
+  router.beforeEach(async (to, from) => {
     if (hasUpdateWaiting && from.name && to.path !== from.path) {
       hasUpdateWaiting = false
-      if (updateServiceWorker) {
-        updateServiceWorker(false).catch(() => { })
+      const targetPath =
+        to.fullPath.startsWith('/') && !to.fullPath.startsWith('//') ? to.fullPath : '/dashboard'
+
+      console.log('[PWA] Page change detected with waiting update. Activating new Service Worker...')
+
+      if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+        let hasNavigated = false
+        const navigateToTarget = () => {
+          if (!hasNavigated) {
+            hasNavigated = true
+            console.log('[PWA] New Service Worker active. Navigating to:', targetPath)
+            window.location.href = targetPath
+          }
+        }
+
+        // Wait until new Service Worker controls this client
+        navigator.serviceWorker.addEventListener('controllerchange', navigateToTarget, { once: true })
+
+        if (updateServiceWorker) {
+          await updateServiceWorker(false).catch(() => {})
+        }
+
+        // Fallback safety timeout if controllerchange doesn't trigger
+        setTimeout(navigateToTarget, 1000)
+        return false
       }
-      const targetPath = to.fullPath.startsWith('/') && !to.fullPath.startsWith('//') ? to.fullPath : '/dashboard'
-      window.location.href = targetPath
+
+      if (updateServiceWorker) {
+        await updateServiceWorker(true).catch(() => {})
+      } else {
+        window.location.href = targetPath
+      }
       return false
     }
   })

@@ -4,14 +4,15 @@ set -euo pipefail
 ARG1="${1:-}"
 ARG2="${2:-}"
 
+CLI_ARG_PORT=""
 REGISTRY=""
 if [[ "${ARG1}" =~ ^[0-9]+$ ]]; then
-  HTTP_PORT="${ARG1}"
+  CLI_ARG_PORT="${ARG1}"
   REGISTRY="${ARG2}"
 else
   REGISTRY="${ARG1}"
   if [[ "${ARG2}" =~ ^[0-9]+$ ]]; then
-    HTTP_PORT="${ARG2}"
+    CLI_ARG_PORT="${ARG2}"
   fi
 fi
 
@@ -20,23 +21,40 @@ PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 # Load environment configuration (.env first, then .env.example fallback)
 CLI_DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-}"
+CLI_STACK_NAME_GATEWAY="${STACK_NAME_GATEWAY:-}"
+CLI_SWARM_NETWORK="${SWARM_NETWORK:-}"
+CLI_HTTP_PORT="${HTTP_PORT:-}"
+CLI_REPLICAS_GATEWAY="${REPLICAS_GATEWAY:-}"
+CLI_IMAGE_REGISTRY="${IMAGE_REGISTRY:-}"
 
-# Load environment configuration (.env first, then .env.example fallback)
-if [[ -f "${PROD_DIR}/.env" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env"
-  set +a
+load_env_file() {
+  local target_file="$1"
+  if [[ -f "${target_file}" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source <(grep -v '^[[:space:]]*#' "${target_file}" | grep -v '^[[:space:]]*$' | tr -d '\r')
+    set +a
+  fi
+}
+
+# Load environment configuration (ENV_FILE first if set, then .env, then .env.example fallback)
+if [[ -n "${ENV_FILE:-}" && -f "${ENV_FILE}" ]]; then
+  load_env_file "${ENV_FILE}"
+elif [[ -f "${PROD_DIR}/.env" ]]; then
+  load_env_file "${PROD_DIR}/.env"
 elif [[ -f "${PROD_DIR}/.env.example" ]]; then
-  set -a
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.example"
-  set +a
+  load_env_file "${PROD_DIR}/.env.example"
 fi
 
 if [[ -n "${CLI_DEPLOY_CONTEXT}" ]]; then
   DEPLOY_CONTEXT="${CLI_DEPLOY_CONTEXT}"
 fi
+[[ -n "${CLI_STACK_NAME_GATEWAY}" ]] && STACK_NAME_GATEWAY="${CLI_STACK_NAME_GATEWAY}"
+[[ -n "${CLI_SWARM_NETWORK}" ]] && SWARM_NETWORK="${CLI_SWARM_NETWORK}"
+[[ -n "${CLI_HTTP_PORT}" ]] && HTTP_PORT="${CLI_HTTP_PORT}"
+[[ -n "${CLI_ARG_PORT}" ]] && HTTP_PORT="${CLI_ARG_PORT}"
+[[ -n "${CLI_REPLICAS_GATEWAY}" ]] && REPLICAS_GATEWAY="${CLI_REPLICAS_GATEWAY}"
+[[ -n "${CLI_IMAGE_REGISTRY}" ]] && IMAGE_REGISTRY="${CLI_IMAGE_REGISTRY}"
 DEPLOY_CONTEXT="${DEPLOY_CONTEXT:-default}"
 export DOCKER_CONTEXT="${DEPLOY_CONTEXT}"
 

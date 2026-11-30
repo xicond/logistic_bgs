@@ -689,6 +689,72 @@ func TestEndToEndApiFlow(t *testing.T) {
 			t.Errorf("Expected 200 for list client, got %d", listResp.StatusCode)
 		}
 
+		// C.2 List Reference Clients (GET /api/v1/clients/list)
+		refReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/clients/list?nama=Global", nil)
+		refReq.Header.Set("Authorization", "Bearer "+asymAccessToken)
+		refResp, err := client.Do(refReq)
+		if err != nil {
+			t.Fatalf("List reference client request failed: %v", err)
+		}
+		defer refResp.Body.Close()
+
+		if refResp.StatusCode != http.StatusOK {
+			t.Errorf("Expected 200 for list reference client, got %d", refResp.StatusCode)
+		}
+
+		var refRes struct {
+			Data []struct {
+				ClientID uint   `json:"client_id"`
+				Nama     string `json:"nama"`
+				Kurs     string `json:"kurs"`
+			} `json:"data"`
+		}
+		refBytes, _ := io.ReadAll(refResp.Body)
+		_ = json.Unmarshal(refBytes, &refRes)
+		if len(refRes.Data) == 0 {
+			t.Errorf("Expected at least 1 reference item, got 0")
+		} else {
+			found := false
+			for _, item := range refRes.Data {
+				if item.ClientID == clientID {
+					found = true
+					if item.Nama != "PT Global Forwarding Indonesia" {
+						t.Errorf("Expected nama 'PT Global Forwarding Indonesia', got '%s'", item.Nama)
+					}
+					if item.Kurs != "ondemand" {
+						t.Errorf("Expected kurs 'ondemand', got '%s'", item.Kurs)
+					}
+				}
+			}
+			if !found {
+				t.Errorf("Created client with ID %d not found in reference list", clientID)
+			}
+		}
+
+		// Verify filtering by client_id
+		refByIDReq, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/clients/list?client_id=%d", ts.URL, clientID), nil)
+		refByIDReq.Header.Set("Authorization", "Bearer "+asymAccessToken)
+		refByIDResp, err := client.Do(refByIDReq)
+		if err != nil {
+			t.Fatalf("List reference client by ID request failed: %v", err)
+		}
+		defer refByIDResp.Body.Close()
+		if refByIDResp.StatusCode != http.StatusOK {
+			t.Errorf("Expected 200 for list reference by ID, got %d", refByIDResp.StatusCode)
+		}
+		var refByIDRes struct {
+			Data []struct {
+				ClientID uint   `json:"client_id"`
+				Nama     string `json:"nama"`
+				Kurs     string `json:"kurs"`
+			} `json:"data"`
+		}
+		refByIDBytes, _ := io.ReadAll(refByIDResp.Body)
+		_ = json.Unmarshal(refByIDBytes, &refByIDRes)
+		if len(refByIDRes.Data) != 1 || refByIDRes.Data[0].ClientID != clientID {
+			t.Errorf("Expected exactly 1 item for client_id=%d, got %+v", clientID, refByIDRes.Data)
+		}
+
 		// D. Update Client (PATCH)
 		patchPayload, _ := json.Marshal(map[string]any{
 			"kurs":           "ondemand",
@@ -1142,11 +1208,15 @@ func TestRBACE2EFlow(t *testing.T) {
 			if err != nil || r.StatusCode != http.StatusOK {
 				t.Fatalf("Filter %s failed: %v, status: %d", q, err, r.StatusCode)
 			}
-			var listRes map[string]interface{}
+			var listRes struct {
+				Data       []map[string]interface{} `json:"data"`
+				Pagination struct {
+					Total int64 `json:"total"`
+				} `json:"pagination"`
+			}
 			_ = json.NewDecoder(r.Body).Decode(&listRes)
 			_ = r.Body.Close()
-			lData := listRes["data"].(map[string]interface{})
-			if lData["total"].(float64) < 1 {
+			if listRes.Pagination.Total < 1 {
 				t.Errorf("Expected results for filter %s, got 0", q)
 			}
 		}
@@ -1178,14 +1248,20 @@ func TestRBACE2EFlow(t *testing.T) {
 		sheet := "Cargo Activity"
 		f.SetSheetName("Sheet1", sheet)
 		f.SetCellValue(sheet, "B3", "Client")
+		f.SetCellValue(sheet, "I3", "From")
+		f.SetCellValue(sheet, "J3", "To")
 		f.SetCellValue(sheet, "P3", "Instruction No.")
 		f.SetCellValue(sheet, "Q3", "OR Number")
 		// Row 6 (Matched)
 		f.SetCellValue(sheet, "B6", "PT. Luvitasindo")
+		f.SetCellValue(sheet, "I6", "Jakarta")
+		f.SetCellValue(sheet, "J6", "Medan")
 		f.SetCellValue(sheet, "P6", "CGO_E2E_001")
 		f.SetCellValue(sheet, "Q6", "OR_E2E_001")
 		// Row 7 (Unmatched)
 		f.SetCellValue(sheet, "B7", "Unregistered E2E Client")
+		f.SetCellValue(sheet, "I7", "Surabaya")
+		f.SetCellValue(sheet, "J7", "Bali")
 		f.SetCellValue(sheet, "P7", "CGO_E2E_002")
 		f.SetCellValue(sheet, "Q7", "OR_E2E_002")
 		// Row 8 (Missing instruction no -> warning collected)
@@ -1223,13 +1299,15 @@ func TestRBACE2EFlow(t *testing.T) {
 		fUpd := excelize.NewFile()
 		fUpd.SetSheetName("Sheet1", sheet)
 		fUpd.SetCellValue(sheet, "B3", "Client")
+		fUpd.SetCellValue(sheet, "I3", "From")
+		fUpd.SetCellValue(sheet, "J3", "To")
 		fUpd.SetCellValue(sheet, "P3", "Instruction No.")
 		fUpd.SetCellValue(sheet, "Q3", "OR Number")
-		fUpd.SetCellValue(sheet, "J3", "To")
 		fUpd.SetCellValue(sheet, "B6", "PT. Bank CIMB Niaga, Tbk")
+		fUpd.SetCellValue(sheet, "I6", "Jakarta")
+		fUpd.SetCellValue(sheet, "J6", "Balikpapan")
 		fUpd.SetCellValue(sheet, "P6", "CGO_E2E_001")
 		fUpd.SetCellValue(sheet, "Q6", "OR_E2E_001_UPDATED")
-		fUpd.SetCellValue(sheet, "J6", "Balikpapan")
 
 		var excelUpdBuf bytes.Buffer
 		fUpd.Write(&excelUpdBuf)

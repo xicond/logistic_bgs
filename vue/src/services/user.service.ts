@@ -4,7 +4,6 @@ import type {
   UserItem,
   CreateUserPayload,
   UpdateUserPayload,
-  UserPaginationResponse,
 } from '@/types/rbac'
 
 export const userService = {
@@ -17,14 +16,14 @@ export const userService = {
     search?: string,
     role?: string,
     signal?: AbortSignal
-  ): Promise<ApiResponse<UserPaginationResponse>> {
+  ): Promise<ApiResponse<UserItem[]>> {
     const params = new URLSearchParams()
     if (page) params.append('page', String(page))
     if (limit) params.append('limit', String(limit))
     if (search) params.append('search', search)
     if (role) params.append('role', role)
 
-    const response = await api.get<ApiResponse<UserPaginationResponse>>(
+    const response = await api.get<ApiResponse<UserItem[]>>(
       `/api/v1/users${params.toString() ? '?' + params.toString() : ''}`,
       { signal }
     )

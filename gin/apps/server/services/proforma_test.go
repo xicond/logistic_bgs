@@ -2035,6 +2035,58 @@ func TestCalculateProgressiveValTiers(t *testing.T) {
 	}
 }
 
+func TestCalculateProgressiveItemMultiplier(t *testing.T) {
+	limit500 := 500000.0
+	interval500 := 500000.0
+	interval250 := 250000.0
+	rate50 := 50.0
+	rate10 := 10.0
+
+	item50 := &models.QuotationPricingItem{
+		ChargeName:   "Additional Charge 50%",
+		ChargeMatrix: models.ChargeMatrixProgressiveValPerBase,
+		MinValueTier: &limit500,
+		MaxValueTier: &interval500,
+		RateAmount:   &rate50,
+	}
+	item10 := &models.QuotationPricingItem{
+		ChargeName:   "Additional Charge 10%",
+		ChargeMatrix: models.ChargeMatrixProgressiveValPerBase,
+		MinValueTier: &limit500,
+		MaxValueTier: &interval250,
+		RateAmount:   &rate10,
+	}
+
+	pairGroup := []*models.QuotationPricingItem{item50, item10}
+
+	t.Run("Multi-tier (BRI pairs 50% & 10%)", func(t *testing.T) {
+		// Value USD 750k (excess 250k = 50% limit) -> 50% gets 0, 10% gets 1
+		assert.Equal(t, 0.0, services.CalculateProgressiveItemMultiplier(750000, limit500, item50, pairGroup))
+		assert.Equal(t, 1.0, services.CalculateProgressiveItemMultiplier(750000, limit500, item10, pairGroup))
+
+		// Value USD 1.5M (excess 1.0M = 2x limit) -> 50% gets 2, 10% gets 0
+		assert.Equal(t, 2.0, services.CalculateProgressiveItemMultiplier(1500000, limit500, item50, pairGroup))
+		assert.Equal(t, 0.0, services.CalculateProgressiveItemMultiplier(1500000, limit500, item10, pairGroup))
+
+		// Value USD 1.2M (excess 700k = 1x limit + 200k remainder <= 250k) -> 50% gets 1, 10% gets 1
+		assert.Equal(t, 1.0, services.CalculateProgressiveItemMultiplier(1200000, limit500, item50, pairGroup))
+		assert.Equal(t, 1.0, services.CalculateProgressiveItemMultiplier(1200000, limit500, item10, pairGroup))
+	})
+
+	t.Run("Single-tier only (Only 50% defined)", func(t *testing.T) {
+		singleGroup := []*models.QuotationPricingItem{item50}
+
+		// Value USD 750k -> excess 250k, interval 500k -> ceil(250k/500k) = 1 block
+		assert.Equal(t, 1.0, services.CalculateProgressiveItemMultiplier(750000, limit500, item50, singleGroup))
+
+		// Value USD 1.5M -> excess 1.0M, interval 500k -> 2 blocks
+		assert.Equal(t, 2.0, services.CalculateProgressiveItemMultiplier(1500000, limit500, item50, singleGroup))
+
+		// Value USD 500k -> excess 0 -> 0 blocks
+		assert.Equal(t, 0.0, services.CalculateProgressiveItemMultiplier(500000, limit500, item50, singleGroup))
+	})
+}
+
 func TestProformaService_ProgressiveValPerBase(t *testing.T) {
 	dbInstance := setupTestDB(t)
 

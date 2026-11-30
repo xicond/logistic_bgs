@@ -15,7 +15,7 @@ services:
       -c checkpoint_timeout=15min
       -c checkpoint_completion_target=0.9
       -c max_connections=1500
-      -c shared_buffers=768MB
+      -c shared_buffers=256MB
       -c effective_cache_size=2048MB
       -c work_mem=8MB
       -c maintenance_work_mem=128MB
@@ -28,6 +28,9 @@ services:
       -c io_method=worker
       -c io_min_workers=2
       -c io_max_workers=4
+      -c io_combine_limit=256kB
+      -c huge_pages=off
+      -c ssl=off
       -c max_worker_processes=4
       -c max_parallel_workers=2
       -c max_parallel_workers_per_gather=1

@@ -19,14 +19,22 @@ services:
         loki-external-labels: "container_name={{.Name}}"
     sysctls:
       - net.core.somaxconn=65535
+      - net.ipv4.tcp_syncookies=1
+      - net.ipv4.tcp_max_syn_backlog=65535
+      - net.ipv4.tcp_synack_retries=2
+      - net.ipv4.tcp_abort_on_overflow=0
       - net.ipv4.ip_local_port_range=1024 65535
       # - net.core.netdev_max_backlog=65535
       - net.ipv4.tcp_wmem=4096 16384 4194304
       - net.ipv4.tcp_rmem=4096 87380 4194304
       - net.ipv4.tcp_tw_reuse=1
       - net.ipv4.tcp_fin_timeout=5
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
     configs:
-      - source: gateway_haproxy_cfg_v10
+      - source: gateway_haproxy_cfg_v22
         target: /usr/local/etc/haproxy/haproxy.cfg
       - source: gateway_active_pool_map
         target: /usr/local/etc/haproxy/maps/active_pool.map
@@ -64,7 +72,7 @@ services:
       start_period: 5s
 
 configs:
-  gateway_haproxy_cfg_v10:
+  gateway_haproxy_cfg_v22:
     file: ./gateway/haproxy.cfg
   gateway_active_pool_map:
     file: ./gateway/maps/active_pool.map

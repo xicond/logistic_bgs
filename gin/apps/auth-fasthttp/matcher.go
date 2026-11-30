@@ -71,6 +71,11 @@ func ResolveRequiredPermission(method, uri string) string {
 		}
 	}
 
+	// Clients reference list endpoint requires valid authentication but any permission
+	if path == "/clients/list" {
+		return ""
+	}
+
 	// Clients CRUD
 	if strings.HasPrefix(path, "/clients") {
 		switch method {

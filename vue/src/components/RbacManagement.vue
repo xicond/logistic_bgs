@@ -51,12 +51,12 @@
         </div>
 
         <div class="filter-right">
-          <el-button type="primary" plain @click="openSyncRolePermDialog">
+          <el-button type="primary" plain :disabled="!isOnline" @click="openSyncRolePermDialog">
             <el-icon>
               <Setting />
             </el-icon> Batch Sync Role
           </el-button>
-          <el-button type="primary" @click="openAssignRolePermDialog">
+          <el-button type="primary" :disabled="!isOnline" @click="openAssignRolePermDialog">
             <el-icon>
               <Plus />
             </el-icon> Assign Permission
@@ -114,7 +114,7 @@
                 cancel-button-text="Cancel" confirm-button-type="danger"
                 @confirm="deleteRolePermission(row.role_id, row.permission_id)">
                 <template #reference>
-                  <el-button type="danger" text size="small">
+                  <el-button type="danger" text size="small" :disabled="!isOnline">
                     <el-icon>
                       <Delete />
                     </el-icon>
@@ -163,12 +163,12 @@
         </div>
 
         <div class="filter-right">
-          <el-button type="primary" plain @click="openSyncUserRoleDialog">
+          <el-button type="primary" plain :disabled="!isOnline" @click="openSyncUserRoleDialog">
             <el-icon>
               <Setting />
             </el-icon> Batch Sync User
           </el-button>
-          <el-button type="primary" @click="openAssignUserRoleDialog">
+          <el-button type="primary" :disabled="!isOnline" @click="openAssignUserRoleDialog">
             <el-icon>
               <Plus />
             </el-icon> Assign User Role
@@ -217,7 +217,7 @@
                 cancel-button-text="Cancel" confirm-button-type="danger"
                 @confirm="deleteUserRole(row.user_id, row.role_id)">
                 <template #reference>
-                  <el-button type="danger" text size="small">
+                  <el-button type="danger" text size="small" :disabled="!isOnline">
                     <el-icon>
                       <Delete />
                     </el-icon>
@@ -249,7 +249,7 @@
       </el-form>
       <template #footer>
         <el-button @click="assignRolePermVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitAssignRolePerm">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" @click="submitAssignRolePerm">
           Assign
         </el-button>
       </template>
@@ -281,7 +281,7 @@
       </el-form>
       <template #footer>
         <el-button @click="syncRolePermVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitSyncRolePerm">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" @click="submitSyncRolePerm">
           Save Permissions
         </el-button>
       </template>
@@ -305,7 +305,7 @@
       </el-form>
       <template #footer>
         <el-button @click="assignUserRoleVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitAssignUserRole">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" @click="submitAssignUserRole">
           Assign
         </el-button>
       </template>
@@ -337,7 +337,7 @@
       </el-form>
       <template #footer>
         <el-button @click="syncUserRoleVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitSyncUserRole">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" @click="submitSyncUserRole">
           Save Roles
         </el-button>
       </template>
@@ -363,11 +363,13 @@ import { userService } from '@/services/user.service'
 import { useResponsive } from '@/composables/useResponsive'
 import { usePermissions } from '@/composables/usePermissions'
 import { useQuerySync } from '@/composables/useQuerySync'
+import { useOnline } from '@vueuse/core'
 import type { Role, Permission, RolePermission, UserRole, UserItem } from '@/types/rbac'
 
 const { isMobile, isDesktop } = useResponsive()
 const { canDelete } = usePermissions()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+const isOnline = useOnline()
 
 const validSections = ['roles', 'role_permissions', 'user_roles'] as const
 type RbacSection = typeof validSections[number]
@@ -532,7 +534,9 @@ const fetchLookups = async () => {
     ])
     if (rolesRes.data) roles.value = rolesRes.data
     if (permsRes.data) permissions.value = permsRes.data
-    if (usersRes.data?.items) usersList.value = usersRes.data.items
+    if (usersRes.data) {
+      usersList.value = Array.isArray(usersRes.data) ? usersRes.data : (usersRes.data as any).items || []
+    }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     ElMessage.error('Failed to fetch roles, permissions & users lookup')

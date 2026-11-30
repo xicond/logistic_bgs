@@ -92,7 +92,7 @@ func (h *ActivityHandler) List(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, http.StatusOK, "Activities retrieved successfully", res)
+	response.SuccessWithPagination(c, http.StatusOK, "Activities retrieved successfully", res.Data, res.Page, res.Limit, res.Total)
 }
 
 // Get handles retrieving a single activity record by ID.

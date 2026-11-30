@@ -87,17 +87,32 @@ case "${CMD}" in
     ;;
   stop)
     TARGET="${1:-}"
-    if [[ -f "${PROD_DIR}/.env" ]]; then
-      set -a
-      # shellcheck disable=SC1090
-      source "${PROD_DIR}/.env"
-      set +a
+    CLI_STACK_NAME_BLUE="${STACK_NAME_BLUE:-}"
+    CLI_STACK_NAME_GREEN="${STACK_NAME_GREEN:-}"
+    CLI_STACK_NAME_GATEWAY="${STACK_NAME_GATEWAY:-}"
+    CLI_STACK_NAME_INFRA="${STACK_NAME_INFRA:-}"
+
+    load_env_file() {
+      local target_file="$1"
+      if [[ -f "${target_file}" ]]; then
+        set -a
+        # shellcheck disable=SC1090
+        source <(grep -v '^[[:space:]]*#' "${target_file}" | grep -v '^[[:space:]]*$' | tr -d '\r')
+        set +a
+      fi
+    }
+
+    if [[ -n "${ENV_FILE:-}" && -f "${ENV_FILE}" ]]; then
+      load_env_file "${ENV_FILE}"
+    elif [[ -f "${PROD_DIR}/.env" ]]; then
+      load_env_file "${PROD_DIR}/.env"
     elif [[ -f "${PROD_DIR}/.env.example" ]]; then
-      set -a
-      # shellcheck disable=SC1090
-      source "${PROD_DIR}/.env.example"
-      set +a
+      load_env_file "${PROD_DIR}/.env.example"
     fi
+    [[ -n "${CLI_STACK_NAME_BLUE}" ]] && STACK_NAME_BLUE="${CLI_STACK_NAME_BLUE}"
+    [[ -n "${CLI_STACK_NAME_GREEN}" ]] && STACK_NAME_GREEN="${CLI_STACK_NAME_GREEN}"
+    [[ -n "${CLI_STACK_NAME_GATEWAY}" ]] && STACK_NAME_GATEWAY="${CLI_STACK_NAME_GATEWAY}"
+    [[ -n "${CLI_STACK_NAME_INFRA}" ]] && STACK_NAME_INFRA="${CLI_STACK_NAME_INFRA}"
     STACK_BLUE="${STACK_NAME_BLUE:-bgs_blue}"
     STACK_GREEN="${STACK_NAME_GREEN:-bgs_green}"
     STACK_GATEWAY="${STACK_NAME_GATEWAY:-bgs_gateway}"

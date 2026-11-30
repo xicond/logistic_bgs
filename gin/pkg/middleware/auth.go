@@ -80,7 +80,7 @@ func AuthMiddleware(_ ...any) gin.HandlerFunc {
 
 // CORSMiddleware configures cross-origin resource sharing headers for API responses,
 // allowing credentials, preflight OPTIONS requests, and standard HTTP methods.
-func CORSMiddleware() gin.HandlerFunc {
+func CORSMiddleware(allowByPath map[string]string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.Request.Header.Get("Origin")
 		if origin == "" {
@@ -89,15 +89,59 @@ func CORSMiddleware() gin.HandlerFunc {
 
 		c.Header("Access-Control-Allow-Origin", origin)
 		c.Header("Access-Control-Allow-Credentials", "true")
-		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD")
 		c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization, accept, origin, Cache-Control, X-Requested-With, X-Client-Version")
 		c.Header("Access-Control-Expose-Headers", "Content-Length, Authorization, Location, X-Server-Version")
+		c.Header("Access-Control-Max-Age", "86400")
 
 		if c.Request.Method == http.MethodOptions {
+			var allow string
+			if allowByPath != nil {
+				path := c.FullPath()
+				if path != "" {
+					allow = allowByPath[path]
+				}
+				if allow == "" {
+					allow = matchAllowMethod(allowByPath, c.Request.URL.Path)
+				}
+			}
+			if allow == "" {
+				allow = "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
+			}
+
+			c.Header("Allow", allow)
+			c.Header("Access-Control-Allow-Methods", allow)
 			c.AbortWithStatus(http.StatusNoContent)
 			return
 		}
 
 		c.Next()
 	}
+}
+
+// matchAllowMethod attempts exact or wildcard parameter match against configured allowByPath routes
+func matchAllowMethod(allowByPath map[string]string, path string) string {
+	if allow, ok := allowByPath[path]; ok {
+		return allow
+	}
+	pathParts := strings.Split(strings.Trim(path, "/"), "/")
+	for pattern, allow := range allowByPath {
+		patternParts := strings.Split(strings.Trim(pattern, "/"), "/")
+		if len(patternParts) != len(pathParts) {
+			continue
+		}
+		match := true
+		for i := 0; i < len(patternParts); i++ {
+			if strings.HasPrefix(patternParts[i], ":") {
+				continue
+			}
+			if patternParts[i] != pathParts[i] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return allow
+		}
+	}
+	return ""
 }

@@ -84,6 +84,20 @@ func TestExchangeRateService_ParseKMKHTML(t *testing.T) {
 	}
 }
 
+func TestExchangeRateService_GetKMKPeriodBounds(t *testing.T) {
+	// 2026-10-06 is Tuesday -> belongs to previous period (2026-09-30 to 2026-10-06)
+	tTue := time.Date(2026, 10, 6, 15, 30, 0, 0, time.UTC)
+	startTue, endTue := services.GetKMKPeriodBounds(tTue)
+	require.Equal(t, "2026-09-30", startTue.Format("2006-01-02"))
+	require.Equal(t, "2026-10-06", endTue.Format("2006-01-02"))
+
+	// 2026-10-07 is Wednesday -> starts new period (2026-10-07 to 2026-10-13)
+	tWed := time.Date(2026, 10, 7, 10, 0, 0, 0, time.UTC)
+	startWed, endWed := services.GetKMKPeriodBounds(tWed)
+	require.Equal(t, "2026-10-07", startWed.Format("2006-01-02"))
+	require.Equal(t, "2026-10-13", endWed.Format("2006-01-02"))
+}
+
 func TestExchangeRateService_ParseJISDORHTML(t *testing.T) {
 	sampleJISDORHTML := `
 	<div id="tableData">

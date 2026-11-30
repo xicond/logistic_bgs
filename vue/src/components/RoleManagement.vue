@@ -20,7 +20,7 @@
       </div>
 
       <div class="filter-right">
-        <el-button type="primary" class="add-btn" tabindex="3" @click="openCreateDialog">
+        <el-button type="primary" class="add-btn" :disabled="!isOnline" tabindex="3" @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New Role
@@ -101,7 +101,7 @@
                 confirm-button-text="Delete" cancel-button-text="Cancel" confirm-button-type="danger"
                 @confirm="handleDeleteRole(row.id)">
                 <template #reference>
-                  <el-button type="danger" plain size="small" circle>
+                  <el-button type="danger" plain size="small" circle :disabled="!isOnline">
                     <el-icon>
                       <Delete />
                     </el-icon>
@@ -150,9 +150,9 @@
               </template>
             </el-input>
             <div class="perm-picker-actions">
-              <el-button size="small" link type="primary" @click="selectAllPermissions">Select All</el-button>
+              <el-button size="small" link type="primary" :disabled="!isOnline" @click="selectAllPermissions">Select All</el-button>
               <el-divider direction="vertical" />
-              <el-button size="small" link type="info" @click="clearAllPermissions">Clear All</el-button>
+              <el-button size="small" link type="info" :disabled="!isOnline" @click="clearAllPermissions">Clear All</el-button>
             </div>
           </div>
 
@@ -178,7 +178,7 @@
 
       <template #footer>
         <el-button tabindex="12" @click="roleDialogVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" tabindex="13" @click="submitRoleForm">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" tabindex="13" @click="submitRoleForm">
           {{ isEditing ? 'Save Changes' : 'Create Role' }}
         </el-button>
       </template>
@@ -200,9 +200,9 @@
             </template>
           </el-input>
           <div class="perm-picker-actions">
-            <el-button size="small" link type="primary" @click="quickSelectAll">Select All</el-button>
+            <el-button size="small" link type="primary" :disabled="!isOnline" @click="quickSelectAll">Select All</el-button>
             <el-divider direction="vertical" />
-            <el-button size="small" link type="info" @click="quickClearAll">Clear All</el-button>
+            <el-button size="small" link type="info" :disabled="!isOnline" @click="quickClearAll">Clear All</el-button>
           </div>
         </div>
 
@@ -227,7 +227,7 @@
 
       <template #footer>
         <el-button @click="permDialogVisible = false">Cancel</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitQuickPermissions">
+        <el-button type="primary" :loading="submitting" :disabled="submitting || !isOnline" @click="submitQuickPermissions">
           Save Permissions
         </el-button>
       </template>
@@ -237,6 +237,7 @@
 
 <script setup lang="ts">
 import { ref, computed, reactive, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { useOnline } from '@vueuse/core'
 import axios from 'axios'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import {
@@ -258,6 +259,7 @@ const emit = defineEmits<{
 
 const { isMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+const isOnline = useOnline()
 
 // State
 const loading = ref(false)

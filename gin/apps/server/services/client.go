@@ -8,8 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"logistic_bgs/pkg/database"
+	"logistic_bgs/apps/server/dtos"
 	"logistic_bgs/apps/server/models"
+	"logistic_bgs/pkg/database"
 
 	"gorm.io/gorm"
 )
@@ -35,6 +36,7 @@ type ClientPagination = models.ClientPagination
 // ClientService defines contract operations for managing client records.
 type ClientService interface {
 	List(ctx context.Context, filter ClientFilter) (*ClientPagination, error)
+	ListReference(ctx context.Context, filter dtos.ClientReferenceFilter) (*dtos.ClientReferenceResult, error)
 	GetByID(ctx context.Context, id uint) (*models.Client, error)
 	Create(ctx context.Context, client *models.Client) error
 	Update(ctx context.Context, id uint, updates map[string]any, modifiedBy string) (*models.Client, error)
@@ -62,6 +64,87 @@ func NewClientService(dbInstance *database.DBInstance) ClientService {
 	return &clientServiceImpl{
 		dbInstance: dbInstance,
 	}
+}
+
+// ListReference queries clients projecting only client_id, nama, and kurs for dropdowns and autocomplete.
+// Supports filtering by exact client_id and case-insensitive partial match on nama, with pagination support.
+//
+// Params:
+//   - ctx: context.Context supporting cancellation signal from caller.
+//   - filter: dtos.ClientReferenceFilter containing optional client_id, nama search, and pagination.
+//
+// Returns:
+//   - *dtos.ClientReferenceResult: paginated lightweight client list.
+//   - error: database query error if any.
+func (s *clientServiceImpl) ListReference(ctx context.Context, filter dtos.ClientReferenceFilter) (*dtos.ClientReferenceResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+
+	page := filter.Page
+	if page < 1 {
+		page = 1
+	}
+	limit := filter.Limit
+	if limit < 1 {
+		limit = 20
+	} else if limit > 100 {
+		limit = 100
+	}
+	offset := (page - 1) * limit
+
+	baseQuery := s.dbInstance.DB.WithContext(ctx).Model(&models.Client{})
+
+	if filter.ClientID != nil && *filter.ClientID > 0 {
+		baseQuery = baseQuery.Where("client_id = ?", *filter.ClientID)
+	}
+
+	if nama := strings.TrimSpace(filter.Nama); nama != "" {
+		likePattern := "%" + strings.ToLower(nama) + "%"
+		baseQuery = baseQuery.Where("LOWER(nama) LIKE ?", likePattern)
+	}
+
+	var total int64
+	var results []dtos.ClientReferenceItem
+
+	// Execute Count and Find concurrently to minimize latency
+	var wg sync.WaitGroup
+	var countErr, findErr error
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		countErr = baseQuery.Session(&gorm.Session{}).Count(&total).Error
+	}()
+
+	go func() {
+		defer wg.Done()
+		findErr = baseQuery.Session(&gorm.Session{}).
+			Select("client_id, nama, kurs").
+			Order("nama ASC").
+			Offset(offset).
+			Limit(limit).
+			Find(&results).Error
+	}()
+
+	wg.Wait()
+
+	if countErr != nil {
+		return nil, countErr
+	}
+	if findErr != nil {
+		return nil, findErr
+	}
+
+	if results == nil {
+		results = []dtos.ClientReferenceItem{}
+	}
+	return &dtos.ClientReferenceResult{
+		Items: results,
+		Total: total,
+		Page:  page,
+		Limit: limit,
+	}, nil
 }
 
 // List queries clients with optional name/NPWP search, kurs filtering, and pagination.

@@ -3,7 +3,6 @@ import type { ApiResponse } from '@/types/auth'
 import type {
   Quotation,
   QuotationFilter,
-  QuotationPagination,
   CreateQuotationDTO,
   UpdateQuotationDTO,
   ImportJobStatus,
@@ -14,7 +13,7 @@ export const quotationService = {
   /**
    * Retrieves a paginated list of quotations with criteria and keyword filters.
    */
-  async list(filter: QuotationFilter = {}, signal?: AbortSignal): Promise<ApiResponse<QuotationPagination>> {
+  async list(filter: QuotationFilter = {}, signal?: AbortSignal): Promise<ApiResponse<Quotation[]>> {
     const params = new URLSearchParams()
     if (filter.page) params.append('page', String(filter.page))
     if (filter.limit) params.append('limit', String(filter.limit))
@@ -26,7 +25,7 @@ export const quotationService = {
     if (filter.sort_by) params.append('sort_by', filter.sort_by)
     if (filter.sort_order) params.append('sort_order', filter.sort_order)
 
-    const response = await api.get<ApiResponse<QuotationPagination>>(
+    const response = await api.get<ApiResponse<Quotation[]>>(
       `/api/v1/quotations${params.toString() ? '?' + params.toString() : ''}`,
       { signal }
     )

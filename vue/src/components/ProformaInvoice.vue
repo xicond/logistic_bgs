@@ -30,6 +30,26 @@
             :remote-method="handleBrinksClientSearch" :loading="clientLoading" tabindex="1" class="full-width"
             @change="handleBrinksClientChange" @clear="handleBrinksClientClear">
             <el-option v-for="c in clients" :key="c.client_id" :label="c.nama" :value="c.client_id" />
+            <template #footer>
+              <div class="select-pagination">
+                <el-button size="small" text :disabled="clientPage <= 1 || clientLoading"
+                  @click.stop="prevClientPage">
+                  <el-icon>
+                    <ArrowLeft />
+                  </el-icon>
+                </el-button>
+                <span class="pagination-info">
+                  Page {{ clientPage }} / {{ totalClientPages }} ({{ clientTotal }})
+                </span>
+                <el-button size="small" text
+                  :disabled="clientPage >= totalClientPages || clientLoading"
+                  @click.stop="nextClientPage">
+                  <el-icon>
+                    <ArrowRight />
+                  </el-icon>
+                </el-button>
+              </div>
+            </template>
           </el-select>
         </div>
 
@@ -68,7 +88,7 @@
         </div>
 
         <div class="filter-actions">
-          <el-button type="primary" :loading="loading" class="generate-btn" tabindex="5" @click="handleGenerate">
+          <el-button type="primary" :loading="loading" :disabled="loading || !isOnline" class="generate-btn" tabindex="5" @click="handleGenerate">
             <el-icon>
               <Cpu />
             </el-icon>
@@ -125,7 +145,7 @@
           Currency: {{ proformaResult.currency }}
         </el-tag>
 
-        <el-button v-if="canCreateInvoice" type="primary" size="small" :disabled="selectedActivityIds.length === 0"
+        <el-button v-if="canCreateInvoice" type="primary" size="small" :disabled="selectedActivityIds.length === 0 || !isOnline"
           style="margin-right: 8px;" @click="openGenerateInvoiceDialog">
           <el-icon>
             <Tickets />
@@ -133,7 +153,7 @@
           &nbsp;Generate Invoice ({{ selectedActivityIds.length }})
         </el-button>
 
-        <el-button type="success" plain size="small" :loading="downloadingExcel" @click="exportToExcel">
+        <el-button type="success" plain size="small" :loading="downloadingExcel" :disabled="downloadingExcel || !isOnline" @click="exportToExcel">
           <el-icon>
             <Download />
           </el-icon>
@@ -917,7 +937,7 @@
         <div class="dialog-footer" style="display: flex; justify-content: flex-end; gap: 10px;">
           <el-button :disabled="invoiceSubmitting" @click="invoiceDialogVisible = false">Cancel</el-button>
           <el-button type="primary" :loading="invoiceSubmitting"
-            :disabled="!invoiceForm.invoice_number || !invoiceForm.period || selectedActivityIds.length === 0 || (isBrinksCHSelected && !filter.client_id)"
+            :disabled="!invoiceForm.invoice_number || !invoiceForm.period || selectedActivityIds.length === 0 || (isBrinksCHSelected && !filter.client_id) || !isOnline"
             @click="submitGenerateInvoice">
             <el-icon>
               <Tickets />
@@ -1029,11 +1049,13 @@ import { invoiceService } from '@/services/invoice.service'
 import { useQuerySync } from '@/composables/useQuerySync'
 import { useResponsive } from '@/composables/useResponsive'
 import { usePermissions } from '@/composables/usePermissions'
-import type { Client } from '@/types/client'
+import { useOnline } from '@vueuse/core'
+import type { Client, ClientReferenceItem } from '@/types/client'
 import type { ProformaActivityRow, ProformaFilter, ProformaResult } from '@/types/proforma'
 
 const router = useRouter()
 const { canWriteInvoice } = usePermissions()
+const isOnline = useOnline()
 
 // Props to support quick invocation from Cargo Activities
 const props = withDefaults(
@@ -1055,12 +1077,13 @@ const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
 const { isMobile } = useResponsive()
 
 const loading = ref(false)
-const clients = ref<Client[]>([])
+const clients = ref<(Client | ClientReferenceItem)[]>([])
 const clientLoading = ref(false)
+const clientSearch = ref('')
+const selectedClient = ref<Client | ClientReferenceItem | null>(null)
 const clientPage = ref(1)
 const clientTotal = ref(0)
-const clientSearch = ref('')
-const selectedClient = ref<Client | null>(null)
+const totalClientPages = computed(() => Math.max(1, Math.ceil(clientTotal.value / 10)))
 
 const proformaResult = ref<ProformaResult | null>(null)
 
@@ -1297,7 +1320,7 @@ function handleBrinksClientSearch(query: string) {
 
 function handleBrinksClientChange(clientId: number | null) {
   selectedActivityIds.value = []
-  selectedClient.value = clientId ? (clients.value.find((c: Client) => c.client_id === clientId) || null) : null
+  selectedClient.value = clientId ? (clients.value.find((c: Client | ClientReferenceItem) => c.client_id === clientId) || null) : null
 }
 
 function handleBrinksClientClear() {
@@ -1548,7 +1571,7 @@ async function submitGenerateInvoice() {
 const isClientKmkOrJisdor = computed(() => {
   const clientObj =
     selectedClient.value ||
-    clients.value.find((c: Client) => c.client_id === filter.value.client_id) ||
+    clients.value.find((c: Client | ClientReferenceItem) => c.client_id === filter.value.client_id) ||
     proformaResult.value?.client
   const k = (clientObj?.kurs || proformaResult.value?.kurs_type || '')
     .toString()
@@ -1559,7 +1582,7 @@ const isClientKmkOrJisdor = computed(() => {
 
 // Auto-detect VAT inclusion categorization
 const weightHeaderLabel = computed(() => {
-  const wType = proformaResult.value?.client?.weight_type || selectedClient.value?.weight_type
+  const wType = proformaResult.value?.client?.weight_type || (selectedClient.value as Client | null)?.weight_type
   if (wType === 'troyounce') {
     return 'Weight (Tr.Oz)'
   }
@@ -1863,11 +1886,11 @@ async function fetchClients(page = 1, search = '') {
 
   clientLoading.value = true
   try {
-    const res = await clientService.list({ page, limit: 10, search }, controller.signal)
-    if (res.data && res.data.items) {
-      let items = res.data.items
-      clientPage.value = res.data.page || page
-      clientTotal.value = res.data.total || 0
+    const res = await clientService.listReference({ nama: search, page, limit: 10 }, controller.signal)
+    if (res.data) {
+      let items: (Client | ClientReferenceItem)[] = res.data
+      clientPage.value = res.pagination?.page ?? page
+      clientTotal.value = res.pagination?.total ?? items.length
       clientSearch.value = search
       if (selectedClient.value && !items.some((c) => c.client_id === selectedClient.value?.client_id)) {
         items = [selectedClient.value, ...items]
@@ -1881,6 +1904,18 @@ async function fetchClients(page = 1, search = '') {
     if (clientLookupAbortController === controller) {
       clientLoading.value = false
     }
+  }
+}
+
+function prevClientPage() {
+  if (clientPage.value > 1) {
+    fetchClients(clientPage.value - 1, clientSearch.value)
+  }
+}
+
+function nextClientPage() {
+  if (clientPage.value < totalClientPages.value) {
+    fetchClients(clientPage.value + 1, clientSearch.value)
   }
 }
 
@@ -1990,7 +2025,7 @@ function formatNumber(num: number | null | undefined, decimals = 0): string {
 
 function formatWeight(num: number | null | undefined): string {
   if (num === null || num === undefined || isNaN(num)) return '0'
-  const isTroy = proformaResult.value?.client?.weight_type === 'troyounce' || selectedClient.value?.weight_type === 'troyounce'
+  const isTroy = proformaResult.value?.client?.weight_type === 'troyounce' || (selectedClient.value as Client | null)?.weight_type === 'troyounce'
   const dec = isTroy ? 2 : 3
   return num.toLocaleString('id-ID', {
     minimumFractionDigits: dec,
@@ -2115,20 +2150,20 @@ watch(
 )
 
 onMounted(async () => {
-  await Promise.all([fetchBillToOptions(), fetchClients()])
+  await Promise.all([fetchBillToOptions(), fetchClients(1, '')])
   if (filter.value.client_id && !selectedClient.value) {
-    const found = clients.value.find((c: Client) => c.client_id === filter.value.client_id)
+    const found = clients.value.find((c: Client | ClientReferenceItem) => c.client_id === filter.value.client_id)
     if (found) {
       selectedClient.value = found
       filter.value.client_name = found.nama
     } else {
       try {
-        const cRes = await clientService.get(filter.value.client_id)
-        const clientData = cRes.data
+        const cRes = await clientService.listReference({ client_id: filter.value.client_id })
+        const clientData = cRes.data?.[0]
         if (clientData) {
           selectedClient.value = clientData
           filter.value.client_name = clientData.nama
-          if (!clients.value.some((c: Client) => c.client_id === clientData.client_id)) {
+          if (!clients.value.some((c: Client | ClientReferenceItem) => c.client_id === clientData.client_id)) {
             clients.value = [clientData, ...clients.value]
           }
         }

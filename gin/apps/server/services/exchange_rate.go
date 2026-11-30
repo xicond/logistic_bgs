@@ -121,6 +121,17 @@ func (s *exchangeRateServiceImpl) PreloadBatch(ctx context.Context, kurs models.
 	}
 }
 
+// GetKMKPeriodBounds returns the Wednesday start and Tuesday end of the KMK tax week for the given date.
+// KMK rates are effective weekly starting on Wednesday (00:00:00 UTC) and ending on Tuesday (23:59:59.999999999 UTC).
+func GetKMKPeriodBounds(t time.Time) (time.Time, time.Time) {
+	d := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	weekday := int(d.Weekday()) // Sunday = 0, Monday = 1, Tuesday = 2, Wednesday = 3, ...
+	daysSinceWed := (weekday - int(time.Wednesday) + 7) % 7
+	start := d.AddDate(0, 0, -daysSinceWed)
+	end := time.Date(start.Year(), start.Month(), start.Day()+6, 23, 59, 59, 999999999, time.UTC)
+	return start, end
+}
+
 // GetRate retrieves an exchange rate from in-memory cache/history or database matching kursType, currencyCode, and targetDate.
 func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.KursType, currencyCode string, targetDate *time.Time) (*models.ExchangeRate, error) {
 	if targetDate == nil {
@@ -182,18 +193,31 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 		}, nil
 	}
 
-	// 2. Search in preloaded history for latest date on or before targetDate
+	// 2. Search in preloaded history
 	s.cacheMu.RLock()
 	historyList, hasHistory := s.history[currClean]
 	var bestRate float64
 	var bestDate time.Time
 	if hasHistory && len(historyList) > 0 {
-		targetEndOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 23, 59, 59, 999999999, time.UTC)
-		for i := len(historyList) - 1; i >= 0; i-- {
-			if !historyList[i].date.After(targetEndOfDay) {
-				bestRate = historyList[i].rate
-				bestDate = historyList[i].date
-				break
+		if kursClean == models.KursKMK {
+			// For KMK, only accept a rate that falls within the exact KMK weekly cycle (Wednesday to Tuesday)
+			kmkStart, kmkEnd := GetKMKPeriodBounds(*targetDate)
+			for i := len(historyList) - 1; i >= 0; i-- {
+				hDate := historyList[i].date
+				if !hDate.Before(kmkStart) && !hDate.After(kmkEnd) {
+					bestRate = historyList[i].rate
+					bestDate = hDate
+					break
+				}
+			}
+		} else {
+			targetEndOfDay := time.Date(targetDate.Year(), targetDate.Month(), targetDate.Day(), 23, 59, 59, 999999999, time.UTC)
+			for i := len(historyList) - 1; i >= 0; i-- {
+				if !historyList[i].date.After(targetEndOfDay) {
+					bestRate = historyList[i].rate
+					bestDate = historyList[i].date
+					break
+				}
 			}
 		}
 	}
@@ -223,13 +247,22 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 			kursClean, currClean, startOfDay, endOfDay).
 		First(&exRate).Error
 
-	// 3b. Try latest date on or before targetDate
+	// 3b. Try latest date on or before targetDate (strict to current KMK period for KMK)
 	if err != nil {
-		err = s.dbInstance.DB.WithContext(ctx).
-			Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity <= ?",
-				kursClean, currClean, endOfDay).
-			Order("date_validity DESC").
-			First(&exRate).Error
+		if kursClean == models.KursKMK {
+			kmkStart, kmkEnd := GetKMKPeriodBounds(*targetDate)
+			err = s.dbInstance.DB.WithContext(ctx).
+				Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity >= ? AND date_validity <= ?",
+					kursClean, currClean, kmkStart, kmkEnd).
+				Order("date_validity DESC").
+				First(&exRate).Error
+		} else {
+			err = s.dbInstance.DB.WithContext(ctx).
+				Where("kurs_type = ? AND UPPER(currency_code) = ? AND date_validity <= ?",
+					kursClean, currClean, endOfDay).
+				Order("date_validity DESC").
+				First(&exRate).Error
+		}
 	}
 
 	if err == nil {
@@ -343,8 +376,10 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 		endOfDay := time.Date(dNorm.Year(), dNorm.Month(), dNorm.Day(), 23, 59, 59, 999999999, time.UTC)
 		minDate := dNorm
 		if kursClean == models.KursKMK {
-			// KMK tax rates are weekly, so check if a rate exists on or within 7 days prior
-			minDate = dNorm.AddDate(0, 0, -7)
+			// KMK tax rates are weekly (Wednesday to Tuesday). Check only within the exact weekly period bounds.
+			kmkStart, kmkEnd := GetKMKPeriodBounds(dNorm)
+			minDate = kmkStart
+			endOfDay = kmkEnd
 		} else if kursClean == models.KursJisdor {
 			// Adjust weekend dates to preceding Friday as Bank Indonesia publishes on business days
 			for dNorm.Weekday() == time.Saturday || dNorm.Weekday() == time.Sunday {

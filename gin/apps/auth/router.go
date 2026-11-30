@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 
 	"logistic_bgs/apps/auth/handlers"
 	"logistic_bgs/apps/auth/services"
@@ -29,7 +30,20 @@ func SetupRouter(
 ) *gin.Engine {
 	router := gin.New()
 	router.Use(gin.Recovery())
-	router.Use(middleware.CORSMiddleware())
+
+	if cfg != nil && len(cfg.TrustedProxies) > 0 {
+		_ = router.SetTrustedProxies(cfg.TrustedProxies)
+	} else {
+		_ = router.SetTrustedProxies([]string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"})
+	}
+
+	basePath := ""
+	if cfg != nil {
+		basePath = cfg.GetBasePath()
+	}
+
+	allowMap := buildAuthAllowMap(basePath)
+	router.Use(middleware.CORSMiddleware(allowMap))
 	router.Use(func(c *gin.Context) {
 		c.Header("X-Server-Version", AppVersion)
 		c.Next()
@@ -58,15 +72,17 @@ func SetupRouter(
 		_ = v1.RegisterAuthServiceHandlerServer(context.Background(), gwMux, authGRPCServer)
 	}
 
-	basePath := ""
-	if cfg != nil {
-		basePath = cfg.GetBasePath()
-	}
 	baseGroup := router.Group(basePath)
+	headHandler := func(c *gin.Context) {
+		c.Header("Content-Type", "application/json; charset=utf-8")
+		c.Status(http.StatusOK)
+	}
+
 	pingHandler := func(c *gin.Context) {
 		c.JSON(200, gin.H{"status": "ok", "service": "auth"})
 	}
 	baseGroup.GET("/ping", pingHandler)
+	baseGroup.HEAD("/ping", headHandler)
 
 	registerAuthRoutes := func(g *gin.RouterGroup) {
 		authGroup := g.Group("/auth")
@@ -87,6 +103,7 @@ func SetupRouter(
 			protected.Use(middleware.AuthMiddleware())
 			{
 				protected.GET("/me", authHandler.Me)
+				protected.HEAD("/me", headHandler)
 				protected.PATCH("/me", authHandler.UpdateProfile)
 				protected.POST("/change-password", authHandler.ChangePassword)
 				protected.DELETE("/me", authHandler.DeleteAccount)
@@ -103,7 +120,9 @@ func SetupRouter(
 	userGroup.Use(middleware.AuthMiddleware())
 	{
 		userGroup.GET("", userHandler.List)
+		userGroup.HEAD("", headHandler)
 		userGroup.GET("/:id", userHandler.Get)
+		userGroup.HEAD("/:id", headHandler)
 		userGroup.POST("", userHandler.Create)
 		userGroup.PATCH("/:id", userHandler.Update)
 		userGroup.PUT("/:id", userHandler.Update)
@@ -116,6 +135,7 @@ func SetupRouter(
 	rolePermGroup.Use(middleware.AuthMiddleware())
 	{
 		rolePermGroup.GET("", rbacHandler.ListRolePermissions)
+		rolePermGroup.HEAD("", headHandler)
 		rolePermGroup.POST("", rbacHandler.AssignRolePermission)
 		rolePermGroup.POST("/sync", rbacHandler.SyncRolePermissions)
 		rolePermGroup.DELETE("/:role_id/:permission_id", rbacHandler.DeleteRolePermission)
@@ -126,6 +146,7 @@ func SetupRouter(
 	userRoleGroup.Use(middleware.AuthMiddleware())
 	{
 		userRoleGroup.GET("", rbacHandler.ListUserRoles)
+		userRoleGroup.HEAD("", headHandler)
 		userRoleGroup.POST("", rbacHandler.AssignUserRole)
 		userRoleGroup.POST("/sync", rbacHandler.SyncUserRoles)
 		userRoleGroup.DELETE("/:user_id/:role_id", rbacHandler.DeleteUserRole)
@@ -136,10 +157,12 @@ func SetupRouter(
 	rbacLookup.Use(middleware.AuthMiddleware())
 	{
 		rbacLookup.GET("/roles", rbacHandler.ListRoles)
+		rbacLookup.HEAD("/roles", headHandler)
 		rbacLookup.POST("/roles", rbacHandler.CreateRole)
 		rbacLookup.PUT("/roles/:id", rbacHandler.UpdateRole)
 		rbacLookup.DELETE("/roles/:id", rbacHandler.DeleteRole)
 		rbacLookup.GET("/permissions", rbacHandler.ListPermissions)
+		rbacLookup.HEAD("/permissions", headHandler)
 	}
 
 	// Expose standard gRPC-Gateway protobuf HTTP endpoint (/v1/auth/validate) at root
@@ -153,4 +176,38 @@ func SetupRouter(
 	}
 
 	return router
+}
+
+// buildAuthAllowMap builds path to allowed HTTP methods mapping for preflight OPTIONS responses
+func buildAuthAllowMap(basePath string) map[string]string {
+	routes := map[string]string{
+		"/ping":                     "GET, HEAD, OPTIONS",
+		"/v1/auth/validate":         "POST, OPTIONS",
+		"/v1/auth/login":            "POST, OPTIONS",
+		"/v1/auth/refresh":          "POST, OPTIONS",
+		"/v1/auth/me":               "GET, PATCH, DELETE, HEAD, OPTIONS",
+		"/v1/auth/change-password":  "POST, OPTIONS",
+		"/v1/auth/logout":           "POST, OPTIONS",
+		"/v1/users":                 "GET, POST, HEAD, OPTIONS",
+		"/v1/users/:id":             "GET, PUT, PATCH, DELETE, HEAD, OPTIONS",
+		"/v1/users/:id/roles":       "POST, OPTIONS",
+		"/v1/role-permissions":      "GET, POST, HEAD, OPTIONS",
+		"/v1/role-permissions/sync": "POST, OPTIONS",
+		"/v1/role-permissions/:role_id/:permission_id": "DELETE, OPTIONS",
+		"/v1/user-roles":                   "GET, POST, HEAD, OPTIONS",
+		"/v1/user-roles/sync":              "POST, OPTIONS",
+		"/v1/user-roles/:user_id/:role_id": "DELETE, OPTIONS",
+		"/v1/roles":                        "GET, POST, HEAD, OPTIONS",
+		"/v1/roles/:id":                    "PUT, DELETE, OPTIONS",
+		"/v1/permissions":                  "GET, HEAD, OPTIONS",
+	}
+
+	allowMap := make(map[string]string, len(routes)*2)
+	for path, methods := range routes {
+		allowMap[path] = methods
+		if basePath != "" {
+			allowMap[basePath+path] = methods
+		}
+	}
+	return allowMap
 }

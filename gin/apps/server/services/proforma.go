@@ -2761,6 +2761,103 @@ func CalculateProgressiveValTiers(valueUSD, limit float64) (int, int) {
 	return q, s
 }
 
+// CalculateProgressiveItemMultiplier dynamically calculates the multiplier for a single pricing item
+// under progressive_val_per_base. This enables arbitrary tiering (1 tier only, 2 tiers like BRI, or 3+ tiers).
+// - limit: base threshold (from MinValueTier, e.g. 500,000 USD)
+// - itemMaxTier: tier threshold / interval (from MaxValueTier, e.g. 500,000 for major, 250,000 for minor)
+// - rate: the percentage rate of this item (e.g. 50, 10, 25)
+// - allItemsInGroup: all pricing items in the same route with progressive_val_per_base
+func CalculateProgressiveItemMultiplier(valueUSD, limit float64, item *models.QuotationPricingItem, allItemsInGroup []*models.QuotationPricingItem) float64 {
+	if limit <= 0 || valueUSD <= limit {
+		return 0
+	}
+	excess := valueUSD - limit
+	if excess <= 0 {
+		return 0
+	}
+
+	rate := 0.0
+	if item.RateAmount != nil {
+		rate = *item.RateAmount
+	}
+	cNameLower := strings.ToLower(item.ChargeName)
+
+	// Case 1: If there's only 1 progressive item defined for the route (standalone single tier)
+	if len(allItemsInGroup) <= 1 {
+		// Interval is item.MaxValueTier if defined and > 0, otherwise defaults to limit
+		interval := limit
+		if item.MaxValueTier != nil && *item.MaxValueTier > 0 {
+			if *item.MaxValueTier > limit {
+				interval = *item.MaxValueTier - limit
+			} else {
+				interval = *item.MaxValueTier
+			}
+		}
+		if interval <= 0 {
+			interval = limit
+		}
+		return math.Ceil(excess / interval)
+	}
+
+	// Case 2: Multi-tier setup.
+	// Check if this item is the "Major" tier (full block interval, e.g. 50%) or "Minor" tier (sub-block remainder, e.g. 10%)
+	isMajor := false
+	isMinor := false
+
+	if item.MaxValueTier != nil && item.MinValueTier != nil && *item.MaxValueTier > 0 && *item.MinValueTier > 0 {
+		if *item.MaxValueTier >= *item.MinValueTier {
+			isMajor = true
+		} else {
+			isMinor = true
+		}
+	} else {
+		// Fallback by rate or charge name
+		if strings.Contains(cNameLower, "50") || math.Abs(rate-50.0) < 0.001 {
+			isMajor = true
+		} else if strings.Contains(cNameLower, "10") || math.Abs(rate-10.0) < 0.001 {
+			isMinor = true
+		}
+	}
+
+	// Calculate base multiples and remainder
+	ratio := excess / limit
+	k := math.Floor(ratio)
+	rem := excess - (k * limit)
+
+	// Threshold for minor vs major remainder (default 50% limit, or from minor item's MaxValueTier)
+	minorThreshold := 0.5 * limit
+	for _, it := range allItemsInGroup {
+		if it.MaxValueTier != nil && it.MinValueTier != nil && *it.MaxValueTier < *it.MinValueTier && *it.MaxValueTier > 0 {
+			minorThreshold = *it.MaxValueTier
+			break
+		}
+	}
+
+	if isMajor {
+		// Major tier gets all full block multiples (k)
+		// Plus 1 extra block if remainder exceeds the minor threshold
+		if rem > minorThreshold+1e-6 {
+			return k + 1
+		}
+		return k
+	}
+
+	if isMinor {
+		// Minor tier gets 1 if remainder is between 0 and minorThreshold
+		if rem > 1e-6 && rem <= minorThreshold+1e-6 {
+			return 1
+		}
+		return 0
+	}
+
+	// If neither explicitly major nor minor, fallback to standard ceiling blocks
+	interval := limit
+	if item.MaxValueTier != nil && *item.MaxValueTier > 0 {
+		interval = *item.MaxValueTier
+	}
+	return math.Ceil(excess / interval)
+}
+
 // roundUpDecimals rounds a positive float64 up (ceiling) to the specified number of decimal places,
 // taking into account IEEE-754 floating-point inaccuracies.
 func roundUpDecimals(val float64, decimals int) float64 {
@@ -2951,12 +3048,6 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, value, baseC
 			return true, 0
 		}
 
-		cNameLower := strings.ToLower(item.ChargeName)
-		is50 := strings.Contains(cNameLower, "50") || math.Abs(rate-50.0) < 0.001
-		is10 := strings.Contains(cNameLower, "10") || math.Abs(rate-10.0) < 0.001
-
-		q, s := CalculateProgressiveValTiers(value, limit)
-
 		pct := rate / 100.0
 		if !item.IsPercentage() && rate > 0 {
 			pct = rate
@@ -2965,27 +3056,15 @@ func calculatePricingItem(item models.QuotationPricingItem, weight, value, baseC
 			pct = 0.50
 		}
 
-		var blocks float64
-		if is50 && !is10 {
-			blocks = float64(q)
-		} else if is10 && !is50 {
-			blocks = float64(s)
-		} else {
-			excess := value - limit
-			interval := limit
-			if item.MaxValueTier != nil && *item.MaxValueTier > 0 {
-				if *item.MaxValueTier > limit {
-					interval = *item.MaxValueTier - limit
-				} else {
-					interval = *item.MaxValueTier
-				}
+		// Collect all progressive_val_per_base items in the route to dynamically detect single-tier vs multi-tier
+		var progItems []*models.QuotationPricingItem
+		for i := range rItems {
+			if rItems[i].ChargeMatrix == models.ChargeMatrixProgressiveValPerBase {
+				progItems = append(progItems, &rItems[i])
 			}
-			if interval <= 0 {
-				interval = limit
-			}
-			blocks = math.Ceil(excess / interval)
 		}
 
+		blocks := CalculateProgressiveItemMultiplier(value, limit, &item, progItems)
 		return true, blocks * pct * baseCharge
 
 	case models.ChargeMatrixPerHolidayBase:

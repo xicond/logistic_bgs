@@ -3,7 +3,8 @@ import type { ApiResponse } from '@/types/auth'
 import type {
   Client,
   ClientFilter,
-  ClientPagination,
+  ClientReferenceFilter,
+  ClientReferenceItem,
   CreateClientDTO,
   UpdateClientDTO,
 } from '@/types/client'
@@ -12,15 +13,36 @@ export const clientService = {
   /**
    * Retrieves a paginated list of clients with optional search term and kurs filtering.
    */
-  async list(filter: ClientFilter = {}, signal?: AbortSignal): Promise<ApiResponse<ClientPagination>> {
+  async list(filter: ClientFilter = {}, signal?: AbortSignal): Promise<ApiResponse<Client[]>> {
     const params = new URLSearchParams()
     if (filter.page) params.append('page', String(filter.page))
     if (filter.limit) params.append('limit', String(filter.limit))
     if (filter.search) params.append('search', filter.search)
     if (filter.kurs) params.append('kurs', filter.kurs)
 
-    const response = await api.get<ApiResponse<ClientPagination>>(
+    const response = await api.get<ApiResponse<Client[]>>(
       `/api/v1/clients${params.toString() ? '?' + params.toString() : ''}`,
+      { signal }
+    )
+    return response.data
+  },
+
+  /**
+   * Retrieves lightweight client reference list for dropdowns and autocompletes with pagination.
+   */
+  async listReference(
+    filter: ClientReferenceFilter = {},
+    signal?: AbortSignal
+  ): Promise<ApiResponse<ClientReferenceItem[]>> {
+    const params = new URLSearchParams()
+    if (filter.client_id) params.append('client_id', String(filter.client_id))
+    if (filter.nama) params.append('nama', filter.nama)
+    if (filter.search && !filter.nama) params.append('nama', filter.search)
+    if (filter.page) params.append('page', String(filter.page))
+    if (filter.limit) params.append('limit', String(filter.limit))
+
+    const response = await api.get<ApiResponse<ClientReferenceItem[]>>(
+      `/api/v1/clients/list${params.toString() ? '?' + params.toString() : ''}`,
       { signal }
     )
     return response.data

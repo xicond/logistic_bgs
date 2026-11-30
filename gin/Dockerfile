@@ -97,12 +97,11 @@ FROM source-${BINARY_SOURCE}-worker AS builder-worker
 # ==============================================================================
 
 # Stage 2: Server Runtime (Distroless Static Debian 12 without Python3)
-FROM gcr.io/distroless/static-debian13 AS server-runtime
+FROM gcr.io/distroless/static-debian13:nonroot AS server-runtime
 
 ENV TZ=Asia/Jakarta
 
 WORKDIR /app
-USER nonroot:nonroot
 
 COPY --from=builder-server /workspace/bin/server /app/server
 COPY healthcheck/dist/healthcheck /app/healthcheck
@@ -113,12 +112,11 @@ EXPOSE 8080
 CMD ["/app/server"]
 
 # Stage 3: Auth Runtime (Distroless Static Debian 12 without Python3)
-FROM gcr.io/distroless/static-debian13 AS auth-runtime
+FROM gcr.io/distroless/static-debian13:nonroot AS auth-runtime
 
 ENV TZ=Asia/Jakarta
 
 WORKDIR /app
-USER nonroot:nonroot
 
 COPY --from=builder-auth /workspace/bin/auth /app/auth
 COPY healthcheck/dist/healthcheck /app/healthcheck
@@ -129,7 +127,7 @@ EXPOSE 8080 50051
 CMD ["/app/auth"]
 
 # Stage 3b: Auth FastHTTP Runtime (Distroless Static Debian 12 without Python3)
-FROM gcr.io/distroless/static-debian13 AS auth-fasthttp-runtime
+FROM gcr.io/distroless/static-debian13:nonroot AS auth-fasthttp-runtime
 
 ENV TZ=Asia/Jakarta \
     PORT=8082 \
@@ -138,8 +136,6 @@ ENV TZ=Asia/Jakarta \
     GOMEMLIMIT=128MiB
 
 WORKDIR /app
-
-USER nonroot:nonroot
 
 COPY --from=builder-auth-fasthttp /workspace/bin/auth-fasthttp /app/auth-fasthttp
 COPY healthcheck/dist/healthcheck /app/healthcheck
@@ -150,13 +146,12 @@ EXPOSE 8082
 CMD ["/app/auth-fasthttp"]
 
 # Stage 3c: Worker Runtime (Distroless Static Debian 13)
-FROM gcr.io/distroless/static-debian13 AS worker-runtime
+FROM gcr.io/distroless/static-debian13:nonroot AS worker-runtime
 
 ENV TZ=Asia/Jakarta \
     ASYNCQMON_PORT=8088
 
 WORKDIR /app
-USER nonroot:nonroot
 
 COPY --from=builder-worker /workspace/bin/worker /app/worker
 COPY healthcheck/dist/healthcheck /app/healthcheck

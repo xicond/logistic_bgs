@@ -3,6 +3,10 @@
 </template>
 
 <script setup lang="ts">
+import { useOfflineNotification } from '@/composables/useOfflineNotification'
+
+// Initialize app-wide offline & connectivity notification
+useOfflineNotification()
 </script>
 
 <style>

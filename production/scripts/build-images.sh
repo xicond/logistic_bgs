@@ -5,13 +5,27 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 ROOT_DIR="$(cd "${PROD_DIR}/.." && pwd)"
 
-if [[ -f "${PROD_DIR}/.env" ]]; then
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env"
+CLI_IMAGE_REGISTRY="${IMAGE_REGISTRY:-}"
+
+load_env_file() {
+  local target_file="$1"
+  if [[ -f "${target_file}" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source <(grep -v '^[[:space:]]*#' "${target_file}" | grep -v '^[[:space:]]*$' | tr -d '\r')
+    set +a
+  fi
+}
+
+if [[ -n "${ENV_FILE:-}" && -f "${ENV_FILE}" ]]; then
+  load_env_file "${ENV_FILE}"
+elif [[ -f "${PROD_DIR}/.env" ]]; then
+  load_env_file "${PROD_DIR}/.env"
 elif [[ -f "${PROD_DIR}/.env.example" ]]; then
-  # shellcheck disable=SC1090
-  source "${PROD_DIR}/.env.example"
+  load_env_file "${PROD_DIR}/.env.example"
 fi
+
+[[ -n "${CLI_IMAGE_REGISTRY}" ]] && IMAGE_REGISTRY="${CLI_IMAGE_REGISTRY}"
 
 # Force docker CLI to use default context for build and compilation (bypasses non-default contexts like Kiri for insecure registry compatibility)
 export DOCKER_CONTEXT="${DOCKER_BUILD_CONTEXT:-default}"
@@ -95,7 +109,7 @@ fi
 
 AUTH_TARGET="auth-runtime"
 SERVER_TARGET="server-runtime"
-RUNTIME_DESC="Distroless Static Debian 12 (No Python)"
+RUNTIME_DESC="Distroless Static Debian 13 (No Python)"
 
 if [[ "${WITH_PY}" == "--py" || "${WITH_PY}" == "--with-py" || "${BUILD_PYTHON_RUNTIME:-false}" == "true" ]]; then
   AUTH_TARGET="auth-runtime-py"
@@ -213,6 +227,7 @@ build_worker() {
 
 build_gateway() {
   ensure_healthcheck
+  rm -f "${PROD_DIR}/gateway/healthcheck"
   cp -f "${ROOT_DIR}/healthcheck/dist/healthcheck" "${PROD_DIR}/gateway/healthcheck"
   echo "==> Building HAProxy Gateway Router (dhi.io/haproxy:3)..."
   docker build \

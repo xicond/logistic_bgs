@@ -326,7 +326,7 @@ func (h *QuotationHandler) List(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, http.StatusOK, "Quotations retrieved successfully", res)
+	response.SuccessWithPagination(c, http.StatusOK, "Quotations retrieved successfully", res.Data, res.Page, res.Limit, res.Total)
 }
 
 // Get handles retrieving a single quotation record by quotation_id.

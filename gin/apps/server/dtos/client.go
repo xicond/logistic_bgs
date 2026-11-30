@@ -14,3 +14,26 @@ type ClientRequest struct {
 	TroyounceRate *float64                `json:"troyounce_rate" validate:"omitempty,gte=0"`
 	InstCombine   *models.InstCombineType `json:"inst_combine" validate:"omitempty,oneof=split_flat base_additional unique_trip_commodity_precedence"`
 }
+
+// ClientReferenceItem defines the minimal projection for dropdowns and autocompletes.
+type ClientReferenceItem struct {
+	ClientID uint            `json:"client_id"`
+	Nama     string          `json:"nama"`
+	Kurs     models.KursType `json:"kurs"`
+}
+
+// ClientReferenceFilter specifies the query parameters for filtering reference clients.
+type ClientReferenceFilter struct {
+	ClientID *uint  `form:"client_id" json:"client_id"`
+	Nama     string `form:"nama" json:"nama"`
+	Page     int    `form:"page" json:"page"`
+	Limit    int    `form:"limit" json:"limit"`
+}
+
+// ClientReferenceResult wraps paginated reference items and total count.
+type ClientReferenceResult struct {
+	Items []ClientReferenceItem `json:"items"`
+	Total int64                 `json:"total"`
+	Page  int                   `json:"page"`
+	Limit int                   `json:"limit"`
+}

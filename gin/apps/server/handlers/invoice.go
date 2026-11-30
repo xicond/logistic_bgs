@@ -114,7 +114,7 @@ func (h *InvoiceHandler) List(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, http.StatusOK, "Invoices retrieved successfully", result)
+	response.SuccessWithPagination(c, http.StatusOK, "Invoices retrieved successfully", result.Data, result.Page, result.Limit, result.Total)
 }
 
 // Get handles retrieving a single invoice by its primary key with itemized frozen details.

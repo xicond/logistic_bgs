@@ -53,6 +53,10 @@ services:
         uid: "65532"
         gid: "65532"
         mode: 0444
+    ulimits:
+      nofile:
+        soft: 131116
+        hard: 131116
     networks:
       bgs-net:
         aliases:
@@ -132,6 +136,10 @@ services:
         uid: "65532"
         gid: "65532"
         mode: 0444
+    ulimits:
+      nofile:
+        soft: 131116
+        hard: 131116
     networks:
       bgs-net:
         aliases:
@@ -216,6 +224,10 @@ services:
       - net.ipv4.tcp_rmem=4096 87380 4194304
       - net.ipv4.tcp_tw_reuse=1
       - net.ipv4.tcp_fin_timeout=5
+    ulimits:
+      nofile:
+        soft: 131116
+        hard: 131116
     logging:
       driver: "loki"
       #driver: "local"

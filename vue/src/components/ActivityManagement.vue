@@ -87,13 +87,15 @@
 
       <!-- Action Toolbar -->
       <div class="action-toolbar">
-        <el-button v-if="canCreate('activity')" type="success" class="import-btn" @click="openImportDialog">
+        <el-button v-if="canCreate('activity')" type="success" class="import-btn" :disabled="!isOnline"
+          @click="openImportDialog">
           <el-icon>
             <Upload />
           </el-icon> Import Excel
         </el-button>
 
-        <el-button v-if="canCreate('activity')" type="primary" class="add-btn" @click="openCreateDialog">
+        <el-button v-if="canCreate('activity')" type="primary" class="add-btn" :disabled="!isOnline"
+          @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New Activity
@@ -154,7 +156,7 @@
                   <Right />
                 </el-icon>
                 <span class="loc dest">{{ row.to || '-' }}</span>
-                <span v-if="row.from_post_code || row.to_post_code" class="text-xs text-muted font-mono ml-1">({{
+                <span v-if="row.from_post_code && row.to_post_code" class="text-xs text-muted font-mono ml-1">({{
                   row.from_post_code || '-' }} → {{ row.to_post_code || '-' }})</span>
               </div>
               <div v-if="row.from_address || row.to_address" class="route-address-details">
@@ -235,7 +237,8 @@
                   <Edit />
                 </el-icon>
               </el-button>
-              <el-button v-if="canDelete('activity')" type="danger" link size="small" @click="handleDelete(row)">
+              <el-button v-if="canDelete('activity')" type="danger" link size="small" :disabled="!isOnline"
+                @click="handleDelete(row)">
                 <el-icon>
                   <Delete />
                 </el-icon>
@@ -308,7 +311,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="importDialogVisible = false">Close</el-button>
-          <el-button type="primary" :loading="importLoading" :disabled="selectedFiles.length === 0"
+          <el-button type="primary" :loading="importLoading" :disabled="selectedFiles.length === 0 || !isOnline"
             @click="executeImport">
             Start Import<span v-if="selectedFiles.length > 0">&nbsp;({{ selectedFiles.length }})</span>
           </el-button>
@@ -333,10 +336,29 @@
               </el-col>
               <el-col :xs="24" :sm="12">
                 <el-form-item label="Quotation Client (Optional Link)" prop="quotation_client_id">
-                  <el-select v-model="form.quotation_client_id" placeholder="Select quotation client (optional)"
-                    clearable filterable style="width: 100%" tabindex="11">
-                    <el-option v-for="c in clientsList" :key="c.client_id" :label="c.bill_to_name || c.nama"
-                      :value="c.client_id" />
+                  <el-select v-model="form.quotation_client_id" placeholder="Search quotation client..."
+                    clearable filterable remote :remote-method="searchClients" :loading="clientsLoading" style="width: 100%" tabindex="11">
+                    <el-option v-for="c in clientsList" :key="c.client_id" :label="c.nama" :value="c.client_id" />
+                    <template #footer>
+                      <div class="select-pagination">
+                        <el-button size="small" text :disabled="clientPage <= 1 || clientsLoading"
+                          @click.stop="prevClientPage">
+                          <el-icon>
+                            <ArrowLeft />
+                          </el-icon>
+                        </el-button>
+                        <span class="pagination-info">
+                          Page {{ clientPage }} / {{ totalClientPages }} ({{ clientTotal }})
+                        </span>
+                        <el-button size="small" text
+                          :disabled="clientPage >= totalClientPages || clientsLoading"
+                          @click.stop="nextClientPage">
+                          <el-icon>
+                            <ArrowRight />
+                          </el-icon>
+                        </el-button>
+                      </div>
+                    </template>
                   </el-select>
                 </el-form-item>
               </el-col>
@@ -669,7 +691,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button @click="dialogVisible = false">Cancel</el-button>
-          <el-button type="primary" :loading="submitLoading" @click="submitForm">
+          <el-button type="primary" :loading="submitLoading" :disabled="submitLoading || !isOnline" @click="submitForm">
             {{ isEditing ? 'Save Changes' : 'Create Activity' }}
           </el-button>
         </span>
@@ -700,7 +722,7 @@
                   selectedActivity.quotation_client_detail.nama) + ' (ID #' +
                   selectedActivity.quotation_client_id + ')' : (selectedActivity.quotation_client_id ? 'ID #' +
                     selectedActivity.quotation_client_id :
-                'Not Linked') }}
+                    'Not Linked') }}
               </span>
             </div>
             <div class="kv-item"><span class="k">Category:</span><span class="v">{{ selectedActivity.category || '-'
@@ -736,7 +758,7 @@
             <div class="kv-item"><span class="k">To (City):</span><span class="v">{{ selectedActivity.to || '-'
             }}</span>
             </div>
-            <div v-if="selectedActivity.from_post_code || selectedActivity.to_post_code" class="kv-item full-width">
+            <div v-if="selectedActivity.from_post_code && selectedActivity.to_post_code" class="kv-item full-width">
               <span class="k">Postal Codes:</span>
               <span class="v font-mono">{{ selectedActivity.from_post_code || '-' }} → {{ selectedActivity.to_post_code
                 ||
@@ -880,6 +902,7 @@ import { clientService } from '@/services/client.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
+import { useOnline } from '@vueuse/core'
 import type {
   Activity,
   ActivityFilter,
@@ -888,11 +911,12 @@ import type {
   UpdateActivityDTO,
   ActivityImportResult,
 } from '@/types/activity'
-import type { Client } from '@/types/client'
+import type { ClientReferenceItem } from '@/types/client'
 
 const { canCreate, canUpdate, canDelete } = usePermissions()
 const { isMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+const isOnline = useOnline()
 
 const loading = ref(false)
 const submitLoading = ref(false)
@@ -911,7 +935,12 @@ const importResult = ref<ActivityImportResult | null>(null)
 const uploadRef = ref()
 
 const activities = ref<Activity[]>([])
-const clientsList = ref<Client[]>([])
+const clientsList = ref<ClientReferenceItem[]>([])
+const clientsLoading = ref(false)
+const clientPage = ref(1)
+const clientTotal = ref(0)
+const clientSearchText = ref('')
+const totalClientPages = computed(() => Math.max(1, Math.ceil(clientTotal.value / 10)))
 const total = ref(0)
 
 const filter = reactive<ActivityFilter & { page: number; limit: number }>({
@@ -1080,20 +1109,44 @@ const formatDate = (dateStr?: string | null): string => {
 let currentAbortController: AbortController | null = null
 let clientsLookupAbortController: AbortController | null = null
 
-const loadClients = async () => {
+const loadClients = async (page = 1, search = '') => {
   if (clientsLookupAbortController) {
     clientsLookupAbortController.abort()
   }
   clientsLookupAbortController = new AbortController()
   const controller = clientsLookupAbortController
+  clientsLoading.value = true
   try {
-    const res = await clientService.list({ page: 1, limit: 100 }, controller.signal)
-    if (res.data?.items) {
-      clientsList.value = res.data.items
+    const res = await clientService.listReference({ nama: search, page, limit: 10 }, controller.signal)
+    if (res.data) {
+      clientsList.value = res.data
+      clientPage.value = res.pagination?.page ?? page
+      clientTotal.value = res.pagination?.total ?? res.data.length
+      clientSearchText.value = search
     }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     // Ignore error in lookup preloading
+  } finally {
+    if (clientsLookupAbortController === controller) {
+      clientsLoading.value = false
+    }
+  }
+}
+
+const searchClients = (query: string) => {
+  loadClients(1, query)
+}
+
+const prevClientPage = () => {
+  if (clientPage.value > 1) {
+    loadClients(clientPage.value - 1, clientSearchText.value)
+  }
+}
+
+const nextClientPage = () => {
+  if (clientPage.value < totalClientPages.value) {
+    loadClients(clientPage.value + 1, clientSearchText.value)
   }
 }
 
@@ -1107,8 +1160,8 @@ const fetchActivities = async () => {
   try {
     const res = await activityService.list(filter, controller.signal)
     if (res.data) {
-      activities.value = res.data.data || []
-      total.value = res.data.total || 0
+      activities.value = (Array.isArray(res.data) ? res.data : (res.data as any).data || (res.data as any).items) || []
+      total.value = res.pagination?.total ?? (res.data as any)?.total ?? 0
     }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
@@ -1818,6 +1871,21 @@ onUnmounted(() => {
   font-size: 0.75rem;
   color: var(--el-text-color-secondary);
   margin-top: 2px;
+}
+
+.select-pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 12px;
+  border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
+  font-size: 12px;
+  color: var(--el-text-color-secondary, #909399);
+}
+
+.pagination-info {
+  font-weight: 500;
+  user-select: none;
 }
 
 .form-tabs {

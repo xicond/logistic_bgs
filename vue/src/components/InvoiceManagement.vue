@@ -171,7 +171,7 @@
                 &nbsp;Preview
               </el-button>
               <el-button v-if="canDeleteInvoice" type="danger" size="small" plain title="Delete invoice"
-                @click="confirmDelete(row)">
+                :disabled="!isOnline" @click="confirmDelete(row)">
                 <el-icon>
                   <Delete />
                 </el-icon>
@@ -1731,10 +1731,12 @@ import {
 import { invoiceService } from '@/services/invoice.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
+import { useOnline } from '@vueuse/core'
 import type { Invoice, InvoiceDetail, InvoiceFilter, InvoiceFooterCharges } from '@/types/invoice'
 
 const { canDeleteInvoice } = usePermissions()
 const { isTabletOrMobile } = useResponsive()
+const isOnline = useOnline()
 
 const loading = ref(false)
 const invoices = ref<Invoice[]>([])
@@ -2158,8 +2160,8 @@ async function loadInvoices() {
   try {
     const res = await invoiceService.getInvoices(filter)
     if (res.status && res.data) {
-      invoices.value = res.data.data
-      totalInvoices.value = res.data.total
+      invoices.value = (Array.isArray(res.data) ? res.data : (res.data as any).data || (res.data as any).items) || []
+      totalInvoices.value = res.pagination?.total ?? (res.data as any)?.total ?? 0
     } else {
       ElMessage.error(res.message || 'Failed to load invoices')
     }

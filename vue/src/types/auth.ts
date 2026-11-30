@@ -19,11 +19,19 @@ export interface LoginResponseData {
   menus?: string[]
 }
 
+export interface PaginationMeta {
+  page: number
+  limit: number
+  total: number
+  total_pages: number
+}
+
 export interface ApiResponse<T = unknown> {
   success?: boolean
   status?: boolean
   message?: string
   data?: T
+  pagination?: PaginationMeta
   errors?: string | string[] | Record<string, string[]> | null
 }
 

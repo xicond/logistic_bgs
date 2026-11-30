@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"logistic_bgs/pkg/config"
@@ -638,15 +639,23 @@ func TestActivityServiceLegacyXLSImport(t *testing.T) {
 	_ = dbInstance.DB.WithContext(ctx).Create(&client)
 
 	// Read the legacy .xls file
-	path := "/workspace/testdata/Cargo Activity (Ops) 7_2026 (8).xls"
-	fileBytes, err := os.ReadFile(path)
-	if err != nil {
-		path = "../../testdata/Cargo Activity (Ops) 7_2026 (8).xls"
-		fileBytes, err = os.ReadFile(path)
-		if err != nil {
-			t.Skipf("Skipping legacy XLS test, file not found: %v", err)
-			return
+	candidatePaths := []string{
+		"/workspace/testdata/Cargo Activity (Ops) 7_2026 (8).xls",
+		"../../../../data/Cargo Activity (Ops) 7_2026 (8).xls",
+		"../../../../gin/testdata/Cargo Activity (Ops) 7_2026 (8).xls",
+		"../../../data/Cargo Activity (Ops) 7_2026 (8).xls",
+		"../../testdata/Cargo Activity (Ops) 7_2026 (8).xls",
+	}
+	var fileBytes []byte
+	for _, p := range candidatePaths {
+		if b, err := os.ReadFile(p); err == nil {
+			fileBytes = b
+			break
 		}
+	}
+	if len(fileBytes) == 0 {
+		t.Skip("Skipping legacy XLS test, file not found in candidate paths")
+		return
 	}
 
 	res, err := svc.ImportExcel(ctx, bytes.NewReader(fileBytes), "Cargo Activity (Ops) 7_2026 (8).xls", "admin")
@@ -694,6 +703,108 @@ func TestActivityServiceLegacyXLSImport(t *testing.T) {
 	}
 	if act819.Client != client.Nama {
 		t.Errorf("Expected Client=%s, got %s", client.Nama, act819.Client)
+	}
+}
+
+func TestValidateActivityHeaders(t *testing.T) {
+	// 1. Valid ops style (without address)
+	opsRowsWithoutAddr := [][]string{
+		{"Cargo Monthly Activity Report (Operational)"},
+		{"Period: July 2026"},
+		{"No", "Client", "Sub Client", "Category", "Bill To 1", "Bill To 2", "Ref No", "From", "To", "Method", "Shipment", "Shipment No", "Cash Advance", "", "Instruction No.", "OR Number", "UoM"},
+	}
+	idx, err := services.ValidateActivityHeaders(opsRowsWithoutAddr)
+	if err != nil {
+		t.Fatalf("Expected valid ops headers to pass, got error: %v", err)
+	}
+	if idx != 2 {
+		t.Errorf("Expected header row index 2, got %d", idx)
+	}
+
+	// 2. Valid ops style (with address - same header columns)
+	opsRowsWithAddr := [][]string{
+		{"Cargo Monthly Activity Report (Operational)"},
+		{"Period: July 2026"},
+		{"No", "Client", "", "Sub Client", "Category", "Bill To 1", "Bill To 2", "Ref No", "From", "To", "Method", "Shipment", "Shipment No", "Cash Advance", "", "Instruction No.", "OR Number", "UoM"},
+	}
+	idx, err = services.ValidateActivityHeaders(opsRowsWithAddr)
+	if err != nil {
+		t.Fatalf("Expected valid ops with address headers to pass, got error: %v", err)
+	}
+	if idx != 2 {
+		t.Errorf("Expected header row index 2, got %d", idx)
+	}
+
+	// 3. Incomplete headers: missing "Instruction No."
+	incompleteRows := [][]string{
+		{"No", "Client", "From", "To", "OR Number"},
+	}
+	if _, err := services.ValidateActivityHeaders(incompleteRows); err == nil {
+		t.Error("Expected error for missing Instruction No., got nil")
+	}
+
+	// 4. Incomplete headers: missing "OR Number"
+	missingORRows := [][]string{
+		{"No", "Client", "From", "To", "Instruction No."},
+	}
+	if _, err := services.ValidateActivityHeaders(missingORRows); err == nil {
+		t.Error("Expected error for missing OR Number, got nil")
+	}
+
+	// 5. Incomplete headers: missing "From" and "To"
+	missingRouteRows := [][]string{
+		{"No", "Client", "Instruction No.", "OR Number"},
+	}
+	if _, err := services.ValidateActivityHeaders(missingRouteRows); err == nil {
+		t.Error("Expected error for missing From and To, got nil")
+	}
+
+	// 6. Completely empty rows
+	if _, err := services.ValidateActivityHeaders([][]string{}); err == nil {
+		t.Error("Expected error for empty rows, got nil")
+	}
+}
+
+func TestActivityServiceImportExcel_RejectNonActivityFile(t *testing.T) {
+	ctx := context.Background()
+	dbInstance := setupTestDB(t)
+	svc := services.NewActivityService(dbInstance)
+
+	// 1. Create a non-activity Excel file (e.g. Quotation or arbitrary data)
+	fInvalid := excelize.NewFile()
+	sheet := "Sheet1"
+	fInvalid.SetCellValue(sheet, "A1", "QUOTATION INFORMATION")
+	fInvalid.SetCellValue(sheet, "A2", "Quotation No")
+	fInvalid.SetCellValue(sheet, "B2", "Q-12345")
+	fInvalid.SetCellValue(sheet, "A3", "Client Name")
+	fInvalid.SetCellValue(sheet, "B3", "PT Sample")
+
+	var bufInvalid bytes.Buffer
+	if err := fInvalid.Write(&bufInvalid); err != nil {
+		t.Fatalf("Failed to write invalid excel buffer: %v", err)
+	}
+
+	res, err := svc.ImportExcel(ctx, &bufInvalid, "quotation.xlsx", "test_user")
+	if err == nil {
+		t.Fatal("Expected ImportExcel to reject non-activity Excel file, but got nil error")
+	}
+	if res != nil {
+		t.Errorf("Expected nil result on rejection, got %+v", res)
+	}
+	if !strings.Contains(err.Error(), "invalid excel template: file headers do not match cargo activity format") {
+		t.Errorf("Expected error to mention header mismatch, got: %v", err)
+	}
+
+	// 2. Test rejection on real Quotation file if exists
+	quotationPath := "/Users/xicond/Workspace/www/logistic_bgs/data/Quotation_Brinks_CIMB_Niaga.xlsx"
+	if qBytes, readErr := os.ReadFile(quotationPath); readErr == nil {
+		_, err := svc.ImportExcel(ctx, bytes.NewReader(qBytes), "Quotation_Brinks_CIMB_Niaga.xlsx", "test_user")
+		if err == nil {
+			t.Fatal("Expected real Quotation Excel to be rejected by ImportExcel, got nil error")
+		}
+		if !strings.Contains(err.Error(), "invalid excel template") {
+			t.Errorf("Expected invalid excel template error, got: %v", err)
+		}
 	}
 }
 

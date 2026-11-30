@@ -97,13 +97,28 @@ func TestNewAuthCircuitBreaker(t *testing.T) {
 }
 
 func TestCORSMiddleware(t *testing.T) {
+	allowMap := map[string]string{
+		"/test-cors": "GET, HEAD, OPTIONS",
+		"/items/:id": "GET, PATCH, DELETE, HEAD, OPTIONS",
+	}
 	r := gin.New()
-	r.Use(CORSMiddleware())
+	r.Use(CORSMiddleware(allowMap))
 	r.GET("/test-cors", func(c *gin.Context) {
 		c.String(http.StatusOK, "ok")
 	})
+	r.HEAD("/test-cors", func(c *gin.Context) {
+		c.Header("Content-Type", "application/json; charset=utf-8")
+		c.Status(http.StatusOK)
+	})
+	r.GET("/items/:id", func(c *gin.Context) {
+		c.String(http.StatusOK, "item")
+	})
+	r.HEAD("/items/:id", func(c *gin.Context) {
+		c.Header("Content-Type", "application/json; charset=utf-8")
+		c.Status(http.StatusOK)
+	})
 
-	t.Run("OPTIONS preflight returns 204", func(t *testing.T) {
+	t.Run("OPTIONS preflight returns mapped methods", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodOptions, "/test-cors", nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
@@ -111,8 +126,51 @@ func TestCORSMiddleware(t *testing.T) {
 		if w.Code != http.StatusNoContent {
 			t.Fatalf("Expected 204 No Content, got %d", w.Code)
 		}
-		if got := w.Header().Get("Access-Control-Allow-Methods"); got == "" {
-			t.Errorf("Expected Access-Control-Allow-Methods header to be set")
+		if got := w.Header().Get("Access-Control-Allow-Methods"); got != "GET, HEAD, OPTIONS" {
+			t.Errorf("Expected 'GET, HEAD, OPTIONS', got '%s'", got)
+		}
+		if got := w.Header().Get("Allow"); got != "GET, HEAD, OPTIONS" {
+			t.Errorf("Expected 'GET, HEAD, OPTIONS', got '%s'", got)
+		}
+	})
+
+	t.Run("OPTIONS preflight matches parameterized path", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, "/items/123", nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("Expected 204 No Content, got %d", w.Code)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Methods"); got != "GET, PATCH, DELETE, HEAD, OPTIONS" {
+			t.Errorf("Expected 'GET, PATCH, DELETE, HEAD, OPTIONS', got '%s'", got)
+		}
+	})
+
+	t.Run("HEAD request returns 200 without body", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodHead, "/test-cors", nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("Expected 200 OK, got %d", w.Code)
+		}
+		if w.Body.Len() > 0 {
+			t.Errorf("Expected empty body for HEAD, got %d bytes", w.Body.Len())
+		}
+	})
+
+	t.Run("OPTIONS fallback for unmapped path", func(t *testing.T) {
+		r.GET("/unmapped", func(c *gin.Context) { c.Status(200) })
+		req := httptest.NewRequest(http.MethodOptions, "/unmapped", nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("Expected 204 No Content, got %d", w.Code)
+		}
+		if got := w.Header().Get("Access-Control-Allow-Methods"); got != "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD" {
+			t.Errorf("Expected fallback methods, got '%s'", got)
 		}
 	})
 

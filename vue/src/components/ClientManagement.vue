@@ -36,7 +36,7 @@
       </div>
 
       <div class="filter-right">
-        <el-button v-if="canCreate('client')" type="primary" class="add-btn" tabindex="5" @click="openCreateDialog">
+        <el-button v-if="canCreate('client')" type="primary" class="add-btn" :disabled="!isOnline" tabindex="5" @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New Client
@@ -139,7 +139,7 @@
                   <Edit />
                 </el-icon> Edit
               </el-button>
-              <el-button v-if="canDelete('client')" type="danger" link size="small" @click="confirmDelete(row)">
+              <el-button v-if="canDelete('client')" type="danger" link size="small" :disabled="!isOnline" @click="confirmDelete(row)">
                 <el-icon>
                   <Delete />
                 </el-icon> Delete
@@ -226,7 +226,7 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button tabindex="18" @click="dialogVisible = false">Cancel</el-button>
-          <el-button type="primary" :loading="submitLoading" tabindex="19" @click="submitForm">
+          <el-button type="primary" :loading="submitLoading" :disabled="submitLoading || !isOnline" tabindex="19" @click="submitForm">
             {{ isEditing ? 'Save Changes' : 'Create Client' }}
           </el-button>
         </span>
@@ -237,6 +237,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, watch, onUnmounted, nextTick } from 'vue'
+import { useOnline } from '@vueuse/core'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
@@ -259,6 +260,7 @@ import type { Client, KursType, WeightType, InstCombineType } from '@/types/clie
 const { canCreate, canUpdate, canDelete } = usePermissions()
 const { isMobile, isDesktop } = useResponsive()
 const { route, syncQuery, getQueryString, getQueryNumber } = useQuerySync()
+const isOnline = useOnline()
 
 const loading = ref(false)
 const submitLoading = ref(false)
@@ -410,8 +412,8 @@ async function loadClients() {
     }, controller.signal)
 
     if (res.data) {
-      clients.value = res.data.items || []
-      total.value = res.data.total || 0
+      clients.value = (Array.isArray(res.data) ? res.data : (res.data as any).items || (res.data as any).data) || []
+      total.value = res.pagination?.total ?? (res.data as any)?.total ?? 0
     }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
