@@ -11,6 +11,7 @@ export interface InvoiceDetail {
   client: string
   sub_client?: string
   category?: string
+  commodity?: string
   bill_to_1?: string
   bill_to_2?: string
   ref_no?: string

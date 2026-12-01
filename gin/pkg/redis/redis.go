@@ -23,7 +23,20 @@ const (
 	RolePermissionsPrefix = "role:perms:"
 	// JWTAccessCachePrefix is the Redis key prefix for cached access token metadata
 	JWTAccessCachePrefix = "jwt:access:"
+	// AuthInvalidationChannel is the Redis Pub/Sub channel used to broadcast JWT/user invalidations across services.
+	AuthInvalidationChannel = "auth:cache:invalidate"
+	// AuthInvalidationTypeToken identifies a single logged-out/revoked access token invalidation event.
+	AuthInvalidationTypeToken = "token"
+	// AuthInvalidationTypeUser identifies a user-level invalidation (deleted, deactivated, or role-updated user).
+	AuthInvalidationTypeUser = "user"
 )
+
+// AuthInvalidationEvent represents a distributed cache invalidation payload broadcast via Redis Pub/Sub.
+type AuthInvalidationEvent struct {
+	Type      string `json:"type"`
+	TokenHash string `json:"token_hash,omitempty"`
+	UserID    uint   `json:"user_id,omitempty"`
+}
 
 // CachedJWT stores verified JWT claims, issue timestamp, and validation status in Redis.
 type CachedJWT struct {
@@ -130,10 +143,53 @@ func CloseGracefully() error {
 	return nil
 }
 
+// GetClientIfInitialized returns the already-initialized singleton Redis client without triggering config loading.
+func GetClientIfInitialized() *redis.Client {
+	return instance
+}
+
+// HashToken computes a deterministic 64-character SHA-256 hex digest for a raw JWT token string.
+//
+// Params:
+//   - tokenStr: string raw JWT access token without Bearer prefix.
+//
+// Returns:
+//   - string: lowercase hex SHA-256 digest.
+func HashToken(tokenStr string) string {
+	hash := sha256.Sum256([]byte(tokenStr))
+	return hex.EncodeToString(hash[:])
+}
+
 // CacheJWTKey computes a deterministic 64-character SHA-256 hex Redis key for any raw JWT token string.
 func CacheJWTKey(tokenStr string) string {
-	hash := sha256.Sum256([]byte(tokenStr))
-	return JWTAccessCachePrefix + hex.EncodeToString(hash[:])
+	return JWTAccessCachePrefix + HashToken(tokenStr)
+}
+
+// PublishAuthInvalidation broadcasts a token or user invalidation event over Redis Pub/Sub
+// so downstream microservice L1 caches evict stale entries immediately.
+//
+// Params:
+//   - ctx: context.Context supporting caller cancellation.
+//   - event: AuthInvalidationEvent identifying the revoked token hash or user ID.
+//
+// Returns:
+//   - error: nil on success or when Redis is unavailable.
+func PublishAuthInvalidation(ctx context.Context, event AuthInvalidationEvent) error {
+	rdb := GetClient()
+	if !IsAvailable() || rdb == nil {
+		return nil
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	tCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if err := rdb.Publish(tCtx, AuthInvalidationChannel, payload).Err(); err != nil {
+		MarkUnavailable()
+		return err
+	}
+	return nil
 }
 
 // CacheJWT stores token metadata in Redis with the token's remaining TTL.
@@ -186,7 +242,7 @@ func GetCachedJWT(ctx context.Context, tokenStr string) (*CachedJWT, error) {
 	return &data, nil
 }
 
-// DeleteCachedJWT removes a JWT token entry from Redis on logout.
+// DeleteCachedJWT removes a JWT token entry from Redis on logout and broadcasts L1 cache invalidation.
 func DeleteCachedJWT(ctx context.Context, tokenStr string) error {
 	rdb := GetClient()
 	if !IsAvailable() {
@@ -202,10 +258,15 @@ func DeleteCachedJWT(ctx context.Context, tokenStr string) error {
 		MarkUnavailable()
 		return err
 	}
+	_ = PublishAuthInvalidation(ctx, AuthInvalidationEvent{
+		Type:      AuthInvalidationTypeToken,
+		TokenHash: HashToken(tokenStr),
+	})
 	return nil
 }
 
-// InvalidateUserJWT deletes all cached JWT metadata in Redis associated with the given userID.
+// InvalidateUserJWT deletes all cached JWT metadata and user permissions in Redis associated with the given userID,
+// and broadcasts a distributed L1 cache invalidation event.
 func InvalidateUserJWT(ctx context.Context, userID uint) error {
 	rdb := GetClient()
 	if !IsAvailable() {
@@ -216,6 +277,8 @@ func InvalidateUserJWT(ctx context.Context, userID uint) error {
 	}
 	tCtx, cancel := context.WithTimeout(ctx, 1*time.Second)
 	defer cancel()
+
+	_ = rdb.Del(tCtx, fmt.Sprintf("user:perms:%d", userID)).Err()
 
 	var cursor uint64
 	for {
@@ -238,6 +301,11 @@ func InvalidateUserJWT(ctx context.Context, userID uint) error {
 			break
 		}
 	}
+
+	_ = PublishAuthInvalidation(ctx, AuthInvalidationEvent{
+		Type:   AuthInvalidationTypeUser,
+		UserID: userID,
+	})
 	return nil
 }
 

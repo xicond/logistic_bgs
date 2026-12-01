@@ -94,7 +94,8 @@
 
       <!-- Action Toolbar -->
       <div class="action-toolbar">
-        <el-button v-if="canCreate('quotation')" type="primary" class="add-btn" :disabled="!isOnline" tabindex="8" @click="openCreateDialog">
+        <el-button v-if="canCreate('quotation')" type="primary" class="add-btn" :disabled="!isOnline" tabindex="8"
+          @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New Quotation
@@ -107,7 +108,8 @@
           </el-icon>&nbsp;Import PDF
         </el-button>
         -->
-        <el-button v-if="canImportQuotation" type="warning" plain :disabled="!isOnline" tabindex="10" @click="openImportExcelDialog">
+        <el-button v-if="canImportQuotation" type="warning" plain :disabled="!isOnline" tabindex="10"
+          @click="openImportExcelDialog">
           <el-icon>
             <UploadFilled />
           </el-icon>&nbsp;Import Excel
@@ -224,7 +226,8 @@
 
               <el-tooltip content="Export to Excel" placement="top">
                 <el-button size="small" type="success" plain circle
-                  :loading="exportingId === (row.quotation_id || row.id)" :disabled="!isOnline" @click="handleExportExcel(row)">
+                  :loading="exportingId === (row.quotation_id || row.id)" :disabled="!isOnline"
+                  @click="handleExportExcel(row)">
                   <el-icon>
                     <Download />
                   </el-icon>
@@ -259,7 +262,8 @@
                 :content="!isQuotationAdmin && !canDeleteStatus(row.status) ? 'Hanya quotation berstatus Draft yang dapat dihapus' : 'Delete Quotation'"
                 placement="top">
                 <el-button size="small" type="danger" plain circle
-                  :disabled="(!isQuotationAdmin && !canDeleteStatus(row.status)) || !isOnline" @click="confirmDelete(row)">
+                  :disabled="(!isQuotationAdmin && !canDeleteStatus(row.status)) || !isOnline"
+                  @click="confirmDelete(row)">
                   <el-icon>
                     <Delete />
                   </el-icon>
@@ -320,7 +324,7 @@
                   <BrandLogo :size="44" :adaptive="false" color="#1e3a8a" :glow="false" class="doc-logo" />
                   <div class="brand-badge-box">
                     <span class="brinks-logo-text">BRINKS</span>
-                    <span class="sub-brand">Secure Logistics. Worldwide.</span>
+                    <span class="sub-brand">Secure Logistics Worldwide.</span>
                   </div>
                 </div>
                 <div class="doc-title-block">
@@ -390,7 +394,7 @@
                       VICE VERSA
                     </el-tag>
                     <span v-if="route.carrier_code" class="route-carrier-pill font-mono">Carrier: {{ route.carrier_code
-                      }}</span>
+                    }}</span>
                   </div>
 
                   <table class="doc-price-table">
@@ -631,7 +635,8 @@
                 <el-button @click="collapseAllRoutes">Collapse All</el-button>
               </template>
             </el-button-group>
-            <el-button v-if="canAddDeleteRouteAndPricing" type="success" size="small" plain :disabled="!isOnline" @click="addRoute">
+            <el-button v-if="canAddDeleteRouteAndPricing" type="success" size="small" plain :disabled="!isOnline"
+              @click="addRoute">
               <el-icon>
                 <Plus />
               </el-icon> Add Route
@@ -755,8 +760,8 @@
                     {{ (r.pricing_items || []).length }} item{{ (r.pricing_items || []).length === 1 ? '' : 's' }}
                   </el-tag>
                 </div>
-                <el-button v-if="canAddDeleteRouteAndPricing" type="primary" size="small" plain
-                  :disabled="!isOnline" @click="addPricingItem(getRouteIndex(r))">
+                <el-button v-if="canAddDeleteRouteAndPricing" type="primary" size="small" plain :disabled="!isOnline"
+                  @click="addPricingItem(getRouteIndex(r))">
                   <el-icon>
                     <Plus />
                   </el-icon> Add Pricing Item

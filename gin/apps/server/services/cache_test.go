@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -73,6 +74,34 @@ func TestActivityCountCache(t *testing.T) {
 
 	_, found = getCachedActivityCount(key)
 	assert.False(t, found)
+}
+
+func TestActivityCountCache_BoundedRistrettoFallback(t *testing.T) {
+	c := getActivityCountRistrettoCache()
+	assert.NotNil(t, c)
+
+	InvalidateActivityCountCache()
+	defer InvalidateActivityCountCache()
+
+	// Insert more than MaxCost (1,000) entries to verify bounded eviction
+	for i := 0; i < 1200; i++ {
+		setCachedActivityCount(fmt.Sprintf("count:bounded:%d", i), int64(i))
+	}
+
+	// Count how many keys remain in local Ristretto fallback
+	present := 0
+	for i := 0; i < 1200; i++ {
+		if _, found := c.Get(fmt.Sprintf("count:bounded:%d", i)); found {
+			present++
+		}
+	}
+	assert.LessOrEqual(t, present, 1000)
+
+	InvalidateActivityCountCache()
+	for i := 0; i < 1200; i++ {
+		_, found := c.Get(fmt.Sprintf("count:bounded:%d", i))
+		assert.False(t, found)
+	}
 }
 
 func TestGetCachedClients_And_Invalidate(t *testing.T) {

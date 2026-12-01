@@ -5,20 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/jwt"
 	v1 "logistic_bgs/pkg/proto/v1"
 
+	"github.com/dgraph-io/ristretto"
 	"github.com/redis/go-redis/v9"
 )
-
-type cachedPerms struct {
-	permissions []string
-	cachedAt    time.Time
-}
 
 // AuthGRPCServer implements the v1.AuthServiceServer interface for ultra-low latency
 // token verification across microservices and workspaces.
@@ -27,7 +22,7 @@ type AuthGRPCServer struct {
 	dbInstance *database.DBInstance
 	jwtService *jwt.JWTService
 	rdb        *redis.Client
-	permCache  sync.Map
+	permCache  *ristretto.Cache
 }
 
 // NewAuthGRPCServer instantiates a new AuthGRPCServer with database, JWT, and optional Redis caching.
@@ -44,10 +39,16 @@ func NewAuthGRPCServer(
 	jwtService *jwt.JWTService,
 	rdb *redis.Client,
 ) *AuthGRPCServer {
+	pCache, _ := ristretto.NewCache(&ristretto.Config{
+		NumCounters: 50000,
+		MaxCost:     10000,
+		BufferItems: 64,
+	})
 	return &AuthGRPCServer{
 		dbInstance: dbInstance,
 		jwtService: jwtService,
 		rdb:        rdb,
+		permCache:  pCache,
 	}
 }
 
@@ -100,6 +101,26 @@ func (s *AuthGRPCServer) Validate(ctx context.Context, req *v1.ValidateRequest) 
 		}, nil
 	}
 
+	if s.dbInstance != nil && claims.UserID > 0 {
+		isActive, dbErr := s.dbInstance.CheckUserActiveAndNotDeleted(ctx, claims.UserID)
+		if dbErr == nil && !isActive {
+			if s.permCache != nil {
+				s.permCache.Del(uint64(claims.UserID))
+			}
+			return &v1.ValidateResponse{
+				Valid:       false,
+				UserId:      0,
+				Permissions: []string{},
+				ExpiresIn:   0,
+				Errors: map[string]*v1.ErrorList{
+					"access_token": {
+						Errors: []string{"account deactivated or deleted"},
+					},
+				},
+			}, nil
+		}
+	}
+
 	var expiresIn int64
 	if claims.ExpiresAt != nil {
 		diff := time.Until(claims.ExpiresAt.Time)
@@ -119,7 +140,7 @@ func (s *AuthGRPCServer) Validate(ctx context.Context, req *v1.ValidateRequest) 
 	}, nil
 }
 
-// getUserPermissions retrieves user permissions with two-tier caching (L1 sync.Map, L2 Redis)
+// getUserPermissions retrieves user permissions with two-tier caching (L1 bounded Ristretto, L2 Redis)
 // falling back to database query for optimal sub-millisecond throughput.
 //
 // Params:
@@ -129,11 +150,12 @@ func (s *AuthGRPCServer) Validate(ctx context.Context, req *v1.ValidateRequest) 
 // Returns:
 //   - []string: slice of distinct permission slug strings (guaranteed non-nil).
 func (s *AuthGRPCServer) getUserPermissions(ctx context.Context, userID uint) []string {
-	// Tier 1: In-memory L1 cache (valid for 1 minute)
-	if val, ok := s.permCache.Load(userID); ok {
-		if cp, ok := val.(cachedPerms); ok {
-			if time.Since(cp.cachedAt) < 1*time.Minute {
-				return cp.permissions
+	cacheID := uint64(userID)
+	// Tier 1: Bounded in-memory L1 Ristretto cache (valid for 1 minute)
+	if s.permCache != nil {
+		if val, ok := s.permCache.Get(cacheID); ok {
+			if perms, ok := val.([]string); ok {
+				return perms
 			}
 		}
 	}
@@ -144,7 +166,9 @@ func (s *AuthGRPCServer) getUserPermissions(ctx context.Context, userID uint) []
 		if val, err := s.rdb.Get(ctx, cacheKey).Result(); err == nil && val != "" {
 			var perms []string
 			if err := json.Unmarshal([]byte(val), &perms); err == nil && perms != nil {
-				s.permCache.Store(userID, cachedPerms{permissions: perms, cachedAt: time.Now()})
+				if s.permCache != nil {
+					s.permCache.SetWithTTL(cacheID, perms, 1, 1*time.Minute)
+				}
 				return perms
 			}
 		}
@@ -163,8 +187,10 @@ func (s *AuthGRPCServer) getUserPermissions(ctx context.Context, userID uint) []
 		perms = make([]string, 0)
 	}
 
-	// Store in L1 and L2 caches
-	s.permCache.Store(userID, cachedPerms{permissions: perms, cachedAt: time.Now()})
+	// Store in bounded L1 and L2 caches
+	if s.permCache != nil {
+		s.permCache.SetWithTTL(cacheID, perms, 1, 1*time.Minute)
+	}
 	if s.rdb != nil {
 		if bytes, err := json.Marshal(perms); err == nil {
 			_ = s.rdb.Set(ctx, cacheKey, bytes, 5*time.Minute).Err()

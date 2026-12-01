@@ -381,3 +381,63 @@ func TestExchangeRateService_PrefetchRates_JISDOR_MultiCurrency(t *testing.T) {
 		t.Logf("Found %s = %f", curr, rate.Rate)
 	}
 }
+
+func TestExchangeRateService_DedupAndBoundedHistory(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewExchangeRateService(dbInstance)
+	ctx := context.Background()
+
+	type cacheStatsProvider interface {
+		CacheStats() (rateCount, historySeries, totalHistoryEntries int)
+	}
+	statsSvc, ok := svc.(cacheStatsProvider)
+	require.True(t, ok, "exchangeRateServiceImpl should expose CacheStats()")
+
+	baseDate := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	rates := make([]models.ExchangeRate, 0, 150)
+	for i := 0; i < 150; i++ {
+		d := baseDate.AddDate(0, 0, i)
+		rates = append(rates, models.ExchangeRate{
+			KursType:     models.KursJisdor,
+			CurrencyCode: "USD",
+			DateValidity: d,
+			Rate:         16000.0 + float64(i),
+		})
+	}
+	require.NoError(t, svc.SaveRates(ctx, rates))
+
+	// Add a KMK series on the same currency to ensure kursType namespaces remain separate
+	kmkDate := baseDate.AddDate(0, 0, 10)
+	require.NoError(t, svc.SaveRates(ctx, []models.ExchangeRate{
+		{
+			KursType:     models.KursKMK,
+			CurrencyCode: "USD",
+			DateValidity: kmkDate,
+			Rate:         15900.0,
+		},
+	}))
+
+	// Repeatedly call PreloadBatch with an overlapping window — must deduplicate without appending duplicates
+	minDate := baseDate
+	maxDate := baseDate.AddDate(0, 0, 149)
+	for i := 0; i < 5; i++ {
+		svc.PreloadBatch(ctx, models.KursJisdor, &minDate, &maxDate)
+		svc.PreloadBatch(ctx, models.KursKMK, &minDate, &maxDate)
+	}
+
+	rateCount, historySeries, totalHistoryEntries := statsSvc.CacheStats()
+	require.Equal(t, 151, rateCount, "exact rate entries should be deduplicated across repeated PreloadBatch calls")
+	require.Equal(t, 2, historySeries, "KMK and JISDOR USD histories should be stored as separate series")
+	// 120 max capped JISDOR USD + 1 KMK USD = 121 total history entries
+	require.Equal(t, 121, totalHistoryEntries, "history entries should be deduplicated and capped at 120 per series")
+
+	// Latest date lookup must return the latest saved JISDOR rate while KMK matches KMK rate
+	latestDate := baseDate.AddDate(0, 0, 149)
+	gotJisdor, err := svc.GetRate(ctx, models.KursJisdor, "USD", &latestDate)
+	require.NoError(t, err)
+	require.InDelta(t, 16149.0, gotJisdor.Rate, 0.001)
+
+	gotKMK, err := svc.GetRate(ctx, models.KursKMK, "USD", &kmkDate)
+	require.NoError(t, err)
+	require.InDelta(t, 15900.0, gotKMK.Rate, 0.001)
+}

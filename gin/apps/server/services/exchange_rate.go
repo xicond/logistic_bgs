@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,15 @@ type ExchangeRateService interface {
 	SaveRates(ctx context.Context, rates []models.ExchangeRate) error
 }
 
+const (
+	// maxRatesMapSize bounds the in-memory exact-date lookup map to prevent unbounded heap growth.
+	maxRatesMapSize = 2000
+	// maxHistoryPerSeries caps retained historical dates per (kursType, currency) series.
+	maxHistoryPerSeries = 120
+	// maxHistorySeries caps distinct (kursType, currency) history series held in RAM.
+	maxHistorySeries = 64
+)
+
 type dateRate struct {
 	date time.Time
 	rate float64
@@ -48,6 +58,89 @@ type exchangeRateServiceImpl struct {
 	cache   *ristretto.Cache
 	rates   map[string]float64
 	history map[string][]dateRate
+}
+
+// normalizeRateDate normalizes a timestamp to midnight UTC on its calendar date for consistent deduplication.
+//
+// Params:
+//   - t: time.Time source timestamp.
+//
+// Returns:
+//   - time.Time: UTC midnight timestamp.
+func normalizeRateDate(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// rateHistoryKey builds the composite map key separating history timelines by kursType and normalized currency.
+func rateHistoryKey(kurs models.KursType, curr string) string {
+	return fmt.Sprintf("%s:%s", kurs, curr)
+}
+
+// upsertRateLocked inserts or updates a rate in the bounded exact-match scratch map.
+// Caller must hold s.cacheMu write lock.
+//
+// Params:
+//   - key: string composite cache key formatted as kurs:currency:YYYY-MM-DD.
+//   - rate: float64 exchange rate value.
+func (s *exchangeRateServiceImpl) upsertRateLocked(key string, rate float64) {
+	if _, exists := s.rates[key]; !exists && len(s.rates) >= maxRatesMapSize {
+		clear(s.rates)
+	}
+	s.rates[key] = rate
+}
+
+// upsertHistoryLocked deduplicates by normalized date and bounds chronological rate history per (kursType, currency).
+// Caller must hold s.cacheMu write lock.
+//
+// Params:
+//   - kurs: models.KursType normalized kurs type (kmk or jisdor).
+//   - curr: string normalized ISO currency code.
+//   - dt: time.Time rate validity timestamp.
+//   - rate: float64 exchange rate value.
+func (s *exchangeRateServiceImpl) upsertHistoryLocked(kurs models.KursType, curr string, dt time.Time, rate float64) {
+	hKey := rateHistoryKey(kurs, curr)
+	if _, exists := s.history[hKey]; !exists && len(s.history) >= maxHistorySeries {
+		clear(s.history)
+	}
+
+	normDate := normalizeRateDate(dt)
+	list := s.history[hKey]
+	for i := len(list) - 1; i >= 0; i-- {
+		if isSameDate(list[i].date, normDate) {
+			list[i].rate = rate
+			return
+		}
+	}
+
+	list = append(list, dateRate{
+		date: normDate,
+		rate: rate,
+	})
+	if len(list) > 1 && list[len(list)-1].date.Before(list[len(list)-2].date) {
+		sort.Slice(list, func(i, j int) bool {
+			return list[i].date.Before(list[j].date)
+		})
+	}
+	if len(list) > maxHistoryPerSeries {
+		trimmed := make([]dateRate, maxHistoryPerSeries)
+		copy(trimmed, list[len(list)-maxHistoryPerSeries:])
+		list = trimmed
+	}
+	s.history[hKey] = list
+}
+
+// CacheStats returns the current entry counts in the exact-rate map, history map series,
+// and total retained history points for observability and testing.
+func (s *exchangeRateServiceImpl) CacheStats() (rateCount, historySeries, totalHistoryEntries int) {
+	s.cacheMu.RLock()
+	defer s.cacheMu.RUnlock()
+
+	rateCount = len(s.rates)
+	historySeries = len(s.history)
+	for _, entries := range s.history {
+		totalHistoryEntries += len(entries)
+	}
+	return rateCount, historySeries, totalHistoryEntries
 }
 
 // NewExchangeRateService creates a new instance of ExchangeRateService.
@@ -100,8 +193,6 @@ func (s *exchangeRateServiceImpl) PreloadBatch(ctx context.Context, kurs models.
 	}
 
 	s.cacheMu.Lock()
-	defer s.cacheMu.Unlock()
-
 	for _, r := range loadedRates {
 		curr := strings.ToUpper(strings.TrimSpace(r.CurrencyCode))
 		if curr == "CNH" || curr == "CHY" {
@@ -109,15 +200,17 @@ func (s *exchangeRateServiceImpl) PreloadBatch(ctx context.Context, kurs models.
 		}
 		dateStr := r.DateValidity.Format("2006-01-02")
 		key := fmt.Sprintf("%s:%s:%s", kursClean, curr, dateStr)
-		s.rates[key] = r.Rate
+		s.upsertRateLocked(key, r.Rate)
 		if s.cache != nil {
 			s.cache.SetWithTTL(key, r.Rate, 1, 48*time.Hour)
 		}
 
-		s.history[curr] = append(s.history[curr], dateRate{
-			date: r.DateValidity,
-			rate: r.Rate,
-		})
+		s.upsertHistoryLocked(kursClean, curr, r.DateValidity, r.Rate)
+	}
+	s.cacheMu.Unlock()
+
+	if s.cache != nil {
+		s.cache.Wait()
 	}
 }
 
@@ -179,7 +272,7 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 		normVal := normalizeRate(val)
 		if normVal != val {
 			s.cacheMu.Lock()
-			s.rates[key] = normVal
+			s.upsertRateLocked(key, normVal)
 			s.cacheMu.Unlock()
 		}
 		if s.cache != nil {
@@ -193,9 +286,9 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 		}, nil
 	}
 
-	// 2. Search in preloaded history
+	// 2. Search in preloaded history (scoped strictly by kursType + currency)
 	s.cacheMu.RLock()
-	historyList, hasHistory := s.history[currClean]
+	historyList, hasHistory := s.history[rateHistoryKey(kursClean, currClean)]
 	var bestRate float64
 	var bestDate time.Time
 	if hasHistory && len(historyList) > 0 {
@@ -226,8 +319,11 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 	if bestRate > 0 {
 		normBestRate := normalizeRate(bestRate)
 		s.cacheMu.Lock()
-		s.rates[key] = normBestRate
+		s.upsertRateLocked(key, normBestRate)
 		s.cacheMu.Unlock()
+		if s.cache != nil {
+			s.cache.SetWithTTL(key, normBestRate, 1, 48*time.Hour)
+		}
 		return &models.ExchangeRate{
 			KursType:     kursType,
 			CurrencyCode: currClean,
@@ -269,7 +365,7 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 		exRate.CurrencyCode = currClean
 		exRate.Rate = normalizeRate(exRate.Rate)
 		s.cacheMu.Lock()
-		s.rates[key] = exRate.Rate
+		s.upsertRateLocked(key, exRate.Rate)
 		s.cacheMu.Unlock()
 		if s.cache != nil {
 			s.cache.SetWithTTL(key, exRate.Rate, 1, 48*time.Hour)
@@ -281,7 +377,7 @@ func (s *exchangeRateServiceImpl) GetRate(ctx context.Context, kursType models.K
 	if kursClean == models.KursKMK {
 		if biRate, errBI := s.GetRate(ctx, models.KursJisdor, currClean, targetDate); errBI == nil && biRate != nil && biRate.Rate > 0 {
 			s.cacheMu.Lock()
-			s.rates[key] = biRate.Rate
+			s.upsertRateLocked(key, biRate.Rate)
 			s.cacheMu.Unlock()
 			if s.cache != nil {
 				s.cache.SetWithTTL(key, biRate.Rate, 1, 48*time.Hour)
@@ -822,15 +918,15 @@ func (s *exchangeRateServiceImpl) SaveRates(ctx context.Context, rates []models.
 
 		s.cacheMu.Lock()
 		key := fmt.Sprintf("%s:%s:%s", kursClean, currClean, startOfDay.Format("2006-01-02"))
-		s.rates[key] = rate.Rate
-		s.history[currClean] = append(s.history[currClean], dateRate{
-			date: startOfDay,
-			rate: rate.Rate,
-		})
+		s.upsertRateLocked(key, rate.Rate)
+		s.upsertHistoryLocked(kursClean, currClean, startOfDay, rate.Rate)
 		s.cacheMu.Unlock()
 		if s.cache != nil {
 			s.cache.SetWithTTL(key, rate.Rate, 1, 48*time.Hour)
 		}
+	}
+	if s.cache != nil && len(rates) > 0 {
+		s.cache.Wait()
 	}
 	return nil
 }

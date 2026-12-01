@@ -495,10 +495,15 @@ services:
       QUOTATIONS_VUS: ${QUOTATIONS_VUS:-500}
       PROFORMA_VUS: ${PROFORMA_VUS:-20}
       TEST_DURATION: ${TEST_DURATION:-30s}
+      RAMP_UP: ${RAMP_UP:-10s}
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-15s}
+      GRACEFUL_STOP: ${GRACEFUL_STOP:-10s}
+      BATCH_PER_HOST: ${BATCH_PER_HOST:-10}
       SCENARIO: ${SCENARIO:-all}
       RUN_PARALLEL: ${RUN_PARALLEL:-false}
       EXPORT_EXCEL_PER_VU: ${EXPORT_EXCEL_PER_VU:-false}
       EXCLUDE_EXCEL: ${EXCLUDE_EXCEL:-true}
+      USER_AGENT: ${USER_AGENT:-Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36}
     volumes:
       - ./vue:/vue:ro
     command: [ "run", "/vue/pentest.js" ]

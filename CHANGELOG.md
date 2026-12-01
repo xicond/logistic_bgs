@@ -2,6 +2,82 @@
 
 ## \[Done\]
 
+- Non-Blocking Hit-and-Run Coroutine for `AutoExpireQuotations` (`gin/apps/server/services/quotation.go`, `gin/apps/server/services/proforma.go`, `gin/apps/server/services/quotation_test.go`):
+  - Added `AutoExpireQuotationsAsync(db *gorm.DB)` and `(s *quotationServiceImpl) AutoExpireAsync()` guarded by per-DB `atomic.Bool` in-flight lock and a 10-second cooldown (`autoExpireAsyncCooldown`) with a 5-second background context timeout so high-concurrency `GET` paths (`List`, `GetByID`, `GetByQuotationNo`, `ListByClient`, and `proforma.resolveQuotationsAndCurrency`) never block or contend on PostgreSQL `UPDATE` row locks.
+  - Added in-memory `applyEffectiveExpiredStatus` normalization on loaded quotation records so read responses immediately reflect `Expired` status even while the async DB sweep runs in the background.
+  - Added `TestQuotationService_AutoExpireAsync` and verified `go vet ./services`, `TestQuotationService_LazyAutoExpire`, `TestQuotationService_AutoExpireAsync`, and all `TestProformaService_*` tests pass in `dhi.io/golang:1.27.4`.
+
+- Load-Balance Swarm Replicas via HAProxy `server-template` & `balance leastconn` (`production/gateway/haproxy.cfg`, `production/docker-stack.gateway.yml`, `vue/haproxy.dev.cfg`, `vue/haproxy.prod.cfg`, `vue/nginx.dev.conf`, `vue/nginx.prod.conf`):
+  - Replaced single static `server` lines and removed `option prefer-last-server` in `be_grpc_{blue,green}`, `be_auth_fast_{blue,green}`, `be_auth_{blue,green}`, and `be_server_{blue,green}` with `balance leastconn` and `server-template` (`1-4` for auth/grpc, `1-6` for server) using `resolvers docker`.
+  - Bumped Swarm config to `gateway_haproxy_cfg_v23` in `production/docker-stack.gateway.yml`, validated via `haproxy:3.1-alpine -c`, and deployed to both **staging** (`bgs_gateway_gateway`, port `8085`) and **production** (`bgs_prod_gateway_gateway`, port `8080`).
+  - Verified concurrent `/api/v1/proforma/generate` requests on staging split evenly across `be_server_blue/server_blue1` and `be_server_blue/server_blue2` with `200 OK`.
+  - Synced `balance leastconn` + `server-template` (`be_grpc`, `be_auth_fast`, `be_auth`, `be_api`) to `vue/haproxy.dev.cfg` and `vue/haproxy.prod.cfg` (validated with `haproxy:3.1-alpine -c`).
+  - Synced upstream timeouts (`proxy_connect_timeout 3s`, `proxy_send_timeout 60s`, `proxy_read_timeout 60s`), `proxy_next_upstream` failover retries (`error timeout http_502 http_503 http_504`), and moved `log_format main_xff` to `http` context in `vue/nginx.dev.conf` and `vue/nginx.prod.conf` (validated with `nginx:alpine nginx -t`).
+
+- Harden k6 Load/Pentest Connection Ramp-up, Timeouts & Explicit `BASE_URL` Handling (`vue/pentest.js`, `docker-compose.yml`):
+  - Replaced instantaneous `constant-vus` burst with configurable `ramping-vus` (`RAMP_UP`, default `10s`) and dynamic sequential `startTime` scheduling to avoid millisecond-0 TCP SYN bursts causing `dial: i/o timeout`.
+  - Added explicit `REQUEST_TIMEOUT` (default `15s`), `GRACEFUL_STOP` (default `10s`), and `BATCH_PER_HOST` (`batchPerHost`, default `10`) across HTTP requests and batches so k6 does not hang waiting on stalled connections.
+  - Updated `resolveBaseUrl()` to use explicitly provided `BASE_URL` directly without probing/falling back to internal container gateways.
+
+- Add Valid Browser `User-Agent` Support to k6 Load/Pentest Runner (`vue/pentest.js`, `docker-compose.yml`):
+  - Added configurable `USER_AGENT` env variable (defaulting to a standard Chrome macOS `User-Agent` string) and set `options.userAgent` in `vue/pentest.js`.
+  - Included the `User-Agent` header explicitly across `probeGatewayUrl`, `setup()` login, and `getAuthHeaders()` for all API requests and batches.
+  - Exposed `USER_AGENT` in `docker-compose.yml` under the `pentest` service environment.
+
+- Build, Push & Deploy `auth`, `auth-fasthttp`, and `server` (`0.0.0.1`) with Memory & Regexp Hardening to Staging & Production:
+  - Built and pushed `10.228.72.4:5000/brinks/auth:0.0.0.1`, `10.228.72.4:5000/brinks/auth-fasthttp:0.0.0.1`, and `10.228.72.4:5000/brinks/server:0.0.0.1` via `desktop-linux` (`production/deploy.sh`).
+  - Deployed to **staging** (`bgs_blue_auth` 1/1 with `GOMEMLIMIT=96MiB`, `bgs_blue_auth-fasthttp` 2/2, `bgs_blue_server` 2/2) and verified `http://10.228.73.54:8085/api/ping` returns `{"message":"pong"}`.
+  - Deployed to **production** (`bgs_prod_blue_auth` 1/1 with `GOMEMLIMIT=96MiB`, `bgs_prod_blue_auth-fasthttp` 2/2, `bgs_prod_blue_server` 2/2) and verified `http://10.228.73.54:8080/api/ping` returns `{"message":"pong"}`.
+
+- Precompile & Cache Location/Company Regex Rules in `gin/apps/server/services/activity.go`:
+  - Replaced repeated per-iteration `regexp.MustCompile` calls in `ExtractCityAndAddress` (`knownRouteCities`, `districtCityMap`, comma/dash/digit/postal splitters) and `normalizeCompanyName` with package-level precompiled patterns and cached sorted rules (`cachedKnownRouteCityRules`, `cachedDistrictCityRules`).
+  - Added `FastDistrictRule` and `ResolveCityFast` using a cheap case-insensitive `strings.Contains` prefilter before running the precompiled word-boundary regex, deduplicating and sorting rules descending by key length for deterministic greedy matching.
+  - Added `TestResolveCityFastAndDistrictMapping` and `BenchmarkExtractCityAndAddress` in `gin/apps/server/services/activity_test.go`.
+
+- Gin Memory Hardening & Bounded Caches (`exchange_rate.go`, `database.go`, `auth_client.go`, `auth_grpc.go`, `redis.go`, `router.go`, `docker-stack.blue.yml`, `docker-stack.green.yml`):
+  - **Exchange Rate Deduplication & Bounding (`gin/apps/server/services/exchange_rate.go`)**: Separated `s.history` by `kursType:currency`, deduplicated entries in-place by normalized UTC calendar date, sorted chronologically, capped retained history at 120 dates per series (64 series max), bounded `s.rates` to 2,000 entries, and flushed `s.cache.Wait()` after batch preload/save; verified via `TestExchangeRateService_DedupAndBoundedHistory`.
+  - **Safe Bounded GORM Prepared Statement Cache (`gin/pkg/database/database.go`)**: Configured `PrepareStmtMaxSize: 500` and `PrepareStmtTTL: 15 * time.Minute` on `gorm.Config` (relying on GORM's native `stmt_store` LRU + TTL eviction with safe goroutine `Close()` synchronization rather than direct Ristretto caching).
+  - **Bounded Ristretto Auth Cache & Logout / Deleted User Invalidation (`gin/apps/server/services/auth_client.go`, `gin/pkg/redis/redis.go`, `gin/apps/auth/handlers/auth.go`, `gin/apps/auth/services/auth_grpc.go`)**: Replaced `CachedAuthServiceClient.l1Cache sync.Map` and `AuthGRPCServer.permCache sync.Map` with bounded `ristretto.Cache` instances (`MaxCost: 10000`), keyed token entries by SHA-256 hash (`redis.HashToken`), added bounded `revokedTokenCache` / `userInvalidCache` plus Redis Pub/Sub channel `auth:cache:invalidate` (`PublishAuthInvalidation`), updated `DeleteCachedJWT` (logout), `InvalidateUserJWT`, and `DeleteAccount` to revoke refresh tokens and broadcast invalidation, and enforced `CheckUserActiveAndNotDeleted` inside `AuthGRPCServer.Validate`; verified via `TestCachedAuthServiceClient_RistrettoAndInvalidation` and `TestAuthGRPCServer_Validate`.
+  - **Quotation Update Body Limit (`gin/apps/server/router.go`, `gin/e2e/router.go`)**: Wrapped `PATCH /:id` and `PUT /:id` (`quotationHandler.Update`) with `middleware.LimitBody(1<<20)` to bound `io.ReadAll(c.Request.Body)`; verified via `TestQuotationUpdate_LimitBody_1MB`.
+  - **Auth `GOMEMLIMIT` Alignment (`production/docker-stack.blue.yml`, `production/docker-stack.green.yml`)**: Changed `auth` service environment from `GOMEMLIMIT: ${GOMEMLIMIT:-512MiB}` to `GOMEMLIMIT: ${GOMEMLIMIT_AUTH:-96MiB}` to fit inside its `128M` container memory limit while keeping `server` (`1024M` limit) at `${GOMEMLIMIT:-512MiB}`.
+
+- Build, Push & Deploy `auth`, `auth-fasthttp`, and `server` (`0.0.0.1`) to Staging & Production (`production/deploy.sh`):
+  - Verified `TestActivityCountCache` and `TestActivityCountCache_BoundedRistrettoFallback` unit tests pass (`PASS`).
+  - Built and pushed `10.228.72.4:5000/brinks/auth:0.0.0.1`, `10.228.72.4:5000/brinks/auth-fasthttp:0.0.0.1`, and `10.228.72.4:5000/brinks/server:0.0.0.1` via `desktop-linux`.
+  - Deployed to **staging** (`bgs_blue_auth` 1/1, `bgs_blue_auth-fasthttp` 2/2, `bgs_blue_server` 2/2) and verified `http://10.228.73.54:8085/api/ping` returns `200 OK` (`{"message":"pong"}`).
+  - Deployed to **production** (`bgs_prod_blue_auth` 1/1, `bgs_prod_blue_auth-fasthttp` 2/2, `bgs_prod_blue_server` 2/2) and verified `http://10.228.73.54:8080/api/ping` returns `200 OK` (`{"message":"pong"}`).
+
+- Replace `activityCountCache` Local Map with Bounded Ristretto Fallback (`gin/apps/server/services/cache.go`, `gin/apps/server/services/cache_test.go`):
+  - Removed double-write to local memory in `setCachedActivityCount` when Redis succeeds; local fallback is now written only when Redis is unavailable or returns an error.
+  - Updated `getCachedActivityCount` to return a cache miss immediately on `redis.Nil` when Redis is healthy instead of falling back to stale local memory, and to call `markRedisDown()` on Redis transport errors.
+  - Replaced unbounded `map[string]activityCountCacheItem` with a bounded `ristretto.Cache` (`NumCounters: 10000`, `MaxCost: 1000`, `BufferItems: 64`, 90s TTL) for automatic W-TinyLFU eviction and TTL expiration.
+  - Kept `InvalidateActivityCountCache()` clearing both Redis `activity_count:*` keys and the local Ristretto fallback (`c.Clear()`), and added `TestActivityCountCache_BoundedRistrettoFallback`.
+
+- Fix Multi-Page Printing & Pagination Clipping for Long Invoices (`vue/src/components/InvoiceManagement.vue`):
+  - Moved `@media print` rules from `<style scoped>` to a dedicated global unscoped `<style>` block, resolving Vue SFC attribute scoping (`[data-v-*]`) which previously prevented print rules from matching teleported elements (`.el-overlay`, `.el-dialog`) and root tags (`html`, `body`, `#app`).
+  - Overrode `.el-popup-parent--hidden { overflow: hidden }` and `main.css` body restrictions during print via `html, body, body.el-popup-parent--hidden { overflow: visible !important; height: auto !important; }`, re-enabling browser paged-media fragmentation.
+  - Set `#app { display: none !important; }` in print mode to completely hide background dashboard content and prevent phantom spacing or layout push.
+  - Fully unconstrained `.el-overlay`, `.el-overlay-dialog`, `.el-dialog`, `.document-viewport`, `.document-scale-sizer`, and `.document-scale-wrapper` with `position: static !important; overflow: visible !important; height: auto !important; transform: none !important;` so that multi-page tables (such as 400+ instruction details) flow sequentially across all pages.
+  - Attached `window.addEventListener('beforeprint', resetPrintScroll)` to reset scroll offsets even when triggered via browser keyboard shortcuts (`Ctrl+P` / `Cmd+P`).
+
+- Fix Print to PDF Clipping & Header Pagination in Invoice Management (`vue/src/components/InvoiceManagement.vue`):
+  - Solved print pagination cut-off where the invoice header and upper table rows were clipped off when printing in landscape mode.
+  - Eliminated `position: absolute; top: 0; left: 0;` on `.printable-area` inside `@media print` which broke browser multi-page fragmentation and caused documents to be clipped to the dialog's scrolled position.
+  - Reset modal dialog hierarchies (`.el-overlay`, `.el-overlay-dialog`, `.el-dialog`, `.document-viewport`, etc.) to `position: static !important; overflow: visible !important; height: auto !important;` during print so the browser naturally paginates from the top of the invoice document.
+  - Enforced `display: table-header-group !important;` on table `thead` so table headers automatically repeat on subsequent pages, and `display: table-row-group !important;` on `tfoot` so summary totals render once at the end of the table.
+  - Added programmatic scroll reset (`scrollTop = 0`) across dialog and viewport containers in `handlePrint()` before invoking `window.print()`.
+
+- Fix Center Alignment for Table Headers in Invoice Document Preview (`vue/src/components/InvoiceManagement.vue`):
+  - Corrected table header alignment in `.doc-print-table.proforma-table th` and `.document-container .super-header-row th`, `.sub-header-row th`, `.sub-header-subrow th`, `.th-vat-group`, `.th-activity-group`, and `.th-total-group` to `text-align: center !important; vertical-align: middle !important;`.
+  - Replaced legacy `.doc-print-table th { text-align: left }` rule which previously caused super headers (`INVOICE (VAT 1,1%)`, `INVOICE (VAT 11%)`, `INVOICE (Non VAT)`, `TOTAL`) and column headers to align to the left in Document View / PDF preview.
+  - Ensured consistent center alignment across matrix drawer table, document preview, and `@media print`.
+
+- Synchronize Valas Badge & Bank Notes Display Logic in `InvoiceManagement.vue` with `ProformaInvoice.vue`:
+  - Updated `shouldShowValasBadge` in `vue/src/components/InvoiceManagement.vue` to strictly check `isBankNotes(row)` before displaying the `valas-badge`, preventing non-bank-note commodities (such as EAI Gold Coin / Precious Metals) from incorrectly displaying the Valas badge.
+  - Aligned `isBankNotes(row)` helper to match `ProformaInvoice.vue` checking `bank note`, `banknote`, and `valas` against `category` or `commodity`.
+  - Added support for `row.category || row.commodity` in matrix view and print preview, and extended `InvoiceDetail` type in `vue/src/types/invoice.ts`.
+  - Included `footerCharges.value?.charge_columns` in the insurance columns check to maintain parity with proforma behavior.
+
 - Direct `dhi.io/golang:1.27.4` Runner in `docker-compose.yml`:
   - Commented out custom image build `gin/Dockerfile.runner` for services `api`, `auth`, `auth-fasthttp`, and `worker` in `docker-compose.yml`, while preserving the multi-stage Python/OCR definition in `gin/Dockerfile.runner` for future reference.
   - Services now use `image: dhi.io/golang:1.27.4` directly with `user: "0:0"`.

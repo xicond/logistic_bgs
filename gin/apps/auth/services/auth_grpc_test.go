@@ -83,4 +83,33 @@ func TestAuthGRPCServer_Validate(t *testing.T) {
 		assert.False(t, resp.Valid)
 		assert.Contains(t, resp.Errors, "access_token")
 	})
+
+	t.Run("Deleted User Rejected", func(t *testing.T) {
+		deletedUser := models.User{
+			Username: "temp_deleted_user",
+			FullName: "Temp Deleted",
+			Role:     "User",
+			IsActive: true,
+		}
+		require.NoError(t, deletedUser.SetPassword("password123"))
+		require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&deletedUser).Error)
+
+		deletedTokenPair, err := jwtService.GenerateTokenPair(&deletedUser)
+		require.NoError(t, err)
+
+		// Active before delete
+		respBefore, err := grpcServer.Validate(ctx, &v1.ValidateRequest{
+			AccessToken: deletedTokenPair.AccessToken,
+		})
+		require.NoError(t, err)
+		assert.True(t, respBefore.Valid)
+
+		// Soft-delete user -> Validate must reject token immediately
+		require.NoError(t, dbInstance.DB.WithContext(ctx).Delete(&deletedUser).Error)
+		respAfter, err := grpcServer.Validate(ctx, &v1.ValidateRequest{
+			AccessToken: deletedTokenPair.AccessToken,
+		})
+		require.NoError(t, err)
+		assert.False(t, respAfter.Valid)
+	})
 }

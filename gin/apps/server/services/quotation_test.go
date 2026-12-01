@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -2245,6 +2246,50 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 			assert.Equal(t, models.QuotationStatusExpired, cq.Status, "ListByClient must return auto-expired status")
 		}
 	}
+}
+
+func TestQuotationService_AutoExpireAsync(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama: "PT Auto Expire Async",
+		NPWP: "09.111.222.3-444.000",
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	pastDate := models.DateOnlyPtr(time.Now().AddDate(0, 0, -3))
+	q := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "AUTO-EXP-ASYNC-01",
+		ShippingMethod: "Air Domestic",
+		Commodity:      "Gold",
+		ValidityDate:   pastDate,
+		Status:         models.QuotationStatusDraft,
+		CreatedBy:      "tester",
+	}
+	require.NoError(t, dbInstance.DB.Create(&q).Error)
+
+	// Burst concurrent hit-and-run triggers must coalesce safely without errors or race conditions
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			services.AutoExpireQuotationsAsync(dbInstance.DB)
+		}()
+	}
+	wg.Wait()
+
+	// Wait briefly for the coalesced background goroutine to persist status transition
+	require.Eventually(t, func() bool {
+		var reloaded models.Quotation
+		if err := dbInstance.DB.WithContext(ctx).First(&reloaded, q.QuotationID).Error; err != nil {
+			return false
+		}
+		return reloaded.Status == models.QuotationStatusExpired
+	}, 2*time.Second, 20*time.Millisecond, "Background AutoExpireQuotationsAsync should mark past quotation Expired")
 }
 
 func TestQuotationService_AutoQuotationNo(t *testing.T) {

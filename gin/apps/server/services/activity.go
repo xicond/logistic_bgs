@@ -108,9 +108,114 @@ var districtCityMap = map[string]string{
 	"pte ltd":        "Singapore",
 }
 
-var addressKeywordRegex = regexp.MustCompile(`(?i)\b(jl|jln|jalan|kav|blok|no|lt|gedung|ruko|komp|komplek|kec|kab|kel|desa|kawasan|mall|boutique|butik|tower|building|branch|plaza|raya|timur|barat|selatan|utara|pusat|unit|suite)\b`)
-var nonAlphaRegex = regexp.MustCompile(`[^a-zA-Z\s]`)
-var fiveDigitPostCodeRegex = regexp.MustCompile(`\b\d{5}\b`)
+// FastDistrictRule binds a pre-lowercased substring prefilter with a precompiled
+// word-boundary regular expression and canonical target city name.
+type FastDistrictRule struct {
+	LowerKey   string
+	ParentCity string
+	Re         *regexp.Regexp
+}
+
+type ruleSeed struct {
+	key        string
+	parentCity string
+}
+
+var (
+	addressKeywordRegex    = regexp.MustCompile(`(?i)\b(jl|jln|jalan|kav|blok|no|lt|gedung|ruko|komp|komplek|kec|kab|kel|desa|kawasan|mall|boutique|butik|tower|building|branch|plaza|raya|timur|barat|selatan|utara|pusat|unit|suite)\b`)
+	nonAlphaRegex          = regexp.MustCompile(`[^a-zA-Z\s]`)
+	fiveDigitPostCodeRegex = regexp.MustCompile(`\b\d{5}\b`)
+	commaDashSplitRegex    = regexp.MustCompile(`[,–—\-]`)
+	cityTokenSplitRegex    = regexp.MustCompile(`[,–—\-\s]`)
+	digitRegex             = regexp.MustCompile(`\d`)
+	companyNormalizeRegex  = regexp.MustCompile(`\b(pt|tbk|cv|ltd|corp|inc|the|and)\b|[.,\/#!$%\^&\*;:{}=\-_` + "`" + `~()]`)
+
+	cachedKnownRouteCityRules = buildKnownRouteCityRules(knownRouteCities)
+	cachedDistrictCityRules   = buildDistrictCityRules(districtCityMap)
+)
+
+// buildFastRules deduplicates, sorts deterministically by descending key length (greedy match),
+// and precompiles regex rules once at package initialization.
+func buildFastRules(seeds []ruleSeed) []FastDistrictRule {
+	seen := make(map[string]struct{}, len(seeds))
+	deduped := make([]ruleSeed, 0, len(seeds))
+	for _, seed := range seeds {
+		key := strings.TrimSpace(seed.key)
+		if key == "" {
+			continue
+		}
+		lower := strings.ToLower(key)
+		if _, exists := seen[lower]; exists {
+			continue
+		}
+		seen[lower] = struct{}{}
+		deduped = append(deduped, ruleSeed{
+			key:        key,
+			parentCity: seed.parentCity,
+		})
+	}
+
+	sort.SliceStable(deduped, func(i, j int) bool {
+		li, lj := len(deduped[i].key), len(deduped[j].key)
+		if li != lj {
+			return li > lj
+		}
+		return strings.ToLower(deduped[i].key) < strings.ToLower(deduped[j].key)
+	})
+
+	rules := make([]FastDistrictRule, 0, len(deduped))
+	for _, s := range deduped {
+		rules = append(rules, FastDistrictRule{
+			LowerKey:   strings.ToLower(s.key),
+			ParentCity: s.parentCity,
+			Re:         regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(s.key) + `\b`),
+		})
+	}
+	return rules
+}
+
+func buildKnownRouteCityRules(cities []string) []FastDistrictRule {
+	seeds := make([]ruleSeed, 0, len(cities))
+	for _, c := range cities {
+		seeds = append(seeds, ruleSeed{key: c, parentCity: c})
+	}
+	return buildFastRules(seeds)
+}
+
+func buildDistrictCityRules(mapping map[string]string) []FastDistrictRule {
+	seeds := make([]ruleSeed, 0, len(mapping))
+	for district, parentCity := range mapping {
+		seeds = append(seeds, ruleSeed{key: district, parentCity: parentCity})
+	}
+	return buildFastRules(seeds)
+}
+
+// ResolveCityFast checks precompiled word-boundary rules using a cheap case-insensitive
+// substring prefilter before evaluating the regex. Returns city unchanged if already resolved.
+//
+// Params:
+//   - city: string previously resolved city (short-circuits if non-empty).
+//   - trimmed: string trimmed raw address input.
+//   - rules: []FastDistrictRule cached precompiled rule list sorted longest-first.
+//
+// Returns:
+//   - string: resolved canonical city name, or empty string if no rule matched.
+func ResolveCityFast(city, trimmed string, rules []FastDistrictRule) string {
+	if city != "" || trimmed == "" {
+		return city
+	}
+	lowerTrimmed := strings.ToLower(trimmed)
+	for i := range rules {
+		// Fast prefilter: skip regex engine when the lowercase substring is absent.
+		if !strings.Contains(lowerTrimmed, rules[i].LowerKey) {
+			continue
+		}
+		if rules[i].Re != nil && rules[i].Re.MatchString(trimmed) {
+			return rules[i].ParentCity
+		}
+	}
+	return ""
+}
 
 // ExtractPostCode extracts the first 5-digit postal code found in a string.
 // Returns a pointer to the extracted postal code, or nil if none found.
@@ -149,35 +254,21 @@ func ExtractCityAndAddress(val string) (city string, address string) {
 
 	address = trimmed
 
-	// 1. Try matching known route cities (word boundary matching, ordered by length descending)
-	for _, c := range knownRouteCities {
-		re := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(c) + `\b`)
-		if re.MatchString(trimmed) {
-			city = c
-			break
-		}
-	}
+	// 1. Match known route cities via precompiled & substring-prefiltered rules
+	city = ResolveCityFast(city, trimmed, cachedKnownRouteCityRules)
 
-	// 2. Try district and area keywords mapping to parent city/hub
-	if city == "" {
-		for district, parentCity := range districtCityMap {
-			re := regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(district) + `\b`)
-			if re.MatchString(trimmed) {
-				city = parentCity
-				break
-			}
-		}
-	}
+	// 2. Match district/area keywords mapping to parent hub via cached rules
+	city = ResolveCityFast(city, trimmed, cachedDistrictCityRules)
 
 	// 3. Fallback: extract last segment after comma or dash if no known city matched
 	if city == "" {
-		parts := regexp.MustCompile(`[,–—\-]`).Split(trimmed, -1)
+		parts := commaDashSplitRegex.Split(trimmed, -1)
 		for i := len(parts) - 1; i >= 0; i-- {
 			p := strings.TrimSpace(parts[i])
 			// remove postal codes
-			p = regexp.MustCompile(`\b\d{5}\b`).ReplaceAllString(p, "")
+			p = fiveDigitPostCodeRegex.ReplaceAllString(p, "")
 			p = strings.TrimSpace(p)
-			if p != "" && !regexp.MustCompile(`\d`).MatchString(p) && len(p) < 30 {
+			if p != "" && !digitRegex.MatchString(p) && len(p) < 30 {
 				city = p
 				break
 			}
@@ -189,10 +280,10 @@ func ExtractCityAndAddress(val string) (city string, address string) {
 		city = trimmed
 	}
 	if len(city) > 50 {
-		parts := regexp.MustCompile(`[,–—\-\s]`).Split(city, -1)
+		parts := cityTokenSplitRegex.Split(city, -1)
 		for i := len(parts) - 1; i >= 0; i-- {
 			p := strings.TrimSpace(parts[i])
-			if len(p) >= 3 && len(p) <= 30 && !regexp.MustCompile(`\d`).MatchString(p) {
+			if len(p) >= 3 && len(p) <= 30 && !digitRegex.MatchString(p) {
 				city = p
 				break
 			}
@@ -224,8 +315,7 @@ func NewActivityService(dbInstance *database.DBInstance) ActivityService {
 // normalizeCompanyName removes corporate prefixes/suffixes and punctuation to facilitate fuzzy matching.
 func normalizeCompanyName(name string) string {
 	s := strings.ToLower(strings.TrimSpace(name))
-	re := regexp.MustCompile(`\b(pt|tbk|cv|ltd|corp|inc|the|and)\b|[.,\/#!$%\^&\*;:{}=\-_` + "`" + `~()]`)
-	s = re.ReplaceAllString(s, " ")
+	s = companyNormalizeRegex.ReplaceAllString(s, " ")
 	fields := strings.Fields(s)
 	sort.Strings(fields)
 	return strings.Join(fields, " ")

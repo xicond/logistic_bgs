@@ -34,7 +34,7 @@ services:
         soft: 262144
         hard: 262144
     configs:
-      - source: gateway_haproxy_cfg_v22
+      - source: gateway_haproxy_cfg_v26
         target: /usr/local/etc/haproxy/haproxy.cfg
       - source: gateway_active_pool_map
         target: /usr/local/etc/haproxy/maps/active_pool.map
@@ -72,7 +72,7 @@ services:
       start_period: 5s
 
 configs:
-  gateway_haproxy_cfg_v22:
+  gateway_haproxy_cfg_v26:
     file: ./gateway/haproxy.cfg
   gateway_active_pool_map:
     file: ./gateway/maps/active_pool.map

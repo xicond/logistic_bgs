@@ -293,6 +293,9 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 		Logger: dbLogger,
 		// PrepareStmt: true creates a prepared statement cache which speeds up repeated queries
 		PrepareStmt: true,
+		// Bound prepared statements safely using GORM's internal stmt_store LRU + TTL eviction
+		PrepareStmtMaxSize: 500,
+		PrepareStmtTTL:     15 * time.Minute,
 		// SkipDefaultTransaction disables implicit transactions for single operations to maximize write throughput
 		SkipDefaultTransaction: true,
 	}

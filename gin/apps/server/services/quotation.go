@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"logistic_bgs/pkg/database"
@@ -135,6 +136,76 @@ func AutoExpireQuotations(ctx context.Context, db *gorm.DB) (int64, error) {
 	return res.RowsAffected, res.Error
 }
 
+type autoExpireTracker struct {
+	running     atomic.Bool
+	lastRunNano atomic.Int64
+}
+
+var autoExpireTrackers sync.Map
+
+const autoExpireAsyncCooldown = 10 * time.Second
+
+func getAutoExpireTracker(db *gorm.DB) *autoExpireTracker {
+	if existing, ok := autoExpireTrackers.Load(db); ok {
+		return existing.(*autoExpireTracker)
+	}
+	created := &autoExpireTracker{}
+	actual, _ := autoExpireTrackers.LoadOrStore(db, created)
+	return actual.(*autoExpireTracker)
+}
+
+// AutoExpireQuotationsAsync triggers AutoExpireQuotations in a fire-and-forget background goroutine
+// guarded by an in-flight atomic lock and short cooldown so concurrent GET requests never block
+// or contend on PostgreSQL row locks.
+//
+// Params:
+//   - db: *gorm.DB active database handle.
+func AutoExpireQuotationsAsync(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	tracker := getAutoExpireTracker(db)
+	nowNano := time.Now().UnixNano()
+	lastNano := tracker.lastRunNano.Load()
+	if lastNano > 0 && nowNano-lastNano < int64(autoExpireAsyncCooldown) {
+		return
+	}
+	if !tracker.running.CompareAndSwap(false, true) {
+		return
+	}
+
+	go func() {
+		defer tracker.running.Store(false)
+		tracker.lastRunNano.Store(time.Now().UnixNano())
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = AutoExpireQuotations(bgCtx, db)
+	}()
+}
+
+// applyEffectiveExpiredStatus updates a loaded quotation's Status to Expired in-memory
+// when its validity_date has strictly elapsed prior to todayStr, matching AutoExpireQuotations rules.
+//
+// Params:
+//   - q: *models.Quotation record to normalize in-memory.
+//   - todayStr: string formatted YYYY-MM-DD current calendar date.
+func applyEffectiveExpiredStatus(q *models.Quotation, todayStr string) {
+	if q == nil || q.ValidityDate == nil || q.ValidityDate.IsZero() {
+		return
+	}
+	if q.ValidityDate.Format("2006-01-02") >= todayStr {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(q.Status)) {
+	case strings.ToLower(models.QuotationStatusRejected),
+		strings.ToLower(models.QuotationStatusExpired),
+		strings.ToLower(models.QuotationStatusArchived),
+		"archieved":
+		return
+	}
+	q.Status = models.QuotationStatusExpired
+}
+
 // AutoExpire performs lazy auto-expiration sweep on quotations whose validity dates have expired.
 //
 // Params:
@@ -145,6 +216,14 @@ func AutoExpireQuotations(ctx context.Context, db *gorm.DB) (int64, error) {
 //   - error: database error if any.
 func (s *quotationServiceImpl) AutoExpire(ctx context.Context) (int64, error) {
 	return AutoExpireQuotations(ctx, s.dbInstance.DB)
+}
+
+// AutoExpireAsync triggers a fire-and-forget background auto-expiration sweep without blocking the caller.
+func (s *quotationServiceImpl) AutoExpireAsync() {
+	if s.dbInstance == nil {
+		return
+	}
+	AutoExpireQuotationsAsync(s.dbInstance.DB)
 }
 
 // GenerateQuotationNo computes the next automatic quotation number following BGS/QUO/YYYY/MM/XXXX
@@ -218,8 +297,8 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		return nil, err
 	}
 
-	// Lazy / On-query expiration: sweep expired quotations before reading
-	_, _ = s.AutoExpire(ctx)
+	// Fire-and-forget background auto-expiration sweep (hit-and-run coroutine)
+	s.AutoExpireAsync()
 
 	page := filter.Page
 	if page < 1 {
@@ -315,6 +394,11 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		return nil, fmt.Errorf("failed to list quotations: %w", listErr)
 	}
 
+	todayStr := time.Now().Format("2006-01-02")
+	for i := range items {
+		applyEffectiveExpiredStatus(&items[i], todayStr)
+	}
+
 	return &models.QuotationPagination{
 		Total: total,
 		Page:  page,
@@ -337,8 +421,8 @@ func (s *quotationServiceImpl) GetByID(ctx context.Context, id uint) (*models.Qu
 		return nil, err
 	}
 
-	// Lazy / On-query expiration
-	_, _ = s.AutoExpire(ctx)
+	// Fire-and-forget background auto-expiration sweep (hit-and-run coroutine)
+	s.AutoExpireAsync()
 
 	var q models.Quotation
 	err := preloadQuotationQuery(s.dbInstance.DB.WithContext(ctx)).
@@ -351,6 +435,7 @@ func (s *quotationServiceImpl) GetByID(ctx context.Context, id uint) (*models.Qu
 		return nil, fmt.Errorf("failed to get quotation by id: %w", err)
 	}
 
+	applyEffectiveExpiredStatus(&q, time.Now().Format("2006-01-02"))
 	return &q, nil
 }
 
@@ -368,8 +453,8 @@ func (s *quotationServiceImpl) GetByQuotationNo(ctx context.Context, quotationNo
 		return nil, err
 	}
 
-	// Lazy / On-query expiration
-	_, _ = s.AutoExpire(ctx)
+	// Fire-and-forget background auto-expiration sweep (hit-and-run coroutine)
+	s.AutoExpireAsync()
 
 	var q models.Quotation
 	err := preloadQuotationQuery(s.dbInstance.DB.WithContext(ctx)).
@@ -382,6 +467,7 @@ func (s *quotationServiceImpl) GetByQuotationNo(ctx context.Context, quotationNo
 		return nil, fmt.Errorf("failed to get quotation by no: %w", err)
 	}
 
+	applyEffectiveExpiredStatus(&q, time.Now().Format("2006-01-02"))
 	return &q, nil
 }
 
@@ -1147,8 +1233,8 @@ func (s *quotationServiceImpl) ListByClient(ctx context.Context, clientID uint) 
 		return nil, err
 	}
 
-	// Lazy / On-query expiration
-	_, _ = s.AutoExpire(ctx)
+	// Fire-and-forget background auto-expiration sweep (hit-and-run coroutine)
+	s.AutoExpireAsync()
 
 	items := make([]models.Quotation, 0, 16)
 	err := preloadQuotationQuery(s.dbInstance.DB.WithContext(ctx)).
@@ -1158,6 +1244,11 @@ func (s *quotationServiceImpl) ListByClient(ctx context.Context, clientID uint) 
 	if err != nil {
 		log.Printf("[ERROR] failed to query client quotations: %v", err)
 		return nil, fmt.Errorf("failed to query client quotations: %w", err)
+	}
+
+	todayStr := time.Now().Format("2006-01-02")
+	for i := range items {
+		applyEffectiveExpiredStatus(&items[i], todayStr)
 	}
 
 	return items, nil

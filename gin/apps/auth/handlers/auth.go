@@ -430,6 +430,18 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Profile retrieved", userDTO)
 }
 
+// extractBearerToken extracts the raw JWT access token from Authorization or X-Token headers.
+func extractBearerToken(c *gin.Context) string {
+	tokenStr := strings.TrimSpace(c.GetHeader("Authorization"))
+	if strings.HasPrefix(strings.ToLower(tokenStr), "bearer ") {
+		tokenStr = strings.TrimSpace(tokenStr[7:])
+	}
+	if tokenStr == "" {
+		tokenStr = strings.TrimSpace(c.GetHeader("X-Token"))
+	}
+	return tokenStr
+}
+
 // Logout revokes all active refresh tokens associated with the authenticated user.
 func (h *AuthHandler) Logout(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -450,14 +462,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	tokenStr := strings.TrimSpace(c.GetHeader("Authorization"))
-	if strings.HasPrefix(strings.ToLower(tokenStr), "bearer ") {
-		tokenStr = strings.TrimSpace(tokenStr[7:])
-	}
-	if tokenStr == "" {
-		tokenStr = strings.TrimSpace(c.GetHeader("X-Token"))
-	}
-	if tokenStr != "" {
+	if tokenStr := extractBearerToken(c); tokenStr != "" {
 		_ = redis.DeleteCachedJWT(ctx, tokenStr)
 	}
 
@@ -563,7 +568,8 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 	response.Success(c, http.StatusOK, "Profile updated successfully", userDTO)
 }
 
-// DeleteAccount performs a soft delete on the authenticated user record via GORM.
+// DeleteAccount performs a soft delete on the authenticated user record via GORM,
+// revokes active refresh tokens, and invalidates cached JWTs across services.
 func (h *AuthHandler) DeleteAccount(c *gin.Context) {
 	ctx := c.Request.Context()
 
@@ -580,10 +586,20 @@ func (h *AuthHandler) DeleteAccount(c *gin.Context) {
 		return
 	}
 
-	if err := h.dbInstance.DB.WithContext(ctx).Delete(&user).Error; err != nil {
+	if err := h.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("user_id = ?", userID).Delete(&models.RefreshToken{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&user).Error
+	}); err != nil {
 		response.Error(c, http.StatusInternalServerError, "Failed to soft-delete account", err.Error())
 		return
 	}
+
+	if tokenStr := extractBearerToken(c); tokenStr != "" {
+		_ = redis.DeleteCachedJWT(ctx, tokenStr)
+	}
+	_ = redis.InvalidateUserJWT(ctx, userID)
 
 	response.Success(c, http.StatusOK, "Account soft-deleted successfully", nil)
 }

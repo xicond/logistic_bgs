@@ -1151,3 +1151,71 @@ func TestQuotationClientMapping(t *testing.T) {
 		t.Errorf("Expected updated QuotationClientID=%d, got %v", c1.ClientID, updated.QuotationClientID)
 	}
 }
+
+func TestResolveCityFastAndDistrictMapping(t *testing.T) {
+	testCases := []struct {
+		name         string
+		input        string
+		expectedCity string
+	}{
+		{
+			name:         "District sunter maps to Jakarta",
+			input:        "Jl. Danau Sunter Barat Blok A3, Kel. Sunter Agung",
+			expectedCity: "Jakarta",
+		},
+		{
+			name:         "District jak-sel maps to Jakarta deterministically",
+			input:        "Gedung Perkantoran Jl. TB Simatupang Kav 10 Jak-Sel 12560",
+			expectedCity: "Jakarta",
+		},
+		{
+			name:         "District Kuta maps to Denpasar",
+			input:        "Jl. Sunset Road No. 88 Kuta Badung Area",
+			expectedCity: "Denpasar",
+		},
+		{
+			name:         "Word boundary prevents partial match inside unrelated word",
+			input:        "Kawasan Industri Pajakama Raya, Blok B1, Bekasi Barat",
+			expectedCity: "Bekasi",
+		},
+		{
+			name:         "Fallback comma-separated city strips 5-digit postal code",
+			input:        "Komp. Pergudangan Sentra Prima Blok C2, Cikande, Serang 42186",
+			expectedCity: "Serang",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			city, addr := services.ExtractCityAndAddress(tc.input)
+			if city != tc.expectedCity {
+				t.Errorf("ExtractCityAndAddress(%q) city = %q, want %q", tc.input, city, tc.expectedCity)
+			}
+			if addr != tc.input {
+				t.Errorf("ExtractCityAndAddress(%q) addr = %q, want %q", tc.input, addr, tc.input)
+			}
+		})
+	}
+
+	// Direct ResolveCityFast check: non-empty city short-circuits immediately
+	if got := services.ResolveCityFast("ExistingCity", "Jl. Sunter Jakarta", nil); got != "ExistingCity" {
+		t.Errorf("Expected short-circuit to return ExistingCity, got %q", got)
+	}
+	if got := services.ResolveCityFast("", "", nil); got != "" {
+		t.Errorf("Expected empty input to return empty string, got %q", got)
+	}
+}
+
+func BenchmarkExtractCityAndAddress(b *testing.B) {
+	inputs := []string{
+		"Gedung BRI II Lt. 17 Jl. Jend. Sudirman Kav. 44-46 Jakarta Pusat",
+		"PT. Amman Mineral Industri - Desa Mantun, Kec. Maluk, Kab. Sumbawa Barat, Nusa Tenggara Barat, 84459",
+		"Komp. Sentra Niaga Blok B5, Sunter Podomoro",
+		"Komp. Pergudangan Sentra Prima Blok C2, Cikande, Serang 42186",
+		"Jakarta",
+	}
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		_, _ = services.ExtractCityAndAddress(inputs[i%len(inputs)])
+	}
+}

@@ -1159,3 +1159,25 @@ func TestChargeNamesLookupEndpoint(t *testing.T) {
 		t.Fatalf("Expected 201 Created for charge name create, got %d: %s", wCreate.Code, wCreate.Body.String())
 	}
 }
+
+func TestQuotationUpdate_LimitBody_1MB(t *testing.T) {
+	router, jwtService := setupTestServer(t)
+	token := getAdminAccessToken(t, jwtService)
+
+	oversized := bytes.Repeat([]byte("a"), (1<<20)+1024)
+	for _, method := range []string{http.MethodPatch, http.MethodPut} {
+		req, err := http.NewRequest(method, "/api/v1/quotations/1", bytes.NewReader(oversized))
+		if err != nil {
+			t.Fatalf("Failed to construct %s request: %v", method, err)
+		}
+		setTestAuth(req, token)
+		req.Header.Set("Content-Type", "application/json")
+
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusRequestEntityTooLarge && w.Code != http.StatusBadRequest {
+			t.Fatalf("%s /api/v1/quotations/1 with >1MB body: expected 413 or 400, got %d: %s", method, w.Code, w.Body.String())
+		}
+	}
+}

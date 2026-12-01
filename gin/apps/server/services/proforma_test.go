@@ -839,6 +839,66 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 	mergedCells, err := f.GetMergeCells("Proforma Invoice")
 	require.NoError(t, err)
 	assert.NotEmpty(t, mergedCells)
+
+	// Verify Excel formulas in data row 7 and footer rows 8..13
+	// Columns: I=Vaulting Storage (NoVAT), J=Handling Collect (VAT1.1), K=Handling Delivery (VAT1.1), L=Freight Rate (VAT1.1), M=TOTAL
+	rowTotFormula, err := f.GetCellFormula("Proforma Invoice", "M7")
+	require.NoError(t, err)
+	assert.Equal(t, "ROUND(SUM(I7:L7),2)", rowTotFormula)
+
+	subUSDFormula, err := f.GetCellFormula("Proforma Invoice", "M8")
+	require.NoError(t, err)
+	assert.Equal(t, "ROUND(SUM(I8:L8),2)", subUSDFormula)
+
+	vatUSDFormula, err := f.GetCellFormula("Proforma Invoice", "J9")
+	require.NoError(t, err)
+	assert.Equal(t, "ROUND(J8*0.011,2)", vatUSDFormula)
+
+	totUSDFormula, err := f.GetCellFormula("Proforma Invoice", "M10")
+	require.NoError(t, err)
+	assert.Equal(t, "ROUND(M8+M9,2)", totUSDFormula)
+
+	// Verify Exchange Rate reference cell on SubTotal (IDR) row 11
+	kursLabel, err := f.GetCellValue("Proforma Invoice", "F11")
+	require.NoError(t, err)
+	assert.Equal(t, "Kurs (IDR)", kursLabel)
+	kursVal, err := f.GetCellValue("Proforma Invoice", "G11")
+	require.NoError(t, err)
+	assert.NotEmpty(t, kursVal)
+	assert.Contains(t, valA2, "Kurs: Rp "+kursVal)
+
+	subIDRFormula, err := f.GetCellFormula("Proforma Invoice", "M11")
+	require.NoError(t, err)
+	assert.Equal(t, "ROUND(M8*$G$11,0)", subIDRFormula)
+
+	vatIDRFormula, err := f.GetCellFormula("Proforma Invoice", "J12")
+	require.NoError(t, err)
+	assert.Equal(t, "CEILING(J11*0.011,1)", vatIDRFormula)
+
+	totIDRFormula, err := f.GetCellFormula("Proforma Invoice", "M13")
+	require.NoError(t, err)
+	assert.Equal(t, "M11+M12", totIDRFormula)
+
+	// Verify CalcCellValue evaluates formulas accurately
+	// Row 7: Vaulting=100, Handling Collect=150, Handling Delivery=150, Freight=850 -> Total=1250
+	calcRowTot, err := f.CalcCellValue("Proforma Invoice", "M7")
+	require.NoError(t, err)
+	assert.Equal(t, "1,250.00", calcRowTot)
+
+	calcSubIDR, err := f.CalcCellValue("Proforma Invoice", "M11")
+	require.NoError(t, err)
+	assert.NotEmpty(t, calcSubIDR)
+	assert.NotEqual(t, "-", calcSubIDR)
+
+	calcVatIDR, err := f.CalcCellValue("Proforma Invoice", "J12")
+	require.NoError(t, err)
+	assert.NotEmpty(t, calcVatIDR)
+	assert.NotEqual(t, "-", calcVatIDR)
+
+	calcTotIDR, err := f.CalcCellValue("Proforma Invoice", "M13")
+	require.NoError(t, err)
+	assert.NotEmpty(t, calcTotIDR)
+	assert.NotEqual(t, "-", calcTotIDR)
 }
 
 func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {

@@ -747,7 +747,8 @@ func (s *proformaServiceImpl) FilterClientsByBillTo(ctx context.Context, billTo1
 // identifies the dominant active currency, and prefetches required exchange rates.
 func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, client *models.Client, activities []models.Activity) (map[uint]*models.QuotationRoute, map[uint]*expiredRouteMeta, string, bool, []string, error) {
 	// Lazy / On-query quotation auto-expiration
-	_, _ = AutoExpireQuotations(ctx, s.dbInstance.DB)
+	// Fire-and-forget background expiration sweep (hit-and-run coroutine) so proforma reads never block on DB write locks
+	AutoExpireQuotationsAsync(s.dbInstance.DB)
 
 	var quotations []models.Quotation
 	qQuery := s.dbInstance.DB.WithContext(ctx).
@@ -3386,157 +3387,6 @@ func getScalarChargeVal(chargeObj any) float64 {
 	return 0
 }
 
-func getColVat1_1(result *models.ProformaResult, colName string, subCol string) float64 {
-	rawVal := result.Summary.ColumnTotals[colName]
-	var colVal float64
-	if subCol != "" {
-		colVal = getChargeTripVal(rawVal, subCol)
-	} else {
-		colVal = getScalarChargeVal(rawVal)
-	}
-	if result.Currency == "USD" {
-		return math.Round(colVal*0.011*100) / 100
-	}
-	return math.Ceil(colVal * 0.011)
-}
-
-func getColVat11(result *models.ProformaResult, colName string, subCol string) float64 {
-	rawVal := result.Summary.ColumnTotals[colName]
-	var colVal float64
-	if subCol != "" {
-		colVal = getChargeTripVal(rawVal, subCol)
-	} else {
-		colVal = getScalarChargeVal(rawVal)
-	}
-	if result.Currency == "USD" {
-		return math.Round(colVal*0.11*100) / 100
-	}
-	return math.Ceil(colVal * 0.11)
-}
-
-func getColVat(result *models.ProformaResult, colName string, subCol string) float64 {
-	for _, c := range result.ChargeColumns {
-		if c.ChargeName == colName {
-			if c.IsIncludeVAT != nil && *c.IsIncludeVAT == string(models.VatType11) {
-				return getColVat11(result, colName, subCol)
-			} else if c.IsIncludeVAT != nil && *c.IsIncludeVAT == string(models.VatType1_1) {
-				return getColVat1_1(result, colName, subCol)
-			}
-			return 0
-		}
-	}
-	return 0
-}
-
-func getColTotal(result *models.ProformaResult, colName string, subCol string) float64 {
-	rawVal := result.Summary.ColumnTotals[colName]
-	var colVal float64
-	if subCol != "" {
-		colVal = getChargeTripVal(rawVal, subCol)
-	} else {
-		colVal = getScalarChargeVal(rawVal)
-	}
-	vat := getColVat(result, colName, subCol)
-	if result.Currency == "USD" {
-		return math.Round((colVal+vat)*100) / 100
-	}
-	return colVal + vat
-}
-
-func getColSubtotalIDR(result *models.ProformaResult, colName string, subCol string) float64 {
-	rate := result.ExchangeRate
-	rawVal := result.Summary.ColumnTotals[colName]
-	var colVal float64
-	if subCol != "" {
-		colVal = getChargeTripVal(rawVal, subCol)
-	} else {
-		colVal = getScalarChargeVal(rawVal)
-	}
-	return math.Round(colVal * rate)
-}
-
-func getColVat1_1IDR(result *models.ProformaResult, colName string, subCol string) float64 {
-	subIDR := getColSubtotalIDR(result, colName, subCol)
-	return math.Ceil(subIDR * 0.011)
-}
-
-func getColVat11IDR(result *models.ProformaResult, colName string, subCol string) float64 {
-	subIDR := getColSubtotalIDR(result, colName, subCol)
-	return math.Ceil(subIDR * 0.11)
-}
-
-func getColVatIDR(result *models.ProformaResult, colName string, subCol string) float64 {
-	for _, c := range result.ChargeColumns {
-		if c.ChargeName == colName {
-			if c.IsIncludeVAT != nil && *c.IsIncludeVAT == string(models.VatType11) {
-				return getColVat11IDR(result, colName, subCol)
-			} else if c.IsIncludeVAT != nil && *c.IsIncludeVAT == string(models.VatType1_1) {
-				return getColVat1_1IDR(result, colName, subCol)
-			}
-			return 0
-		}
-	}
-	return 0
-}
-
-func getColTotalIDR(result *models.ProformaResult, colName string, subCol string) float64 {
-	return getColSubtotalIDR(result, colName, subCol) + getColVatIDR(result, colName, subCol)
-}
-
-func computeVat1_1Amount(result *models.ProformaResult) float64 {
-	var sum float64
-	for _, col := range result.VAT11Columns {
-		if isTripCol(result, col) {
-			sum += getColVat1_1(result, col, "Collect") + getColVat1_1(result, col, "Delivery")
-		} else {
-			sum += getColVat1_1(result, col, "")
-		}
-	}
-	if result.Currency == "USD" {
-		return math.Round(sum*100) / 100
-	}
-	return math.Ceil(sum)
-}
-
-func computeVat11Amount(result *models.ProformaResult) float64 {
-	var sum float64
-	for _, col := range result.VATStandardColumns {
-		if isTripCol(result, col) {
-			sum += getColVat11(result, col, "Collect") + getColVat11(result, col, "Delivery")
-		} else {
-			sum += getColVat11(result, col, "")
-		}
-	}
-	if result.Currency == "USD" {
-		return math.Round(sum*100) / 100
-	}
-	return math.Ceil(sum)
-}
-
-func computeVat1_1InIDR(result *models.ProformaResult) float64 {
-	var sum float64
-	for _, col := range result.VAT11Columns {
-		if isTripCol(result, col) {
-			sum += getColVat1_1IDR(result, col, "Collect") + getColVat1_1IDR(result, col, "Delivery")
-		} else {
-			sum += getColVat1_1IDR(result, col, "")
-		}
-	}
-	return sum
-}
-
-func computeVat11InIDR(result *models.ProformaResult) float64 {
-	var sum float64
-	for _, col := range result.VATStandardColumns {
-		if isTripCol(result, col) {
-			sum += getColVat11IDR(result, col, "Collect") + getColVat11IDR(result, col, "Delivery")
-		} else {
-			sum += getColVat11IDR(result, col, "")
-		}
-	}
-	return sum
-}
-
 // GenerateExcel builds a fully-styled, grouped Excel report matching the ProformaInvoice table view.
 //
 // Params:
@@ -4073,7 +3923,17 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 
 		// Row Total Column
 		cTot, _ := excelize.CoordinatesToCellName(totalColIndex, currentRow)
-		_ = f.SetCellValue(sheet, cTot, row.Total)
+		if len(expandedCols) > 0 {
+			firstChargeCol, _ := excelize.ColumnNumberToName(9)
+			lastChargeCol, _ := excelize.ColumnNumberToName(8 + len(expandedCols))
+			rowSumFormula := fmt.Sprintf("SUM(%s%d:%s%d)", firstChargeCol, currentRow, lastChargeCol, currentRow)
+			if result.Currency == "USD" {
+				rowSumFormula = fmt.Sprintf("ROUND(%s,2)", rowSumFormula)
+			}
+			_ = f.SetCellFormula(sheet, cTot, rowSumFormula)
+		} else {
+			_ = f.SetCellValue(sheet, cTot, row.Total)
+		}
 		if result.Currency == "USD" {
 			_ = f.SetCellStyle(sheet, cTot, cTot, cellNumberUSDBold)
 		} else {
@@ -4081,18 +3941,18 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 		}
 	}
 
-	// 6. Populate Footer Rows
+	// 6. Populate Footer Rows using Excel formulas
+	colLetter := func(colNum int) string {
+		name, _ := excelize.ColumnNumberToName(colNum)
+		return name
+	}
+	totColL := colLetter(totalColIndex)
+	hasDataRows := len(result.Rows) > 0
 	lastDataRow := dataStartRow + len(result.Rows) - 1
 	currentFooterRow := lastDataRow + 1
 
-	vat1_1Amount := computeVat1_1Amount(result)
-	vat11Amount := computeVat11Amount(result)
-	totalVatAmount := vat1_1Amount + vat11Amount
-	if result.Currency == "USD" {
-		totalVatAmount = math.Round((vat1_1Amount+vat11Amount)*100) / 100
-	}
-
 	// Footer Row 1: SubTotal (or Total if !hasAnyVAT)
+	subtotalRow := currentFooterRow
 	var cStart, cEnd, cLabel, cTot string
 	_ = f.SetRowHeight(sheet, currentFooterRow, 22)
 	cStart, _ = excelize.CoordinatesToCellName(1, currentFooterRow)
@@ -4108,25 +3968,40 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	_ = f.SetCellValue(sheet, cLabel, subtotalLabel)
 	_ = f.SetCellStyle(sheet, cLabel, cLabel, footerLabelStyle)
 
-	for colIdx, expCol := range expandedCols {
+	for colIdx := range expandedCols {
 		cellCol := 9 + colIdx
-		cTot, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
-		var colTotal float64
-		if expCol.isTrip {
-			colTotal = getChargeTripVal(result.Summary.ColumnTotals[expCol.chargeName], expCol.subColName)
+		cL := colLetter(cellCol)
+		cTotCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
+		if hasDataRows {
+			sumFormula := fmt.Sprintf("SUM(%s%d:%s%d)", cL, dataStartRow, cL, lastDataRow)
+			if result.Currency == "USD" {
+				sumFormula = fmt.Sprintf("ROUND(%s,2)", sumFormula)
+			}
+			_ = f.SetCellFormula(sheet, cTotCell, sumFormula)
 		} else {
-			colTotal = getScalarChargeVal(result.Summary.ColumnTotals[expCol.chargeName])
+			_ = f.SetCellValue(sheet, cTotCell, 0)
 		}
-		_ = f.SetCellValue(sheet, cTot, colTotal)
 		if result.Currency == "USD" {
-			_ = f.SetCellStyle(sheet, cTot, cTot, cellNumberUSDBold)
+			_ = f.SetCellStyle(sheet, cTotCell, cTotCell, cellNumberUSDBold)
 		} else {
-			_ = f.SetCellStyle(sheet, cTot, cTot, cellNumberIDRBold)
+			_ = f.SetCellStyle(sheet, cTotCell, cTotCell, cellNumberIDRBold)
 		}
 	}
 
 	cGrandTot, _ := excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
-	_ = f.SetCellValue(sheet, cGrandTot, result.Summary.GrandTotal)
+	if len(expandedCols) > 0 {
+		firstChargeL := colLetter(9)
+		lastChargeL := colLetter(8 + len(expandedCols))
+		grandFormula := fmt.Sprintf("SUM(%s%d:%s%d)", firstChargeL, subtotalRow, lastChargeL, subtotalRow)
+		if result.Currency == "USD" {
+			grandFormula = fmt.Sprintf("ROUND(%s,2)", grandFormula)
+		}
+		_ = f.SetCellFormula(sheet, cGrandTot, grandFormula)
+	} else if hasDataRows {
+		_ = f.SetCellFormula(sheet, cGrandTot, fmt.Sprintf("SUM(%s%d:%s%d)", totColL, dataStartRow, totColL, lastDataRow))
+	} else {
+		_ = f.SetCellValue(sheet, cGrandTot, 0)
+	}
 	if !hasAnyVAT && result.Currency != "USD" {
 		_ = f.SetCellStyle(sheet, cGrandTot, cGrandTot, footerGrandTotalIDRStyle)
 	} else if !hasAnyVAT && result.Currency == "USD" {
@@ -4139,7 +4014,9 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	currentFooterRow++
 
 	// Footer Rows: If VAT 1.1% exists
+	var vat1_1Row int
 	if hasVAT1_1 {
+		vat1_1Row = currentFooterRow
 		_ = f.SetRowHeight(sheet, currentFooterRow, 22)
 		cStart, _ = excelize.CoordinatesToCellName(1, currentFooterRow)
 		cEnd, _ = excelize.CoordinatesToCellName(7, currentFooterRow)
@@ -4152,10 +4029,16 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 
 		for colIdx, expCol := range expandedCols {
 			cellCol := 9 + colIdx
+			cL := colLetter(cellCol)
 			cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
 			if expCol.vatType == "1_1" {
-				vat := getColVat1_1(result, expCol.chargeName, expCol.subColName)
-				_ = f.SetCellValue(sheet, cCell, vat)
+				var vatFormula string
+				if result.Currency == "USD" {
+					vatFormula = fmt.Sprintf("ROUND(%s%d*0.011,2)", cL, subtotalRow)
+				} else {
+					vatFormula = fmt.Sprintf("CEILING(%s%d*0.011,1)", cL, subtotalRow)
+				}
+				_ = f.SetCellFormula(sheet, cCell, vatFormula)
 				if result.Currency == "USD" {
 					_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberUSDBold)
 				} else {
@@ -4168,7 +4051,19 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 		}
 
 		cTot, _ = excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
-		_ = f.SetCellValue(sheet, cTot, vat1_1Amount)
+		if numVat1_1Cols > 0 {
+			startV1L := colLetter(startVat1_1Col)
+			endV1L := colLetter(endVat1_1Col)
+			var totVatFormula string
+			if result.Currency == "USD" {
+				totVatFormula = fmt.Sprintf("ROUND(SUM(%s%d:%s%d),2)", startV1L, vat1_1Row, endV1L, vat1_1Row)
+			} else {
+				totVatFormula = fmt.Sprintf("CEILING(SUM(%s%d:%s%d),1)", startV1L, vat1_1Row, endV1L, vat1_1Row)
+			}
+			_ = f.SetCellFormula(sheet, cTot, totVatFormula)
+		} else {
+			_ = f.SetCellValue(sheet, cTot, 0)
+		}
 		if result.Currency == "USD" {
 			_ = f.SetCellStyle(sheet, cTot, cTot, cellNumberUSDBold)
 		} else {
@@ -4178,7 +4073,9 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	}
 
 	// Footer Rows: If VAT 11% exists
+	var vat11Row int
 	if hasVAT11 {
+		vat11Row = currentFooterRow
 		_ = f.SetRowHeight(sheet, currentFooterRow, 22)
 		cStart, _ = excelize.CoordinatesToCellName(1, currentFooterRow)
 		cEnd, _ = excelize.CoordinatesToCellName(7, currentFooterRow)
@@ -4191,10 +4088,16 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 
 		for colIdx, expCol := range expandedCols {
 			cellCol := 9 + colIdx
+			cL := colLetter(cellCol)
 			cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
 			if expCol.vatType == "11" {
-				vat := getColVat11(result, expCol.chargeName, expCol.subColName)
-				_ = f.SetCellValue(sheet, cCell, vat)
+				var vatFormula string
+				if result.Currency == "USD" {
+					vatFormula = fmt.Sprintf("ROUND(%s%d*0.11,2)", cL, subtotalRow)
+				} else {
+					vatFormula = fmt.Sprintf("CEILING(%s%d*0.11,1)", cL, subtotalRow)
+				}
+				_ = f.SetCellFormula(sheet, cCell, vatFormula)
 				if result.Currency == "USD" {
 					_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberUSDBold)
 				} else {
@@ -4207,7 +4110,19 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 		}
 
 		cTot, _ = excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
-		_ = f.SetCellValue(sheet, cTot, vat11Amount)
+		if numVat11Cols > 0 {
+			startV11L := colLetter(startVat11Col)
+			endV11L := colLetter(endVat11Col)
+			var totVatFormula string
+			if result.Currency == "USD" {
+				totVatFormula = fmt.Sprintf("ROUND(SUM(%s%d:%s%d),2)", startV11L, vat11Row, endV11L, vat11Row)
+			} else {
+				totVatFormula = fmt.Sprintf("CEILING(SUM(%s%d:%s%d),1)", startV11L, vat11Row, endV11L, vat11Row)
+			}
+			_ = f.SetCellFormula(sheet, cTot, totVatFormula)
+		} else {
+			_ = f.SetCellValue(sheet, cTot, 0)
+		}
 		if result.Currency == "USD" {
 			_ = f.SetCellStyle(sheet, cTot, cTot, cellNumberUSDBold)
 		} else {
@@ -4230,20 +4145,21 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 
 		for colIdx, expCol := range expandedCols {
 			cellCol := 9 + colIdx
+			cL := colLetter(cellCol)
 			cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
-			var colTot float64
-			if expCol.vatType == "1_1" {
-				colTot = getColTotal(result, expCol.chargeName, expCol.subColName)
-			} else if expCol.vatType == "11" {
-				colTot = getColTotal(result, expCol.chargeName, expCol.subColName)
-			} else {
-				if expCol.isTrip {
-					colTot = getChargeTripVal(result.Summary.ColumnTotals[expCol.chargeName], expCol.subColName)
-				} else {
-					colTot = getScalarChargeVal(result.Summary.ColumnTotals[expCol.chargeName])
-				}
+			var colFormula string
+			switch expCol.vatType {
+			case "1_1":
+				colFormula = fmt.Sprintf("%s%d+%s%d", cL, subtotalRow, cL, vat1_1Row)
+			case "11":
+				colFormula = fmt.Sprintf("%s%d+%s%d", cL, subtotalRow, cL, vat11Row)
+			default:
+				colFormula = fmt.Sprintf("%s%d", cL, subtotalRow)
 			}
-			_ = f.SetCellValue(sheet, cCell, colTot)
+			if result.Currency == "USD" && (expCol.vatType == "1_1" || expCol.vatType == "11") {
+				colFormula = fmt.Sprintf("ROUND(%s,2)", colFormula)
+			}
+			_ = f.SetCellFormula(sheet, cCell, colFormula)
 			if result.Currency == "USD" {
 				_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberUSDBold)
 			} else {
@@ -4251,12 +4167,19 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			}
 		}
 
-		finalTotal := result.Summary.GrandTotal + totalVatAmount
+		totParts := []string{fmt.Sprintf("%s%d", totColL, subtotalRow)}
+		if hasVAT1_1 {
+			totParts = append(totParts, fmt.Sprintf("%s%d", totColL, vat1_1Row))
+		}
+		if hasVAT11 {
+			totParts = append(totParts, fmt.Sprintf("%s%d", totColL, vat11Row))
+		}
+		finalTotFormula := strings.Join(totParts, "+")
 		if result.Currency == "USD" {
-			finalTotal = math.Round((result.Summary.GrandTotal+totalVatAmount)*100) / 100
+			finalTotFormula = fmt.Sprintf("ROUND(%s,2)", finalTotFormula)
 		}
 		cTot, _ = excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
-		_ = f.SetCellValue(sheet, cTot, finalTotal)
+		_ = f.SetCellFormula(sheet, cTot, finalTotFormula)
 		if result.Currency == "USD" {
 			_ = f.SetCellStyle(sheet, cTot, cTot, footerGrandTotalUSDStyle)
 		} else {
@@ -4267,35 +4190,42 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 
 	// Footer: Converted IDR (when currency == "USD")
 	if result.Currency == "USD" {
-		// SubTotal (IDR)
+		// SubTotal (IDR) with Kurs reference cell in column G (col 7)
+		subtotalIDRRow := currentFooterRow
+		rateRef := fmt.Sprintf("$G$%d", subtotalIDRRow)
+
 		_ = f.SetRowHeight(sheet, currentFooterRow, 22)
 		cStart, _ = excelize.CoordinatesToCellName(1, currentFooterRow)
-		cEnd, _ = excelize.CoordinatesToCellName(7, currentFooterRow)
+		cEnd, _ = excelize.CoordinatesToCellName(5, currentFooterRow)
 		_ = f.MergeCell(sheet, cStart, cEnd)
 		_ = f.SetCellStyle(sheet, cStart, cEnd, footerIDRLabelStyle)
 
+		cRateLabel, _ := excelize.CoordinatesToCellName(6, currentFooterRow)
+		_ = f.SetCellValue(sheet, cRateLabel, "Kurs (IDR)")
+		_ = f.SetCellStyle(sheet, cRateLabel, cRateLabel, footerIDRLabelStyle)
+
+		cRateVal, _ := excelize.CoordinatesToCellName(7, currentFooterRow)
+		_ = f.SetCellValue(sheet, cRateVal, result.ExchangeRate)
+		_ = f.SetCellStyle(sheet, cRateVal, cRateVal, cellNumberIDRBold)
+
 		cLabel, _ = excelize.CoordinatesToCellName(8, currentFooterRow)
-		subIDRLabel := fmt.Sprintf("Total (IDR @ Rp %s)", formatNumberSep(result.ExchangeRate, 0))
+		subIDRLabel := "Total (IDR)"
 		if hasAnyVAT {
-			subIDRLabel = fmt.Sprintf("SubTotal (IDR @ Rp %s)", formatNumberSep(result.ExchangeRate, 0))
+			subIDRLabel = "SubTotal (IDR)"
 		}
 		_ = f.SetCellValue(sheet, cLabel, subIDRLabel)
 		_ = f.SetCellStyle(sheet, cLabel, cLabel, footerIDRLabelStyle)
 
-		for colIdx, expCol := range expandedCols {
+		for colIdx := range expandedCols {
 			cellCol := 9 + colIdx
+			cL := colLetter(cellCol)
 			cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
-			subIDR := getColSubtotalIDR(result, expCol.chargeName, expCol.subColName)
-			_ = f.SetCellValue(sheet, cCell, subIDR)
+			_ = f.SetCellFormula(sheet, cCell, fmt.Sprintf("ROUND(%s%d*%s,0)", cL, subtotalRow, rateRef))
 			_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 		}
 
-		subtotalIDR := math.Round(result.Summary.GrandTotal * result.ExchangeRate)
-		if result.Summary.GrandTotalIDR > 0 {
-			subtotalIDR = result.Summary.GrandTotalIDR
-		}
 		cTot, _ := excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
-		_ = f.SetCellValue(sheet, cTot, subtotalIDR)
+		_ = f.SetCellFormula(sheet, cTot, fmt.Sprintf("ROUND(%s%d*%s,0)", totColL, subtotalRow, rateRef))
 		if !hasAnyVAT {
 			_ = f.SetCellStyle(sheet, cTot, cTot, footerGrandTotalIDRStyle)
 		} else {
@@ -4303,11 +4233,10 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 		}
 		currentFooterRow++
 
-		vat1_1InIDR := computeVat1_1InIDR(result)
-		vat11InIDR := computeVat11InIDR(result)
-
+		var vat1_1IDRRow int
 		if hasVAT1_1 {
 			// VAT 1.1% (IDR)
+			vat1_1IDRRow = currentFooterRow
 			_ = f.SetRowHeight(sheet, currentFooterRow, 22)
 			cStart, _ = excelize.CoordinatesToCellName(1, currentFooterRow)
 			cEnd, _ = excelize.CoordinatesToCellName(7, currentFooterRow)
@@ -4320,10 +4249,10 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 
 			for colIdx, expCol := range expandedCols {
 				cellCol := 9 + colIdx
+				cL := colLetter(cellCol)
 				cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
 				if expCol.vatType == "1_1" {
-					vatIDR := getColVat1_1IDR(result, expCol.chargeName, expCol.subColName)
-					_ = f.SetCellValue(sheet, cCell, vatIDR)
+					_ = f.SetCellFormula(sheet, cCell, fmt.Sprintf("CEILING(%s%d*0.011,1)", cL, subtotalIDRRow))
 					_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 				} else {
 					_ = f.SetCellValue(sheet, cCell, "-")
@@ -4332,13 +4261,21 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			}
 
 			cTot, _ = excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
-			_ = f.SetCellValue(sheet, cTot, vat1_1InIDR)
+			if numVat1_1Cols > 0 {
+				startV1L := colLetter(startVat1_1Col)
+				endV1L := colLetter(endVat1_1Col)
+				_ = f.SetCellFormula(sheet, cTot, fmt.Sprintf("SUM(%s%d:%s%d)", startV1L, vat1_1IDRRow, endV1L, vat1_1IDRRow))
+			} else {
+				_ = f.SetCellValue(sheet, cTot, 0)
+			}
 			_ = f.SetCellStyle(sheet, cTot, cTot, cellNumberIDRBold)
 			currentFooterRow++
 		}
 
+		var vat11IDRRow int
 		if hasVAT11 {
 			// VAT 11% (IDR)
+			vat11IDRRow = currentFooterRow
 			_ = f.SetRowHeight(sheet, currentFooterRow, 22)
 			cStart, _ = excelize.CoordinatesToCellName(1, currentFooterRow)
 			cEnd, _ = excelize.CoordinatesToCellName(7, currentFooterRow)
@@ -4351,10 +4288,10 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 
 			for colIdx, expCol := range expandedCols {
 				cellCol := 9 + colIdx
+				cL := colLetter(cellCol)
 				cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
 				if expCol.vatType == "11" {
-					vatIDR := getColVat11IDR(result, expCol.chargeName, expCol.subColName)
-					_ = f.SetCellValue(sheet, cCell, vatIDR)
+					_ = f.SetCellFormula(sheet, cCell, fmt.Sprintf("CEILING(%s%d*0.11,1)", cL, subtotalIDRRow))
 					_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 				} else {
 					_ = f.SetCellValue(sheet, cCell, "-")
@@ -4363,7 +4300,13 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			}
 
 			cTot, _ = excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
-			_ = f.SetCellValue(sheet, cTot, vat11InIDR)
+			if numVat11Cols > 0 {
+				startV11L := colLetter(startVat11Col)
+				endV11L := colLetter(endVat11Col)
+				_ = f.SetCellFormula(sheet, cTot, fmt.Sprintf("SUM(%s%d:%s%d)", startV11L, vat11IDRRow, endV11L, vat11IDRRow))
+			} else {
+				_ = f.SetCellValue(sheet, cTot, 0)
+			}
 			_ = f.SetCellStyle(sheet, cTot, cTot, cellNumberIDRBold)
 			currentFooterRow++
 		}
@@ -4382,22 +4325,30 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 
 			for colIdx, expCol := range expandedCols {
 				cellCol := 9 + colIdx
+				cL := colLetter(cellCol)
 				cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
-				var totIDR float64
-				if expCol.vatType == "1_1" {
-					totIDR = getColTotalIDR(result, expCol.chargeName, expCol.subColName)
-				} else if expCol.vatType == "11" {
-					totIDR = getColTotalIDR(result, expCol.chargeName, expCol.subColName)
-				} else {
-					totIDR = getColSubtotalIDR(result, expCol.chargeName, expCol.subColName)
+				var colFormula string
+				switch expCol.vatType {
+				case "1_1":
+					colFormula = fmt.Sprintf("%s%d+%s%d", cL, subtotalIDRRow, cL, vat1_1IDRRow)
+				case "11":
+					colFormula = fmt.Sprintf("%s%d+%s%d", cL, subtotalIDRRow, cL, vat11IDRRow)
+				default:
+					colFormula = fmt.Sprintf("%s%d", cL, subtotalIDRRow)
 				}
-				_ = f.SetCellValue(sheet, cCell, totIDR)
+				_ = f.SetCellFormula(sheet, cCell, colFormula)
 				_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 			}
 
-			finalTotalIDR := subtotalIDR + vat1_1InIDR + vat11InIDR
+			totIDRParts := []string{fmt.Sprintf("%s%d", totColL, subtotalIDRRow)}
+			if hasVAT1_1 {
+				totIDRParts = append(totIDRParts, fmt.Sprintf("%s%d", totColL, vat1_1IDRRow))
+			}
+			if hasVAT11 {
+				totIDRParts = append(totIDRParts, fmt.Sprintf("%s%d", totColL, vat11IDRRow))
+			}
 			cTot, _ = excelize.CoordinatesToCellName(totalColIndex, currentFooterRow)
-			_ = f.SetCellValue(sheet, cTot, finalTotalIDR)
+			_ = f.SetCellFormula(sheet, cTot, strings.Join(totIDRParts, "+"))
 			_ = f.SetCellStyle(sheet, cTot, cTot, footerGrandTotalIDRStyle)
 		}
 	}

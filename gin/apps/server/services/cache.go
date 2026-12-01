@@ -15,6 +15,7 @@ import (
 	"logistic_bgs/apps/server/models"
 	pkgRedis "logistic_bgs/pkg/redis"
 
+	"github.com/dgraph-io/ristretto"
 	"github.com/go-gorm/caches/v4"
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
@@ -272,20 +273,37 @@ func RegisterGormCaches(db *gorm.DB) {
 }
 
 // ==============================================================================
-// 2. Activity Count Cache with Redis & In-Memory Fallback (90s TTL)
+// 2. Activity Count Cache (Redis Primary + Bounded Ristretto Fallback, 90s TTL)
 // ==============================================================================
 
-const activityCountPrefix = "activity_count:"
-
-type activityCountCacheItem struct {
-	count     int64
-	expiresAt time.Time
-}
+const (
+	activityCountPrefix = "activity_count:"
+	activityCountTTL    = 90 * time.Second
+)
 
 var (
-	activityCountCacheMu sync.RWMutex
-	activityCountCache   = make(map[string]activityCountCacheItem)
+	activityCountRistrettoOnce  sync.Once
+	activityCountRistrettoCache *ristretto.Cache
 )
+
+// getActivityCountRistrettoCache lazily initializes and returns the bounded in-memory
+// Ristretto fallback cache for activity counts (max 1,000 entries, W-TinyLFU eviction).
+//
+// Returns:
+//   - *ristretto.Cache: bounded in-memory fallback cache instance (nil if initialization fails).
+func getActivityCountRistrettoCache() *ristretto.Cache {
+	activityCountRistrettoOnce.Do(func() {
+		c, err := ristretto.NewCache(&ristretto.Config{
+			NumCounters: 10000, // 10x max expected items (1,000)
+			MaxCost:     1000,  // Cap fallback entries at 1,000 keys
+			BufferItems: 64,
+		})
+		if err == nil {
+			activityCountRistrettoCache = c
+		}
+	})
+	return activityCountRistrettoCache
+}
 
 // buildActivityCountCacheKey generates a normalized cache key for activity filter combinations.
 //
@@ -306,7 +324,8 @@ func buildActivityCountCacheKey(filter dtos.ActivityFilter) string {
 	)
 }
 
-// getCachedActivityCount retrieves the cached count from Redis or the local in-memory fallback.
+// getCachedActivityCount retrieves the cached count from Redis.
+// Only falls back to the bounded local Ristretto cache when Redis is unavailable or errors.
 //
 // Params:
 //   - key: string normalized filter cache key.
@@ -323,18 +342,25 @@ func getCachedActivityCount(key string) (int64, bool) {
 		if err == nil {
 			return val, true
 		}
+		if errors.Is(err, redis.Nil) {
+			return 0, false
+		}
+		markRedisDown()
 	}
 
-	activityCountCacheMu.RLock()
-	item, ok := activityCountCache[key]
-	activityCountCacheMu.RUnlock()
-	if ok && time.Now().Before(item.expiresAt) {
-		return item.count, true
+	if c := getActivityCountRistrettoCache(); c != nil {
+		if val, found := c.Get(key); found && val != nil {
+			if count, ok := val.(int64); ok {
+				return count, true
+			}
+		}
 	}
 	return 0, false
 }
 
-// setCachedActivityCount stores the count in Redis with a 90-second TTL and in the local fallback.
+// setCachedActivityCount stores the count in Redis with a 90-second TTL.
+// It does NOT write to local memory when Redis succeeds; the bounded Ristretto cache
+// is only written when Redis is unavailable or fails.
 //
 // Params:
 //   - key: string normalized filter cache key.
@@ -343,19 +369,21 @@ func setCachedActivityCount(key string, count int64) {
 	rdb := pkgRedis.GetClient()
 	if isRedisAvailable(rdb) {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		defer cancel()
-		_ = rdb.Set(ctx, activityCountPrefix+key, count, 90*time.Second).Err()
+		err := rdb.Set(ctx, activityCountPrefix+key, count, activityCountTTL).Err()
+		cancel()
+		if err == nil {
+			return
+		}
+		markRedisDown()
 	}
 
-	activityCountCacheMu.Lock()
-	activityCountCache[key] = activityCountCacheItem{
-		count:     count,
-		expiresAt: time.Now().Add(90 * time.Second),
+	if c := getActivityCountRistrettoCache(); c != nil {
+		c.SetWithTTL(key, count, 1, activityCountTTL)
+		c.Wait()
 	}
-	activityCountCacheMu.Unlock()
 }
 
-// InvalidateActivityCountCache evicts all cached activity counts from Redis and local memory immediately.
+// InvalidateActivityCountCache evicts all cached activity counts from Redis and local Ristretto fallback immediately.
 func InvalidateActivityCountCache() {
 	rdb := pkgRedis.GetClient()
 	if isRedisAvailable(rdb) {
@@ -369,7 +397,10 @@ func InvalidateActivityCountCache() {
 				break
 			}
 			if len(keys) > 0 {
-				_ = rdb.Del(ctx, keys...).Err()
+				if err := rdb.Del(ctx, keys...).Err(); err != nil {
+					markRedisDown()
+					break
+				}
 			}
 			cursor = nextCursor
 			if cursor == 0 {
@@ -378,9 +409,9 @@ func InvalidateActivityCountCache() {
 		}
 	}
 
-	activityCountCacheMu.Lock()
-	activityCountCache = make(map[string]activityCountCacheItem)
-	activityCountCacheMu.Unlock()
+	if c := getActivityCountRistrettoCache(); c != nil {
+		c.Clear()
+	}
 }
 
 // ==============================================================================
