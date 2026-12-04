@@ -21,8 +21,10 @@ const (
 
 // DebouncedTrackRequest holds the information needed to enqueue a tracking task.
 type DebouncedTrackRequest struct {
-	ActivityID uint
-	AWB        string
+	ActivityID         uint
+	ActivityIDs        []uint
+	AWB                string
+	IsMultiInstruction bool
 }
 
 // CargoTrackDebouncer handles on-demand debounced enqueuing for AWB tracking.
@@ -77,13 +79,31 @@ func GetCargoTrackDebouncer() *CargoTrackDebouncer {
 }
 
 // Trigger schedules an AWB tracking crawl with 1800ms debounce ("hit and run").
-// If multiple triggers occur for the same ActivityID + AWB within 1800ms, only the last one executes.
+// If multiple triggers occur for the same AWB within 1800ms, only the last one executes.
 func (d *CargoTrackDebouncer) Trigger(activityID uint, awb string) {
+	var ids []uint
+	if activityID > 0 {
+		ids = []uint{activityID}
+	}
+	d.TriggerMulti(ids, awb, false)
+}
+
+// TriggerMulti schedules an AWB tracking crawl for one or more activity IDs with 1800ms debounce.
+// When isMultiInstruction is true, the worker records awb_notes across all matching instructions
+// without replacing weight_gross.
+func (d *CargoTrackDebouncer) TriggerMulti(activityIDs []uint, awb string, isMultiInstruction bool) {
 	if awb == "" {
 		return
 	}
 
-	key := fmt.Sprintf("%d:%s", activityID, awb)
+	var firstID uint
+	if len(activityIDs) > 0 {
+		firstID = activityIDs[0]
+	}
+	idsCopy := make([]uint, len(activityIDs))
+	copy(idsCopy, activityIDs)
+
+	key := awb
 
 	d.mu.Lock()
 	fn, exists := d.debouncers[key]
@@ -108,7 +128,12 @@ func (d *CargoTrackDebouncer) Trigger(activityID uint, awb string) {
 	// Execute through bep/debounce
 	fn(func() {
 		select {
-		case d.bufferChan <- DebouncedTrackRequest{ActivityID: activityID, AWB: awb}:
+		case d.bufferChan <- DebouncedTrackRequest{
+			ActivityID:         firstID,
+			ActivityIDs:        idsCopy,
+			AWB:                awb,
+			IsMultiInstruction: isMultiInstruction,
+		}:
 		default:
 			log.Printf("[WARN] [Debouncer] Buffer channel full, dropping track request for AWB: %s", awb)
 		}
@@ -144,7 +169,12 @@ func (d *CargoTrackDebouncer) enqueueToRedis(req DebouncedTrackRequest) {
 		}
 	}
 
-	task := NewCargoTrackTask(req.AWB, req.ActivityID)
+	task := NewCargoTrackTaskWithPayload(CargoTrackPayload{
+		ActivityID:         req.ActivityID,
+		ActivityIDs:        req.ActivityIDs,
+		AWB:                req.AWB,
+		IsMultiInstruction: req.IsMultiInstruction,
+	})
 
 	// Enqueue to Redis Asynq with delayed task
 	info, err := d.asynqClient.EnqueueContext(
@@ -160,8 +190,8 @@ func (d *CargoTrackDebouncer) enqueueToRedis(req DebouncedTrackRequest) {
 		return
 	}
 
-	log.Printf("[INFO] [Debouncer] Enqueued cargo track task: ID=%s Queue=%s AWB=%s (activity_id=%d, scheduled_in=%v)",
-		info.ID, info.Queue, req.AWB, req.ActivityID, DebounceDuration)
+	log.Printf("[INFO] [Debouncer] Enqueued cargo track task: ID=%s Queue=%s AWB=%s (activity_id=%d, multi=%v, count=%d, scheduled_in=%v)",
+		info.ID, info.Queue, req.AWB, req.ActivityID, req.IsMultiInstruction, len(req.ActivityIDs), DebounceDuration)
 }
 
 // Close gracefully closes the Asynq client and stops the dispatcher.

@@ -28,6 +28,11 @@ export interface ProformaChargeColumn {
   sub_columns?: string[]
 }
 
+export interface AWBNotes {
+  total: string
+  items: Array<Record<string, string>>
+}
+
 export interface ProformaActivityRow {
   activity_id: number
   instruction_no: string
@@ -59,6 +64,9 @@ export interface ProformaActivityRow {
   matched_route_name: string
   is_expired_route?: boolean
   expired_warning?: string
+  uom_warning?: string
+  original_uom?: 'Kg' | 'Gram' | null
+  awb_notes?: AWBNotes | null
   currency: string
   charges: Record<string, any>
   subtotal_no_vat?: number

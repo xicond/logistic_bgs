@@ -17,7 +17,6 @@ import (
 	"logistic_bgs/apps/server/dtos"
 	"logistic_bgs/apps/server/models"
 	"logistic_bgs/pkg/database"
-	"logistic_bgs/pkg/tasks"
 
 	"github.com/xuri/excelize/v2"
 	"gorm.io/gorm"
@@ -359,9 +358,8 @@ func resolveQuotationClientFromSlice(clients []*models.Client, billTo1, clientNa
 		return strings.TrimSpace(c.Nama)
 	}
 
-	lowerTarget := strings.ToLower(searchTerm)
 	for _, c := range clients {
-		if strings.ToLower(getField(c)) == lowerTarget {
+		if strings.EqualFold(getField(c), searchTerm) {
 			return c
 		}
 	}
@@ -410,9 +408,8 @@ func (s *activityServiceImpl) matchClient(ctx context.Context, clientName string
 	}
 
 	if clientMap, err := getCachedClients(ctx, s.dbInstance.DB); err == nil && clientMap != nil {
-		lowerTrimmed := strings.ToLower(trimmed)
 		for _, c := range clientMap {
-			if strings.ToLower(strings.TrimSpace(c.Nama)) == lowerTrimmed {
+			if strings.EqualFold(strings.TrimSpace(c.Nama), trimmed) {
 				return c, nil
 			}
 		}
@@ -835,12 +832,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *dtos.ActivityRequ
 	InvalidateActivityCountCache()
 	res, err := s.GetByID(ctx, act.ID)
 	if err == nil && res != nil {
-		if should, awbs := ShouldCrawlActivity(ctx, s.dbInstance, res); should {
-			debouncer := tasks.GetCargoTrackDebouncer()
-			for _, awb := range awbs {
-				debouncer.Trigger(res.ID, awb)
-			}
-		}
+		TriggerCargoTrackForActivity(ctx, s.dbInstance, res)
 	}
 	return res, err
 }
@@ -1097,12 +1089,7 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *dtos.Act
 	InvalidateActivityCountCache()
 	res, err := s.GetByID(ctx, id)
 	if err == nil && res != nil {
-		if should, awbs := ShouldCrawlActivity(ctx, s.dbInstance, res); should {
-			debouncer := tasks.GetCargoTrackDebouncer()
-			for _, awb := range awbs {
-				debouncer.Trigger(res.ID, awb)
-			}
-		}
+		TriggerCargoTrackForActivity(ctx, s.dbInstance, res)
 	}
 	return res, err
 }
@@ -1547,8 +1534,9 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 	)
 
 	onConflictClause := clause.OnConflict{
-		Columns:   []clause.Column{{Name: "instruction_no"}},
-		DoUpdates: assignments,
+		Columns:     []clause.Column{{Name: "instruction_no"}},
+		TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "deleted_at IS NULL"}}},
+		DoUpdates:   assignments,
 	}
 
 	// Batch upsert to minimize memory footprint and DB roundtrips
@@ -1564,6 +1552,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 				// If batch fails, fallback to row-by-row to collect row-level warnings per Instruction No.
 				for _, singleAct := range chunk {
 					if errSingle := s.dbInstance.DB.WithContext(ctx).Clauses(onConflictClause).Create(&singleAct).Error; errSingle != nil {
+						log.Printf("[ERROR] Failed to save activity: : %v", errSingle)
 						warnings = append(warnings, models.ImportWarning{
 							Row:           0,
 							InstructionNo: singleAct.InstructionNo,
@@ -1597,14 +1586,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 			if len(insNos) > 0 {
 				var savedActs []models.Activity
 				if err := s.dbInstance.DB.WithContext(bgCtx).Where("instruction_no IN ?", insNos).Find(&savedActs).Error; err == nil {
-					debouncer := tasks.GetCargoTrackDebouncer()
-					for i := range savedActs {
-						if should, awbs := ShouldCrawlActivity(bgCtx, s.dbInstance, &savedActs[i]); should {
-							for _, awb := range awbs {
-								debouncer.Trigger(savedActs[i].ID, awb)
-							}
-						}
-					}
+					TriggerCargoTrackForActivities(bgCtx, s.dbInstance, savedActs)
 				}
 			}
 		}()

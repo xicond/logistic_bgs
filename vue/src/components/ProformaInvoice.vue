@@ -349,7 +349,58 @@
               <td class="font-mono text-secondary">
                 {{ formatDate(row.start) }} - {{ formatDate(row.due) }}
               </td>
-              <td class="text-right font-mono">{{ formatWeight(row.chargeable_weight) }}</td>
+              <td class="text-right font-mono">
+                <el-tooltip v-if="row.uom_warning" :content="row.uom_warning" placement="top">
+                  <el-icon class="text-warning" style="font-size: 14px; vertical-align: middle; margin-right: 4px; cursor: help;">
+                    <WarningFilled />
+                  </el-icon>
+                </el-tooltip>
+                <el-popover
+                  v-if="awbNoteSummaryMap.get(row.activity_id)"
+                  trigger="click"
+                  placement="top"
+                  :width="360"
+                >
+                  <template #reference>
+                    <el-icon
+                      role="button"
+                      tabindex="0"
+                      :class="awbNoteSummaryMap.get(row.activity_id)!.isMatch ? 'text-primary' : 'text-danger'"
+                      :title="awbNoteSummaryMap.get(row.activity_id)!.isMatch ? 'Gabungan AWB (Match)' : 'Gabungan AWB (Tidak Match)'"
+                      style="font-size: 14px; vertical-align: middle; margin-right: 4px; cursor: pointer;"
+                    >
+                      <InfoFilled />
+                    </el-icon>
+                  </template>
+                  <div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                      <span class="font-mono" style="font-weight: 600; font-size: 12px;">
+                        AWB: {{ row.awb_smu || '-' }}
+                      </span>
+                      <el-tag size="small" :type="awbNoteSummaryMap.get(row.activity_id)!.isMatch ? 'success' : 'danger'" effect="light">
+                        {{ awbNoteSummaryMap.get(row.activity_id)!.isMatch ? 'Match' : 'Tidak Match' }}
+                      </el-tag>
+                    </div>
+                    <el-table :data="awbNoteSummaryMap.get(row.activity_id)!.rows" size="small" border style="width: 100%; margin-bottom: 8px;">
+                      <el-table-column prop="instruction_no" label="Instruction No" min-width="150" />
+                      <el-table-column prop="weight_display" label="Weight (Kg)" align="right" width="110" />
+                    </el-table>
+                    <div style="font-size: 12px; display: flex; flex-direction: column; gap: 2px;">
+                      <div style="display: flex; justify-content: space-between;">
+                        <span class="text-secondary">Total Gabungan:</span>
+                        <span class="font-mono" style="font-weight: 600;">{{ awbNoteSummaryMap.get(row.activity_id)!.itemsTotalKg.toFixed(3) }} Kg</span>
+                      </div>
+                      <div style="display: flex; justify-content: space-between;">
+                        <span class="text-secondary">Total Airline:</span>
+                        <span class="font-mono" :class="awbNoteSummaryMap.get(row.activity_id)!.isMatch ? '' : 'text-danger'" style="font-weight: 600;">
+                          {{ awbNoteSummaryMap.get(row.activity_id)!.airlineTotalDisplay }} Kg
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </el-popover>
+                {{ formatWeight(row.chargeable_weight) }}
+              </td>
               <td class="text-right font-mono">
                 {{ proformaResult.currency === 'USD' ? '$' : 'Rp ' }}{{ formatNumber(row.charges?.value ??
                   (proformaResult.currency === 'USD' ? row.value_usd : row.value_usd * proformaResult.exchange_rate),
@@ -1042,6 +1093,7 @@ import {
   Tickets,
   CircleCheckFilled,
   WarningFilled,
+  InfoFilled,
 } from '@element-plus/icons-vue'
 import { clientService } from '@/services/client.service'
 import { proformaService } from '@/services/proforma.service'
@@ -1051,7 +1103,62 @@ import { useResponsive } from '@/composables/useResponsive'
 import { usePermissions } from '@/composables/usePermissions'
 import { useOnline } from '@vueuse/core'
 import type { Client, ClientReferenceItem } from '@/types/client'
-import type { ProformaActivityRow, ProformaFilter, ProformaResult } from '@/types/proforma'
+import type { AWBNotes, ProformaActivityRow, ProformaFilter, ProformaResult } from '@/types/proforma'
+
+interface AWBNoteItemRow {
+  instruction_no: string
+  weight_kg: number
+  weight_display: string
+}
+
+interface AWBNoteSummary {
+  rows: AWBNoteItemRow[]
+  itemsTotalKg: number
+  airlineTotalKg: number
+  airlineTotalDisplay: string
+  isMatch: boolean
+}
+
+function getAWBNoteSummary(notes: AWBNotes | string | null | undefined): AWBNoteSummary | null {
+  if (!notes) return null
+  let parsed: AWBNotes | null = null
+  if (typeof notes === 'string') {
+    try {
+      parsed = JSON.parse(notes) as AWBNotes
+    } catch {
+      return null
+    }
+  } else {
+    parsed = notes
+  }
+  if (!parsed || !Array.isArray(parsed.items) || parsed.items.length === 0) {
+    return null
+  }
+  const rows: AWBNoteItemRow[] = []
+  let itemsTotalKg = 0
+  for (const entry of parsed.items) {
+    for (const [instructionNo, weightStr] of Object.entries(entry)) {
+      const num = Number.parseFloat(weightStr)
+      const safeNum = Number.isFinite(num) ? num : 0
+      itemsTotalKg += safeNum
+      rows.push({
+        instruction_no: instructionNo,
+        weight_kg: safeNum,
+        weight_display: Number.isFinite(num) ? num.toFixed(3) : weightStr,
+      })
+    }
+  }
+  const airlineTotalNum = Number.parseFloat(parsed.total)
+  const airlineTotalKg = Number.isFinite(airlineTotalNum) ? airlineTotalNum : 0
+  const isMatch = Math.abs(itemsTotalKg - airlineTotalKg) < 0.001
+  return {
+    rows,
+    itemsTotalKg,
+    airlineTotalKg,
+    airlineTotalDisplay: Number.isFinite(airlineTotalNum) ? airlineTotalNum.toFixed(3) : parsed.total,
+    isMatch,
+  }
+}
 
 const router = useRouter()
 const { canWriteInvoice } = usePermissions()
@@ -1086,6 +1193,19 @@ const clientTotal = ref(0)
 const totalClientPages = computed(() => Math.max(1, Math.ceil(clientTotal.value / 10)))
 
 const proformaResult = ref<ProformaResult | null>(null)
+
+const awbNoteSummaryMap = computed(() => {
+  const map = new Map<number, AWBNoteSummary>()
+  const rows = proformaResult.value?.rows
+  if (!rows) return map
+  for (const row of rows) {
+    const summary = getAWBNoteSummary(row.awb_notes)
+    if (summary) {
+      map.set(row.activity_id, summary)
+    }
+  }
+  return map
+})
 
 // Client-side pagination state for high-volume rendering (>1,000 rows)
 const tablePage = ref(1)

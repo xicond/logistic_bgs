@@ -53,7 +53,7 @@ func sqliteTestRouteMatcher(
 			} else if strings.Contains(shipmentLower, "import") {
 				targetRouteType = models.RouteImport
 			}
-			if r := matchRouteTestFallback(q.Routes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, routeCommodityMap, client); r != nil {
+			if r := matchRouteTestFallback(q.Routes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, act.AWBSMU, act.Method, routeCommodityMap, client); r != nil {
 				matchedMap[act.ID] = routesByID[r.RouteID]
 			}
 		}
@@ -84,7 +84,7 @@ func sqliteTestRouteMatcher(
 			} else if strings.Contains(shipmentLower, "import") {
 				targetRouteType = models.RouteImport
 			}
-			if r := matchRouteTestFallback(q.Routes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, routeCommodityMap, client); r != nil {
+			if r := matchRouteTestFallback(q.Routes, targetRouteType, act.FromLocation, act.ToLocation, act.FromPostCode, act.ToPostCode, act.Category, act.AWBSMU, act.Method, routeCommodityMap, client); r != nil {
 				matchedMap[act.ID] = routesByID[r.RouteID]
 
 				actDate := act.StartDate
@@ -160,6 +160,8 @@ func matchRouteTestFallback(
 	from, to string,
 	fromPostCode, toPostCode *string,
 	actCategory string,
+	actAWBSMU string,
+	actMethod string,
 	routeCommodityMap map[uint]string,
 	client *models.Client,
 ) *models.QuotationRoute {
@@ -174,7 +176,10 @@ func matchRouteTestFallback(
 		trimmedToPost = strings.TrimSpace(*toPostCode)
 	}
 
-	isEligible := func(r *models.QuotationRoute) bool {
+	prefCarriers := ExtractPreferredCarrierCodes(actAWBSMU)
+	trimmedMethod := strings.TrimSpace(actMethod)
+
+	isBaseEligible := func(r *models.QuotationRoute) bool {
 		if r.RouteType != rType {
 			return false
 		}
@@ -185,8 +190,28 @@ func matchRouteTestFallback(
 				}
 			}
 		}
+		return true
+	}
+
+	isCarrierPriorityMatch := func(r *models.QuotationRoute, priority int) bool {
+		rCarrier := strings.TrimSpace(r.CarrierCode)
+		if len(prefCarriers) > 0 {
+			if priority == 1 {
+				for _, pc := range prefCarriers {
+					if strings.EqualFold(rCarrier, pc) {
+						return true
+					}
+				}
+				return false
+			}
+			// priority == 2: fallback to activities.method
+			return trimmedMethod != "" && strings.EqualFold(rCarrier, trimmedMethod)
+		}
+		if priority == 2 {
+			return false
+		}
 		if rType == models.RouteExport && client != nil && client.CarrierCode != nil && *client.CarrierCode != "" {
-			if !strings.EqualFold(strings.TrimSpace(r.CarrierCode), strings.TrimSpace(*client.CarrierCode)) {
+			if !strings.EqualFold(rCarrier, strings.TrimSpace(*client.CarrierCode)) {
 				return false
 			}
 		}
@@ -254,27 +279,17 @@ func matchRouteTestFallback(
 		},
 	}
 
-	for _, check := range combos {
-		for i := range routes {
-			r := &routes[i]
-			if isEligible(r) && check(r, false) {
-				return r
+	for carrierPriority := 1; carrierPriority <= 2; carrierPriority++ {
+		for _, check := range combos {
+			for i := range routes {
+				r := &routes[i]
+				if isBaseEligible(r) && isCarrierPriorityMatch(r, carrierPriority) && check(r, false) {
+					return r
+				}
 			}
-		}
-		for i := range routes {
-			r := &routes[i]
-			if isEligible(r) && r.Viseverse && check(r, true) {
-				return r
-			}
-		}
-	}
-
-	if rType == models.RouteDomestic {
-		for i := range routes {
-			r := &routes[i]
-			if r.RouteType == models.RouteDomestic {
-				if strings.TrimSpace(r.OriginName) == "" && strings.TrimSpace(r.DestinationName) == "" &&
-					strings.TrimSpace(r.OriginPostCode) == "" && strings.TrimSpace(r.DestPostCode) == "" {
+			for i := range routes {
+				r := &routes[i]
+				if isBaseEligible(r) && isCarrierPriorityMatch(r, carrierPriority) && r.Viseverse && check(r, true) {
 					return r
 				}
 			}

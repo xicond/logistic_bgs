@@ -2,6 +2,73 @@
 
 ## \[Done\]
 
+- Gateway Runtime Hardening & CVE Mitigation Record ([docker-stack.gateway.yml](./production/docker-stack.gateway.yml), [SECURITY.md](./production/gateway/SECURITY.md)):
+  - Added `read_only: true` and `tmpfs: [/tmp]` (for `/tmp/haproxy.sock`) to the `gateway` service in [docker-stack.gateway.yml](./production/docker-stack.gateway.yml).
+  - Documented runtime non-reachability and compensating controls for `glibc` (`CVE-2026-19499`, `CVE-2026-5435`), `zlib` (`CVE-2026-85091`, `CVE-2026-76844`), and `openssl` (`CVE-2026-84786`, `CVE-2026-107494`) on `dhi.io/haproxy:3` in [SECURITY.md](./production/gateway/SECURITY.md), while keeping HTTP gzip compression, TLS/DANE, and QUIC/HTTP/3 disabled and DNS resolution restricted to `127.0.0.11:53`.
+
+- Proforma `awb_notes` Info Popover ([proforma.go](./gin/apps/server/models/proforma.go), [proforma.go](./gin/apps/server/services/proforma.go), [proforma.ts](./vue/src/types/proforma.ts), [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue)):
+  - Exposed `awb_notes` on `ProformaActivityRow` in backend and frontend types.
+  - Added clickable `<InfoFilled />` icon next to `chargeable_weight` in [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) (highlighted red when `Total Gabungan` != `Total Airline`, primary when matched) opening an `<el-popover>` with a breakdown table of combined `instruction_no` weights, `Total Gabungan`, `Total Airline`, and `Match` / `Tidak Match` status tag.
+
+- Extended [release.sh](./production/release.sh) to Support Non-Color `worker` & `gateway` (`latest`):
+  - Added per-service version & deployment routing: `worker` builds/pushes `VERSION_WORKER` (`latest`) and deploys via `deploy.sh infra worker`, `postgres`/`redis`/`loki`/`grafana`/`infra` deploy via `deploy.sh infra`, `gateway` builds/pushes `VERSION_GATEWAY` (`latest`) and deploys via `deploy.sh gateway`, while color services (`auth`, `auth-fasthttp`, `server`, `client`) continue deploying via `deploy.sh ${COLOR}` (with strict service validation).
+  - Extended [deploy-infra.sh](./production/scripts/deploy-infra.sh) single-service `docker service update` fast-path from `worker`-only to all infra services (`worker`, `postgres`, `redis`, `loki`, `grafana`).
+  - Added `--deploy-only` (`DEPLOY_ONLY=true`) flag to skip `build` & `push` and directly deploy existing registry/Docker Hub images and configs to staging & production.
+
+- Multi-Instruction Shared AWB Support for Cargo Track ([activity.go](./gin/apps/server/models/activity.go), [migration.go](./gin/apps/server/database/migration.go), [cargo_track.go](./gin/pkg/tasks/cargo_track.go), [debouncer.go](./gin/pkg/tasks/debouncer.go), [activity_crawl_filter.go](./gin/apps/server/services/activity_crawl_filter.go), [activity.go](./gin/apps/server/services/activity.go), [main.go](./gin/apps/worker/main.go), [worker_pool.go](./gin/apps/worker/pool/worker_pool.go)):
+  - Added `awb_notes` (`jsonb` / `datatypes.JSON`) column to `activities` table and `Activity` model.
+  - Updated task sender (`FindActivitiesSharingAWB`, `TriggerCargoTrackForActivity`, `TriggerCargoTrackForActivities`) and `CargoTrackDebouncer` (`TriggerMulti` keyed by AWB) to detect multiple instructions sharing the same AWB and enqueue a single task (`IsMultiInstruction: true`, `ActivityIDs`).
+  - Updated worker pool (`processMultiInstructionJob`) so multi-instruction AWB tasks do not replace `weight_gross`, and instead write identical `awb_notes` JSON (`{"total":"<3-decimal>","items":[{"<instruction_no>":"<weight_kg_3_decimal>"},...]}` with `Gram` converted to `Kg`) across all active sharing activities; single-instruction tasks continue replacing `weight_gross` and clear `awb_notes`.
+  - Added unit tests in [cargo_track_test.go](./gin/pkg/tasks/cargo_track_test.go), [worker_pool_test.go](./gin/apps/worker/pool/worker_pool_test.go), and [activity_crawl_filter_test.go](./gin/apps/server/services/activity_crawl_filter_test.go).
+
+- Removed UoM anomaly detection (`GetUoMBaselineLookup` / `DetectActivityUoMAnomaly`) from `ActivityService.ImportExcel` in [activity.go](./gin/apps/server/services/activity.go) so Excel activity imports no longer emit UoM anomaly warnings and always use/overwrite the `uo_m` value directly from the Excel file (`ProformaService.Generate` continues to use UoM anomaly auto-resolve).
+
+- String Allocation Optimization in [activity.go](./gin/apps/server/services/activity.go) & [proforma.go](./gin/apps/server/services/proforma.go) (100 Go Rules #96):
+  - Replaced `strings.ToLower(...) == lowerTarget` loops in `activity.go` (`findClientByField`, `matchClient`) with zero-allocation `strings.EqualFold`.
+  - Precomputed `activitySortKey` once in $O(N)$ before `sort.SliceStable` in `proforma.go` (`Generate`), eliminating $O(N \log N)$ `strings.ToLower(strings.TrimSpace(...))` allocations inside the comparator.
+  - Replaced repeated per-cell `fmt.Sprintf` formula formatting in `proforma.go` (`GenerateExcel`) footer loops with a reusable `strings.Builder` and `strconv.Itoa`.
+  - Ensured SQLite test migrations also create `idx_activities_instruction_no` (`WHERE deleted_at IS NULL`) in [migration.go](./gin/apps/server/database/migration.go).
+
+- UoM Anomaly Detection & Auto-Resolve (`Kg` vs `Gram`) ([uom_detector.go](./gin/apps/server/services/uom_detector.go), [proforma.go](./gin/apps/server/models/proforma.go), [proforma.go](./gin/apps/server/services/proforma.go), [invoice.go](./gin/apps/server/services/invoice.go), [activity.go](./gin/apps/server/services/activity.go), [uom_detector_test.go](./gin/apps/server/services/uom_detector_test.go)):
+  - Added bounded Ristretto L1 cache (`MaxCost: 2000`, `NumCounters: 20000`, 30m TTL) + Redis L2 + PostgreSQL `PERCENTILE_CONT(0.5)` aggregation for `UoMBaselineStats` (client+category, global category+metal, global metal fallbacks).
+  - Implemented `DetectActivityUoMAnomaly` with Dual-Hypothesis counterfactual verification (auto-resolves `Kg <-> Gram` only when current UoM fails and opposite UoM fits both physical bounds and its baseline).
+  - Integrated auto-resolve into `ProformaService.Generate` (covering Proforma Vue, Excel export, and `InvoiceService.CreateFromProforma`), exposing `uom_warning` and `original_uom` (`omitempty`) on `ProformaActivityRow` only when `ShouldAutoResolve` is true (non-auto-resolved rows no longer emit `uom_warning`), plus a summary warning, and adding `ImportWarning` in `ActivityService.ImportExcel`.
+  - Added `uom_warning` and `original_uom` fields to [proforma.ts](./vue/src/types/proforma.ts) and rendered `<el-tooltip>` + `<WarningFilled />` next to `chargeable_weight` in [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue).
+  - Added extreme bullion physical bounds in [uom_detector.go](./gin/apps/server/services/uom_detector.go) (`>= 5,000 Kg/box` or `>= 10,000 Kg` for `Gold`/`Silver`/`Dore` with `UoM = Kg`), `Dore` value-to-weight thresholds, box-scaled `Hand Carried` counterfactual cap (`max(150, box*30) Kg`), `wGross <= 100 Kg` guard preventing `Kg -> Gram` on small package weights (`CGO01260929041`, `CGO01261013028`), and fixed `Gram -> Kg` `convertedKg` check.
+
+- Hardened `DBBreaker` (`PostgresConnectionBreaker`) `IsSuccessful` in [database.go](./gin/pkg/database/database.go) and unit tests in [circuit_breaker_test.go](./gin/pkg/database/circuit_breaker_test.go):
+  - Only connection, timeout (`context.DeadlineExceeded`, `i/o timeout`, `connection timed out`), and DB resource/availability errors (`too many clients already`, `remaining connection slots are reserved`, `connection refused`, `connection reset by peer`, `broken pipe`, `dial tcp`, `bad connection`, `database is closed`, `unexpected eof`, etc.) trip the circuit breaker; non-connection SQL/schema errors (such as `ON CONFLICT` constraint mismatches) no longer block all database queries.
+
+- Added [release.sh](./production/release.sh) One-Command Release Script:
+  - Automates `build` + `push` via `desktop-linux` (`production/deploy.sh`), followed by sequential deployment & `/api/ping` verification on **staging** (`production/env/staging/.env`) and **production** (`production/env/production/.env`).
+
+- Refactor Unique Indexes across Server & Auth Models/Migrations:
+  - Updated `idx_activities_instruction_no`, `idx_quotations_no`, and `idx_users_username` to partial unique indexes (`WHERE deleted_at IS NULL`).
+  - Removed redundant/obsolete unique indexes `idx_charge_names_nama_deleted`, `idx_commodities_nama_deleted`, `idx_exchange_rates_kurs_date_curr_deleted`, `idx_invoices_number_active`, and `idx_quotations_no_client` from both migrations and GORM model tags.
+  - Altered `idx_quotation_route_carrier` to `(quotation_id, origin_name, origin_post_code, destination_name, dest_post_code, COALESCE(carrier_code, '')) WHERE deleted_at IS NULL`.
+  - Added partial unique indexes on `clients` (`nama`, `bill_to_name`, and `npwp` with duplicate `npwp` nulled prior to index creation) and `invoice_details` (`activity_id` where `deleted_at IS NULL`).
+
+- Strict `go mod download && exec go run .` for Go Dev Services (`api`, `worker`, `auth`, `auth-fasthttp`) in [docker-compose.yml](./docker-compose.yml):
+  - Removed `/workspace/dist/*` binary checks on `api`, `worker`, `auth`, and `auth-fasthttp` so local development always runs directly from source via `go mod download && exec go run .`.
+
+- Relational Foreign Key Constraints (`ON UPDATE CASCADE ON DELETE SET NULL`) in [migration.go](./gin/apps/server/database/migration.go):
+  - Added idempotent PostgreSQL `ensurePostgresForeignKeys` constraints for `invoice_details.client_id`, `invoice_details.quotation_client_id`, `invoices.client_id`, `invoices.bill_to_id`, `quotations.client_id`, `activities.client_id`, and `activities.quotation_client_id` referencing `clients(client_id)`, `invoice_details.activity_id` referencing `activities(id)`, `invoice_details.quotation_id` referencing `quotations(quotation_id)`, and `invoice_details.quotation_route_id` referencing `quotation_routes(route_id)`.
+  - Dropped legacy `customer_id` column from `quotations` and `activities` if present.
+
+- Build, Push & Deploy `server` (`0.0.0.1`) to Staging & Production:
+  - Built and pushed `10.228.72.4:5000/brinks/server:0.0.0.1` (`sha256:e36b9ae6956baddf47294ae3f0a7d6dbe43ff16538f84dafacfb47fd852c2157`) via `desktop-linux` (`production/deploy.sh`).
+  - Deployed `bgs_blue_server` (2/2) to **staging** and verified `http://10.228.73.54:8085/api/ping` returns `{"message":"pong"}`.
+  - Deployed `bgs_prod_blue_server` (2/2) to **production** and verified `http://10.228.73.54:8080/api/ping` returns `{"message":"pong"}`.
+
+- Route Matching: AWB Prefix Preferred Carrier Code & Method Fallback ([migration.go](./gin/apps/server/database/migration.go), [activity_crawl_filter.go](./gin/apps/server/services/activity_crawl_filter.go), [proforma_sqlite_matcher_test.go](./gin/apps/server/services/proforma_sqlite_matcher_test.go), [route_matching_postgres_e2e_test.go](./gin/e2e/route_matching_postgres_e2e_test.go)):
+  - Menambahkan fungsi PostgreSQL `get_awb_preferred_carrier_codes(TEXT)` di [migration.go](./gin/apps/server/database/migration.go) untuk memetakan prefix AWB pada `activities.awbsmu` ke `carrier_code` (`618` $\to$ `sq`, `126` $\to$ `ga`, `888` $\to$ `ga`, `160` $\to$ `cx`, `176` $\to$ `ek`, `235` $\to$ `tk`), termasuk dukungan multi-AWB yang dipisahkan koma/spasi.
+  - Memperbarui stored procedure `match_quotation_routes_by_activity_ids` agar ketika prefix AWB terdeteksi pada salah satu dari 6 kode tersebut:
+    - Prioritas 1 (`carrier_priority = 1`): mencocokkan `quotation_routes.carrier_code` dengan `preferred_carrier_code` hasil deteksi AWB.
+    - Prioritas 2 (`carrier_priority = 2`): jika tidak ada rute yang cocok dengan `preferred_carrier_code`, mencocokkan `quotation_routes.carrier_code` dengan `activities.method`.
+    - Urutan `ORDER BY carrier_priority ASC, precedence_level ASC`, sementara seluruh constraint lainnya (`route_type == shipment`, `quotation.client_id == quotation_client_id`, `commodity`, tanggal/latest `accepted_date`) tetap berlaku normal.
+  - Menambahkan `ExtractPreferredCarrierCodes` di [activity_crawl_filter.go](./gin/apps/server/services/activity_crawl_filter.go) dan menyelaraskan `sqliteTestRouteMatcher` di [proforma_sqlite_matcher_test.go](./gin/apps/server/services/proforma_sqlite_matcher_test.go).
+  - Menjalankan DDL ke PostgreSQL lokal (`logistic_bgs_postgres`) dan memverifikasi via E2E PostgreSQL test (`TestPostgreSql_MatchQuotationRoutes_AWBPrefixCarrier`, `TestPostgreSql_MatchQuotationRoutesByActivityIDs`) serta unit test (`TestProformaService_AWBPrefixCarrierMatching`), seluruhnya **PASS**.
+
 - Non-Blocking Hit-and-Run Coroutine for `AutoExpireQuotations` (`gin/apps/server/services/quotation.go`, `gin/apps/server/services/proforma.go`, `gin/apps/server/services/quotation_test.go`):
   - Added `AutoExpireQuotationsAsync(db *gorm.DB)` and `(s *quotationServiceImpl) AutoExpireAsync()` guarded by per-DB `atomic.Bool` in-flight lock and a 10-second cooldown (`autoExpireAsyncCooldown`) with a 5-second background context timeout so high-concurrency `GET` paths (`List`, `GetByID`, `GetByQuotationNo`, `ListByClient`, and `proforma.resolveQuotationsAndCurrency`) never block or contend on PostgreSQL `UPDATE` row locks.
   - Added in-memory `applyEffectiveExpiredStatus` normalization on loaded quotation records so read responses immediately reflect `Expired` status even while the async DB sweep runs in the background.

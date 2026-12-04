@@ -48,31 +48,39 @@ func InitCircuitBreaker() {
 		return counts.Requests >= 5 && failureRatio >= 0.5
 	}
 
-	// Filter error apa saja yang dianggap kegagalan sistem oleh breaker
+	// Filter error apa saja yang dianggap kegagalan sistem oleh breaker.
+	// Hanya error koneksi, timeout, atau resource DB yang men-trip breaker;
+	// error bisnis maupun error schema/SQL non-koneksi (misal ON CONFLICT, syntax, constraint) tidak memblokir seluruh query DB.
 	st.IsSuccessful = func(err error) bool {
-		if err == nil {
+		if err == nil || errors.Is(err, context.Canceled) {
 			return true
 		}
 
-		// Jika error mengandung indikator "too many clients" atau "connection refused", jangan anggap sukses
-		errStr := err.Error()
-		if strings.Contains(errStr, "too many clients already") ||
-			strings.Contains(errStr, "connection refused") ||
-			strings.Contains(errStr, "connection reset by peer") ||
-			strings.Contains(errStr, "broken pipe") {
+		if errors.Is(err, context.DeadlineExceeded) {
 			return false
 		}
 
-		// Error bisnis standar (misal: record not found, duplicate key) tetap dianggap sukses secara infrastruktur database
-		if errors.Is(err, gorm.ErrRecordNotFound) ||
-			errors.Is(err, gorm.ErrDuplicatedKey) ||
-			errors.Is(err, gorm.ErrForeignKeyViolated) ||
-			errors.Is(err, gorm.ErrCheckConstraintViolated) ||
-			errors.Is(err, context.Canceled) {
-			return true
+		errStr := strings.ToLower(err.Error())
+		if strings.Contains(errStr, "too many clients already") ||
+			strings.Contains(errStr, "remaining connection slots are reserved") ||
+			strings.Contains(errStr, "connection refused") ||
+			strings.Contains(errStr, "connection reset by peer") ||
+			strings.Contains(errStr, "broken pipe") ||
+			strings.Contains(errStr, "i/o timeout") ||
+			strings.Contains(errStr, "connection timed out") ||
+			strings.Contains(errStr, "dial tcp") ||
+			strings.Contains(errStr, "bad connection") ||
+			strings.Contains(errStr, "database is closed") ||
+			strings.Contains(errStr, "server closed the connection unexpectedly") ||
+			strings.Contains(errStr, "terminating connection due to") ||
+			strings.Contains(errStr, "the database system is starting up") ||
+			strings.Contains(errStr, "the database system is shutting down") ||
+			strings.Contains(errStr, "cannot connect now") ||
+			strings.Contains(errStr, "unexpected eof") {
+			return false
 		}
 
-		return err == nil
+		return true
 	}
 
 	st.OnStateChange = func(name string, from gobreaker.State, to gobreaker.State) {

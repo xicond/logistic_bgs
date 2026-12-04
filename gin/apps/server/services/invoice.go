@@ -392,7 +392,7 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req dtos.
 				ReqForm:             origAct.ReqForm,
 				InstructionNo:       origAct.InstructionNo,
 				ORNumber:            origAct.ORNumber,
-				UoM:                 origAct.UoM,
+				UoM:                 func() *models.ActivityUoM { if row.UoM != nil { return row.UoM }; return origAct.UoM }(),
 				CrewsOutgoing:       origAct.CrewsOutgoing,
 				CrewsIncoming:       origAct.CrewsIncoming,
 				WeightNetto:         origAct.WeightNetto,

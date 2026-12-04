@@ -3,6 +3,9 @@ version: "3.8"
 services:
   gateway:
     image: ${IMAGE_REGISTRY:-logistic_bgs}/gateway:${GATEWAY_TAG:-latest}
+    read_only: true
+    tmpfs:
+      - /tmp
     ports:
       - target: 80
         published: ${HTTP_PORT:-80}

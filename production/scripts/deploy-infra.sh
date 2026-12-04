@@ -93,13 +93,23 @@ fi
 export IMAGE_REGISTRY="${TARGET_REGISTRY}"
 export IMAGE_TAG="${TARGET_VERSION}"
 
-# If deploying single worker service and it already exists in swarm, update it directly
-if [[ "${SERVICE}" == "worker" ]]; then
-  TARGET_IMAGE="${TARGET_REGISTRY}/worker:${TARGET_VERSION}"
-  SWARM_SVC="${STACK_NAME}_worker"
+# If deploying a single infra service and it already exists in swarm, update it directly
+if [[ "${SERVICE}" != "all" ]]; then
+  case "${SERVICE}" in
+    worker)   TARGET_IMAGE="${TARGET_REGISTRY}/worker:${TARGET_VERSION}" ;;
+    postgres) TARGET_IMAGE="${POSTGRES_IMAGE:-postgres:19-alpine}" ;;
+    redis)    TARGET_IMAGE="${REDIS_IMAGE:-redis:8-alpine}" ;;
+    loki)     TARGET_IMAGE="${LOKI_IMAGE:-grafana/loki:latest}" ;;
+    grafana)  TARGET_IMAGE="${GRAFANA_IMAGE:-grafana/grafana:latest}" ;;
+    *)
+      echo "Unknown infra service: ${SERVICE}" >&2
+      exit 1
+      ;;
+  esac
+  SWARM_SVC="${STACK_NAME}_${SERVICE}"
 
   echo "=========================================================="
-  echo "Deploying Single Infra Service [worker]"
+  echo "Deploying Single Infra Service [${SERVICE}]"
   echo "Docker Context: ${DEPLOY_CONTEXT}"
   echo "Stack Name:     ${STACK_NAME}"
   echo "Swarm Service:  ${SWARM_SVC}"
@@ -116,11 +126,11 @@ if [[ "${SERVICE}" == "worker" ]]; then
 
     echo "==> Waiting for ${SWARM_SVC} to report ready..."
     RETRY=0
-    until docker service ls --filter "name=${SWARM_SVC}" --format "{{.Replicas}}" | grep -E -q "([1-9][0-9]*)/\1" || [ $RETRY -ge 15 ]; do
+    until docker service ls --filter "name=^${SWARM_SVC}$" --format "{{.Replicas}}" | grep -E -q "([1-9][0-9]*)/\1" || [ $RETRY -ge 15 ]; do
       sleep 2
       RETRY=$((RETRY+1))
     done
-    echo "==> Worker service successfully updated to ${TARGET_IMAGE}!"
+    echo "==> ${SERVICE} service successfully updated to ${TARGET_IMAGE}!"
     exit 0
   else
     echo "==> ${SWARM_SVC} not found in swarm. Deploying full ${STACK_NAME} stack..."

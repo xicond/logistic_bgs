@@ -630,6 +630,7 @@ func runSchemaMigrations(db *gorm.DB) error {
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS from_post_code varchar(32)`)
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS to_post_code varchar(32)`)
 			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS quotation_client_id bigint`)
+			db.Exec(`ALTER TABLE activities ADD COLUMN IF NOT EXISTS awb_notes jsonb`)
 		} else {
 			if m.HasColumn("activities", "line_no") {
 				_ = m.DropColumn("activities", "line_no")
@@ -841,6 +842,54 @@ END;
 $$ LANGUAGE plpgsql IMMUTABLE;
 `
 
+	getAWBCarrierCodesSQL := `
+CREATE OR REPLACE FUNCTION get_awb_preferred_carrier_codes(p_awbsmu TEXT)
+RETURNS TEXT[] AS $$
+DECLARE
+    parts TEXT[];
+    part TEXT;
+    cleaned TEXT;
+    prefix TEXT;
+    carrier TEXT;
+    res TEXT[] := '{}';
+BEGIN
+    IF NULLIF(TRIM(COALESCE(p_awbsmu, '')), '') IS NULL THEN
+        RETURN res;
+    END IF;
+
+    parts := regexp_split_to_array(p_awbsmu, '[,;/ \t]+');
+    FOREACH part IN ARRAY parts LOOP
+        cleaned := TRIM(BOTH '()[]{}:. ' FROM COALESCE(part, ''));
+        IF cleaned <> '' THEN
+            IF POSITION('-' IN cleaned) > 0 THEN
+                prefix := SPLIT_PART(cleaned, '-', 1);
+            ELSIF LENGTH(cleaned) >= 3 THEN
+                prefix := LEFT(cleaned, 3);
+            ELSE
+                prefix := '';
+            END IF;
+
+            carrier := CASE prefix
+                WHEN '618' THEN 'sq'
+                WHEN '126' THEN 'ga'
+                WHEN '888' THEN 'ga'
+                WHEN '160' THEN 'cx'
+                WHEN '176' THEN 'ek'
+                WHEN '235' THEN 'tk'
+                ELSE NULL
+            END;
+
+            IF carrier IS NOT NULL AND NOT (carrier = ANY(res)) THEN
+                res := array_append(res, carrier);
+            END IF;
+        END IF;
+    END LOOP;
+
+    RETURN res;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+`
+
 	matchRoutesSQL := `
 CREATE OR REPLACE FUNCTION match_quotation_routes_by_activity_ids(
     p_quotation_id BIGINT,
@@ -891,6 +940,7 @@ BEGIN
         matched.precedence_desc
     FROM activities a
     LEFT JOIN clients c ON c.client_id = a.quotation_client_id AND c.deleted_at IS NULL
+    CROSS JOIN LATERAL (SELECT get_awb_preferred_carrier_codes(a.awbsmu) AS pref_carriers) awb
     LEFT JOIN LATERAL (
         SELECT 
             qr.route_id,
@@ -901,6 +951,14 @@ BEGIN
             qr.origin_post_code,
             qr.dest_post_code,
             qr.viseverse,
+            CASE
+                WHEN cardinality(awb.pref_carriers) > 0
+                     AND LOWER(TRIM(COALESCE(qr.carrier_code, ''))) = ANY(awb.pref_carriers)
+                    THEN 1
+                WHEN cardinality(awb.pref_carriers) > 0
+                    THEN 2
+                ELSE 1
+            END AS carrier_priority,
             CASE
                 -- 1. OriginPostCode - DestPostCode (Direct)
                 WHEN NULLIF(TRIM(a.from_post_code), '') IS NOT NULL 
@@ -993,10 +1051,19 @@ BEGIN
               ELSE 'domestic'
           END
           AND (
-              qr.route_type <> 'export' 
-              OR c.carrier_code IS NULL 
-              OR TRIM(c.carrier_code) = '' 
-              OR LOWER(TRIM(COALESCE(qr.carrier_code, ''))) = LOWER(TRIM(c.carrier_code))
+              CASE
+                  WHEN cardinality(awb.pref_carriers) > 0 THEN
+                      LOWER(TRIM(COALESCE(qr.carrier_code, ''))) = ANY(awb.pref_carriers)
+                      OR (
+                          NULLIF(TRIM(a.method), '') IS NOT NULL
+                          AND LOWER(TRIM(COALESCE(qr.carrier_code, ''))) = LOWER(TRIM(a.method))
+                      )
+                  ELSE
+                      qr.route_type <> 'export' 
+                      OR c.carrier_code IS NULL 
+                      OR TRIM(c.carrier_code) = '' 
+                      OR LOWER(TRIM(COALESCE(qr.carrier_code, ''))) = LOWER(TRIM(c.carrier_code))
+              END
           )
           AND (
               -- Match 1
@@ -1016,7 +1083,7 @@ BEGIN
               OR ((is_city_match(qr.origin_name, a.from_location) AND is_city_match(qr.destination_name, a.to_location))
                   OR (qr.viseverse AND is_city_match(qr.origin_name, a.to_location) AND is_city_match(qr.destination_name, a.from_location)))
           )
-        ORDER BY precedence_level ASC
+        ORDER BY carrier_priority ASC, precedence_level ASC
         LIMIT 1
     ) matched ON TRUE
     WHERE a.id = ANY(p_activity_ids)
@@ -1042,6 +1109,11 @@ $$;
 			return fmt.Errorf("failed to create is_city_match function: %w", err)
 		}
 
+		if err := tx.Exec(getAWBCarrierCodesSQL).Error; err != nil {
+			log.Printf("[ERROR] [Server Migration] failed to create get_awb_preferred_carrier_codes function: %v", err)
+			return fmt.Errorf("failed to create get_awb_preferred_carrier_codes function: %w", err)
+		}
+
 		if err := tx.Exec("DROP FUNCTION IF EXISTS match_quotation_routes_by_activity_ids(BIGINT, BIGINT[])").Error; err != nil {
 			log.Printf("[WARN] [Server Migration] failed to drop 2-param match_quotation_routes_by_activity_ids: %v", err)
 		}
@@ -1059,6 +1131,7 @@ $$;
 // and compound indexes for Server domain are synchronized in PostgreSQL.
 func syncDatabaseIndexes(db *gorm.DB) error {
 	if db.Name() != "postgres" {
+		_ = db.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_activities_instruction_no ON activities (instruction_no) WHERE deleted_at IS NULL").Error
 		return nil
 	}
 
@@ -1095,10 +1168,35 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_clients_weight_type ON clients (weight_type)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_inst_combine ON clients (inst_combine)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_deleted ON clients (deleted_at)",
+		`DO $$ BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_indexes
+				WHERE schemaname = 'public' AND indexname = 'idx_clients_nama_active'
+				  AND indexdef NOT ILIKE '%UNIQUE%'
+			) THEN
+				DROP INDEX IF EXISTS idx_clients_nama_active;
+			END IF;
+		END $$;`,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_nama_active ON clients (nama) WHERE deleted_at IS NULL AND nama IS NOT NULL",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_bill_to_name_active ON clients (bill_to_name) WHERE deleted_at IS NULL AND bill_to_name IS NOT NULL",
+		`UPDATE clients SET npwp = NULL WHERE client_id IN (
+			SELECT client_id FROM (
+				SELECT client_id, ROW_NUMBER() OVER (PARTITION BY npwp ORDER BY client_id ASC) AS rn
+				FROM clients
+				WHERE deleted_at IS NULL AND npwp IS NOT NULL
+			) dup WHERE dup.rn > 1
+		)`,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_npwp_active ON clients (npwp) WHERE deleted_at IS NULL AND npwp IS NOT NULL",
+
+		// Drop obsolete/redundant unique indexes
+		"DROP INDEX IF EXISTS idx_charge_names_nama_deleted",
+		"DROP INDEX IF EXISTS idx_commodities_nama_deleted",
+		"DROP INDEX IF EXISTS idx_exchange_rates_kurs_date_curr_deleted",
+		"DROP INDEX IF EXISTS idx_invoices_number_active",
+		"DROP INDEX IF EXISTS idx_quotations_no_client",
 
 		// Exchange Rates
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_exchange_rates_active ON exchange_rates (kurs_type, date_validity, currency_code) WHERE deleted_at IS NULL",
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_exchange_rates_kurs_date_curr_deleted ON exchange_rates (kurs_type, date_validity, currency_code, deleted_at)",
 
 		// Holidays
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_holidays_date_active ON holidays (date) WHERE deleted_at IS NULL",
@@ -1106,15 +1204,33 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 
 		// Commodities
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_active ON commodities (nama) WHERE deleted_at IS NULL",
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_deleted ON commodities (nama, deleted_at)",
 
 		// Charge Names
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_charge_names_nama_active ON charge_names (nama) WHERE deleted_at IS NULL",
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_charge_names_nama_deleted ON charge_names (nama, deleted_at)",
+
+		// Activities
+		`DO $$ BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_indexes
+				WHERE schemaname = 'public' AND indexname = 'idx_activities_instruction_no'
+				  AND indexdef NOT ILIKE '%WHERE (deleted_at IS NULL)%'
+			) THEN
+				DROP INDEX IF EXISTS idx_activities_instruction_no;
+			END IF;
+		END $$;`,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_activities_instruction_no ON activities (instruction_no) WHERE deleted_at IS NULL",
 
 		// Quotations & Routes
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotations_no ON quotations (quotation_no)",
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotations_no_client ON quotations (quotation_no, client_id)",
+		`DO $$ BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_indexes
+				WHERE schemaname = 'public' AND indexname = 'idx_quotations_no'
+				  AND indexdef NOT ILIKE '%WHERE (deleted_at IS NULL)%'
+			) THEN
+				DROP INDEX IF EXISTS idx_quotations_no;
+			END IF;
+		END $$;`,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotations_no ON quotations (quotation_no) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_client ON quotations (client_id)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_client_name ON quotations (client_name)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_method ON quotations (shipping_method)",
@@ -1122,7 +1238,16 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_quotations_validity_date ON quotations (validity_date)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_accepted_date ON quotations (accepted_date)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_deleted ON quotations (deleted_at)",
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotation_route_carrier ON quotation_routes (quotation_id, route_name, COALESCE(carrier_code, '')) WHERE deleted_at IS NULL",
+		`DO $$ BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_indexes
+				WHERE schemaname = 'public' AND indexname = 'idx_quotation_route_carrier'
+				  AND indexdef NOT ILIKE '%origin_name%'
+			) THEN
+				DROP INDEX IF EXISTS idx_quotation_route_carrier;
+			END IF;
+		END $$;`,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotation_route_carrier ON quotation_routes (quotation_id, origin_name, origin_post_code, destination_name, dest_post_code, COALESCE(carrier_code, '')) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_routes_quotation ON quotation_routes (quotation_id)",
 		"CREATE INDEX IF NOT EXISTS idx_routes_type ON quotation_routes (route_type)",
 		"CREATE INDEX IF NOT EXISTS idx_quotation_routes_deleted_at ON quotation_routes (deleted_at)",
@@ -1133,13 +1258,13 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_quotation_pricing_items_deleted_at ON quotation_pricing_items (deleted_at)",
 
 		// Invoices & Invoice Details
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_number_active ON invoices (invoice_number) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_invoices_client_id ON invoices (client_id)",
 		"CREATE INDEX IF NOT EXISTS idx_invoices_bill_to ON invoices (bill_to)",
 		"CREATE INDEX IF NOT EXISTS idx_invoices_period ON invoices (period)",
 		"CREATE INDEX IF NOT EXISTS idx_invoices_deleted ON invoices (deleted_at)",
 		"CREATE INDEX IF NOT EXISTS idx_invoice_details_invoice_id ON invoice_details (invoice_id)",
 		"CREATE INDEX IF NOT EXISTS idx_invoice_details_activity_id ON invoice_details (activity_id)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_invoice_details_activity_id_active ON invoice_details (activity_id) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_id ON invoice_details (quotation_id)",
 		"CREATE INDEX IF NOT EXISTS idx_invoice_details_quotation_route_id ON invoice_details (quotation_route_id)",
 		"CREATE INDEX IF NOT EXISTS idx_invoice_details_deleted ON invoice_details (deleted_at)",
@@ -1151,7 +1276,60 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		}
 	}
 
+	ensurePostgresForeignKeys(db)
+
 	return nil
+}
+
+// ensurePostgresForeignKeys idempotently applies relational foreign key constraints
+// with ON UPDATE CASCADE and ON DELETE SET NULL on PostgreSQL.
+func ensurePostgresForeignKeys(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+
+	type fkSpec struct {
+		table      string
+		constraint string
+		column     string
+		refTable   string
+		refColumn  string
+	}
+
+	specs := []fkSpec{
+		{table: "invoice_details", constraint: "fk_invoice_details_client_id", column: "client_id", refTable: "clients", refColumn: "client_id"},
+		{table: "invoice_details", constraint: "fk_invoice_details_quotation_client_id", column: "quotation_client_id", refTable: "clients", refColumn: "client_id"},
+		{table: "invoices", constraint: "fk_invoices_client_id", column: "client_id", refTable: "clients", refColumn: "client_id"},
+		{table: "invoices", constraint: "fk_invoices_bill_to_id", column: "bill_to_id", refTable: "clients", refColumn: "client_id"},
+		{table: "quotations", constraint: "fk_quotations_client_id", column: "client_id", refTable: "clients", refColumn: "client_id"},
+		{table: "activities", constraint: "fk_activities_client_id", column: "client_id", refTable: "clients", refColumn: "client_id"},
+		{table: "activities", constraint: "fk_activities_quotation_client_id", column: "quotation_client_id", refTable: "clients", refColumn: "client_id"},
+		{table: "invoice_details", constraint: "fk_invoice_details_activity_id", column: "activity_id", refTable: "activities", refColumn: "id"},
+		{table: "invoice_details", constraint: "fk_invoice_details_quotation_id", column: "quotation_id", refTable: "quotations", refColumn: "quotation_id"},
+		{table: "invoice_details", constraint: "fk_invoice_details_quotation_route_id", column: "quotation_route_id", refTable: "quotation_routes", refColumn: "route_id"},
+	}
+
+	_ = db.Exec(`ALTER TABLE quotations DROP COLUMN IF EXISTS customer_id`).Error
+	_ = db.Exec(`ALTER TABLE activities DROP COLUMN IF EXISTS customer_id`).Error
+
+	for _, s := range specs {
+		stmt := fmt.Sprintf(`
+DO $$
+BEGIN
+	IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '%s') THEN
+		ALTER TABLE %s
+			ADD CONSTRAINT %s
+			FOREIGN KEY (%s) REFERENCES %s(%s)
+			ON UPDATE CASCADE
+			ON DELETE SET NULL;
+	END IF;
+END $$;`, s.constraint, s.table, s.constraint, s.column, s.refTable, s.refColumn)
+
+		if err := db.Exec(stmt).Error; err != nil {
+			log.Printf("[WARN] [Server Migration] Failed to add foreign key %s (%s.%s -> %s.%s): %v",
+				s.constraint, s.table, s.column, s.refTable, s.refColumn, err)
+		}
+	}
 }
 
 // SeedCommodities inserts the default commodities if not already present.

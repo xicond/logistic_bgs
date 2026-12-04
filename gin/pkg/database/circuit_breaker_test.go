@@ -47,10 +47,16 @@ func TestCircuitBreaker_IsSuccessful_Classification(t *testing.T) {
 	})
 	assert.ErrorIs(t, err, context.Canceled)
 
+	// Non-connection SQL/schema errors must NOT trip the infrastructure breaker
+	_, err = DBBreaker.Execute(func() (any, error) {
+		return nil, errors.New("ERROR: there is no unique or exclusion constraint matching the ON CONFLICT specification (SQLSTATE 42P10)")
+	})
+	assert.Error(t, err)
+
 	// Counts should still show 0 failures
 	assert.Equal(t, uint32(0), DBBreaker.Counts().TotalFailures)
 
-	// 2. Failure cases (connection errors)
+	// 2. Failure cases (connection / timeout / resource errors)
 	_, err = DBBreaker.Execute(func() (any, error) {
 		return nil, errors.New("pq: sorry, too many clients already")
 	})
@@ -62,6 +68,12 @@ func TestCircuitBreaker_IsSuccessful_Classification(t *testing.T) {
 	})
 	assert.Error(t, err)
 	assert.Equal(t, uint32(2), DBBreaker.Counts().TotalFailures)
+
+	_, err = DBBreaker.Execute(func() (any, error) {
+		return nil, context.DeadlineExceeded
+	})
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Equal(t, uint32(3), DBBreaker.Counts().TotalFailures)
 }
 
 func TestCircuitBreaker_QueriesWorkInClosedState(t *testing.T) {

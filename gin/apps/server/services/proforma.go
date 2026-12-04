@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"logistic_bgs/pkg/database"
 	"logistic_bgs/apps/server/models"
+	"logistic_bgs/pkg/database"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -235,6 +235,7 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 				ORNumber:              act.ORNumber,
 				Category:              act.Category,
 				AWBSMU:                act.AWBSMU,
+				AWBNotes:              act.AWBNotes,
 				Client:                act.Client,
 				ClientID:              act.ClientID,
 				QuotationClientID:     act.QuotationClientID,
@@ -290,6 +291,22 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 	var warnings []string
 
 	if len(uninvoicedActivities) > 0 {
+		// 2b. Evaluate UoM anomalies (Dual-Hypothesis via bounded Ristretto baseline cache) and auto-resolve when safe
+		uomLookup := GetUoMBaselineLookup(ctx, s.dbInstance.DB)
+		var uomAnomalies map[uint]*UoMAnomalyResult
+		uomAutoResolvedCount := 0
+		for i := range uninvoicedActivities {
+			if res := DetectActivityUoMAnomaly(uninvoicedActivities[i], uomLookup); res != nil && res.ShouldAutoResolve {
+				if uomAnomalies == nil {
+					uomAnomalies = make(map[uint]*UoMAnomalyResult)
+				}
+				uomAnomalies[uninvoicedActivities[i].ID] = res
+				resolved := res.EffectiveUoM
+				uninvoicedActivities[i].UoM = &resolved
+				uomAutoResolvedCount++
+			}
+		}
+
 		// 3. Load Quotations, determine active currency, pre-match routes via DB stored procedure, and prefetch exchange rates
 		matchedRouteMap, expiredRouteMap, curr, needExchangeRate, expiredWarnings, err := s.resolveQuotationsAndCurrency(ctx, client, uninvoicedActivities)
 		if err != nil {
@@ -316,6 +333,20 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 			return nil, err
 		}
 		warnings = bWarnings
+		if len(uomAnomalies) > 0 {
+			for idx := range uninvoicedRows {
+				if meta, ok := uomAnomalies[uninvoicedRows[idx].ActivityID]; ok && meta != nil {
+					uninvoicedRows[idx].UoMWarning = meta.Warning
+					if meta.ShouldAutoResolve {
+						orig := meta.OriginalUoM
+						uninvoicedRows[idx].OriginalUoM = &orig
+					}
+				}
+			}
+		}
+		if uomAutoResolvedCount > 0 {
+			warnings = append(warnings, fmt.Sprintf("Terdapat %d activity dengan penyesuaian UoM otomatis — periksa ikon peringatan di kolom berat.", uomAutoResolvedCount))
+		}
 		rows = uninvoicedRows
 		chargeColumnOrder = uColOrder
 		chargeColumnMap = uColMap
@@ -604,50 +635,57 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 		return nil, nil, ErrProformaNoActivities
 	}
 
-	// Deterministic sort by StartDate ASC (fallback to DueDate if StartDate is nil), then ClientID, FromLocation, instruction_no, id
-	sort.SliceStable(activities, func(i, j int) bool {
-		var dI, dJ time.Time
+	// Deterministic sort by StartDate ASC (fallback to DueDate if StartDate is nil), then ClientID, FromLocation, instruction_no, id.
+	// Precompute sort keys once in O(N) to avoid O(N log N) string allocations inside the comparator.
+	type activitySortKey struct {
+		date     time.Time
+		clientID uint
+		fromLoc  string
+		idx      int
+	}
+	sortKeys := make([]activitySortKey, len(activities))
+	for i := range activities {
+		var d time.Time
 		if activities[i].StartDate != nil {
-			dI = *activities[i].StartDate
+			d = *activities[i].StartDate
 		} else if activities[i].DueDate != nil {
-			dI = *activities[i].DueDate
+			d = *activities[i].DueDate
 		}
-		if activities[j].StartDate != nil {
-			dJ = *activities[j].StartDate
-		} else if activities[j].DueDate != nil {
-			dJ = *activities[j].DueDate
-		}
-		if !dI.Equal(dJ) {
-			return dI.Before(dJ)
-		}
-
-		cI := uint(0)
+		var cid uint
 		if activities[i].ClientID != nil {
-			cI = *activities[i].ClientID
+			cid = *activities[i].ClientID
 		} else if activities[i].QuotationClientID != nil {
-			cI = *activities[i].QuotationClientID
+			cid = *activities[i].QuotationClientID
 		}
-		cJ := uint(0)
-		if activities[j].ClientID != nil {
-			cJ = *activities[j].ClientID
-		} else if activities[j].QuotationClientID != nil {
-			cJ = *activities[j].QuotationClientID
+		sortKeys[i] = activitySortKey{
+			date:     d,
+			clientID: cid,
+			fromLoc:  strings.ToLower(strings.TrimSpace(activities[i].FromLocation)),
+			idx:      i,
 		}
-		if cI != cJ {
-			return cI < cJ
+	}
+	sort.SliceStable(sortKeys, func(i, j int) bool {
+		ki, kj := &sortKeys[i], &sortKeys[j]
+		if !ki.date.Equal(kj.date) {
+			return ki.date.Before(kj.date)
 		}
-
-		fromI := strings.ToLower(strings.TrimSpace(activities[i].FromLocation))
-		fromJ := strings.ToLower(strings.TrimSpace(activities[j].FromLocation))
-		if fromI != fromJ {
-			return fromI < fromJ
+		if ki.clientID != kj.clientID {
+			return ki.clientID < kj.clientID
 		}
-
-		if activities[i].InstructionNo != activities[j].InstructionNo {
-			return activities[i].InstructionNo < activities[j].InstructionNo
+		if ki.fromLoc != kj.fromLoc {
+			return ki.fromLoc < kj.fromLoc
 		}
-		return activities[i].ID < activities[j].ID
+		ai, aj := &activities[ki.idx], &activities[kj.idx]
+		if ai.InstructionNo != aj.InstructionNo {
+			return ai.InstructionNo < aj.InstructionNo
+		}
+		return ai.ID < aj.ID
 	})
+	sortedActivities := make([]models.Activity, len(activities))
+	for i, k := range sortKeys {
+		sortedActivities[i] = activities[k.idx]
+	}
+	activities = sortedActivities
 
 	if client == nil && len(activities) > 0 {
 		if activities[0].QuotationClientID != nil && *activities[0].QuotationClientID > 0 {
@@ -1157,6 +1195,15 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 							if !isExpired && validityDay != "" && actDay != "" && actDay > validityDay {
 								isExpired = true
 							}
+
+							// PENDING: maybe need move to pl/sql match_quotation_routes_by_activity_ids
+							// accepted_date : actDay < acceptedDay
+							// if !isExpired && q.AcceptedDate != nil && !q.AcceptedDate.IsZero() && actDay != "" {
+							// 	acceptedDay := q.AcceptedDate.Format("2006-01-02")
+							// 	if actDay < acceptedDay {
+							// 		isExpired = true
+							// 	}
+							// }
 
 							if isExpired {
 								warnMsg := fmt.Sprintf("Activity %s (%s -> %s): Quotation %s has expired (Validity: %s). Pricing is displayed for reference only; cannot be selected for invoice.", act.InstructionNo, act.FromLocation, act.ToLocation, q.QuotationNo, validityStr)
@@ -2408,6 +2455,7 @@ func (s *proformaServiceImpl) buildActivityRows(
 			ORNumber:          act.ORNumber,
 			Category:          act.Category,
 			AWBSMU:            act.AWBSMU,
+			AWBNotes:          act.AWBNotes,
 			Client:            act.Client,
 			ClientID:          act.ClientID,
 			QuotationClientID: act.QuotationClientID,
@@ -3968,16 +4016,43 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	_ = f.SetCellValue(sheet, cLabel, subtotalLabel)
 	_ = f.SetCellStyle(sheet, cLabel, cLabel, footerLabelStyle)
 
+	var fb strings.Builder
+	fb.Grow(48)
+	buildSumFormula := func(c1 string, r1 int, c2 string, r2 int, round2 bool) string {
+		fb.Reset()
+		if round2 {
+			fb.WriteString("ROUND(")
+		}
+		fb.WriteString("SUM(")
+		fb.WriteString(c1)
+		fb.WriteString(strconv.Itoa(r1))
+		fb.WriteByte(':')
+		fb.WriteString(c2)
+		fb.WriteString(strconv.Itoa(r2))
+		fb.WriteByte(')')
+		if round2 {
+			fb.WriteString(",2)")
+		}
+		return fb.String()
+	}
+	buildVatFormula := func(fn, col string, row int, rate string) string {
+		fb.Reset()
+		fb.WriteString(fn)
+		fb.WriteByte('(')
+		fb.WriteString(col)
+		fb.WriteString(strconv.Itoa(row))
+		fb.WriteByte('*')
+		fb.WriteString(rate)
+		fb.WriteByte(')')
+		return fb.String()
+	}
+
 	for colIdx := range expandedCols {
 		cellCol := 9 + colIdx
 		cL := colLetter(cellCol)
 		cTotCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
 		if hasDataRows {
-			sumFormula := fmt.Sprintf("SUM(%s%d:%s%d)", cL, dataStartRow, cL, lastDataRow)
-			if result.Currency == "USD" {
-				sumFormula = fmt.Sprintf("ROUND(%s,2)", sumFormula)
-			}
-			_ = f.SetCellFormula(sheet, cTotCell, sumFormula)
+			_ = f.SetCellFormula(sheet, cTotCell, buildSumFormula(cL, dataStartRow, cL, lastDataRow, result.Currency == "USD"))
 		} else {
 			_ = f.SetCellValue(sheet, cTotCell, 0)
 		}
@@ -3992,13 +4067,9 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	if len(expandedCols) > 0 {
 		firstChargeL := colLetter(9)
 		lastChargeL := colLetter(8 + len(expandedCols))
-		grandFormula := fmt.Sprintf("SUM(%s%d:%s%d)", firstChargeL, subtotalRow, lastChargeL, subtotalRow)
-		if result.Currency == "USD" {
-			grandFormula = fmt.Sprintf("ROUND(%s,2)", grandFormula)
-		}
-		_ = f.SetCellFormula(sheet, cGrandTot, grandFormula)
+		_ = f.SetCellFormula(sheet, cGrandTot, buildSumFormula(firstChargeL, subtotalRow, lastChargeL, subtotalRow, result.Currency == "USD"))
 	} else if hasDataRows {
-		_ = f.SetCellFormula(sheet, cGrandTot, fmt.Sprintf("SUM(%s%d:%s%d)", totColL, dataStartRow, totColL, lastDataRow))
+		_ = f.SetCellFormula(sheet, cGrandTot, buildSumFormula(totColL, dataStartRow, totColL, lastDataRow, false))
 	} else {
 		_ = f.SetCellValue(sheet, cGrandTot, 0)
 	}
@@ -4032,16 +4103,11 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			cL := colLetter(cellCol)
 			cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
 			if expCol.vatType == "1_1" {
-				var vatFormula string
 				if result.Currency == "USD" {
-					vatFormula = fmt.Sprintf("ROUND(%s%d*0.011,2)", cL, subtotalRow)
-				} else {
-					vatFormula = fmt.Sprintf("CEILING(%s%d*0.011,1)", cL, subtotalRow)
-				}
-				_ = f.SetCellFormula(sheet, cCell, vatFormula)
-				if result.Currency == "USD" {
+					_ = f.SetCellFormula(sheet, cCell, buildVatFormula("ROUND", cL, subtotalRow, "0.011,2"))
 					_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberUSDBold)
 				} else {
+					_ = f.SetCellFormula(sheet, cCell, buildVatFormula("CEILING", cL, subtotalRow, "0.011,1"))
 					_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 				}
 			} else {
@@ -4220,7 +4286,14 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			cellCol := 9 + colIdx
 			cL := colLetter(cellCol)
 			cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
-			_ = f.SetCellFormula(sheet, cCell, fmt.Sprintf("ROUND(%s%d*%s,0)", cL, subtotalRow, rateRef))
+			fb.Reset()
+			fb.WriteString("ROUND(")
+			fb.WriteString(cL)
+			fb.WriteString(strconv.Itoa(subtotalRow))
+			fb.WriteByte('*')
+			fb.WriteString(rateRef)
+			fb.WriteString(",0)")
+			_ = f.SetCellFormula(sheet, cCell, fb.String())
 			_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 		}
 
@@ -4252,7 +4325,7 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 				cL := colLetter(cellCol)
 				cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
 				if expCol.vatType == "1_1" {
-					_ = f.SetCellFormula(sheet, cCell, fmt.Sprintf("CEILING(%s%d*0.011,1)", cL, subtotalIDRRow))
+					_ = f.SetCellFormula(sheet, cCell, buildVatFormula("CEILING", cL, subtotalIDRRow, "0.011,1"))
 					_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 				} else {
 					_ = f.SetCellValue(sheet, cCell, "-")
@@ -4291,7 +4364,7 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 				cL := colLetter(cellCol)
 				cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
 				if expCol.vatType == "11" {
-					_ = f.SetCellFormula(sheet, cCell, fmt.Sprintf("CEILING(%s%d*0.11,1)", cL, subtotalIDRRow))
+					_ = f.SetCellFormula(sheet, cCell, buildVatFormula("CEILING", cL, subtotalIDRRow, "0.11,1"))
 					_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 				} else {
 					_ = f.SetCellValue(sheet, cCell, "-")
@@ -4327,16 +4400,20 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 				cellCol := 9 + colIdx
 				cL := colLetter(cellCol)
 				cCell, _ := excelize.CoordinatesToCellName(cellCol, currentFooterRow)
-				var colFormula string
+				fb.Reset()
+				fb.WriteString(cL)
+				fb.WriteString(strconv.Itoa(subtotalIDRRow))
 				switch expCol.vatType {
 				case "1_1":
-					colFormula = fmt.Sprintf("%s%d+%s%d", cL, subtotalIDRRow, cL, vat1_1IDRRow)
+					fb.WriteByte('+')
+					fb.WriteString(cL)
+					fb.WriteString(strconv.Itoa(vat1_1IDRRow))
 				case "11":
-					colFormula = fmt.Sprintf("%s%d+%s%d", cL, subtotalIDRRow, cL, vat11IDRRow)
-				default:
-					colFormula = fmt.Sprintf("%s%d", cL, subtotalIDRRow)
+					fb.WriteByte('+')
+					fb.WriteString(cL)
+					fb.WriteString(strconv.Itoa(vat11IDRRow))
 				}
-				_ = f.SetCellFormula(sheet, cCell, colFormula)
+				_ = f.SetCellFormula(sheet, cCell, fb.String())
 				_ = f.SetCellStyle(sheet, cCell, cCell, cellNumberIDRBold)
 			}
 

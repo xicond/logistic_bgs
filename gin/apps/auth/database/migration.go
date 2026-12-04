@@ -51,7 +51,16 @@ func AutoMigrate(ctx context.Context, d *database.DBInstance) error {
 	// 3. Ensure Auth indexes on PostgreSQL
 	if d.DB.Name() == "postgres" {
 		authIndexes := []string{
-			"CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (username)",
+			`DO $$ BEGIN
+				IF EXISTS (
+					SELECT 1 FROM pg_indexes
+					WHERE schemaname = 'public' AND indexname = 'idx_users_username'
+					  AND indexdef NOT ILIKE '%WHERE (deleted_at IS NULL)%'
+				) THEN
+					DROP INDEX IF EXISTS idx_users_username;
+				END IF;
+			END $$;`,
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (username) WHERE deleted_at IS NULL",
 			"CREATE INDEX IF NOT EXISTS idx_users_role ON users (role)",
 			"CREATE INDEX IF NOT EXISTS idx_users_active_deleted ON users (is_active, deleted_at)",
 			"CREATE INDEX IF NOT EXISTS idx_users_deleted ON users (deleted_at)",

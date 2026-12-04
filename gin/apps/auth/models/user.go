@@ -11,7 +11,7 @@ import (
 // Stores account credentials, roles, profile metadata, and soft-delete state.
 type User struct {
 	ID            uint           `gorm:"primaryKey;autoIncrement" json:"id"`
-	Username      string         `gorm:"type:varchar(64);uniqueIndex:idx_users_username;not null" json:"username"`
+	Username      string         `gorm:"type:varchar(64);not null" json:"username"`
 	PasswordHash  string         `gorm:"type:varchar(255);not null" json:"-"`
 	FullName      string         `gorm:"type:varchar(128)" json:"full_name"`
 	Role          string         `gorm:"type:varchar(32);default:'user';index:idx_users_role" json:"role"`

@@ -85,8 +85,9 @@ func main() {
 			return err
 		}
 
-		log.Printf("[INFO] [Worker] Processing task %s: AWB=%s (activity_id=%d)", t.Type(), payload.AWB, payload.ActivityID)
-		return workerPool.Submit(ctx, payload.ActivityID, payload.AWB)
+		log.Printf("[INFO] [Worker] Processing task %s: AWB=%s (activity_id=%d, multi=%v, count=%d)",
+			t.Type(), payload.AWB, payload.ActivityID, payload.IsMultiInstruction, len(payload.ActivityIDs))
+		return workerPool.SubmitPayload(ctx, payload)
 	})
 
 	// 6. Start Asynqmon Web UI on port :8088

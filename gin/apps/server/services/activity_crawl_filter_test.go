@@ -140,3 +140,43 @@ func TestShouldCrawlActivity(t *testing.T) {
 	assert.True(t, should)
 	assert.Equal(t, []string{"618-12345678"}, awbs)
 }
+
+func TestFindActivitiesSharingAWB(t *testing.T) {
+	cfg := config.LoadTestConfig()
+	cfg.DBDriver = "sqlite"
+	cfg.DBName = filepath.Join(t.TempDir(), "sharing_awb_test.db")
+	cfg.DBReplicaHosts = ""
+	cfg.DBReplicaDSNs = ""
+
+	inst, err := database.Connect(cfg)
+	require.NoError(t, err)
+	require.NotNil(t, inst)
+	require.NoError(t, MigrateAndSeed(context.Background(), inst, "sqlite"))
+
+	ctx := context.Background()
+
+	// Create 3 activities: 2 sharing AWB 618-11112222, 1 with prefix-similar AWB 618-111122229, 1 soft-deleted
+	act1 := models.Activity{Client: "Client A", InstructionNo: "INS-001", AWBSMU: "618-11112222", WeightGross: 100}
+	act2 := models.Activity{Client: "Client A", InstructionNo: "INS-002", AWBSMU: "160-99998888, 618-11112222", WeightGross: 50}
+	actOther := models.Activity{Client: "Client A", InstructionNo: "INS-003", AWBSMU: "618-111122229", WeightGross: 20}
+	actDeleted := models.Activity{Client: "Client A", InstructionNo: "INS-004", AWBSMU: "618-11112222", WeightGross: 30}
+
+	require.NoError(t, inst.DB.Create(&act1).Error)
+	require.NoError(t, inst.DB.Create(&act2).Error)
+	require.NoError(t, inst.DB.Create(&actOther).Error)
+	require.NoError(t, inst.DB.Create(&actDeleted).Error)
+	require.NoError(t, inst.DB.Delete(&actDeleted).Error)
+
+	// Shared AWB should match act1 and act2 only (not actOther, not actDeleted)
+	matched, isMulti := FindActivitiesSharingAWB(ctx, inst, "618-11112222")
+	assert.True(t, isMulti)
+	require.Len(t, matched, 2)
+	assert.Equal(t, act1.ID, matched[0].ID)
+	assert.Equal(t, act2.ID, matched[1].ID)
+
+	// Single AWB should return isMulti = false
+	matchedSingle, isMultiSingle := FindActivitiesSharingAWB(ctx, inst, "160-99998888")
+	assert.False(t, isMultiSingle)
+	require.Len(t, matchedSingle, 1)
+	assert.Equal(t, act2.ID, matchedSingle[0].ID)
+}

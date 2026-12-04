@@ -16,9 +16,9 @@ import (
 // audit tracking (CreatedBy, ModifiedBy), and soft deletion.
 type Quotation struct {
 	QuotationID       uint           `gorm:"primaryKey;autoIncrement;column:quotation_id" json:"quotation_id"`
-	ClientID          *uint          `gorm:"index:idx_quotations_client;uniqueIndex:idx_quotations_no_client,priority:2;column:client_id" json:"client_id"`
+	ClientID          *uint          `gorm:"index:idx_quotations_client;column:client_id" json:"client_id"`
 	ClientName        string         `gorm:"type:varchar(255);not null;index:idx_quotations_client_name" json:"client_name"`
-	QuotationNo       string         `gorm:"type:varchar(128);uniqueIndex:idx_quotations_no_client,priority:1;not null" json:"quotation_no"`
+	QuotationNo       string         `gorm:"type:varchar(128);not null" json:"quotation_no"`
 	ShippingMethod    string         `gorm:"type:varchar(64);not null;index:idx_quotations_method" json:"shipping_method"` // Air International / Air Domestic
 	Commodity         string         `gorm:"type:varchar(128);not null" json:"commodity"`                                  // Silver / Gold
 	QuotationValidity string         `gorm:"type:varchar(64)" json:"quotation_validity"`                                   // e.g. "20th May 2025"
@@ -324,9 +324,9 @@ func (v *VatType) UnmarshalJSON(data []byte) error {
 // Examples: "Shipment by Air (Seaplane + Garuda) From Benete-Lombok/Bali-Jakarta/Surabaya" or "Jakarta - Hongkong by SQ".
 type QuotationRoute struct {
 	RouteID         uint           `gorm:"primaryKey;autoIncrement;column:route_id" json:"route_id"`
-	QuotationID     uint           `gorm:"not null;index:idx_routes_quotation;uniqueIndex:idx_quotation_route_carrier,priority:1;column:quotation_id" json:"quotation_id"`
-	RouteName       string         `gorm:"type:varchar(255);not null;uniqueIndex:idx_quotation_route_carrier,priority:2" json:"route_name"`
-	CarrierCode     string         `gorm:"type:varchar(32);default:'';uniqueIndex:idx_quotation_route_carrier,priority:3" json:"carrier_code"` // e.g. SQ, CX, EK, GA, Seaplane + Garuda
+	QuotationID     uint           `gorm:"not null;index:idx_routes_quotation;column:quotation_id" json:"quotation_id"`
+	RouteName       string         `gorm:"type:varchar(255);not null" json:"route_name"`
+	CarrierCode     string         `gorm:"type:varchar(32);default:''" json:"carrier_code"` // e.g. SQ, CX, EK, GA, Seaplane + Garuda
 	RouteType       RouteType      `gorm:"type:varchar(32);not null;default:'domestic';index:idx_routes_type" json:"route_type"`               // domestic, export, import, vaulting
 	OriginName      string         `gorm:"type:varchar(64)" json:"origin_name"`                                                                // e.g. Jakarta, Benete
 	DestinationName string         `gorm:"type:varchar(64)" json:"destination_name"`                                                           // e.g. Hongkong, Zurich, Singapore, Jakarta/Surabaya

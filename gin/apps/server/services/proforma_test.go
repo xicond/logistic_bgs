@@ -5071,5 +5071,79 @@ func TestProformaService_InvoicedActivities_LoadFromInvoiceDetails(t *testing.T)
 	assert.False(t, foundInInv2, "Uninvoiced instruction INS-INV-002 must NOT appear in Invoiced Excel")
 }
 
+func TestProformaService_AWBPrefixCarrierMatching(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewProformaService(dbInstance)
+	ctx := context.Background()
+
+	client := models.Client{
+		Nama:       "PT AWB Unit Test",
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInstance.DB.Create(&client).Error)
+
+	acceptedNew := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	q := models.Quotation{
+		ClientID:       &client.ClientID,
+		ClientName:     client.Nama,
+		QuotationNo:    "QUO-AWB-UNIT-01",
+		ShippingMethod: "Air International",
+		Commodity:      "Gold Bars",
+		Status:         models.QuotationStatusAccepted,
+		AcceptedDate:   &acceptedNew,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Singapore (SQ)",
+				RouteType:       models.RouteExport,
+				CarrierCode:     "SQ",
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+				PricingItems: []models.QuotationPricingItem{
+					{ChargeName: "Base", ChargeMatrix: models.ChargeMatrixPerShipment, ChargeDenom: models.ChargeDenomUSD, RateAmount: floatPtr(100)},
+				},
+			},
+			{
+				RouteName:       "Jakarta - Singapore (Air Cargo)",
+				RouteType:       models.RouteExport,
+				CarrierCode:     "Air Cargo",
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+				PricingItems: []models.QuotationPricingItem{
+					{ChargeName: "Base", ChargeMatrix: models.ChargeMatrixPerShipment, ChargeDenom: models.ChargeDenomUSD, RateAmount: floatPtr(200)},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInstance.DB.Create(&q).Error)
+
+	actDate := time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)
+	acts := []models.Activity{
+		// 618 -> prefers SQ over Air Cargo
+		{ClientID: &client.ClientID, QuotationClientID: &client.ClientID, Client: client.Nama, InstructionNo: "ACT-618", Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "618-12345678", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+		// 235 -> TK not found, falls back to Method ('Air Cargo')
+		{ClientID: &client.ClientID, QuotationClientID: &client.ClientID, Client: client.Nama, InstructionNo: "ACT-235", Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "235-12345678", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+	}
+	for i := range acts {
+		require.NoError(t, dbInstance.DB.Create(&acts[i]).Error)
+	}
+
+	res, err := svc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &client.ClientID,
+		StartDate: "2026-07-01",
+		DueDate:   "2026-07-31",
+		Shipment:  "export",
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Rows, 2)
+
+	rowByInst := make(map[string]string, 2)
+	for _, r := range res.Rows {
+		rowByInst[r.InstructionNo] = r.MatchedRouteName
+	}
+	assert.Equal(t, "Jakarta - Singapore (SQ)", rowByInst["ACT-618"])
+	assert.Equal(t, "Jakarta - Singapore (Air Cargo)", rowByInst["ACT-235"])
+}
+
 
 

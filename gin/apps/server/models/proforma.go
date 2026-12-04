@@ -2,6 +2,8 @@ package models
 
 import (
 	"time"
+
+	"gorm.io/datatypes"
 )
 
 // ProformaFilter defines criteria for generating a proforma invoice from cargo activities.
@@ -41,6 +43,7 @@ type ProformaActivityRow struct {
 	ORNumber              string                    `json:"or_number"`
 	Category              string                    `json:"category,omitempty"`
 	AWBSMU                string                    `json:"awb_smu"`
+	AWBNotes              datatypes.JSON            `json:"awb_notes,omitempty"`
 	Client                string                    `json:"client"`
 	ClientID              *uint                     `json:"client_id,omitempty"`
 	QuotationClientID     *uint                     `json:"quotation_client_id,omitempty"`
@@ -65,6 +68,8 @@ type ProformaActivityRow struct {
 	MatchedRouteName      string                    `json:"matched_route_name"`
 	IsExpiredRoute        bool                      `json:"is_expired_route,omitempty"`
 	ExpiredWarning        string                    `json:"expired_warning,omitempty"`
+	UoMWarning            string                    `json:"uom_warning,omitempty"`
+	OriginalUoM           *ActivityUoM              `json:"original_uom,omitempty"`
 	Currency              string                    `json:"currency"` // Active currency: "IDR" or "USD"
 	Charges               map[string]any            `json:"charges"`  // Map containing currency, value, and calculated charges
 	SubtotalNoVAT         float64                   `json:"subtotal_no_vat"`

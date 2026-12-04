@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
 
@@ -128,7 +129,7 @@ type Activity struct {
 	ShipmentNo            string         `gorm:"type:varchar(100)" json:"shipment_no"`
 	CashAdvanceNo         string         `gorm:"type:varchar(100)" json:"cash_advance_no"`
 	ReqForm               string         `gorm:"type:varchar(100)" json:"req_form"`
-	InstructionNo         string         `gorm:"type:varchar(255);not null;uniqueIndex:idx_activities_instruction_no" json:"instruction_no"`
+	InstructionNo         string         `gorm:"type:varchar(255);not null" json:"instruction_no"`
 	ORNumber              string         `gorm:"type:text;index:idx_activities_or_number" json:"or_number"`
 	UoM                   *ActivityUoM   `gorm:"type:activity_uom;column:uo_m" json:"uom"`
 	CrewsOutgoing         string         `gorm:"type:varchar(255)" json:"crews_outgoing"`
@@ -144,6 +145,7 @@ type Activity struct {
 	MetalPrice            string         `gorm:"type:varchar(100)" json:"metal_price"`
 	MetalValueIDR         string         `gorm:"column:metal_value_id_r;type:varchar(100)" json:"metal_value_idr"`
 	AWBSMU                string         `gorm:"column:awbsmu;type:text" json:"awb_smu"`
+	AWBNotes              datatypes.JSON `gorm:"column:awb_notes;type:jsonb" json:"awb_notes"`
 	StartDate             *time.Time     `gorm:"type:date;index:idx_activities_start" json:"start"`
 	DueDate               *time.Time     `gorm:"type:date;index:idx_activities_due" json:"due"`
 	ExpensesTicket        string         `gorm:"type:varchar(100)" json:"expenses_ticket"`

@@ -7,8 +7,9 @@ import (
 
 	"gorm.io/gorm"
 
-	"logistic_bgs/pkg/database"
 	"logistic_bgs/apps/server/models"
+	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/tasks"
 )
 
 // Supported carrier AWB prefixes
@@ -18,6 +19,39 @@ import (
 // 176: Emirates SkyCargo
 // 235: Turkish Cargo
 var supportedPrefixes = []string{"618", "126", "888", "160", "176", "235"}
+
+var awbPrefixCarrierMap = map[string]string{
+	"618": "sq",
+	"126": "ga",
+	"888": "ga",
+	"160": "cx",
+	"176": "ek",
+	"235": "tk",
+}
+
+// ExtractPreferredCarrierCodes extracts unique lowercase preferred carrier codes (sq, ga, cx, ek, tk)
+// from an awbsmu string based on supported AWB prefixes (618, 126, 888, 160, 176, 235).
+func ExtractPreferredCarrierCodes(raw string) []string {
+	awbs := ExtractSupportedAWBs(raw)
+	if len(awbs) == 0 {
+		return nil
+	}
+	var carriers []string
+	seen := make(map[string]bool, len(awbs))
+	for _, awb := range awbs {
+		prefix := awb
+		if idx := strings.Index(awb, "-"); idx > 0 {
+			prefix = awb[:idx]
+		} else if len(awb) >= 3 {
+			prefix = awb[:3]
+		}
+		if carrier, ok := awbPrefixCarrierMap[prefix]; ok && !seen[carrier] {
+			seen[carrier] = true
+			carriers = append(carriers, carrier)
+		}
+	}
+	return carriers
+}
 
 var awbSplitRegex = regexp.MustCompile(`[,;/ \t]+`)
 
@@ -124,4 +158,101 @@ func ShouldCrawlActivity(ctx context.Context, db *database.DBInstance, act *mode
 	}
 
 	return true, validAWBs
+}
+
+// FindActivitiesSharingAWB finds all non-deleted activities whose awbsmu contains the exact AWB token.
+// Returns the matching activities (ordered by id ASC) and whether multiple distinct instruction_no values share this AWB.
+func FindActivitiesSharingAWB(ctx context.Context, db *database.DBInstance, awb string) ([]models.Activity, bool) {
+	trimmedAWB := strings.TrimSpace(awb)
+	if trimmedAWB == "" || db == nil || db.DB == nil {
+		return nil, false
+	}
+
+	var candidates []models.Activity
+	if err := db.DB.WithContext(ctx).
+		Where("deleted_at IS NULL AND LOWER(awbsmu) LIKE LOWER(?)", "%"+trimmedAWB+"%").
+		Order("id ASC").
+		Find(&candidates).Error; err != nil {
+		return nil, false
+	}
+
+	matched := make([]models.Activity, 0, len(candidates))
+	distinctInstructions := make(map[string]bool)
+	for _, cand := range candidates {
+		extracted := ExtractSupportedAWBs(cand.AWBSMU)
+		hasExactAWB := false
+		for _, item := range extracted {
+			if strings.EqualFold(item, trimmedAWB) {
+				hasExactAWB = true
+				break
+			}
+		}
+		if !hasExactAWB {
+			continue
+		}
+		matched = append(matched, cand)
+		insKey := strings.ToUpper(strings.TrimSpace(cand.InstructionNo))
+		if insKey != "" {
+			distinctInstructions[insKey] = true
+		}
+	}
+
+	return matched, len(distinctInstructions) > 1
+}
+
+// TriggerCargoTrackForActivity evaluates crawl eligibility for an activity and enqueues
+// one debounced task per supported AWB, detecting multi-instruction shared AWBs.
+func TriggerCargoTrackForActivity(ctx context.Context, db *database.DBInstance, act *models.Activity) {
+	if act == nil {
+		return
+	}
+	should, awbs := ShouldCrawlActivity(ctx, db, act)
+	if !should {
+		return
+	}
+	debouncer := tasks.GetCargoTrackDebouncer()
+	for _, awb := range awbs {
+		matched, isMulti := FindActivitiesSharingAWB(ctx, db, awb)
+		ids := make([]uint, 0, len(matched))
+		for _, m := range matched {
+			ids = append(ids, m.ID)
+		}
+		if len(ids) == 0 && act.ID > 0 {
+			ids = []uint{act.ID}
+		}
+		debouncer.TriggerMulti(ids, awb, isMulti)
+	}
+}
+
+// TriggerCargoTrackForActivities evaluates crawl eligibility for a batch of activities
+// and enqueues at most one debounced task per unique AWB.
+func TriggerCargoTrackForActivities(ctx context.Context, db *database.DBInstance, acts []models.Activity) {
+	if len(acts) == 0 {
+		return
+	}
+	debouncer := tasks.GetCargoTrackDebouncer()
+	triggeredAWBs := make(map[string]bool)
+	for i := range acts {
+		should, awbs := ShouldCrawlActivity(ctx, db, &acts[i])
+		if !should {
+			continue
+		}
+		for _, awb := range awbs {
+			awbKey := strings.ToUpper(strings.TrimSpace(awb))
+			if triggeredAWBs[awbKey] {
+				continue
+			}
+			triggeredAWBs[awbKey] = true
+
+			matched, isMulti := FindActivitiesSharingAWB(ctx, db, awb)
+			ids := make([]uint, 0, len(matched))
+			for _, m := range matched {
+				ids = append(ids, m.ID)
+			}
+			if len(ids) == 0 && acts[i].ID > 0 {
+				ids = []uint{acts[i].ID}
+			}
+			debouncer.TriggerMulti(ids, awb, isMulti)
+		}
+	}
 }

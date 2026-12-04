@@ -328,3 +328,191 @@ func TestPostgreSql_FreeportInsurance(t *testing.T) {
 			r.InstructionNo, r.Category, r.MatchedRouteName, r.ValueUSD, r.CurAmount, r.Charges)
 	}
 }
+
+func TestPostgreSql_MatchQuotationRoutes_AWBPrefixCarrier(t *testing.T) {
+	dbInst := getPostgresTestDB(t)
+	if dbInst == nil {
+		t.Skip("PostgreSQL not reachable, skipping live E2E test")
+	}
+
+	ctx := context.Background()
+
+	// 1. Create test client
+	clientName := fmt.Sprintf("PT AWB Carrier Test %d", time.Now().UnixNano())
+	testClient := models.Client{
+		Nama:       clientName,
+		Kurs:       models.KursKMK,
+		WeightType: models.WeightGross,
+	}
+	require.NoError(t, dbInst.DB.WithContext(ctx).Create(&testClient).Error)
+	defer dbInst.DB.Exec("DELETE FROM clients WHERE client_id = ?", testClient.ClientID)
+
+	acceptedOlder := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	acceptedNewer := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+	// 2. Create primary quotation with SQ, GA, CX, EK, and Air Cargo (no TK)
+	qMain := models.Quotation{
+		ClientID:       &testClient.ClientID,
+		ClientName:     clientName,
+		QuotationNo:    fmt.Sprintf("Q-AWB-MAIN-%d", time.Now().UnixNano()),
+		ShippingMethod: "AIR FREIGHT",
+		Commodity:      "Gold Bars",
+		Status:         "Accepted",
+		AcceptedDate:   &acceptedNewer,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Singapore (SQ)",
+				RouteType:       models.RouteExport,
+				CarrierCode:     "SQ",
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+				PricingItems: []models.QuotationPricingItem{
+					{ChargeName: "Base", ChargeMatrix: models.ChargeMatrixPerShipment, ChargeDenom: models.ChargeDenomUSD, RateAmount: floatPtr(100)},
+				},
+			},
+			{
+				RouteName:       "Jakarta - Singapore (Air Cargo)",
+				RouteType:       models.RouteExport,
+				CarrierCode:     "Air Cargo",
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+				PricingItems: []models.QuotationPricingItem{
+					{ChargeName: "Base", ChargeMatrix: models.ChargeMatrixPerShipment, ChargeDenom: models.ChargeDenomUSD, RateAmount: floatPtr(200)},
+				},
+			},
+			{
+				RouteName:       "Jakarta - Singapore (GA)",
+				RouteType:       models.RouteExport,
+				CarrierCode:     "GA",
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+				PricingItems: []models.QuotationPricingItem{
+					{ChargeName: "Base", ChargeMatrix: models.ChargeMatrixPerShipment, ChargeDenom: models.ChargeDenomUSD, RateAmount: floatPtr(300)},
+				},
+			},
+			{
+				RouteName:       "Jakarta - Singapore (CX)",
+				RouteType:       models.RouteExport,
+				CarrierCode:     "CX",
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+				PricingItems: []models.QuotationPricingItem{
+					{ChargeName: "Base", ChargeMatrix: models.ChargeMatrixPerShipment, ChargeDenom: models.ChargeDenomUSD, RateAmount: floatPtr(400)},
+				},
+			},
+			{
+				RouteName:       "Jakarta - Singapore (EK)",
+				RouteType:       models.RouteExport,
+				CarrierCode:     "EK",
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+				PricingItems: []models.QuotationPricingItem{
+					{ChargeName: "Base", ChargeMatrix: models.ChargeMatrixPerShipment, ChargeDenom: models.ChargeDenomUSD, RateAmount: floatPtr(500)},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInst.DB.WithContext(ctx).Create(&qMain).Error)
+	defer func() {
+		dbInst.DB.Exec("DELETE FROM quotation_pricing_items WHERE route_id IN (SELECT route_id FROM quotation_routes WHERE quotation_id = ?)", qMain.QuotationID)
+		dbInst.DB.Exec("DELETE FROM quotation_routes WHERE quotation_id = ?", qMain.QuotationID)
+		dbInst.DB.Exec("DELETE FROM quotations WHERE quotation_id = ?", qMain.QuotationID)
+	}()
+
+	// Older quotation that has TK (to verify latest accepted_date quotation still wins via method fallback)
+	qOlder := models.Quotation{
+		ClientID:       &testClient.ClientID,
+		ClientName:     clientName,
+		QuotationNo:    fmt.Sprintf("Q-AWB-OLD-%d", time.Now().UnixNano()),
+		ShippingMethod: "AIR FREIGHT",
+		Commodity:      "Gold Bars",
+		Status:         "Accepted",
+		AcceptedDate:   &acceptedOlder,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Singapore (TK Old)",
+				RouteType:       models.RouteExport,
+				CarrierCode:     "TK",
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+				PricingItems: []models.QuotationPricingItem{
+					{ChargeName: "Base", ChargeMatrix: models.ChargeMatrixPerShipment, ChargeDenom: models.ChargeDenomUSD, RateAmount: floatPtr(999)},
+				},
+			},
+		},
+	}
+	require.NoError(t, dbInst.DB.WithContext(ctx).Create(&qOlder).Error)
+	defer func() {
+		dbInst.DB.Exec("DELETE FROM quotation_pricing_items WHERE route_id IN (SELECT route_id FROM quotation_routes WHERE quotation_id = ?)", qOlder.QuotationID)
+		dbInst.DB.Exec("DELETE FROM quotation_routes WHERE quotation_id = ?", qOlder.QuotationID)
+		dbInst.DB.Exec("DELETE FROM quotations WHERE quotation_id = ?", qOlder.QuotationID)
+	}()
+
+	actDate := time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC)
+	ts := time.Now().UnixNano()
+	activities := []models.Activity{
+		{ClientID: &testClient.ClientID, QuotationClientID: &testClient.ClientID, Client: clientName, InstructionNo: fmt.Sprintf("AWB-618-%d", ts), Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "618-11112222", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+		{ClientID: &testClient.ClientID, QuotationClientID: &testClient.ClientID, Client: clientName, InstructionNo: fmt.Sprintf("AWB-126-%d", ts), Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "126-11112222", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+		{ClientID: &testClient.ClientID, QuotationClientID: &testClient.ClientID, Client: clientName, InstructionNo: fmt.Sprintf("AWB-888-%d", ts), Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "888-11112222", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+		{ClientID: &testClient.ClientID, QuotationClientID: &testClient.ClientID, Client: clientName, InstructionNo: fmt.Sprintf("AWB-160-%d", ts), Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "160-11112222", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+		{ClientID: &testClient.ClientID, QuotationClientID: &testClient.ClientID, Client: clientName, InstructionNo: fmt.Sprintf("AWB-176-%d", ts), Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "176-11112222", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+		// 235 -> TK not in qMain, so qMain rematches using activities.method ('Air Cargo') and latest accepted_date wins
+		{ClientID: &testClient.ClientID, QuotationClientID: &testClient.ClientID, Client: clientName, InstructionNo: fmt.Sprintf("AWB-235-%d", ts), Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "235-11112222", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+		// Multi-AWB string where second AWB is 618
+		{ClientID: &testClient.ClientID, QuotationClientID: &testClient.ClientID, Client: clientName, InstructionNo: fmt.Sprintf("AWB-MULTI-%d", ts), Category: "Gold Bars", FromLocation: "Jakarta", ToLocation: "Singapore", Shipment: "Export", Method: "Air Cargo", AWBSMU: "095-99999999, 618-56964154", StartDate: &actDate, DueDate: &actDate, WeightGross: 10},
+	}
+	require.NoError(t, dbInst.DB.WithContext(ctx).Create(&activities).Error)
+	defer func() {
+		for _, a := range activities {
+			dbInst.DB.Exec("DELETE FROM activities WHERE id = ?", a.ID)
+		}
+	}()
+
+	// Verify stored procedure directly on qMain
+	actIDs := make([]int64, len(activities))
+	for i, a := range activities {
+		actIDs[i] = int64(a.ID)
+	}
+	type spRow struct {
+		ActivityID     int64  `gorm:"column:activity_id"`
+		MatchedRouteID int64  `gorm:"column:matched_route_id"`
+		RouteName      string `gorm:"column:route_name"`
+	}
+	var spRows []spRow
+	err := dbInst.DB.WithContext(ctx).Raw(
+		"SELECT activity_id, matched_route_id, route_name FROM match_quotation_routes_by_activity_ids(?, ?::BIGINT[], FALSE)",
+		qMain.QuotationID, formatBigintArray(actIDs),
+	).Scan(&spRows).Error
+	require.NoError(t, err)
+	require.Len(t, spRows, 7)
+
+	assert.Equal(t, "Jakarta - Singapore (SQ)", spRows[0].RouteName)
+	assert.Equal(t, "Jakarta - Singapore (GA)", spRows[1].RouteName)
+	assert.Equal(t, "Jakarta - Singapore (GA)", spRows[2].RouteName)
+	assert.Equal(t, "Jakarta - Singapore (CX)", spRows[3].RouteName)
+	assert.Equal(t, "Jakarta - Singapore (EK)", spRows[4].RouteName)
+	assert.Equal(t, "Jakarta - Singapore (Air Cargo)", spRows[5].RouteName)
+	assert.Equal(t, "Jakarta - Singapore (SQ)", spRows[6].RouteName)
+
+	// Verify full ProformaService.Generate respects latest accepted_date
+	proformaSvc := services.NewProformaService(dbInst)
+	res, err := proformaSvc.Generate(ctx, models.ProformaFilter{
+		ClientID:  &testClient.ClientID,
+		StartDate: "2026-10-01",
+		DueDate:   "2026-10-31",
+		Shipment:  "export",
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Rows, 7)
+	rowByInst := make(map[string]string, len(res.Rows))
+	for _, r := range res.Rows {
+		rowByInst[r.InstructionNo] = r.MatchedRouteName
+	}
+	assert.Equal(t, "Jakarta - Singapore (SQ)", rowByInst[activities[0].InstructionNo])
+	assert.Equal(t, "Jakarta - Singapore (GA)", rowByInst[activities[1].InstructionNo])
+	assert.Equal(t, "Jakarta - Singapore (GA)", rowByInst[activities[2].InstructionNo])
+	assert.Equal(t, "Jakarta - Singapore (CX)", rowByInst[activities[3].InstructionNo])
+	assert.Equal(t, "Jakarta - Singapore (EK)", rowByInst[activities[4].InstructionNo])
+	assert.Equal(t, "Jakarta - Singapore (Air Cargo)", rowByInst[activities[5].InstructionNo])
+	assert.Equal(t, "Jakarta - Singapore (SQ)", rowByInst[activities[6].InstructionNo])
+}
