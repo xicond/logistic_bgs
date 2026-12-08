@@ -65,7 +65,7 @@ func (h *ClientHandler) ListReference(c *gin.Context) {
 
 	if filter.ClientID == nil {
 		if cidStr := strings.TrimSpace(c.Query("client_id")); cidStr != "" {
-			if cid, err := strconv.ParseUint(cidStr, 10, 64); err == nil && cid > 0 {
+			if cid, err := strconv.ParseUint(cidStr, 10, 32); err == nil && cid > 0 {
 				u := uint(cid)
 				filter.ClientID = &u
 			}

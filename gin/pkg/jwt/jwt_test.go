@@ -3,7 +3,6 @@ package jwt
 import (
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"testing"
@@ -24,16 +23,6 @@ func TestDecryptAsymmetricPassword(t *testing.T) {
 
 	t.Run("RSA-OAEP SHA-256", func(t *testing.T) {
 		cipherBytes, err := rsa.EncryptOAEP(sha256.New(), rand.Reader, &privKey.PublicKey, []byte(plainPassword), nil)
-		require.NoError(t, err)
-
-		b64 := base64.StdEncoding.EncodeToString(cipherBytes)
-		decrypted, err := svc.DecryptAsymmetricPassword(b64)
-		require.NoError(t, err)
-		assert.Equal(t, plainPassword, decrypted)
-	})
-
-	t.Run("RSA-OAEP SHA-1", func(t *testing.T) {
-		cipherBytes, err := rsa.EncryptOAEP(sha1.New(), rand.Reader, &privKey.PublicKey, []byte(plainPassword), nil)
 		require.NoError(t, err)
 
 		b64 := base64.StdEncoding.EncodeToString(cipherBytes)

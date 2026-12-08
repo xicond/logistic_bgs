@@ -71,12 +71,9 @@ func ReadAfterWriteMiddleware(cfg *config.Config) gin.HandlerFunc {
 
 		// 3. Determine if request should route reads to Primary / Writer:
 		//    - Explicit client header: X-Read-After-Write
-		//    - Client cookie: sticky_writer
 		//    - User is currently pinned in sticky-writer window
 		isPinned := false
 		if c.GetHeader("X-Read-After-Write") != "" {
-			isPinned = true
-		} else if cookieVal, err := c.Cookie("sticky_writer"); err == nil && cookieVal != "" {
 			isPinned = true
 		} else if userID > 0 && database.IsWriterPinnedForUser(reqCtx, userID) {
 			isPinned = true
@@ -91,7 +88,7 @@ func ReadAfterWriteMiddleware(cfg *config.Config) gin.HandlerFunc {
 		method := c.Request.Method
 		isMutation := method == "POST" || method == "PUT" || method == "PATCH" || method == "DELETE"
 
-		// Intercept response writing to inject sticky writer headers/cookies before headers are flushed
+		// Intercept response writing to inject sticky writer header before headers are flushed
 		origWriter := c.Writer
 		rw := &stickyResponseWriter{
 			ResponseWriter: origWriter,
@@ -99,7 +96,6 @@ func ReadAfterWriteMiddleware(cfg *config.Config) gin.HandlerFunc {
 				status := c.Writer.Status()
 				if isMutation && status >= 200 && status < 300 {
 					c.Header("X-Read-After-Write", "active")
-					c.SetCookie("sticky_writer", "1", windowSec, "/", "", false, true)
 
 					if userID > 0 {
 						database.PinWriterForUser(c.Request.Context(), userID, lagWindow)

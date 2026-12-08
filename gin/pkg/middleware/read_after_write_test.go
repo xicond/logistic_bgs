@@ -43,17 +43,8 @@ func TestReadAfterWriteMiddleware_MutationSetsStickyWriter(t *testing.T) {
 	// Response should have sticky writer header
 	assert.Equal(t, "active", w.Header().Get("X-Read-After-Write"))
 
-	// Should have sticky_writer cookie
-	cookies := w.Result().Cookies()
-	var foundCookie *http.Cookie
-	for _, ck := range cookies {
-		if ck.Name == "sticky_writer" {
-			foundCookie = ck
-			break
-		}
-	}
-	require.NotNil(t, foundCookie)
-	assert.Equal(t, "1", foundCookie.Value)
+	// Stateless REST API: must NOT set any cookies
+	assert.Empty(t, w.Result().Cookies())
 
 	// User 42 should now be pinned in sticky writer window
 	assert.True(t, database.IsWriterPinnedForUser(req.Context(), 42))

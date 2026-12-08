@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -351,8 +350,7 @@ func (s *JWTService) GetPublicKeyPEM() (string, error) {
 	return string(pubBytes), nil
 }
 
-// DecryptAsymmetricPassword decrypts a base64-encoded RSA ciphertext password,
-// attempting modern RSA-OAEP with SHA-256 first, followed by RSA-OAEP with SHA-1.
+// DecryptAsymmetricPassword decrypts a base64-encoded RSA-OAEP (SHA-256) ciphertext password.
 //
 // Params:
 //   - cipherBase64: base64-encoded RSA encrypted ciphertext string.
@@ -367,17 +365,10 @@ func (s *JWTService) DecryptAsymmetricPassword(cipherBase64 string) (string, err
 		return "", fmt.Errorf("invalid base64 cipher: %w", err)
 	}
 
-	// 1. Try modern RSA-OAEP with SHA-256
 	decryptedBytes, err := rsa.DecryptOAEP(sha256.New(), rand.Reader, s.accessPrivateKey, cipherBytes, nil)
-	if err == nil {
-		return string(decryptedBytes), nil
+	if err != nil {
+		log.Printf("[ERROR] failed to decrypt asymmetric password")
+		return "", errors.New("failed to decrypt asymmetric password")
 	}
-
-	// 2. Try RSA-OAEP with SHA-1 (common in standard WebCrypto default configs)
-	decryptedBytes, err = rsa.DecryptOAEP(sha1.New(), rand.Reader, s.accessPrivateKey, cipherBytes, nil)
-	if err == nil {
-		return string(decryptedBytes), nil
-	}
-
-	return "", errors.New("failed to decrypt asymmetric password")
+	return string(decryptedBytes), nil
 }

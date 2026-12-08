@@ -2,6 +2,12 @@
 
 ## \[Done\]
 
+- Stateless Read-After-Write Middleware ([read_after_write.go](./gin/pkg/middleware/read_after_write.go), [read_after_write_test.go](./gin/pkg/middleware/read_after_write_test.go)):
+  - Removed `sticky_writer` `SetCookie`/`Cookie` usage so the REST API remains strictly stateless and cookie-free, keeping `X-Read-After-Write` header and per-user writer pinning.
+
+- Removed RSA-OAEP SHA-1 Fallback ([jwt.go](./gin/pkg/jwt/jwt.go), [jwt_test.go](./gin/pkg/jwt/jwt_test.go)):
+  - Removed `crypto/sha1` import and `rsa.DecryptOAEP(sha1.New(), ...)` fallback from `DecryptAsymmetricPassword`, enforcing strict `RSA-OAEP` with `SHA-256` only.
+
 - Fixed `403` on `/api/v1/auth/logout` ([auth.service.ts](./vue/src/services/auth.service.ts), [auth.ts](./vue/src/stores/auth.ts)):
   - Passed captured `accessToken` directly to `authService.logout(token)` before `authStorage.clear()` wipes `localStorage`, ensuring the `Authorization: Bearer <token>` header is still sent on logout while keeping local session clearing synchronous.
 
