@@ -143,7 +143,7 @@ CMD ["/app/worker"]
 # ==============================================================================
 
 # Stage 4: Server Runtime with Python3 (Alpine 3.24 + Python3 + Tesseract OCR)
-FROM alpine:3.24 AS server-runtime-py
+FROM alpine:3.25 AS server-runtime-py
 
 RUN (sed -i 's/dl-cdn.alpinelinux.org/dl-4.alpinelinux.org/g' /etc/apk/repositories || true) && \
     apk add --no-cache ca-certificates tzdata python3 py3-pip py3-pillow py3-cryptography py3-cffi tesseract-ocr tesseract-ocr-data-eng && \
@@ -165,7 +165,7 @@ EXPOSE 8080
 CMD ["/app/server"]
 
 # Stage 5: Auth Runtime with Python3 (Alpine 3.24 + Python3)
-FROM alpine:3.24 AS auth-runtime-py
+FROM alpine:3.25 AS auth-runtime-py
 
 RUN apk add --no-cache ca-certificates tzdata python3
 
