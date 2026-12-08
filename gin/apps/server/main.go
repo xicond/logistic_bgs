@@ -88,11 +88,13 @@ func main() {
 	log.Println("[INFO] [Server] Shutting down server gracefully...")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatalf("[FATAL] [Server] Server forced to shutdown: %v", err)
+		cancel()
+		log.Printf("[FATAL] [Server] Server forced to shutdown: %v", err)
+		os.Exit(1)
 	}
+	cancel()
 
 	// Gracefully shutdown CargoTrackDebouncer
 	if debouncer := tasks.GetCargoTrackDebouncer(); debouncer != nil {

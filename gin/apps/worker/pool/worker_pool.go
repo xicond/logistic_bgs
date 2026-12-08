@@ -271,7 +271,7 @@ func (wp *WorkerPool) processMultiInstructionJob(ctx context.Context, workerID i
 	for _, a := range activeActs {
 		weightKg := a.WeightGross
 		if a.UoM != nil && (*a.UoM == models.ActivityUoMGram || strings.EqualFold(string(*a.UoM), "gram")) {
-			weightKg = weightKg / 1000.0
+			weightKg /= 1000.0
 		}
 		items = append(items, map[string]string{
 			a.InstructionNo: fmt.Sprintf("%.3f", weightKg),

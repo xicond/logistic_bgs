@@ -106,7 +106,7 @@ func (c *GarudaCrawler) Crawl(ctx context.Context, awb string) (float64, error) 
 	}
 
 	if len(res.Table0) == 0 {
-		return 0, fmt.Errorf("Garuda response contains no records for AWB %s", awb)
+		return 0, fmt.Errorf("crawl Garuda response contains no records for AWB %s", awb)
 	}
 
 	rec := res.Table0[0]

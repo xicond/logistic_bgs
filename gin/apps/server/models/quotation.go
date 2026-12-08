@@ -2,6 +2,7 @@ package models
 
 import (
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -15,31 +16,28 @@ import (
 // Supports client relation, validity tracking,
 // audit tracking (CreatedBy, ModifiedBy), and soft deletion.
 type Quotation struct {
-	QuotationID       uint           `gorm:"primaryKey;autoIncrement;column:quotation_id" json:"quotation_id"`
-	ClientID          *uint          `gorm:"index:idx_quotations_client;column:client_id" json:"client_id"`
-	ClientName        string         `gorm:"type:varchar(255);not null;index:idx_quotations_client_name" json:"client_name"`
-	QuotationNo       string         `gorm:"type:varchar(128);not null" json:"quotation_no"`
-	ShippingMethod    string         `gorm:"type:varchar(64);not null;index:idx_quotations_method" json:"shipping_method"` // Air International / Air Domestic
-	Commodity         string         `gorm:"type:varchar(128);not null" json:"commodity"`                                  // Silver / Gold
-	QuotationValidity string         `gorm:"type:varchar(64)" json:"quotation_validity"`                                   // e.g. "20th May 2025"
-	ValidityDate      *DateOnly      `gorm:"type:date;index:idx_quotations_validity_status,priority:1;index" json:"validity_date"`
-	AcceptedDate      *time.Time     `gorm:"index" json:"accepted_date"`
-	Remark            string         `gorm:"type:text" json:"remark"`
-	Status            string         `gorm:"type:varchar(32);default:'Draft';index:idx_quotations_validity_status,priority:2;index" json:"status"` // Draft, Issued, Accepted, Rejected, Expired
-	CreatedBy         string         `gorm:"type:varchar(128)" json:"created_by"`
-	ModifiedBy        string         `gorm:"type:varchar(128)" json:"modified_by"`
-	CreatedAt         time.Time      `json:"created_at"`
-	UpdatedAt         time.Time      `json:"updated_at"`
-	DeletedAt         gorm.DeletedAt `gorm:"index:idx_quotations_deleted" json:"-"`
-
+	ClientID          *uint            `gorm:"index:idx_quotations_client;column:client_id" json:"client_id"`
+	ValidityDate      *DateOnly        `gorm:"type:date;index:idx_quotations_validity_status,priority:1;index" json:"validity_date"`
+	AcceptedDate      *time.Time       `gorm:"index" json:"accepted_date"`
+	Client            *Client          `gorm:"foreignKey:ClientID;references:ClientID;constraint:-" json:"client,omitempty"`
+	Routes            []QuotationRoute `gorm:"foreignKey:QuotationID;references:QuotationID;constraint:OnDelete:CASCADE" json:"routes,omitempty"`
+	Commodity         StringArray      `gorm:"type:text[];not null;default:'{}'" json:"commodity"` // Silver, Gold, etc.
+	ClientName        string           `gorm:"type:varchar(255);not null;index:idx_quotations_client_name" json:"client_name"`
+	QuotationNo       string           `gorm:"type:varchar(128);not null" json:"quotation_no"`
+	ShippingMethod    string           `gorm:"type:varchar(64);not null;index:idx_quotations_method" json:"shipping_method"` // Air International / Air Domestic
+	QuotationValidity string           `gorm:"type:varchar(64)" json:"quotation_validity"`                                   // e.g. "20th May 2025"
+	Remark            string           `gorm:"type:text" json:"remark"`
+	Status            string           `gorm:"type:varchar(32);default:'Draft';index:idx_quotations_validity_status,priority:2;index" json:"status"` // Draft, Issued, Accepted, Rejected, Expired
+	CreatedBy         string           `gorm:"type:varchar(128)" json:"created_by"`
+	ModifiedBy        string           `gorm:"type:varchar(128)" json:"modified_by"`
+	CreatedAt         time.Time        `json:"created_at"`
+	UpdatedAt         time.Time        `json:"updated_at"`
+	DeletedAt         gorm.DeletedAt   `gorm:"index:idx_quotations_deleted" json:"-"`
+	QuotationID       uint             `gorm:"primaryKey;autoIncrement;column:quotation_id" json:"quotation_id"`
 	// Clear flags for partial update semantics
 	ClearValidityText bool `gorm:"-" json:"-"`
 	ClearValidityDate bool `gorm:"-" json:"-"`
 	ClearRemark       bool `gorm:"-" json:"-"`
-
-	// Relations
-	Client *Client          `gorm:"foreignKey:ClientID;references:ClientID;constraint:-" json:"client,omitempty"`
-	Routes []QuotationRoute `gorm:"foreignKey:QuotationID;references:QuotationID;constraint:OnDelete:CASCADE" json:"routes,omitempty"`
 }
 
 // Quotation status constants
@@ -316,30 +314,28 @@ func (v *VatType) UnmarshalJSON(data []byte) error {
 		return nil
 	default:
 		log.Printf("[ERROR] must be one of: 1_1, 11, or null")
-		return fmt.Errorf("must be one of: 1_1, 11, or null")
+		return errors.New("must be one of: 1_1, 11, or null")
 	}
 }
 
 // QuotationRoute represents a specific transport/flight routing within a quotation.
 // Examples: "Shipment by Air (Seaplane + Garuda) From Benete-Lombok/Bali-Jakarta/Surabaya" or "Jakarta - Hongkong by SQ".
 type QuotationRoute struct {
-	RouteID         uint           `gorm:"primaryKey;autoIncrement;column:route_id" json:"route_id"`
-	QuotationID     uint           `gorm:"not null;index:idx_routes_quotation;column:quotation_id" json:"quotation_id"`
-	RouteName       string         `gorm:"type:varchar(255);not null" json:"route_name"`
-	CarrierCode     string         `gorm:"type:varchar(32);default:''" json:"carrier_code"` // e.g. SQ, CX, EK, GA, Seaplane + Garuda
-	RouteType       RouteType      `gorm:"type:varchar(32);not null;default:'domestic';index:idx_routes_type" json:"route_type"`               // domestic, export, import, vaulting
-	OriginName      string         `gorm:"type:varchar(64)" json:"origin_name"`                                                                // e.g. Jakarta, Benete
-	DestinationName string         `gorm:"type:varchar(64)" json:"destination_name"`                                                           // e.g. Hongkong, Zurich, Singapore, Jakarta/Surabaya
-	OriginPostCode  string         `gorm:"type:varchar(32);column:origin_post_code" json:"origin_post_code"`
-	DestPostCode    string         `gorm:"type:varchar(32);column:dest_post_code" json:"dest_post_code"`
-	Viseverse       bool           `gorm:"default:false;column:viseverse" json:"viseverse"`
-	SortOrder       int            `gorm:"default:0" json:"sort_order"`
-	CreatedAt       time.Time      `json:"created_at"`
-	UpdatedAt       time.Time      `json:"updated_at"`
-	DeletedAt       gorm.DeletedAt `gorm:"index" json:"-"`
-
-	// Relations
-	PricingItems []QuotationPricingItem `gorm:"foreignKey:RouteID;references:RouteID;constraint:OnDelete:CASCADE" json:"pricing_items,omitempty"`
+	PricingItems    []QuotationPricingItem `gorm:"foreignKey:RouteID;references:RouteID;constraint:OnDelete:CASCADE" json:"pricing_items,omitempty"`
+	RouteName       string                 `gorm:"type:varchar(255);not null" json:"route_name"`
+	CarrierCode     string                 `gorm:"type:varchar(32);default:''" json:"carrier_code"`                              // e.g. SQ, CX, EK, GA, Seaplane + Garuda
+	RouteType       RouteType              `gorm:"type:varchar(32);not null;default:'domestic';index:idx_routes_type" json:"route_type"` // domestic, export, import, vaulting
+	OriginName      string                 `gorm:"type:varchar(64)" json:"origin_name"`                                         // e.g. Jakarta, Benete
+	DestinationName string                 `gorm:"type:varchar(64)" json:"destination_name"`                                    // e.g. Hongkong, Zurich, Singapore, Jakarta/Surabaya
+	OriginPostCode  string                 `gorm:"type:varchar(32);column:origin_post_code" json:"origin_post_code"`
+	DestPostCode    string                 `gorm:"type:varchar(32);column:dest_post_code" json:"dest_post_code"`
+	CreatedAt       time.Time              `json:"created_at"`
+	UpdatedAt       time.Time              `json:"updated_at"`
+	DeletedAt       gorm.DeletedAt         `gorm:"index" json:"-"`
+	RouteID         uint                   `gorm:"primaryKey;autoIncrement;column:route_id" json:"route_id"`
+	QuotationID     uint                   `gorm:"not null;index:idx_routes_quotation;column:quotation_id" json:"quotation_id"`
+	SortOrder       int                    `gorm:"default:0" json:"sort_order"`
+	Viseverse       bool                   `gorm:"default:false;column:viseverse" json:"viseverse"`
 }
 
 // TableName explicitly specifies the database table name for QuotationRoute.
@@ -417,19 +413,19 @@ func (r *QuotationRoute) Normalize() {
 // - Airfreight bracket: 10Kg-99Kg -> USD 5.78 / kg
 // - Value declaration percentage: ChargeDenom = "Percent", RateAmount = 0.01 (0.01%)
 type QuotationPricingItem struct {
-	ItemID       uint           `gorm:"primaryKey;autoIncrement;column:item_id" json:"item_id"`
-	RouteID      uint           `gorm:"not null;index:idx_items_route;column:route_id" json:"route_id"`
-	ChargeName   string         `gorm:"type:varchar(255);not null;index:idx_items_charge_name" json:"charge_name"`
 	MinValueTier *float64       `gorm:"type:decimal(15,2)" json:"min_value_tier,omitempty"`
 	MaxValueTier *float64       `gorm:"type:decimal(15,2)" json:"max_value_tier,omitempty"`
 	RateAmount   *float64       `gorm:"type:decimal(15,4)" json:"rate_amount,omitempty"`
+	IsIncludeVAT *VatType       `gorm:"type:vat_type;column:is_include_vat" json:"is_include_vat"`
+	ChargeName   string         `gorm:"type:varchar(255);not null;index:idx_items_charge_name" json:"charge_name"`
 	ChargeDenom  ChargeDenom    `gorm:"type:charge_denom;not null;default:'USD';index:idx_items_denom" json:"charge_denom"`
 	ChargeMatrix ChargeMatrix   `gorm:"type:charge_matrix;not null;default:'per_shipment';index:idx_items_matrix" json:"charge_matrix"`
-	IsIncludeVAT *VatType       `gorm:"type:vat_type;column:is_include_vat" json:"is_include_vat"`
-	SortOrder    int            `gorm:"default:0" json:"sort_order"`
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	ItemID       uint           `gorm:"primaryKey;autoIncrement;column:item_id" json:"item_id"`
+	RouteID      uint           `gorm:"not null;index:idx_items_route;column:route_id" json:"route_id"`
+	SortOrder    int            `gorm:"default:0" json:"sort_order"`
 }
 
 // IsPercentage returns true if the charge denomination is Percent.

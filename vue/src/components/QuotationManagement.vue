@@ -345,7 +345,7 @@
                 </div>
                 <div class="meta-row">
                   <div class="meta-label">Commodity</div>
-                  <div class="meta-value">{{ previewItem.commodity }}</div>
+                  <div class="meta-value">{{ splitCommodities(previewItem.commodity).join(', ') || '-' }}</div>
                 </div>
                 <div class="meta-row">
                   <div class="meta-label">Quotation Validity</div>
@@ -1213,7 +1213,7 @@ function splitCommodities(val?: string | string[] | null): string[] {
 }
 
 function handleCommodityChange(vals: string[]) {
-  form.commodity = (vals || []).map((s) => s.trim()).filter(Boolean).join(', ')
+  form.commodity = splitCommodities(vals)
 }
 
 let commodityLookupAbortController: AbortController | null = null
@@ -1526,7 +1526,7 @@ const form = reactive({
   client_name: '',
   quotation_no: '',
   shipping_method: 'Air Domestic',
-  commodity: 'Silver',
+  commodity: ['Silver'] as string[],
   quotation_validity: '',
   validity_date: null as string | null,
   remark: '',
@@ -2138,7 +2138,7 @@ async function handleExportExcelById(id: number) {
     quotation_no: form.quotation_no || `quotation_${id}`,
     client_name: '',
     shipping_method: '',
-    commodity: '',
+    commodity: [],
     status: 'Draft',
     created_at: '',
     updated_at: '',
@@ -2504,7 +2504,7 @@ function openCreateDialog() {
   form.quotation_no = ''
   form.shipping_method = 'Air Domestic'
   formCommodities.value = ['Silver']
-  form.commodity = 'Silver'
+  form.commodity = ['Silver']
   form.quotation_validity = '30 Days from issuance'
   form.validity_date = null
   form.remark = ''
@@ -2618,7 +2618,7 @@ async function openEditDialog(row: Quotation) {
   form.quotation_no = row.quotation_no || ''
   form.shipping_method = row.shipping_method || ''
   formCommodities.value = splitCommodities(row.commodity)
-  form.commodity = row.commodity || ''
+  form.commodity = [...formCommodities.value]
   form.quotation_validity = row.quotation_validity || ''
   form.validity_date = row.validity_date ? row.validity_date.substring(0, 10) : null
   form.remark = row.remark || ''
@@ -2659,7 +2659,7 @@ async function openEditDialog(row: Quotation) {
         form.quotation_no = detail.quotation_no || ''
         form.shipping_method = detail.shipping_method || ''
         formCommodities.value = splitCommodities(detail.commodity)
-        form.commodity = detail.commodity || ''
+        form.commodity = [...formCommodities.value]
         form.quotation_validity = detail.quotation_validity || ''
         form.validity_date = detail.validity_date ? detail.validity_date.substring(0, 10) : null
         form.remark = detail.remark || ''
@@ -3303,7 +3303,7 @@ async function submitForm() {
         }
       })
 
-      const formattedCommodity = (formCommodities.value || []).map((s) => s.trim()).filter(Boolean).join(', ')
+      const formattedCommodity = splitCommodities(formCommodities.value)
       form.commodity = formattedCommodity
 
       const payload: Record<string, any> = {

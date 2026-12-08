@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	ErrCarrierUnsupported = errors.New("carrier unsupported or invalid prefix")
+	ErrCarrierUnsupported  = errors.New("carrier unsupported or invalid prefix")
 	ErrGrossWeightNotFound = errors.New("gross weight not found in tracking response")
 )
 
@@ -58,7 +58,7 @@ func ParseWeightString(val string) (float64, error) {
 	}
 
 	if isLbs {
-		w = w * 0.45359237 // convert lbs to kg
+		w *= 0.45359237 // convert lbs to kg
 	}
 
 	return math.Round(w*100) / 100, nil

@@ -17,8 +17,8 @@ import (
 	"sync"
 	"time"
 
-	"logistic_bgs/pkg/database"
 	"logistic_bgs/apps/server/models"
+	"logistic_bgs/pkg/database"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/dgraph-io/ristretto"
@@ -628,7 +628,7 @@ func ParseKMKHTML(r io.Reader, targetDate time.Time) ([]models.ExchangeRate, err
 		if rate > 0 {
 			// In KMK tax table, JPY is quoted per 100 units (e.g. 11.076,53)
 			if (strings.Contains(tds.Eq(1).Text(), "100") || currencyCode == "JPY") && rate > 500 {
-				rate = rate / 100.0
+				rate /= 100.0
 			}
 			results = append(results, models.ExchangeRate{
 				KursType:     models.KursKMK,

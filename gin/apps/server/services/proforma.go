@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"logistic_bgs/apps/server/models"
@@ -42,6 +43,9 @@ type ProformaService interface {
 type proformaServiceImpl struct {
 	dbInstance          *database.DBInstance
 	exchangeRateService ExchangeRateService
+	commRankMu          sync.RWMutex
+	commRankCache       map[string]int
+	commRankCachedAt    time.Time
 }
 
 // NewProformaService constructs a new ProformaService instance.
@@ -56,6 +60,35 @@ func NewProformaService(dbInstance *database.DBInstance) ProformaService {
 		dbInstance:          dbInstance,
 		exchangeRateService: NewExchangeRateService(dbInstance),
 	}
+}
+
+// getCommodityRankMap returns a cached lowercase commodity name -> rank ID map (2-minute TTL).
+func (s *proformaServiceImpl) getCommodityRankMap(ctx context.Context) map[string]int {
+	const ttl = 2 * time.Minute
+
+	s.commRankMu.RLock()
+	if s.commRankCache != nil && time.Since(s.commRankCachedAt) < ttl {
+		cached := s.commRankCache
+		s.commRankMu.RUnlock()
+		return cached
+	}
+	s.commRankMu.RUnlock()
+
+	var allCommodities []models.Commodity
+	rankMap := make(map[string]int, 40)
+	if err := s.dbInstance.DB.WithContext(ctx).Select("id", "nama").Order("id ASC").Find(&allCommodities).Error; err == nil {
+		for _, comm := range allCommodities {
+			cName := strings.ToLower(strings.TrimSpace(comm.Nama))
+			if cName != "" && rankMap[cName] == 0 {
+				rankMap[cName] = int(comm.ID)
+			}
+		}
+		s.commRankMu.Lock()
+		s.commRankCache = rankMap
+		s.commRankCachedAt = time.Now()
+		s.commRankMu.Unlock()
+	}
+	return rankMap
 }
 
 // Generate calculates dynamic proforma charges for all activities matching the filter,
@@ -307,8 +340,15 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 			}
 		}
 
-		// 3. Load Quotations, determine active currency, pre-match routes via DB stored procedure, and prefetch exchange rates
+		// 3. Load Quotations, determine active currency, pre-match routes via DB stored procedure, and resolve holiday map concurrently
+		var holidayMap map[int]struct{}
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			holidayMap, _ = GetHolidayDateMap(ctx, s.dbInstance)
+		})
+
 		matchedRouteMap, expiredRouteMap, curr, needExchangeRate, expiredWarnings, err := s.resolveQuotationsAndCurrency(ctx, client, uninvoicedActivities)
+		wg.Wait()
 		if err != nil {
 			return nil, err
 		}
@@ -320,12 +360,10 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 			s.exchangeRateService.PreloadBatch(ctx, client.Kurs, minDate, maxDate)
 		}
 
-		// Eagerly resolve cached holiday map (YYYYMMDD set) for ultra-low latency holiday matrix calculations
-		holidayMap, _ := GetHolidayDateMap(ctx, s.dbInstance)
-
 		// 4. Pre-calculate metrics and consolidate virtual base charge groups
 		preCalcs, groupMap, calcWarnings := s.calculateVirtualBaseGroups(ctx, client, uninvoicedActivities, matchedRouteMap, expiredRouteMap, activeCurrency, needExchangeRate, fallbackExchangeRate, holidayMap, filter.ViewMode)
-		warnings = append(calcWarnings, expiredWarnings...)
+		warnings = append(warnings, calcWarnings...)
+		warnings = append(warnings, expiredWarnings...)
 
 		// 5. Generate activity rows with dynamic quotation charges
 		uninvoicedRows, uColOrder, uColMap, bWarnings, err := s.buildActivityRows(ctx, client, preCalcs, groupMap, activeCurrency, holidayMap, warnings, filter.ViewMode)
@@ -790,7 +828,7 @@ func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, 
 
 	var quotations []models.Quotation
 	qQuery := s.dbInstance.DB.WithContext(ctx).
-		Preload("Routes.PricingItems").
+		Preload("Routes").
 		Where("LOWER(status) IN ('accepted', 'expired', 'archived', 'archieved')")
 
 	var clientIDs []uint
@@ -855,6 +893,34 @@ func (s *proformaServiceImpl) resolveQuotationsAndCurrency(ctx context.Context, 
 	// Single Source of Truth: resolve routes using PostgreSQL stored function or in-memory fallback
 	matchedRouteMap, expiredRouteMap, expiredWarnings := s.matchActivitiesWithQuotationRoutes(ctx, quotations, activities, client)
 
+	// Load PricingItems ONLY for matched routes (single batch query instead of preloading all quotation routes)
+	matchedRoutesByID := make(map[uint]*models.QuotationRoute, len(matchedRouteMap))
+	matchedRouteIDs := make([]uint, 0, len(matchedRouteMap))
+	for _, r := range matchedRouteMap {
+		if r != nil && r.RouteID > 0 {
+			if _, seen := matchedRoutesByID[r.RouteID]; !seen {
+				r.PricingItems = nil
+				matchedRoutesByID[r.RouteID] = r
+				matchedRouteIDs = append(matchedRouteIDs, r.RouteID)
+			}
+		}
+	}
+	if len(matchedRouteIDs) > 0 {
+		var pricingItems []models.QuotationPricingItem
+		if err := s.dbInstance.DB.WithContext(ctx).
+			Where("route_id IN ?", matchedRouteIDs).
+			Order("sort_order ASC, item_id ASC").
+			Find(&pricingItems).Error; err != nil {
+			log.Printf("[ERROR] failed to fetch matched route pricing items: %v", err)
+			return nil, nil, "", false, nil, fmt.Errorf("failed to fetch matched route pricing items: %w", err)
+		}
+		for _, item := range pricingItems {
+			if r, ok := matchedRoutesByID[item.RouteID]; ok && r != nil {
+				r.PricingItems = append(r.PricingItems, item)
+			}
+		}
+	}
+
 	hasIDR := false
 	hasUSD := false
 
@@ -866,8 +932,8 @@ currencyScanLoop:
 		weightNet := act.WeightNetto
 		weightGross := act.WeightGross
 		if act.UoM != nil && (*act.UoM == models.ActivityUoMGram || strings.EqualFold(string(*act.UoM), "gram")) {
-			weightNet = weightNet / 1000.0
-			weightGross = weightGross / 1000.0
+			weightNet /= 1000.0
+			weightGross /= 1000.0
 		}
 		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross)
 
@@ -1122,7 +1188,9 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 		if err := s.dbInstance.DB.WithContext(ctx).Raw(
 			"SELECT activity_id, matched_route_id FROM match_quotation_routes_by_activity_ids(?, ?::BIGINT[], FALSE)",
 			q.QuotationID, actIDsStr,
-		).Scan(&rows).Error; err == nil {
+		).Scan(&rows).Error; err != nil {
+			log.Printf("[ERROR] match_quotation_routes_by_activity_ids failed for quotation %d: %v", q.QuotationID, err)
+		} else {
 			for _, r := range rows {
 				if r.MatchedRouteID != nil && matchedMap[r.ActivityID] == nil {
 					if matchedR, ok := routesByID[*r.MatchedRouteID]; ok {
@@ -1226,22 +1294,18 @@ func (s *proformaServiceImpl) matchActivitiesWithQuotationRoutes(
 	return matchedMap, expiredMap, warnings
 }
 
-// isCommodityMatch checks if quotation commodity matches the activity category.
+// isCommodityMatch checks if quotation commodity array matches the activity category.
 // Enforces strict exact match (case-insensitive & trimmed), auto comma/semicolon/slash separation, and Bank Notes/Valas aliases.
-func isCommodityMatch(qCommodity, actCategory string) bool {
-	q := strings.ToLower(strings.TrimSpace(qCommodity))
+func isCommodityMatch(qCommodity models.StringArray, actCategory string) bool {
 	a := strings.ToLower(strings.TrimSpace(actCategory))
 	if a == "" {
 		return true
 	}
-	if q == a {
-		return true
+	if len(qCommodity) == 0 {
+		return false
 	}
 	isBankNotes := func(s string) bool {
 		return s == "valas" || s == "bank notes" || s == "bank note" || s == "cash"
-	}
-	if isBankNotes(q) && isBankNotes(a) {
-		return true
 	}
 
 	splitParts := func(s string) []string {
@@ -1255,8 +1319,18 @@ func isCommodityMatch(qCommodity, actCategory string) bool {
 		return res
 	}
 
-	qParts := splitParts(q)
 	aParts := splitParts(a)
+	qParts := make([]string, 0, len(qCommodity))
+	for _, item := range qCommodity {
+		qLower := strings.ToLower(strings.TrimSpace(item))
+		if qLower == "" {
+			continue
+		}
+		if qLower == a || (isBankNotes(qLower) && isBankNotes(a)) {
+			return true
+		}
+		qParts = append(qParts, splitParts(qLower)...)
+	}
 
 	for _, qp := range qParts {
 		if qp == a || (isBankNotes(qp) && isBankNotes(a)) {
@@ -1374,8 +1448,8 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 		weightNet := act.WeightNetto
 		weightGross := act.WeightGross
 		if act.UoM != nil && (*act.UoM == models.ActivityUoMGram || strings.EqualFold(string(*act.UoM), "gram")) {
-			weightNet = weightNet / 1000.0
-			weightGross = weightGross / 1000.0
+			weightNet /= 1000.0
+			weightGross /= 1000.0
 		}
 		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross)
 		weightNet = roundUpDecimals(weightNet, 3)
@@ -1917,7 +1991,7 @@ func (s *proformaServiceImpl) buildActivityRows(
 		}
 
 		if minDueDate != nil {
-			var targetCIDs []uint
+			targetCIDs := make([]uint, 0, len(uniqueTripClients))
 			for cid := range uniqueTripClients {
 				targetCIDs = append(targetCIDs, cid)
 			}
@@ -1956,16 +2030,7 @@ func (s *proformaServiceImpl) buildActivityRows(
 
 		// Air Cargo Commodity Precedence:
 		// Group by (clientID, from, to, startDate, dueDate) for Air Cargo activities
-		var allCommodities []models.Commodity
-		commRankMap := make(map[string]int)
-		if err := s.dbInstance.DB.WithContext(ctx).Order("id ASC").Find(&allCommodities).Error; err == nil {
-			for _, comm := range allCommodities {
-				cName := strings.ToLower(strings.TrimSpace(comm.Nama))
-				if cName != "" && commRankMap[cName] == 0 {
-					commRankMap[cName] = int(comm.ID)
-				}
-			}
-		}
+		commRankMap := s.getCommodityRankMap(ctx)
 
 		type airCargoGroupItem struct {
 			actID    uint
@@ -2414,16 +2479,12 @@ func (s *proformaServiceImpl) buildActivityRows(
 
 				if matrix == models.ChargeMatrixPerTrip {
 					charges[chargeName] = map[string]float64{"Collect": finalVal, "Delivery": finalVal}
-				} else {
-					if isBaseItem {
-						charges[chargeName] = baseCharge
-					} else if existingVal, ok := charges[chargeName].(float64); ok && existingVal > 0 {
-						charges[chargeName] = existingVal + finalVal
-					} else {
-						if finalVal > 0 || charges[chargeName] == nil {
-							charges[chargeName] = finalVal
-						}
-					}
+				} else if isBaseItem {
+					charges[chargeName] = baseCharge
+				} else if existingVal, ok := charges[chargeName].(float64); ok && existingVal > 0 {
+					charges[chargeName] = existingVal + finalVal
+				} else if finalVal > 0 || charges[chargeName] == nil {
+					charges[chargeName] = finalVal
 				}
 
 				if _, exists := chargeColumnMap[chargeName]; !exists {
@@ -2656,9 +2717,9 @@ func calculateProformaSummary(
 			}
 		} else {
 			if activeCurrency == "IDR" {
-				colTotals[col] = math.Round(numTotals[col])
+				colTotals[col] = roundDecimal(numTotals[col], 0)
 			} else {
-				colTotals[col] = math.Round(numTotals[col]*100) / 100
+				colTotals[col] = roundDecimal(numTotals[col], 2)
 			}
 		}
 	}
@@ -2674,12 +2735,12 @@ func calculateProformaSummary(
 		GrandTotal:      grandTotalNoVAT + grandTotal1_1 + grandTotal11,
 	}
 	if activeCurrency == "IDR" {
-		summary.TotalNoVAT = math.Round(summary.TotalNoVAT)
-		summary.TotalVAT1_1 = math.Round(summary.TotalVAT1_1)
-		summary.TotalVAT11 = math.Round(summary.TotalVAT11)
+		summary.TotalNoVAT = roundDecimal(summary.TotalNoVAT, 0)
+		summary.TotalVAT1_1 = roundDecimal(summary.TotalVAT1_1, 0)
+		summary.TotalVAT11 = roundDecimal(summary.TotalVAT11, 0)
 		summary.TotalExcludeVAT = summary.TotalVAT1_1
 		summary.TotalIncludeVAT = summary.TotalVAT11
-		summary.GrandTotal = math.Round(summary.GrandTotal)
+		summary.GrandTotal = addRoundDecimal(0, summary.TotalNoVAT, summary.TotalVAT1_1, summary.TotalVAT11)
 
 		summary.TotalNoVATIDR = summary.TotalNoVAT
 		summary.TotalVAT1_1IDR = summary.TotalVAT1_1
@@ -2688,20 +2749,20 @@ func calculateProformaSummary(
 		summary.TotalIncludeVATIDR = summary.TotalIncludeVAT
 		summary.GrandTotalIDR = summary.GrandTotal
 	} else {
-		summary.TotalNoVAT = math.Round(summary.TotalNoVAT*100) / 100
-		summary.TotalVAT1_1 = math.Round(summary.TotalVAT1_1*100) / 100
-		summary.TotalVAT11 = math.Round(summary.TotalVAT11*100) / 100
+		summary.TotalNoVAT = roundDecimal(summary.TotalNoVAT, 2)
+		summary.TotalVAT1_1 = roundDecimal(summary.TotalVAT1_1, 2)
+		summary.TotalVAT11 = roundDecimal(summary.TotalVAT11, 2)
 		summary.TotalExcludeVAT = summary.TotalVAT1_1
 		summary.TotalIncludeVAT = summary.TotalVAT11
-		summary.GrandTotal = math.Round(summary.GrandTotal*100) / 100
+		summary.GrandTotal = addRoundDecimal(2, summary.TotalNoVAT, summary.TotalVAT1_1, summary.TotalVAT11)
 
 		if fallbackExchangeRate > 0 {
-			summary.TotalNoVATIDR = math.Round(summary.TotalNoVAT * fallbackExchangeRate)
-			summary.TotalVAT1_1IDR = math.Round(summary.TotalVAT1_1 * fallbackExchangeRate)
-			summary.TotalVAT11IDR = math.Round(summary.TotalVAT11 * fallbackExchangeRate)
+			summary.TotalNoVATIDR = mulRoundDecimal(summary.TotalNoVAT, fallbackExchangeRate, 0)
+			summary.TotalVAT1_1IDR = mulRoundDecimal(summary.TotalVAT1_1, fallbackExchangeRate, 0)
+			summary.TotalVAT11IDR = mulRoundDecimal(summary.TotalVAT11, fallbackExchangeRate, 0)
 			summary.TotalExcludeVATIDR = summary.TotalVAT1_1IDR
 			summary.TotalIncludeVATIDR = summary.TotalVAT11IDR
-			summary.GrandTotalIDR = summary.TotalNoVATIDR + summary.TotalVAT1_1IDR + summary.TotalVAT11IDR
+			summary.GrandTotalIDR = addRoundDecimal(0, summary.TotalNoVATIDR, summary.TotalVAT1_1IDR, summary.TotalVAT11IDR)
 		}
 	}
 
@@ -2968,7 +3029,7 @@ func computeChargeableWeight(client *models.Client, weightNet, weightGross float
 			if client != nil && client.TroyounceRate != nil && *client.TroyounceRate > 0 {
 				rate = *client.TroyounceRate
 			}
-			rawWeight = rawWeight * rate
+			rawWeight *= rate
 		}
 	}
 
@@ -4122,9 +4183,9 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			endV1L := colLetter(endVat1_1Col)
 			var totVatFormula string
 			if result.Currency == "USD" {
-				totVatFormula = fmt.Sprintf("ROUND(SUM(%s%d:%s%d),2)", startV1L, vat1_1Row, endV1L, vat1_1Row)
+				totVatFormula = fmt.Sprintf("ROUND(SUM(%s%d:%s%d)*0.011,2)", startV1L, subtotalRow, endV1L, subtotalRow)
 			} else {
-				totVatFormula = fmt.Sprintf("CEILING(SUM(%s%d:%s%d),1)", startV1L, vat1_1Row, endV1L, vat1_1Row)
+				totVatFormula = fmt.Sprintf("CEILING(SUM(%s%d:%s%d)*0.011,1)", startV1L, subtotalRow, endV1L, subtotalRow)
 			}
 			_ = f.SetCellFormula(sheet, cTot, totVatFormula)
 		} else {
@@ -4181,9 +4242,9 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			endV11L := colLetter(endVat11Col)
 			var totVatFormula string
 			if result.Currency == "USD" {
-				totVatFormula = fmt.Sprintf("ROUND(SUM(%s%d:%s%d),2)", startV11L, vat11Row, endV11L, vat11Row)
+				totVatFormula = fmt.Sprintf("ROUND(SUM(%s%d:%s%d)*0.11,2)", startV11L, subtotalRow, endV11L, subtotalRow)
 			} else {
-				totVatFormula = fmt.Sprintf("CEILING(SUM(%s%d:%s%d),1)", startV11L, vat11Row, endV11L, vat11Row)
+				totVatFormula = fmt.Sprintf("CEILING(SUM(%s%d:%s%d)*0.11,1)", startV11L, subtotalRow, endV11L, subtotalRow)
 			}
 			_ = f.SetCellFormula(sheet, cTot, totVatFormula)
 		} else {
@@ -4337,7 +4398,7 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			if numVat1_1Cols > 0 {
 				startV1L := colLetter(startVat1_1Col)
 				endV1L := colLetter(endVat1_1Col)
-				_ = f.SetCellFormula(sheet, cTot, fmt.Sprintf("SUM(%s%d:%s%d)", startV1L, vat1_1IDRRow, endV1L, vat1_1IDRRow))
+				_ = f.SetCellFormula(sheet, cTot, fmt.Sprintf("CEILING(ROUND(SUM(%s%d:%s%d)*%s,0)*0.011,1)", startV1L, subtotalRow, endV1L, subtotalRow, rateRef))
 			} else {
 				_ = f.SetCellValue(sheet, cTot, 0)
 			}
@@ -4376,7 +4437,7 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			if numVat11Cols > 0 {
 				startV11L := colLetter(startVat11Col)
 				endV11L := colLetter(endVat11Col)
-				_ = f.SetCellFormula(sheet, cTot, fmt.Sprintf("SUM(%s%d:%s%d)", startV11L, vat11IDRRow, endV11L, vat11IDRRow))
+				_ = f.SetCellFormula(sheet, cTot, fmt.Sprintf("CEILING(ROUND(SUM(%s%d:%s%d)*%s,0)*0.11,1)", startV11L, subtotalRow, endV11L, subtotalRow, rateRef))
 			} else {
 				_ = f.SetCellValue(sheet, cTot, 0)
 			}

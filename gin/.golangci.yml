@@ -1,0 +1,30 @@
+version: "2"
+
+run:
+  timeout: 5m
+  concurrency: 2
+
+linters:
+  default: standard
+  enable:
+    - govet
+    - prealloc
+    - bodyclose
+    - sqlclosecheck
+    - gocritic
+    - perfsprint
+    - bidichk
+    - gosec
+    - nilerr
+    - nilnil
+    - ineffassign
+    - staticcheck
+    - fatcontext
+    - durationcheck
+    - noctx
+    - unqueryvet
+    - makezero
+  settings:
+    govet:
+      enable:
+        - fieldalignment

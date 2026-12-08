@@ -40,6 +40,7 @@
 - add e2e tests in folder gin/e2e
 - always add docBlockComment and params for struct func
 - always use docker-compose for test, compilation and runtime
+- untuk docker selalu gunakan --context=kiri kecuali untuk deployment to staging/production or release or push to repo
 - create docker tools service on demand to generate compiled executable to ./gin/dist
 - use postgres server, optimize the usage for concurrency and speed
 - use go-playground/validator/v10 for form validator

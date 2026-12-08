@@ -65,7 +65,6 @@ func main() {
 
 	// Initialize Redis Singleton
 	rdb := redis.GetRedisClient(cfg)
-	defer redis.CloseGracefully()
 
 	// 1. Initialize and start gRPC Server (AuthService.Validate)
 	authGRPCServer := services.NewAuthGRPCServer(dbInstance, jwtService, rdb)
@@ -75,9 +74,11 @@ func main() {
 	}
 	grpcAddr := fmt.Sprintf(":%s", grpcPort)
 
-	lis, err := net.Listen("tcp", grpcAddr)
+	lis, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", grpcAddr)
 	if err != nil {
-		log.Fatalf("[FATAL] [Auth gRPC Server] Failed to listen on gRPC port %s: %v", grpcPort, err)
+		log.Printf("[FATAL] [Auth gRPC Server] Failed to listen on gRPC port %s: %v", grpcPort, err)
+		redis.CloseGracefully()
+		os.Exit(1)
 	}
 
 	grpcServer := grpc.NewServer()
@@ -137,11 +138,15 @@ func main() {
 
 	// Gracefully stop HTTP server
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Fatalf("[FATAL] [Auth REST/HTTP Server] HTTP server forced to shutdown: %v", err)
+		cancel()
+		redis.CloseGracefully()
+		log.Printf("[FATAL] [Auth REST/HTTP Server] HTTP server forced to shutdown: %v", err)
+		os.Exit(1)
 	}
+	cancel()
+	redis.CloseGracefully()
 
 	log.Println("[INFO] [Auth] Auth microservice exited cleanly")
 }

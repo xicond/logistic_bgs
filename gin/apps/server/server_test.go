@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -40,7 +41,7 @@ func (m *mockAuthClient) Validate(ctx context.Context, req *v1.ValidateRequest, 
 	}
 	claims, err := m.jwtService.ValidateAccessToken(tokenStr)
 	if err != nil {
-		return &v1.ValidateResponse{Valid: false}, nil
+		return &v1.ValidateResponse{Valid: false}, nil //nolint:nilerr -- gRPC Validate returns Valid:false rather than transport error
 	}
 	return &v1.ValidateResponse{
 		Valid:       true,
@@ -1016,7 +1017,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 			writer := multipart.NewWriter(body)
 			part, _ := writer.CreateFormFile("file", filepath.Base(validPdfPath))
 			part.Write(fileBytes)
-			_ = writer.WriteField("client_id", fmt.Sprintf("%d", clientID))
+			_ = writer.WriteField("client_id", strconv.FormatUint(uint64(clientID), 10))
 			writer.Close()
 
 			req, _ = http.NewRequest(http.MethodPost, "/api/v1/quotations/import-pdf", body)

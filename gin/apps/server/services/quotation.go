@@ -316,7 +316,11 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		q := db.Model(&models.Quotation{})
 		if filter.Search != "" {
 			term := "%" + strings.ToLower(strings.TrimSpace(filter.Search)) + "%"
-			q = q.Where("LOWER(quotation_no) LIKE ? OR LOWER(client_name) LIKE ? OR LOWER(commodity) LIKE ? OR LOWER(remark) LIKE ?", term, term, term, term)
+			if db.Name() == "postgres" {
+				q = q.Where("LOWER(quotation_no) LIKE ? OR LOWER(client_name) LIKE ? OR LOWER(array_to_string(commodity, ', ')) LIKE ? OR LOWER(remark) LIKE ?", term, term, term, term)
+			} else {
+				q = q.Where("LOWER(quotation_no) LIKE ? OR LOWER(client_name) LIKE ? OR LOWER(commodity) LIKE ? OR LOWER(remark) LIKE ?", term, term, term, term)
+			}
 		}
 		clientID := filter.ClientID
 		if clientID > 0 {
@@ -327,12 +331,11 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		}
 		if filter.Commodity != "" {
 			comm := strings.ToLower(strings.TrimSpace(filter.Commodity))
-			q = q.Where("LOWER(commodity) = ? OR LOWER(commodity) LIKE ? OR LOWER(commodity) LIKE ? OR LOWER(commodity) LIKE ?",
-				comm,
-				comm+",%",
-				"%, "+comm+",%",
-				"%, "+comm,
-			)
+			if db.Name() == "postgres" {
+				q = q.Where("EXISTS (SELECT 1 FROM unnest(commodity) AS c WHERE LOWER(BTRIM(c)) = ?)", comm)
+			} else {
+				q = q.Where("LOWER(commodity) LIKE ? OR LOWER(commodity) = ?", "%\""+comm+"\"%", comm)
+			}
 		}
 		if filter.Status != "" {
 			q = q.Where("LOWER(status) = ?", strings.ToLower(strings.TrimSpace(filter.Status)))
@@ -357,7 +360,7 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		defer wg.Done()
 		listQuery := buildQuery(s.dbInstance.DB.WithContext(ctx))
 		listQuery = listQuery.Preload("Client", func(tx *gorm.DB) *gorm.DB {
-			return tx.Unscoped()
+			return tx.Unscoped().Select("client_id", "nama", "bill_to_name", "kurs", "weight_type", "inst_combine")
 		})
 
 		sortCol := "quotation_id"
@@ -557,11 +560,9 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 			} else if item.ChargeMatrix == models.ChargeMatrixProgressiveValPerBase {
 				// progressive_val_per_base: min_value_tier is base threshold (limit) and max_value_tier is block interval / tolerance,
 				// so min_value_tier can validly be greater than max_value_tier.
-			} else {
-				if item.MinValueTier != nil && item.MaxValueTier != nil && *item.MaxValueTier > 0 && *item.MinValueTier > *item.MaxValueTier {
-					log.Printf("[ERROR] %v: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
-					return fmt.Errorf("%w: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
-				}
+			} else if item.MinValueTier != nil && item.MaxValueTier != nil && *item.MaxValueTier > 0 && *item.MinValueTier > *item.MaxValueTier {
+				log.Printf("[ERROR] %v: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
+				return fmt.Errorf("%w: min_value_tier cannot be greater than max_value_tier", ErrInvalidQuotationData)
 			}
 		}
 
@@ -952,8 +953,8 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 		if q.ShippingMethod != "" {
 			existing.ShippingMethod = strings.TrimSpace(q.ShippingMethod)
 		}
-		if q.Commodity != "" {
-			existing.Commodity = strings.TrimSpace(q.Commodity)
+		if len(q.Commodity) > 0 {
+			existing.Commodity = models.NormalizeStringArray(q.Commodity)
 		}
 		if q.ClearValidityText {
 			existing.QuotationValidity = ""
@@ -1557,7 +1558,7 @@ func (s *quotationServiceImpl) SaveQuotationFromRawJSON(ctx context.Context, raw
 			ClientName:        clientName,
 			QuotationNo:       payload.QuotationNo,
 			ShippingMethod:    payload.ShippingMethod,
-			Commodity:         payload.Commodity,
+			Commodity:         models.ParseCommodities(payload.Commodity),
 			QuotationValidity: payload.QuotationValidity,
 			ValidityDate:      validityDate,
 			Status:            "Draft",

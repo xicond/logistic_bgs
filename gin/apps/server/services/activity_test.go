@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
@@ -1217,5 +1218,19 @@ func BenchmarkExtractCityAndAddress(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
 		_, _ = services.ExtractCityAndAddress(inputs[i%len(inputs)])
+	}
+}
+
+func TestExtractCityAndAddress_MultiByteUTF8Safe(t *testing.T) {
+	input := "🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢🏢"
+	city, addr := services.ExtractCityAndAddress(input)
+	if len(city) > 50 {
+		t.Errorf("Expected city byte length <= 50, got %d", len(city))
+	}
+	if !utf8.ValidString(city) {
+		t.Errorf("Expected valid UTF-8 city, got invalid bytes: %q", city)
+	}
+	if addr != input {
+		t.Errorf("Expected addr=%q, got %q", input, addr)
 	}
 }

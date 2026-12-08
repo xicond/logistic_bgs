@@ -88,7 +88,7 @@ func (s *AuthGRPCServer) Validate(ctx context.Context, req *v1.ValidateRequest) 
 
 	claims, err := s.jwtService.ValidateAccessToken(tokenStr)
 	if err != nil {
-		return &v1.ValidateResponse{
+		return &v1.ValidateResponse{ //nolint:nilerr // gRPC Validate returns Valid:false with Errors rather than transport error
 			Valid:       false,
 			UserId:      0,
 			Permissions: []string{},

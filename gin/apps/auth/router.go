@@ -44,6 +44,7 @@ func SetupRouter(
 
 	allowMap := buildAuthAllowMap(basePath)
 	router.Use(middleware.CORSMiddleware(allowMap))
+	router.Use(middleware.SanitizeJSONMiddleware(2 << 20))
 	router.Use(func(c *gin.Context) {
 		c.Header("X-Server-Version", AppVersion)
 		c.Next()

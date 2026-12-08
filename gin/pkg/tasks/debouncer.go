@@ -160,7 +160,7 @@ func (d *CargoTrackDebouncer) enqueueToRedis(req DebouncedTrackRequest) {
 	// Distributed Redis debounce check: ensure we don't spam redis across multiple cluster nodes
 	rdb := pkgRedis.GetClient()
 	if rdb != nil && pkgRedis.IsAvailable() {
-		redisKey := fmt.Sprintf("cargo:debounce:%s", req.AWB)
+		redisKey := "cargo:debounce:" + req.AWB
 		// SetNX with 1800ms TTL
 		set, err := rdb.SetNX(ctx, redisKey, req.ActivityID, DebounceDuration).Result()
 		if err == nil && !set {
@@ -169,12 +169,7 @@ func (d *CargoTrackDebouncer) enqueueToRedis(req DebouncedTrackRequest) {
 		}
 	}
 
-	task := NewCargoTrackTaskWithPayload(CargoTrackPayload{
-		ActivityID:         req.ActivityID,
-		ActivityIDs:        req.ActivityIDs,
-		AWB:                req.AWB,
-		IsMultiInstruction: req.IsMultiInstruction,
-	})
+	task := NewCargoTrackTaskWithPayload(CargoTrackPayload(req))
 
 	// Enqueue to Redis Asynq with delayed task
 	info, err := d.asynqClient.EnqueueContext(

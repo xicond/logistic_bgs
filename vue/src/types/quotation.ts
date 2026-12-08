@@ -62,7 +62,7 @@ export interface Quotation {
   client_name: string
   quotation_no: string
   shipping_method: string // Air Domestic | Air International
-  commodity: string // Silver | Gold | General Cargo
+  commodity: string[] // ['Silver', 'Gold', ...]
   quotation_validity?: string
   validity_date?: string | null
   accepted_date?: string | null
@@ -101,7 +101,7 @@ export interface QuotationRequest {
   client_name?: string
   quotation_no?: string
   shipping_method?: string
-  commodity?: string
+  commodity?: string[]
   quotation_validity?: string
   validity_date?: string | null
   accepted_date?: string | null

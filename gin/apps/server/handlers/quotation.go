@@ -120,7 +120,7 @@ type QuotationRequest struct {
 	ClientName        *string                 `json:"client_name" validate:"omitempty,min=2,max=255"`
 	QuotationNo       *string                 `json:"quotation_no" validate:"omitempty,min=2,max=128"`
 	ShippingMethod    *string                 `json:"shipping_method" validate:"omitempty,max=64"`
-	Commodity         *string                 `json:"commodity" validate:"omitempty,max=128"`
+	Commodity         models.StringArray      `json:"commodity" validate:"omitempty,dive,min=1,max=128"`
 	QuotationValidity *string                 `json:"quotation_validity" validate:"omitempty,max=64"`
 	ValidityDate      *models.DateOnly        `json:"validity_date" validate:"omitempty"`
 	AcceptedDate      *time.Time              `json:"accepted_date" validate:"omitempty"`
@@ -208,12 +208,10 @@ func parseQuotationRoutes(reqRoutes []QuotationRouteRequest) ([]models.Quotation
 			} else if cMatrix == models.ChargeMatrixProgressiveValPerBase {
 				// progressive_val_per_base: min_value_tier is base limit threshold and max_value_tier is block interval / tolerance,
 				// so min_value_tier can validly be greater than max_value_tier.
-			} else {
-				if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
-					return nil, map[string][]string{
-						"max_value_tier": {"max_value_tier must be greater than or equal to min_value_tier"},
-						"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
-					}
+			} else if minTier != nil && maxTier != nil && *maxTier > 0 && *minTier > *maxTier {
+				return nil, map[string][]string{
+					"max_value_tier": {"max_value_tier must be greater than or equal to min_value_tier"},
+					"min_value_tier": {"MinValueTier cannot be greater than MaxValueTier"},
 				}
 			}
 			var vatType = pi.IsIncludeVAT
@@ -388,7 +386,8 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 	if req.ShippingMethod == nil || strings.TrimSpace(*req.ShippingMethod) == "" {
 		valErrors["shipping_method"] = append(valErrors["shipping_method"], "shipping_method is required")
 	}
-	if req.Commodity == nil || strings.TrimSpace(*req.Commodity) == "" {
+	commodities := models.NormalizeStringArray(req.Commodity)
+	if len(commodities) == 0 {
 		valErrors["commodity"] = append(valErrors["commodity"], "commodity is required")
 	}
 	if req.ClientName == nil || strings.TrimSpace(*req.ClientName) == "" {
@@ -410,15 +409,12 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 		return
 	}
 
-	var quotationNo, shippingMethod, commodity, quotationValidity, remark string
+	var quotationNo, shippingMethod, quotationValidity, remark string
 	if req.QuotationNo != nil {
 		quotationNo = strings.TrimSpace(*req.QuotationNo)
 	}
 	if req.ShippingMethod != nil {
 		shippingMethod = strings.TrimSpace(*req.ShippingMethod)
-	}
-	if req.Commodity != nil {
-		commodity = strings.TrimSpace(*req.Commodity)
 	}
 	if req.QuotationValidity != nil {
 		quotationValidity = strings.TrimSpace(*req.QuotationValidity)
@@ -452,7 +448,7 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 		ClientName:        clientName,
 		QuotationNo:       quotationNo,
 		ShippingMethod:    shippingMethod,
-		Commodity:         commodity,
+		Commodity:         commodities,
 		QuotationValidity: quotationValidity,
 		ValidityDate:      validityDate,
 		AcceptedDate:      acceptedDate,
@@ -550,7 +546,14 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 		quotation.ShippingMethod = *req.ShippingMethod
 	}
 	if req.Commodity != nil {
-		quotation.Commodity = *req.Commodity
+		commodities := models.NormalizeStringArray(req.Commodity)
+		if len(commodities) == 0 {
+			response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
+				"commodity": {"commodity cannot be empty"},
+			})
+			return
+		}
+		quotation.Commodity = commodities
 	}
 
 	if _, ok := rawMap["quotation_validity"]; ok {
@@ -795,7 +798,7 @@ func (h *QuotationHandler) ImportPDF(c *gin.Context) {
 
 	jobID := uuid.New().String()
 	tempDir := os.TempDir()
-	tempPath := filepath.Join(tempDir, fmt.Sprintf("%s_%s", jobID, filepath.Base(file.Filename)))
+	tempPath := filepath.Join(tempDir, fmt.Sprintf("%s_%s", jobID, filepath.Base(validator.SanitizeUTF8(file.Filename))))
 
 	src, err := file.Open()
 	if err != nil {

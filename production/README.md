@@ -17,60 +17,73 @@ This directory contains the production-grade deployment infrastructure for **Log
                       │         Port 80 Only         │
                       └──────────────┬───────────────┘
                                      │
-         ┌──────────────────────────┴──────────────────────────┐
-         │ Header: X-Client-Version = 1.x                      │ Header: X-Client-Version = 2.x
-         │ (or Default when active_pool=blue)                  │ (or Default when active_pool=green)
-         ▼                                                     ▼
-┌──────────────────────────────┐                      ┌──────────────────────────────┐
-│       BLUE STACK (v1.x)      │                      │      GREEN STACK (v2.x)      │
-│  Stack Name: bgs_blue        │                      │  Stack Name: bgs_green       │
-├──────────────────────────────┤                      ├──────────────────────────────┤
-│ • bgs_auth_blue   (replicas) │                      │ • bgs_auth_green  (replicas) │
-│ • bgs_server_blue (replicas) │                      │ • bgs_server_green(replicas) │
-│ • bgs_client_blue (replicas) │                      │ • bgs_client_green(replicas) │
-└──────────────┬───────────────┘                      └──────────────┬───────────────┘
-               │                                                     │
-               └──────────────────────┬──────────────────────────────┘
-                                      │
-                                      ▼
-                     ┌──────────────────────────────┐
-                     │     INFRASTRUCTURE STACK     │
-                     │  (Docker Swarm: bgs_infra)   │
-                     ├──────────────────────────────┤
-                     │ • postgres (16-alpine)       │
-                     │ • redis    (8-alpine)        │
-                     │ • worker   (asynq & crawler) │
-                     │ • overlay: bgs-net           │
-                     └──────────────────────────────┘
+                                     ▼ (Lua subrequest pre-auth)
+                      ┌──────────────────────────────┐
+                      │   Auth-FastHTTP Guard Layer  │
+                      │  (bgs_blue_auth-fasthttp /   │
+                      │   bgs_green_auth-fasthttp)   │
+                      │  RS256 + Redis JWT + RBAC    │
+                      └──────────────┬───────────────┘
+                                     │ (X-User-Id, X-User-Role, X-User-Name)
+         ┌───────────────────────────┴───────────────────────────┐
+         │ Header: X-Client-Version = 1.x                        │ Header: X-Client-Version = 2.x
+         │ (or Default when active_pool=blue)                    │ (or Default when active_pool=green)
+         ▼                                                       ▼
+┌───────────────────────────────┐                       ┌───────────────────────────────┐
+│       BLUE STACK (v1.x)       │                       │      GREEN STACK (v2.x)       │
+│  Stack Name: bgs_blue         │                       │  Stack Name: bgs_green        │
+├───────────────────────────────┤                       ├───────────────────────────────┤
+│ • bgs_blue_auth    (replicas) │                       │ • bgs_green_auth   (replicas) │
+│ • bgs_blue_server  (replicas) │                       │ • bgs_green_server (replicas) │
+│ • bgs_blue_client  (replicas) │                       │ • bgs_green_client (replicas) │
+└──────────────┬────────────────┘                       └──────────────┬────────────────┘
+               │                                                       │
+               └───────────────────────┬───────────────────────────────┘
+                                       │
+                                       ▼
+                      ┌──────────────────────────────┐
+                      │     INFRASTRUCTURE STACK     │
+                      │  (Docker Swarm: bgs_infra)   │
+                      ├──────────────────────────────┤
+                      │ • postgres (19-alpine)       │
+                      │ • redis    (8-alpine)        │
+                      │ • worker   (asynq & crawler) │
+                      │ • overlay: bgs-net           │
+                      └──────────────────────────────┘
 ```
 
 ### Microservices Split
-1. **Auth Service (`auth`)**: Dedicated Go Gin microservice handling JWT creation, tokens, profile updates, login rate limiting, and gRPC token validation (`:50051`).
-2. **Server Service (`server`)**: Core Go Gin microservice handling quotations, proformas, clients, and role-based access control (RBAC).
-3. **Client Service (`client`)**: Vue 3 TypeScript PWA & SPA served with Brotli/Gzip, offline Service Worker handling, and client-version state preservation.
-4. **Gateway Router (`gateway`)**: High-performance HAProxy 2.8 LTS reverse proxy on **Port 80 only** supporting **h2c** (cleartext HTTP/2) and automatic fallback to **HTTP/1.1** when fronted by another reverse proxy (Cloudflare, Traefik, AWS ALB, Nginx).
-5. **Shared Infra (`infra`)**: High-throughput PostgreSQL with write-ahead log optimizations, Redis caching singleton, and Asynq background task worker (`worker` with Asynqmon Web UI on port `:8088`).
+
+1. **Auth-FastHTTP Service (`auth-fasthttp`)**: Ultra-fast zero-copy pre-authentication & RBAC edge guard invoked by HAProxy (`be_auth_fast_blue` / `be_auth_fast_green`) before routing to colored services, verifying JWT via Redis cache or RS256 public key and injecting `X-User-Id`, `X-User-Role`, and `X-User-Name`.
+2. **Auth Service (`auth`)**: Dedicated Go Gin microservice handling JWT creation, tokens, profile updates, login rate limiting, and gRPC token validation (`:50051`).
+3. **Server Service (`server`)**: Core Go Gin microservice handling quotations, proformas, clients, and role-based access control (RBAC).
+4. **Client Service (`client`)**: Vue 3 TypeScript PWA & SPA served with Brotli/Gzip, offline Service Worker handling, and client-version state preservation.
+5. **Gateway Router (`gateway`)**: High-performance HAProxy 2.8 LTS reverse proxy on **Port 80 only** supporting **h2c** (cleartext HTTP/2) and automatic fallback to **HTTP/1.1** when fronted by another reverse proxy (Cloudflare, Traefik, AWS ALB, Nginx).
+6. **Shared Infra (`infra`)**: High-throughput PostgreSQL with write-ahead log optimizations, Redis caching singleton, and Asynq background task worker (`worker` with Asynqmon Web UI on port `:8088`).
 
 ---
 
 ## 2. Versioning & Routing Strategy
 
 ### A. Version Definitions
+
 - **Vue Client (PWA/SPA)**: Defined in `vue/package.json` (`"version": "1.0.0"`). Automatically injected into build artifacts via Vite define (`__APP_VERSION__`).
 - **Gin Microservices**: Defined as `const AppVersion = "1.0.0"` in `apps/server/main.go` and `apps/auth/main.go`. Exposed on all HTTP responses via `X-Server-Version` header.
 
 ### B. Header & Cookie Inspection Matrix
+
 The HAProxy Gateway evaluates requests using the following precedence:
 
 | Condition / Header | Target Pool | Microservice Targets |
 | :--- | :--- | :--- |
-| `X-Client-Version: 1.x.x` | **BLUE** | `bgs_auth_blue`, `bgs_server_blue`, `bgs_client_blue` |
-| `X-Client-Version: 2.x.x` | **GREEN** | `bgs_auth_green`, `bgs_server_green`, `bgs_client_green` |
+| `X-Client-Version: 1.x.x` | **BLUE** | `bgs_blue_auth-fasthttp`, `bgs_blue_auth`, `bgs_blue_server`, `bgs_blue_client` |
+| `X-Client-Version: 2.x.x` | **GREEN** | `bgs_green_auth-fasthttp`, `bgs_green_auth`, `bgs_green_server`, `bgs_green_client` |
 | Cookie `client_version=1.x.x` | **BLUE** | Preserves session pool during page reloads |
 | Cookie `client_version=2.x.x` | **GREEN** | Preserves session pool during page reloads |
 | *No Version Header/Cookie* | **ACTIVE POOL** | Routes to active default (`green`, `blue`, or canary split) |
 
 ### C. Seamless PWA / SPA Asset Fallback
+
 When a new Green version is activated while existing users have the Blue SPA loaded, subsequent requests for cached chunk files (`/assets/*.js`) that do not exist on Green will automatically fall back to Blue via HAProxy `retry-on 404` and `backup` server directives. This completely eliminates `ChunkLoadError` disruptions.
 
 ---
@@ -101,6 +114,7 @@ production/
 │   ├── rollback.sh             # Instant emergency rollback
 │   └── status.sh               # Show Swarm health and active pool
 ├── deploy.sh                   # Main CLI orchestration tool
+├── release.sh                  # Automated build, push, and staging -> production release wrapper
 ├── Makefile                    # Make targets for zero-friction operations
 └── README.md                   # This documentation
 ```
@@ -109,7 +123,41 @@ production/
 
 ## 4. Quickstart: Step-by-Step Deployment
 
+### Fast Path: One-Command Release (`release.sh`)
+
+For routine releases that build, push, and sequentially roll out to **Staging** (`production/env/staging/.env`) and **Production** (`production/env/production/.env`) with automatic `/api/ping` verification, use `release.sh`:
+
+```bash
+# Default: build, push, and deploy 'server' (v0.0.0.1, pool=blue)
+./production/release.sh
+
+# Release multiple colored microservices together
+./production/release.sh auth auth-fasthttp server
+
+# Release non-color services (automatically uses 'latest' tag and infra/gateway scripts)
+./production/release.sh worker gateway
+
+# Mix colored and non-colored services in one run
+./production/release.sh server worker gateway
+
+# Skip build & push (deploy existing registry or Docker Hub images / updated configs directly)
+./production/release.sh --deploy-only gateway
+./production/release.sh --deploy-only postgres
+
+# Custom version or pool color
+VERSION=0.0.0.2 COLOR=green ./production/release.sh server
+```
+
+**How `release.sh` routes services:**
+- **Colored services** (`auth`, `auth-fasthttp`, `server`, `client`): builds/pushes `VERSION` (default `0.0.0.1`) and deploys via `deploy.sh <color> <version> <service> <registry>`.
+- **Non-color infra services** (`worker`, `postgres`, `redis`, `loki`, `grafana`, `infra`): `worker` builds/pushes `VERSION_WORKER` (default `latest`); all individual infra services update via `deploy.sh infra <service>` (`docker service update` when already running).
+- **Gateway** (`gateway`): builds/pushes `VERSION_GATEWAY` (default `latest`) and deploys via `deploy.sh gateway <registry>`.
+- **Flags & Overrides**: `--deploy-only` (or `DEPLOY_ONLY=true`), `DOCKER_BUILD_CONTEXT` / `DOCKER_PUSH_CONTEXT` (default `desktop-linux`), `IMAGE_REGISTRY` (default `10.228.72.4:5000/brinks`).
+
+---
+
 ### Step 1: Initialize Swarm Cluster & Configuration
+
 ```bash
 cd production
 ./deploy.sh init
@@ -118,11 +166,13 @@ cp .env.example .env
 ```
 
 ### Step 2: Build Version 1.0.0 Images
+
 ```bash
 ./deploy.sh build 1.0.0
 ```
 
 ### Step 3: Deploy Shared Infrastructure
+
 ```bash
 ./deploy.sh infra
 # Atau deploy/update langsung via Docker Stack (sertakan --with-registry-auth untuk private registry worker):
@@ -130,15 +180,18 @@ docker stack deploy --with-registry-auth -c docker-stack.infra.yml bgs_infra
 ```
 
 ### Step 4: Deploy Blue Stack (v1.0.0)
+
 ```bash
 ./deploy.sh blue 1.0.0
 ```
 
 ### Step 5: Deploy Gateway Router & Direct Traffic to Blue
+
 ```bash
 ./deploy.sh gateway
 ./deploy.sh switch blue
 ```
+
 At this point, 100% of public traffic routes to the **Blue** stack.
 
 ---
@@ -148,18 +201,23 @@ At this point, 100% of public traffic routes to the **Blue** stack.
 When releasing a new version:
 
 ### 1. Build Version 2.0.0 Images
+
 ```bash
 ./deploy.sh build 2.0.0
 ```
 
 ### 2. Deploy Green Stack Alongside Blue
+
 ```bash
 ./deploy.sh green 2.0.0
 ```
+
 *Note: Public users are still completely on Blue. Green is running concurrently.*
 
 ### 3. Verify Green Stack Before Switching Traffic
+
 Test Green internally or using the version header:
+
 ```bash
 # Test Ping endpoint directed to Green
 curl -i -H "X-Client-Version: 2.0.0" http://localhost/api/ping
@@ -170,25 +228,33 @@ curl -i -H "X-Client-Version: 2.0.0" http://localhost/api/ping
 ```
 
 ### 4. Optional: Canary 50/50 Traffic Transition
+
 To ramp up traffic progressively:
+
 ```bash
 ./deploy.sh switch split
 ```
+
 50% of traffic without an explicit version header will route to Green, while 50% routes to Blue.
 
 ### 5. Final Switch: 100% Traffic to Green
+
 ```bash
 ./deploy.sh switch green
 ```
+
 The gateway hot-reloads HAProxy instantly via master-worker mode (`kill -USR2 1`) without dropping open connections.
 
 ### 6. Emergency Rollback (If Needed)
+
 If any anomaly is detected on Green:
+
 ```bash
 ./deploy.sh rollback
 # Or explicitly:
 ./deploy.sh switch blue
 ```
+
 Traffic instantly reverts to Blue with zero downtime.
 
 ---
@@ -196,11 +262,13 @@ Traffic instantly reverts to Blue with zero downtime.
 ## 6. Verification and Inspection Commands
 
 ### Check Deployment Health & Active Pool
+
 ```bash
 ./deploy.sh status
 ```
 
 ### Direct Verification via curl
+
 ```bash
 # 1. Standard request (routes to configured ACTIVE_POOL)
 curl -sI http://localhost/api/ping | grep -E "X-Served-By-Pool|X-Server-Version"
@@ -219,6 +287,7 @@ curl -sI -H "X-Client-Version: 2.0.0" http://localhost/api/ping | grep -E "X-Ser
 The Gateway is configured for **Port 80 only**:
 
 ### Protocols & Transport
+
 | Protocol | Transport | Port | Destination | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | **HTTP/1.1** | TCP | `80` | Client / APIs | Standard HTTP/1.1 reverse proxy fallback |
@@ -226,7 +295,9 @@ The Gateway is configured for **Port 80 only**:
 | **gRPC (`/v1.AuthService/`)** | HTTP/2 Cleartext | `80` | `bgs_auth_<pool>:50051` | Upstream uses `proto h2` for native gRPC |
 
 ### Fronting by Another Reverse Proxy
+
 If another reverse proxy is deployed in front of HAProxy (e.g., Cloudflare, Traefik, AWS ALB, Nginx with TLS termination):
+
 - If the upstream reverse proxy connects using **HTTP/1.1**, HAProxy accepts and parses it as HTTP/1.1.
 - If the upstream reverse proxy connects using **cleartext HTTP/2 (h2c)**, HAProxy auto-detects the HTTP/2 connection preface and communicates over HTTP/2.
 - HAProxy forwards `X-Forwarded-For`, `X-Forwarded-Proto`, and `Host` headers to downstream microservices.
@@ -234,12 +305,14 @@ If another reverse proxy is deployed in front of HAProxy (e.g., Cloudflare, Trae
 ### Testing h2c & HTTP/1.1 Locally
 
 #### Test Standard HTTP/1.1
+
 ```bash
 curl -i http://localhost/gateway-healthz
 # Returns: HTTP/1.1 200 OK
 ```
 
 #### Test Cleartext HTTP/2 (h2c)
+
 ```bash
 curl -i --http2-prior-knowledge http://localhost/gateway-healthz
 # Returns: HTTP/2 200
@@ -250,6 +323,7 @@ curl -i --http2-prior-knowledge http://localhost/gateway-healthz
 ## 8. Troubleshooting Guide
 
 Saat melakukan deployment (`./deploy.sh blue`, `green`, `gateway`, atau `infra`), Anda dapat memantau status swarm service menggunakan:
+
 ```bash
 ./deploy.sh status
 # atau
@@ -259,13 +333,16 @@ docker service ls
 ### Masalah 1: Replicas Tertahan di `0/1`, `0/2`, atau `Pending`
 
 Contoh tampilan di `docker service ls`:
+
 ```text
 ID             NAME                 MODE         REPLICAS   IMAGE
 j2w0qtclv73t   bgs_prod_blue_auth   replicated   0/1        registry.gitlab.com/xicond-group/brinks/auth:0.0.1
 ```
 
 #### Langkah 1: Cek Alasan Task Gagal / Pending (`docker service ps`)
+
 Jalankan perintah ini menggunakan Service ID atau Service Name dengan flag `--no-trunc` agar pesan error tidak terpotong:
+
 ```bash
 # Menggunakan ID service:
 docker service ps j2w0qtclv73t --no-trunc
@@ -275,6 +352,7 @@ docker service ps bgs_prod_blue_auth --no-trunc
 ```
 
 Perhatikan kolom **`CURRENT STATE`** dan **`ERROR`**:
+
 - **`"no suitable node (insufficient resources on 1 node)"`**:
   Host kehabisan RAM atau CPU reservation. Cek alokasi resources di `docker-stack.blue.yml` atau gunakan perintah `docker node inspect self --pretty` untuk melihat kapasitas node.
 - **`"starting container failed: ... connection refused"` atau `"containerd/shim failure"`**:
@@ -283,7 +361,9 @@ Perhatikan kolom **`CURRENT STATE`** dan **`ERROR`**:
   Docker Swarm Config (misal certs `.pem` atau map HAProxy) belum terbuat atau path file salah.
 
 #### Langkah 2: Cek Logs Container / Microservice (`docker service logs`)
+
 Untuk melihat log error spesifik aplikasi (misal DB connection failure, panic, port bentrok):
+
 ```bash
 # 100 baris log terakhir:
 docker service logs --tail 100 j2w0qtclv73t
@@ -297,17 +377,23 @@ docker service logs -f bgs_prod_blue_auth
 ### Masalah 2: Error Database Connection / DNS Resolver (`no such host`)
 
 Contoh log error:
+
 ```text
 failed to connect to `user=... host=postgres`: lookup postgres on 127.0.0.11:53: no such host
 ```
+
 **Penyebab & Solusi:**
+
 1. **Network Overlay Belum Terhubung:**
    Pastikan service terhubung ke overlay network yang sama (`SWARM_NETWORK` di `.env`):
+
    ```bash
    docker network ls --filter "driver=overlay"
    ```
+
 2. **Postgres Service Belum Berjalan:**
    Pastikan stack infrastruktur sudah aktif:
+
    ```bash
    ./deploy.sh infra
    # Atau deploy/update langsung via Docker Stack:
@@ -323,6 +409,7 @@ Jika Anda push update image dengan tag yang sama (misal `0.0.1` atau `latest`), 
 
 **Solusi:**
 Deploy ulang dengan flag `--force` & resolve-image:
+
 ```bash
 # Deploy per service:
 ./deploy.sh blue 0.0.1 auth
@@ -366,4 +453,3 @@ docker compose -f docker-stack.infra.yml config | docker stack deploy -c - bgs_i
 # 3. Command ini hanya eksekusi docker service update --image ...
 ./deploy.sh blue 0.0.1 auth
 ```
-

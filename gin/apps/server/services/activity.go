@@ -17,6 +17,7 @@ import (
 	"logistic_bgs/apps/server/dtos"
 	"logistic_bgs/apps/server/models"
 	"logistic_bgs/pkg/database"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/xuri/excelize/v2"
 	"gorm.io/gorm"
@@ -288,7 +289,7 @@ func ExtractCityAndAddress(val string) (city string, address string) {
 			}
 		}
 		if len(city) > 50 {
-			city = city[:50]
+			city = validator.TruncateUTF8(city, 50)
 		}
 	}
 
@@ -1145,11 +1146,10 @@ func ReadExcelData(buf []byte) ([][]string, error) {
 	return nil, fmt.Errorf("failed to parse Excel file (excelize error: %v, xls error: %v)", err, xlsErr)
 }
 
-// getCell safely fetches a column string from a row slice and strips invalid UTF-8 bytes and null characters.
+// getCell safely fetches a column string from a row slice and strips invalid UTF-8 bytes, null characters, and invisible format runes.
 func getCell(row []string, col int) string {
 	if col >= 0 && col < len(row) {
-		s := strings.ToValidUTF8(strings.TrimSpace(row[col]), "")
-		return strings.ReplaceAll(s, "\x00", "")
+		return validator.SanitizeUTF8(strings.TrimSpace(row[col]))
 	}
 	return ""
 }

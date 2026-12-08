@@ -103,6 +103,11 @@ func AutoMigrate(ctx context.Context, d *database.DBInstance, driver ...string) 
 		log.Printf("[WARN] [Server Migration] Failed to init database enums: %v", err)
 	}
 
+	// 1b. Migrate quotations.commodity from varchar/text to PostgreSQL TEXT[] before GORM AutoMigrate
+	if err := migrateQuotationsCommodityToTextArray(d.DB, dbDriver); err != nil {
+		return fmt.Errorf("failed to migrate quotations.commodity to text[]: %w", err)
+	}
+
 	// 2. AutoMigrate Server Models
 	if err := d.AutoMigrate(
 		&models.Client{},
@@ -546,6 +551,54 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 	return nil
 }
 
+// migrateQuotationsCommodityToTextArray safely converts existing quotations.commodity
+// from varchar/text to PostgreSQL TEXT[] before GORM AutoMigrate runs, preserving
+// existing comma/semicolon-separated values as trimmed array elements.
+func migrateQuotationsCommodityToTextArray(db *gorm.DB, driver string) error {
+	if driver != "postgres" && db.Name() != "postgres" {
+		return nil
+	}
+
+	sql := `
+		DO $$
+		BEGIN
+			IF EXISTS (
+				SELECT 1
+				FROM information_schema.columns
+				WHERE table_schema = current_schema()
+				  AND table_name = 'quotations'
+				  AND column_name = 'commodity'
+				  AND udt_name <> '_text'
+			) THEN
+				PERFORM pg_advisory_xact_lock(718293847193);
+				ALTER TABLE quotations ALTER COLUMN commodity DROP DEFAULT;
+				ALTER TABLE quotations
+				ALTER COLUMN commodity TYPE text[]
+				USING (
+					CASE
+						WHEN commodity IS NULL OR BTRIM(commodity) = '' THEN ARRAY[]::text[]
+						WHEN BTRIM(commodity) LIKE '{%}' THEN BTRIM(commodity)::text[]
+						ELSE array_remove(
+							regexp_split_to_array(
+								BTRIM(REPLACE(commodity, ';', ',')),
+								'\s*,\s*'
+							),
+							''
+						)
+					END
+				);
+				ALTER TABLE quotations ALTER COLUMN commodity SET DEFAULT '{}'::text[];
+				ALTER TABLE quotations ALTER COLUMN commodity SET NOT NULL;
+			END IF;
+		END$$;
+	`
+	if err := db.Exec(sql).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to migrate quotations.commodity to text[]: %v", err)
+		return fmt.Errorf("failed to migrate quotations.commodity to text[]: %w", err)
+	}
+	return nil
+}
+
 // runSchemaMigrations safely drops deprecated columns and backfills existing records.
 func runSchemaMigrations(db *gorm.DB) error {
 	m := db.Migrator()
@@ -556,6 +609,28 @@ func runSchemaMigrations(db *gorm.DB) error {
 	}
 	if !m.HasColumn("quotations", "accepted_date") {
 		_ = m.AddColumn("quotations", "accepted_date")
+	}
+	if db.Name() == "postgres" {
+		// Clean up any rows whose text[] elements were wrapped as literal '{"..."}' strings
+		// (e.g. if a varchar row containing '{"Gold Coin"}' was split before type conversion)
+		if err := db.Exec(`
+			UPDATE quotations
+			SET commodity = (
+				SELECT COALESCE(array_agg(cleaned ORDER BY ord), ARRAY[]::text[])
+				FROM (
+					SELECT
+						BTRIM(BTRIM(BOTH '"' FROM REGEXP_REPLACE(elem, '^\{|\}$', '', 'g'))) AS cleaned,
+						ord
+					FROM unnest(commodity) WITH ORDINALITY AS t(elem, ord)
+				) sub
+				WHERE cleaned <> ''
+			)
+			WHERE EXISTS (
+				SELECT 1 FROM unnest(commodity) AS e WHERE e LIKE '{%' OR e LIKE '%}'
+			)
+		`).Error; err != nil {
+			log.Printf("[WARN] [Server Migration] failed to clean wrapped quotation commodity elements: %v", err)
+		}
 	}
 
 	// 2. QuotationRoutes: backfill origin_name / destination_name and drop obsolete codes
@@ -722,14 +797,13 @@ func initRouteMatchingFunctions(db *gorm.DB) error {
 	}
 
 	isCommodityMatchSQL := `
-CREATE OR REPLACE FUNCTION is_commodity_match(p_quotation_commodity VARCHAR, p_activity_category VARCHAR)
+CREATE OR REPLACE FUNCTION is_commodity_match(p_quotation_commodity TEXT[], p_activity_category VARCHAR)
 RETURNS BOOLEAN AS $$
 DECLARE
-    q VARCHAR := LOWER(TRIM(COALESCE(p_quotation_commodity, '')));
     a VARCHAR := LOWER(TRIM(COALESCE(p_activity_category, '')));
+    q_elem TEXT;
     q_part TEXT;
     a_part TEXT;
-    q_arr TEXT[];
     a_arr TEXT[];
     is_q_bn BOOLEAN;
     is_a_bn BOOLEAN;
@@ -738,30 +812,22 @@ BEGIN
         RETURN TRUE;
     END IF;
 
-    -- Strict Exact Match
-    IF q = a THEN
-        RETURN TRUE;
+    IF p_quotation_commodity IS NULL OR cardinality(p_quotation_commodity) = 0 THEN
+        RETURN FALSE;
     END IF;
 
-    -- Bank Notes / Valas alias for full string
-    IF q IN ('valas', 'bank notes', 'bank note', 'cash') AND a IN ('valas', 'bank notes', 'bank note', 'cash') THEN
-        RETURN TRUE;
-    END IF;
-
-    -- Split quotation commodity and activity category by comma or semicolon
-    q_arr := string_to_array(REPLACE(q, ';', ','), ',');
     a_arr := string_to_array(REPLACE(a, ';', ','), ',');
+    is_a_bn := a IN ('valas', 'bank notes', 'bank note', 'cash');
 
-    -- Check each quotation commodity part
-    FOREACH q_part IN ARRAY q_arr LOOP
-        q_part := TRIM(q_part);
+    -- Check each quotation commodity element in TEXT[]
+    FOREACH q_elem IN ARRAY p_quotation_commodity LOOP
+        q_part := LOWER(TRIM(COALESCE(q_elem, '')));
         IF q_part <> '' THEN
             IF q_part = a THEN
                 RETURN TRUE;
             END IF;
 
             is_q_bn := q_part IN ('valas', 'bank notes', 'bank note', 'cash');
-            is_a_bn := a IN ('valas', 'bank notes', 'bank note', 'cash');
             IF is_q_bn AND is_a_bn THEN
                 RETURN TRUE;
             END IF;
@@ -1099,6 +1165,10 @@ $$;
 			return fmt.Errorf("failed to acquire route matching advisory lock: %w", err)
 		}
 
+		if err := tx.Exec("DROP FUNCTION IF EXISTS is_commodity_match(VARCHAR, VARCHAR)").Error; err != nil {
+			log.Printf("[WARN] [Server Migration] failed to drop legacy is_commodity_match(varchar, varchar): %v", err)
+		}
+
 		if err := tx.Exec(isCommodityMatchSQL).Error; err != nil {
 			log.Printf("[ERROR] [Server Migration] failed to create is_commodity_match function: %v", err)
 			return fmt.Errorf("failed to create is_commodity_match function: %w", err)
@@ -1136,6 +1206,9 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 	}
 
 	indexStatements := []string{
+		// Extensions for fast substring search (LOWER(...) LIKE '%...%')
+		"CREATE EXTENSION IF NOT EXISTS pg_trgm",
+
 		// Activities table performance & partial indexes
 		"CREATE INDEX IF NOT EXISTS idx_activities_active ON activities (id) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_activities_start_date_active ON activities (start_date ASC) WHERE deleted_at IS NULL",
@@ -1219,6 +1292,15 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 			END IF;
 		END $$;`,
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_activities_instruction_no ON activities (instruction_no) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_qclient_due_active ON activities (quotation_client_id, due_date) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_client_id_due_active ON activities (client_id, due_date) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_bill_to1_lower_due_active ON activities (LOWER(TRIM(bill_to1)), due_date) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_client_trgm ON activities USING GIN (LOWER(client) gin_trgm_ops) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_instruction_no_trgm ON activities USING GIN (LOWER(instruction_no) gin_trgm_ops) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_or_number_trgm ON activities USING GIN (LOWER(or_number) gin_trgm_ops) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_from_loc_trgm ON activities USING GIN (LOWER(from_location) gin_trgm_ops) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_activities_to_loc_trgm ON activities USING GIN (LOWER(to_location) gin_trgm_ops) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_clients_nama_trgm ON clients USING GIN (LOWER(nama) gin_trgm_ops) WHERE deleted_at IS NULL",
 
 		// Quotations & Routes
 		`DO $$ BEGIN
@@ -1232,8 +1314,13 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		END $$;`,
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_quotations_no ON quotations (quotation_no) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_client ON quotations (client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_client_lower_status ON quotations (client_id, LOWER(status)) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_lower_client_name_status ON quotations (LOWER(client_name), LOWER(status)) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_no_trgm ON quotations USING GIN (LOWER(quotation_no) gin_trgm_ops) WHERE deleted_at IS NULL",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_client_name_trgm ON quotations USING GIN (LOWER(client_name) gin_trgm_ops) WHERE deleted_at IS NULL",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_client_name ON quotations (client_name)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_method ON quotations (shipping_method)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_commodity_gin ON quotations USING GIN (commodity)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_status ON quotations (status)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_validity_date ON quotations (validity_date)",
 		"CREATE INDEX IF NOT EXISTS idx_quotations_accepted_date ON quotations (accepted_date)",

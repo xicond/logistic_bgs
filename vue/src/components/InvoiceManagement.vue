@@ -1768,6 +1768,7 @@ import {
 import { invoiceService } from '@/services/invoice.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
+import { mulRound, mulCeil, addRound } from '@/utils/decimal'
 import { useOnline } from '@vueuse/core'
 import type { Invoice, InvoiceDetail, InvoiceFilter, InvoiceFooterCharges } from '@/types/invoice'
 
@@ -2001,16 +2002,11 @@ const calcVat1_1Amount = computed(() => {
   if (footerCharges.value?.vat_1_1_amount !== undefined) {
     return footerCharges.value.vat_1_1_amount
   }
-  const sum = vat11Cols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat1_1(col, 'Collect') + getColVat1_1(col, 'Delivery')
-    }
-    return s + getColVat1_1(col)
-  }, 0)
+  const base1_1 = footerCharges.value?.total_vat_1_1 ?? activeInvoice.value.subtotal_vat_1_1 ?? 0
   if (activeInvoice.value.currency === 'USD') {
-    return Math.round(sum * 100) / 100
+    return mulRound(base1_1, 0.011, 2)
   }
-  return Math.ceil(sum)
+  return mulCeil(base1_1, 0.011, 0)
 })
 
 const calcVat11Amount = computed(() => {
@@ -2018,16 +2014,11 @@ const calcVat11Amount = computed(() => {
   if (footerCharges.value?.vat_11_amount !== undefined) {
     return footerCharges.value.vat_11_amount
   }
-  const sum = vatStandardCols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat11(col, 'Collect') + getColVat11(col, 'Delivery')
-    }
-    return s + getColVat11(col)
-  }, 0)
+  const base11 = footerCharges.value?.total_vat_11 ?? activeInvoice.value.subtotal_vat_11 ?? 0
   if (activeInvoice.value.currency === 'USD') {
-    return Math.round(sum * 100) / 100
+    return mulRound(base11, 0.11, 2)
   }
-  return Math.ceil(sum)
+  return mulCeil(base11, 0.11, 0)
 })
 
 const calcFinalTotal = computed(() => {
@@ -2066,28 +2057,38 @@ const calcSubtotalIDR = computed(() => {
   if (activeInvoice.value.grand_total_idr !== undefined && !hasAnyVAT.value) {
     return activeInvoice.value.grand_total_idr
   }
+  if (
+    footerCharges.value?.subtotal_no_vat_idr !== undefined &&
+    footerCharges.value?.subtotal_vat_1_1_idr !== undefined &&
+    footerCharges.value?.subtotal_vat_11_idr !== undefined
+  ) {
+    return addRound(
+      0,
+      footerCharges.value.subtotal_no_vat_idr,
+      footerCharges.value.subtotal_vat_1_1_idr,
+      footerCharges.value.subtotal_vat_11_idr
+    )
+  }
   const rate = activeInvoice.value.exchange_rate || 1
-  return Math.round(calcSubtotal.value * rate)
+  return mulRound(calcSubtotal.value, rate, 0)
 })
 
 const calcVat1_1AmountIDR = computed(() => {
   if (!activeInvoice.value || !hasVAT1_1.value) return 0
-  return vat11Cols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat1_1IDR(col, 'Collect') + getColVat1_1IDR(col, 'Delivery')
-    }
-    return s + getColVat1_1IDR(col)
-  }, 0)
+  const rate = activeInvoice.value.exchange_rate || 0
+  const sub1_1IDR =
+    footerCharges.value?.subtotal_vat_1_1_idr ??
+    mulRound(footerCharges.value?.total_vat_1_1 ?? activeInvoice.value.subtotal_vat_1_1 ?? 0, rate, 0)
+  return mulCeil(sub1_1IDR, 0.011, 0)
 })
 
 const calcVat11AmountIDR = computed(() => {
   if (!activeInvoice.value || !hasVAT11.value) return 0
-  return vatStandardCols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat11IDR(col, 'Collect') + getColVat11IDR(col, 'Delivery')
-    }
-    return s + getColVat11IDR(col)
-  }, 0)
+  const rate = activeInvoice.value.exchange_rate || 0
+  const sub11IDR =
+    footerCharges.value?.subtotal_vat_11_idr ??
+    mulRound(footerCharges.value?.total_vat_11 ?? activeInvoice.value.subtotal_vat_11 ?? 0, rate, 0)
+  return mulCeil(sub11IDR, 0.11, 0)
 })
 
 const calcFinalTotalIDR = computed(() => {
@@ -2095,7 +2096,7 @@ const calcFinalTotalIDR = computed(() => {
   if (activeInvoice.value.grand_total_idr) {
     return activeInvoice.value.grand_total_idr
   }
-  return calcSubtotalIDR.value + calcVat1_1AmountIDR.value + calcVat11AmountIDR.value
+  return addRound(0, calcSubtotalIDR.value, calcVat1_1AmountIDR.value, calcVat11AmountIDR.value)
 })
 
 // Zoom and Scale logic for responsive document view

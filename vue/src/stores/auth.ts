@@ -151,7 +151,7 @@ export const useAuthStore = defineStore('auth', () => {
 
     // 2. Notify backend in background (fire-and-forget, non-blocking)
     if (token) {
-      authService.logout().catch(() => { })
+      authService.logout(token).catch(() => { })
     }
   }
 

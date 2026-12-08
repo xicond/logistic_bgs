@@ -48,7 +48,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "449/COM-DOM/III2025/AR",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold Granules",
+		Commodity:      models.StringArray{"Gold Granules"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -219,7 +219,7 @@ func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "447/COM-EX/III2025/AMNT",
 		ShippingMethod: "Air International",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -337,7 +337,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "1178/NR/CIMB_SL/XII/2024",
 		ShippingMethod: "Cargo Valas (Door to Door)",
-		Commodity:      "Valas",
+		Commodity:      models.StringArray{"Valas"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -511,7 +511,7 @@ func TestProformaService_HolidayTableIntegration(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "Q-HOLIDAY-TEST",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "General Cargo",
+		Commodity:      models.StringArray{"General Cargo"},
 		Status:         "Accepted",
 		Routes: []models.QuotationRoute{
 			{
@@ -629,7 +629,7 @@ func TestProformaService_Generate_GramUoMDivision(t *testing.T) {
 		ClientID:       &client.ClientID,
 		ClientName:     client.Nama,
 		QuotationNo:    "QT-TEST-GRAM-01",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		ShippingMethod: "Air Domestic",
 	}
@@ -716,7 +716,7 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-EXCEL-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver Bullion",
+		Commodity:      models.StringArray{"Silver Bullion"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -928,7 +928,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-GROUP-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Accepted",
 		Routes: []models.QuotationRoute{
 			{
@@ -1123,7 +1123,7 @@ func TestProformaService_InstCombineBaseAdditional(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-BA-001",
 		ShippingMethod: "Land Express",
-		Commodity:      "General",
+		Commodity:      models.StringArray{"General"},
 		Status:         "Accepted",
 		Routes: []models.QuotationRoute{
 			{
@@ -1291,7 +1291,7 @@ func TestProformaService_PreserveChargesAndExcludeImport(t *testing.T) {
 		ClientName:     "Bank CIMB Niaga, PT. Tbk",
 		QuotationNo:    "Q-CIMB-TEST-001",
 		ShippingMethod: "Cargo Valas",
-		Commodity:      "Valas",
+		Commodity:      models.StringArray{"Valas"},
 		Status:         "Accepted",
 		Routes: []models.QuotationRoute{
 			{
@@ -1400,7 +1400,7 @@ func TestProformaService_NullTierNonTieringBaseCharge(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-CIMB-TIERLESS",
 		ShippingMethod: "Udara",
-		Commodity:      "Valas",
+		Commodity:      models.StringArray{"Valas"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -1495,7 +1495,7 @@ func TestProformaService_Generate_CNHandJPYConversion(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QT-CNH-JPY-TEST",
 		ShippingMethod: "Cargo Valas (Door to Door)",
-		Commodity:      "Valas",
+		Commodity:      models.StringArray{"Valas"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -1576,7 +1576,7 @@ func TestProformaService_ViseverseRouteMatching(t *testing.T) {
 		QuotationNo:    "Q-VISE-001",
 		Status:         models.QuotationStatusAccepted,
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Benete - Bali/Jakarta",
@@ -1642,7 +1642,7 @@ func TestProformaService_ShipmentFilter(t *testing.T) {
 		QuotationNo:    "Q-SHIP-001",
 		Status:         models.QuotationStatusAccepted,
 		ShippingMethod: "Air International",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Singapore - Jakarta by SQ",
@@ -2178,7 +2178,7 @@ func TestProformaService_ProgressiveValPerBase(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-BRI-VALAS-2026",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Bank Notes",
+		Commodity:      models.StringArray{"Bank Notes"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -2376,7 +2376,7 @@ func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-TROY-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -2458,7 +2458,7 @@ func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
 		ClientName:     clientLegacy.Nama,
 		QuotationNo:    "QUO-TROY-002",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -2544,7 +2544,7 @@ func TestProformaService_WeightCeilDecimals_TroyounceAndKg(t *testing.T) {
 		ClientName:     clientTroy.Nama,
 		QuotationNo:    "QUO-TROY-PRECISION",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -2607,7 +2607,7 @@ func TestProformaService_WeightCeilDecimals_TroyounceAndKg(t *testing.T) {
 		ClientName:     clientKg.Nama,
 		QuotationNo:    "QUO-KG-PRECISION",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -2682,7 +2682,7 @@ func TestProformaService_PerKg_WeightTiersAndMinimum(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-PERKG-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -2859,7 +2859,7 @@ func TestProformaService_PerVaulting(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-VAULTING-01",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -2973,7 +2973,7 @@ func TestProformaService_PerVaulting(t *testing.T) {
 			ClientID:       &clientBN.ClientID,
 			ClientName:     clientBN.Nama,
 			QuotationNo:    "QUO-BN-01",
-			Commodity:      "Bank Notes",
+			Commodity:      models.StringArray{"Bank Notes"},
 			ShippingMethod: "Air Domestic",
 			Status:         models.QuotationStatusAccepted,
 			Routes: []models.QuotationRoute{
@@ -3065,7 +3065,7 @@ func TestProformaService_CommodityRouteMatching(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-GOLD-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold Bars",
+		Commodity:      models.StringArray{"Gold Bars"},
 		Status:         "Accepted",
 		Routes: []models.QuotationRoute{
 			{
@@ -3092,7 +3092,7 @@ func TestProformaService_CommodityRouteMatching(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-SILVER-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver Granules",
+		Commodity:      models.StringArray{"Silver Granules"},
 		Status:         "Accepted",
 		Routes: []models.QuotationRoute{
 			{
@@ -3195,7 +3195,7 @@ func TestProformaService_MultipleQuotationsLatestAcceptedDate(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "BGS/QUO/2026/10/0001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &accDateOld,
 		ValidityDate:   validDateOld,
@@ -3226,7 +3226,7 @@ func TestProformaService_MultipleQuotationsLatestAcceptedDate(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "BGS/QUO/2026/10/0002",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &accDateNew,
 		ValidityDate:   validDateNew,
@@ -3303,7 +3303,7 @@ func TestProformaService_MultipleQuotationsDateRangeFiltering(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "BGS/QUO/2026/10/0010",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &accDateOld,
 		ValidityDate:   validDateOld,
@@ -3334,7 +3334,7 @@ func TestProformaService_MultipleQuotationsDateRangeFiltering(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "BGS/QUO/2026/10/0011",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &accDateNew,
 		ValidityDate:   validDateNew,
@@ -3437,7 +3437,7 @@ func TestProformaService_NoClientID_TwoColumnsOnly(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "BGS/QUO/2026/10/NOCLIENT",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "General",
+		Commodity:      models.StringArray{"General"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &accDate,
 		ValidityDate:   validDate,
@@ -3568,7 +3568,7 @@ func TestProformaService_BankNotes_InsuranceForceIDR(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-BN-USD/2026",
 		ShippingMethod: "Air Cargo",
-		Commodity:      "Bank Notes",
+		Commodity:      models.StringArray{"Bank Notes"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -3622,7 +3622,7 @@ func TestProformaService_BankNotes_InsuranceForceIDR(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-BN-INS/2026",
 		ShippingMethod: "Air Cargo",
-		Commodity:      "Bank Notes",
+		Commodity:      models.StringArray{"Bank Notes"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -3707,7 +3707,7 @@ func TestProformaService_ClientKMK_ForcesExchangeRateFromTable(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-KMK-RATE/2026",
 		ShippingMethod: "Air Cargo",
-		Commodity:      "General Cargo",
+		Commodity:      models.StringArray{"General Cargo"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -3786,7 +3786,7 @@ func TestProforma_ExpiredQuotationRouteWarningAndBlockInvoice(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "BGS/QUO/EXPIRED/001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusExpired,
 		AcceptedDate:   &acceptedDate,
 		ValidityDate:   models.DateOnlyPtr(pastValidity),
@@ -3882,7 +3882,7 @@ func TestProformaService_AcceptedWithoutValidityDate_MatchesAnyActivityDate(t *t
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-ACCEPTED-NO-VALIDITY",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &acceptedDate,
 		ValidityDate:   nil, // NULL validity date
@@ -3964,7 +3964,7 @@ func TestProformaService_MultiCommodityRouteMatching(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-MULTI-COMM-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold Jewellery, Gold Bars, Gold Granules",
+		Commodity:      models.StringArray{"Gold Jewellery", "Gold Bars", "Gold Granules"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &accDate,
 		Routes: []models.QuotationRoute{
@@ -4148,7 +4148,7 @@ func TestProformaService_VaultingPercentagePerDay(t *testing.T) {
 	rateVault := 0.0065
 	quo := models.Quotation{
 		QuotationNo: "QUO-VAULT-001",
-		Commodity:   "Gold",
+		Commodity:   models.StringArray{"Gold"},
 		ClientID:    &client.ClientID,
 		Status:      models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
@@ -4305,7 +4305,7 @@ func TestProformaService_UniqueTripHandCarried(t *testing.T) {
 
 	quo := models.Quotation{
 		QuotationNo: "QUO-UNIQUE-001",
-		Commodity:   "Cargo",
+		Commodity:   models.StringArray{"Cargo"},
 		ClientID:    &client.ClientID,
 		Status:      models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
@@ -4540,7 +4540,7 @@ func TestProformaService_SingleLineUSD_IgnoredForGoldSilverInIDRView(t *testing.
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-USD-TEST/2026",
 		ShippingMethod: "Air Cargo",
-		Commodity:      "Gold Coin",
+		Commodity:      models.StringArray{"Gold Coin"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -4681,7 +4681,7 @@ func TestProformaService_AirCargoCommodityPrecedence(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-AIR-PRECEDENCE/2026",
 		ShippingMethod: "Air Cargo",
-		Commodity:      "Gold, Gold Coin, Silver",
+		Commodity:      models.StringArray{"Gold", "Gold Coin", "Silver"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -4834,7 +4834,7 @@ func TestProformaService_InvoicedActivities_LoadFromInvoiceDetails(t *testing.T)
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO/INV/TEST/2026",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold Bars",
+		Commodity:      models.StringArray{"Gold Bars"},
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
@@ -5089,7 +5089,7 @@ func TestProformaService_AWBPrefixCarrierMatching(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-AWB-UNIT-01",
 		ShippingMethod: "Air International",
-		Commodity:      "Gold Bars",
+		Commodity:      models.StringArray{"Gold Bars"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &acceptedNew,
 		Routes: []models.QuotationRoute{

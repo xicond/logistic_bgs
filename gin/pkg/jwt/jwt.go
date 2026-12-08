@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -214,7 +215,7 @@ func (s *JWTService) GenerateTokenPair(user TokenUser, ctx ...context.Context) (
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        uuid.New().String(),
 			Issuer:    s.issuer,
-			Subject:   fmt.Sprintf("%d", user.GetID()),
+			Subject:   strconv.FormatUint(uint64(user.GetID()), 10),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(accessExpiry),
@@ -237,7 +238,7 @@ func (s *JWTService) GenerateTokenPair(user TokenUser, ctx ...context.Context) (
 		RegisteredClaims: jwt.RegisteredClaims{
 			ID:        uuid.New().String(),
 			Issuer:    s.issuer,
-			Subject:   fmt.Sprintf("%d", user.GetID()),
+			Subject:   strconv.FormatUint(uint64(user.GetID()), 10),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(refreshExpiry),

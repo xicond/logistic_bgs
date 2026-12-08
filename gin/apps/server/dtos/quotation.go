@@ -56,7 +56,7 @@ type QuotationRouteRequest struct {
 type QuotationRequest struct {
 	ClientID             *uint                   `json:"client_id" validate:"omitempty,db_exists=clients.client_id"`
 	QuotationNumber      string                  `json:"quotation_number" validate:"required,min=1,max=100"`
-	Commodity            string                  `json:"commodity" validate:"required,min=1,max=255"`
+	Commodity            models.StringArray      `json:"commodity" validate:"required,min=1,dive,min=1,max=128"`
 	AcceptedDate         *models.DateOnly        `json:"accepted_date" validate:"omitempty"`
 	EffectiveStartDate   *models.DateOnly        `json:"effective_start_date" validate:"omitempty"`
 	EffectiveEndDate     *models.DateOnly        `json:"effective_end_date" validate:"omitempty,date_gte_field=EffectiveStartDate"`

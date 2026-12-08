@@ -30,8 +30,8 @@ func (c *CathayCrawler) Crawl(ctx context.Context, awb string) (float64, error) 
 		return 0, fmt.Errorf("invalid Cathay Pacific AWB format: %s", awb)
 	}
 
-	formattedAWB := fmt.Sprintf("%s-%s", prefix, suffix)
-	url := fmt.Sprintf("https://api.cathaypacific.com/cargo-shipments/v1/tracking?awbNumber=%s", formattedAWB)
+	formattedAWB := prefix + "-" + suffix
+	url := "https://api.cathaypacific.com/cargo-shipments/v1/tracking?awbNumber=" + formattedAWB
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

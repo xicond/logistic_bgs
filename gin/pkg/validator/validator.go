@@ -391,7 +391,7 @@ func dbExistsValidation(ctx context.Context, fl validator.FieldLevel) bool {
 	}
 
 	checkSingleID := func(target any) bool {
-		q := db.WithContext(ctx).Table(table).Where(fmt.Sprintf("%s = ?", column), target)
+		q := db.WithContext(ctx).Table(table).Where(column+" = ?", target)
 		if tableHasDeletedAt(db, table) {
 			q = q.Where("deleted_at IS NULL")
 		}

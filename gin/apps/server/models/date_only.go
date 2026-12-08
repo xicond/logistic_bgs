@@ -62,7 +62,7 @@ func DateOnlyFromTimePtr(t *time.Time) *DateOnly {
 func ParseDateOnly(s string) (*DateOnly, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // empty date string represents nil DateOnly
 	}
 	t, err := time.Parse("2006-01-02", s)
 	if err != nil {

@@ -9,15 +9,15 @@ import (
 // RefreshToken stores persistent cryptographic hashes of issued refresh tokens,
 // corresponding to the "refresh_tokens" table.
 type RefreshToken struct {
-	ID        uint           `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID    uint           `gorm:"index:idx_refresh_user_id;not null" json:"user_id"`
 	User      User           `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE;" json:"user,omitempty"`
 	TokenHash string         `gorm:"type:varchar(255);uniqueIndex:idx_token_hash;index:idx_refresh_active_lookup,priority:1;not null" json:"-"`
-	Revoked   bool           `gorm:"default:false;index:idx_refresh_active_lookup,priority:2" json:"revoked"`
 	ExpiresAt time.Time      `gorm:"not null;index:idx_refresh_active_lookup,priority:3" json:"expires_at"`
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index:idx_refresh_deleted" json:"-"`
+	ID        uint           `gorm:"primaryKey;autoIncrement" json:"id"`
+	UserID    uint           `gorm:"index:idx_refresh_user_id;not null" json:"user_id"`
+	Revoked   bool           `gorm:"default:false;index:idx_refresh_active_lookup,priority:2" json:"revoked"`
 }
 
 // TableName explicitly specifies the database table name for RefreshToken.

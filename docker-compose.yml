@@ -442,6 +442,9 @@ services:
       GOCACHE: /go-cache
       GOMODCACHE: /go-mod-cache
       GOLANGCI_LINT_CACHE: /go-cache/golangci-lint
+      GOGC: 50
+      GOMEMLIMIT: 1800MiB
+      GOMAXPROCS: 2
     volumes:
       - ./gin:/workspace
       - go-compiler-cache:/go-cache

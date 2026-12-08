@@ -10,17 +10,17 @@ import (
 // User represents an authenticated entity in the system, corresponding to the "users" table.
 // Stores account credentials, roles, profile metadata, and soft-delete state.
 type User struct {
-	ID            uint           `gorm:"primaryKey;autoIncrement" json:"id"`
+	RefreshTokens []RefreshToken `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE;" json:"refresh_tokens,omitempty"`
+	Roles         []Role         `gorm:"many2many:user_roles;foreignKey:ID;joinForeignKey:UserID;references:ID;joinReferences:RoleID" json:"roles,omitempty"`
 	Username      string         `gorm:"type:varchar(64);not null" json:"username"`
 	PasswordHash  string         `gorm:"type:varchar(255);not null" json:"-"`
 	FullName      string         `gorm:"type:varchar(128)" json:"full_name"`
 	Role          string         `gorm:"type:varchar(32);default:'user';index:idx_users_role" json:"role"`
-	IsActive      bool           `gorm:"default:true;index:idx_users_active_deleted,priority:1" json:"is_active"`
-	RefreshTokens []RefreshToken `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE;" json:"refresh_tokens,omitempty"`
-	Roles         []Role         `gorm:"many2many:user_roles;foreignKey:ID;joinForeignKey:UserID;references:ID;joinReferences:RoleID" json:"roles,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
 	DeletedAt     gorm.DeletedAt `gorm:"index:idx_users_active_deleted,priority:2;index:idx_users_deleted" json:"-"`
+	ID            uint           `gorm:"primaryKey;autoIncrement" json:"id"`
+	IsActive      bool           `gorm:"default:true;index:idx_users_active_deleted,priority:1" json:"is_active"`
 }
 
 // TableName explicitly specifies the database table name for User.

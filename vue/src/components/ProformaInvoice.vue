@@ -1102,6 +1102,7 @@ import { useQuerySync } from '@/composables/useQuerySync'
 import { useResponsive } from '@/composables/useResponsive'
 import { usePermissions } from '@/composables/usePermissions'
 import { useOnline } from '@vueuse/core'
+import { mulRound, mulCeil, addRound } from '@/utils/decimal'
 import type { Client, ClientReferenceItem } from '@/types/client'
 import type { AWBNotes, ProformaActivityRow, ProformaFilter, ProformaResult } from '@/types/proforma'
 
@@ -1884,39 +1885,29 @@ const subtotal = computed(() => {
 
 const vat1_1Amount = computed(() => {
   if (!proformaResult.value || !hasVAT1_1.value) return 0
-  const sum = vat11Cols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat1_1(col, 'Collect') + getColVat1_1(col, 'Delivery')
-    }
-    return s + getColVat1_1(col)
-  }, 0)
+  const base1_1 = proformaResult.value.summary.total_vat_1_1 ?? 0
   if (proformaResult.value.currency === 'USD') {
-    return Math.round(sum * 100) / 100
+    return mulRound(base1_1, 0.011, 2)
   }
-  return Math.ceil(sum)
+  return mulCeil(base1_1, 0.011, 0)
 })
 
 const vat11Amount = computed(() => {
   if (!proformaResult.value || !hasVAT11.value) return 0
-  const sum = vatStandardCols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat11(col, 'Collect') + getColVat11(col, 'Delivery')
-    }
-    return s + getColVat11(col)
-  }, 0)
+  const base11 = proformaResult.value.summary.total_vat_11 ?? 0
   if (proformaResult.value.currency === 'USD') {
-    return Math.round(sum * 100) / 100
+    return mulRound(base11, 0.11, 2)
   }
-  return Math.ceil(sum)
+  return mulCeil(base11, 0.11, 0)
 })
 
 const finalTotal = computed(() => {
   if (!proformaResult.value) return 0
   if (hasAnyVAT.value) {
     if (proformaResult.value.currency === 'USD') {
-      return Math.round((subtotal.value + vat1_1Amount.value + vat11Amount.value) * 100) / 100
+      return addRound(2, subtotal.value, vat1_1Amount.value, vat11Amount.value)
     }
-    return subtotal.value + vat1_1Amount.value + vat11Amount.value
+    return addRound(0, subtotal.value, vat1_1Amount.value, vat11Amount.value)
   }
   return subtotal.value
 })
@@ -1963,33 +1954,27 @@ const subtotalIDR = computed(() => {
     return proformaResult.value.summary.grand_total_idr
   }
   const rate = proformaResult.value.exchange_rate || proformaResult.value.currency_rate || 0
-  return Math.round(subtotal.value * rate)
+  return mulRound(subtotal.value, rate, 0)
 })
 
 const vat1_1InIDR = computed(() => {
   if (!proformaResult.value || !hasVAT1_1.value) return 0
-  return vat11Cols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat1_1IDR(col, 'Collect') + getColVat1_1IDR(col, 'Delivery')
-    }
-    return s + getColVat1_1IDR(col)
-  }, 0)
+  const rate = proformaResult.value.exchange_rate || proformaResult.value.currency_rate || 0
+  const sub1_1IDR = mulRound(proformaResult.value.summary.total_vat_1_1 ?? 0, rate, 0)
+  return mulCeil(sub1_1IDR, 0.011, 0)
 })
 
 const vat11InIDR = computed(() => {
   if (!proformaResult.value || !hasVAT11.value) return 0
-  return vatStandardCols.value.reduce((s, col) => {
-    if (isTripCol(col)) {
-      return s + getColVat11IDR(col, 'Collect') + getColVat11IDR(col, 'Delivery')
-    }
-    return s + getColVat11IDR(col)
-  }, 0)
+  const rate = proformaResult.value.exchange_rate || proformaResult.value.currency_rate || 0
+  const sub11IDR = mulRound(proformaResult.value.summary.total_vat_11 ?? 0, rate, 0)
+  return mulCeil(sub11IDR, 0.11, 0)
 })
 
 const finalTotalIDR = computed(() => {
   if (!proformaResult.value) return 0
   if (hasAnyVAT.value) {
-    return subtotalIDR.value + vat1_1InIDR.value + vat11InIDR.value
+    return addRound(0, subtotalIDR.value, vat1_1InIDR.value, vat11InIDR.value)
   }
   return subtotalIDR.value
 })

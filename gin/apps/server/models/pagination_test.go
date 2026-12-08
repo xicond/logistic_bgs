@@ -51,7 +51,7 @@ func TestGenericPagination_UnmarshalJSON_FromDataKey(t *testing.T) {
 }
 
 func TestGenericPagination_UnmarshalJSON_FromItemsKey(t *testing.T) {
-	jsonInput := `{"total": 12, "page": 1, "limit": 10, "items": [{"quotation_no": "QUO-001", "commodity": "Gold"}]}`
+	jsonInput := `{"total": 12, "page": 1, "limit": 10, "items": [{"quotation_no": "QUO-001", "commodity": ["Gold"]}]}`
 
 	var p Pagination[Quotation]
 	err := json.Unmarshal([]byte(jsonInput), &p)

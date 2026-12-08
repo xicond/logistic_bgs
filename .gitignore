@@ -17,6 +17,7 @@ dist/
 .zig-cache
 .agents
 strix
+artex/
 
 # Databases
 *.db

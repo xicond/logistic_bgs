@@ -2,6 +2,7 @@ package models
 
 import (
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -177,7 +178,7 @@ func IsValidInstCombineType(t InstCombineType) bool {
 // Value implements the database/sql/driver.Valuer interface for InstCombineType.
 func (t InstCombineType) Value() (driver.Value, error) {
 	if t == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // SQL NULL representation for empty InstCombineType
 	}
 	if !IsValidInstCombineType(t) {
 		log.Printf("[ERROR] invalid InstCombineType: %s", t)
@@ -233,7 +234,7 @@ func (t *InstCombineType) UnmarshalJSON(data []byte) error {
 	parsed := InstCombineType(str)
 	if !IsValidInstCombineType(parsed) {
 		log.Printf("[ERROR] must be one of: split_flat, base_additional, unique_trip_commodity_precedence, or null")
-		return fmt.Errorf("must be one of: split_flat, base_additional, unique_trip_commodity_precedence, or null")
+		return errors.New("must be one of: split_flat, base_additional, unique_trip_commodity_precedence, or null")
 	}
 	*t = parsed
 	return nil

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -177,7 +178,7 @@ func loadUoMBaselinesFromRedisOrDB(ctx context.Context, db *gorm.DB) ([]UoMBasel
 	}
 
 	if db == nil {
-		return nil, fmt.Errorf("db is nil")
+		return nil, errors.New("db is nil")
 	}
 	if db.Dialector.Name() != "postgres" {
 		// PERCENTILE_CONT and ::casts are PostgreSQL-specific; skip in SQLite unit tests.

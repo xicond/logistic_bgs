@@ -1377,7 +1377,7 @@ func TestRBACE2EFlow(t *testing.T) {
 			"client_name":        "PT Amman Mineral Nusa Tenggara (E2E)",
 			"quotation_no":       "447/COM-EX/III2025/AMNT",
 			"shipping_method":    "Air International",
-			"commodity":          "Silver",
+			"commodity":          []string{"Silver"},
 			"quotation_validity": "20th May 2099",
 			"validity_date":      "2099-12-31",
 			"remark":             "E2E Note Reference #001",
@@ -1458,7 +1458,7 @@ func TestRBACE2EFlow(t *testing.T) {
 			"client_name":     "PT AMNT",
 			"quotation_no":    "INVALID-TIER-TEST",
 			"shipping_method": "Air International",
-			"commodity":       "Silver",
+			"commodity":       []string{"Silver"},
 			"routes": []map[string]interface{}{
 				{
 					"route_name": "Jakarta - Bali",

@@ -12,5 +12,8 @@ vue/node_modules
 vue/dev-dist
 python/venv
 python/__pycache__
+strix
+strix_run
+artex
 data
 node_modules

@@ -30,7 +30,7 @@ func sqliteTestRouteMatcher(
 		if len(q.Routes) == 0 {
 			continue
 		}
-		routeCommodityMap := make(map[uint]string, len(q.Routes))
+		routeCommodityMap := make(map[uint]models.StringArray, len(q.Routes))
 		for j := range q.Routes {
 			routeCommodityMap[q.Routes[j].RouteID] = q.Commodity
 		}
@@ -64,7 +64,7 @@ func sqliteTestRouteMatcher(
 		if len(q.Routes) == 0 {
 			continue
 		}
-		routeCommodityMap := make(map[uint]string, len(q.Routes))
+		routeCommodityMap := make(map[uint]models.StringArray, len(q.Routes))
 		for j := range q.Routes {
 			routeCommodityMap[q.Routes[j].RouteID] = q.Commodity
 		}
@@ -162,7 +162,7 @@ func matchRouteTestFallback(
 	actCategory string,
 	actAWBSMU string,
 	actMethod string,
-	routeCommodityMap map[uint]string,
+	routeCommodityMap map[uint]models.StringArray,
 	client *models.Client,
 ) *models.QuotationRoute {
 	trimmedFrom := strings.TrimSpace(from)

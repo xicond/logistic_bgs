@@ -35,7 +35,7 @@ func TestInvoiceService_GenerateFromProforma_Success(t *testing.T) {
 		QuotationNo:  "QUO-2026-ANTAM-001",
 		ClientID:     &client.ClientID,
 		ClientName:   client.Nama,
-		Commodity:    "Gold Bars",
+		Commodity:    models.StringArray{"Gold Bars"},
 		ValidityDate: models.DateOnlyPtr(validityDate),
 		Status:       "Accepted",
 		ModifiedBy:   "admin",

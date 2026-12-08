@@ -35,7 +35,6 @@ func main() {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 
 	// Initialize Redis Singleton for JWT and RBAC caching (non-blocking graceful fallback)
 	if cfg.PkgConfig != nil {
@@ -88,8 +87,9 @@ func main() {
 	}
 
 	// Bind TCP listener synchronously so port is listening immediately on process start
-	ln, err := net.Listen("tcp", addr)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
 	if err != nil {
+		cancel()
 		log.Fatalf("[Auth-FastHTTP] Failed to listen on %s: %v", addr, err)
 	}
 

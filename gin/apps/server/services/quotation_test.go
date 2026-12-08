@@ -47,7 +47,7 @@ func TestQuotationService_CRUD(t *testing.T) {
 		ClientName:        client.Nama,
 		QuotationNo:       "449/COM-DOM/III2025/AMNT",
 		ShippingMethod:    "Air Domestic",
-		Commodity:         "Silver",
+		Commodity:         models.StringArray{"Silver"},
 		QuotationValidity: "20th May 2025",
 		ValidityDate:      models.DateOnlyPtr(validityDate),
 		Remark:            "Initial Note Reference",
@@ -182,7 +182,7 @@ func TestQuotationService_CRUD(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "BGS/QUO/TEST/DRAFT-DEL",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Status:         "Draft",
 	}
 	if err := svc.Create(ctx, &qDraftTest); err != nil {
@@ -212,7 +212,7 @@ func TestQuotationService_DuplicateQuotationNo(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-DUP-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 	}
 	if err := svc.Create(ctx, &q1); err != nil {
 		t.Fatalf("Failed to create first quotation: %v", err)
@@ -223,7 +223,7 @@ func TestQuotationService_DuplicateQuotationNo(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-DUP-001",
 		ShippingMethod: "Air International",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 	}
 	err := svc.Create(ctx, &q2)
 	if !errors.Is(err, services.ErrQuotationNoTaken) {
@@ -247,21 +247,21 @@ func TestQuotationService_ListByClient(t *testing.T) {
 		ClientName:     clientA.Nama,
 		QuotationNo:    "QUO-A-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 	})
 	svc.Create(ctx, &models.Quotation{
 		ClientID:       &clientA.ClientID,
 		ClientName:     clientA.Nama,
 		QuotationNo:    "QUO-A-002",
 		ShippingMethod: "Air International",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 	})
 	svc.Create(ctx, &models.Quotation{
 		ClientID:       &clientB.ClientID,
 		ClientName:     clientB.Nama,
 		QuotationNo:    "QUO-B-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 	})
 
 	listA, err := svc.ListByClient(ctx, clientA.ClientID)
@@ -388,7 +388,7 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 	q1 := models.Quotation{
 		QuotationNo:    "Q-PERC-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Benete - Jakarta",
@@ -415,7 +415,7 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 	q2 := models.Quotation{
 		QuotationNo:    "Q-PERC-002",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Benete - Jakarta",
@@ -442,7 +442,7 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 	q3 := models.Quotation{
 		QuotationNo:    "Q-PERC-003",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Benete - Jakarta",
@@ -470,7 +470,7 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 	q4 := models.Quotation{
 		QuotationNo:    "Q-PERC-004",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Benete - Jakarta",
@@ -503,7 +503,7 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 	q5 := models.Quotation{
 		QuotationNo:    "Q-PERC-005",
 		ShippingMethod: "Cargo Valas (Door to Door)",
-		Commodity:      "Valas",
+		Commodity:      models.StringArray{"Valas"},
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Lhokseumawe - Medan by Darat",
@@ -542,7 +542,7 @@ func TestQuotationService_IsPercentageValidation(t *testing.T) {
 	q6 := models.Quotation{
 		QuotationNo:    "Q-PERC-006",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Routes: []models.QuotationRoute{
 			{
 				RouteName:       "Denpasar - Surabaya",
@@ -591,7 +591,7 @@ func TestQuotationService_Update_SoftDeletedClient(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "Q-SOFT-DEL-001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 	}
 	if err := svc.Create(ctx, &q); err != nil {
 		t.Fatalf("Failed to create quotation: %v", err)
@@ -607,14 +607,14 @@ func TestQuotationService_Update_SoftDeletedClient(t *testing.T) {
 		ClientID:    &client.ClientID,
 		ClientName:  client.Nama,
 		QuotationNo: q.QuotationNo,
-		Commodity:   "Silver",
+		Commodity:   models.StringArray{"Silver"},
 	}
 	updated, err := svc.Update(ctx, q.QuotationID, &updatePayload, "admin")
 	if err != nil {
 		t.Fatalf("Expected updating quotation with unchanged soft-deleted client to succeed, got: %v", err)
 	}
-	if updated.Commodity != "Silver" {
-		t.Fatalf("Expected commodity 'Silver', got %s", updated.Commodity)
+	if updated.Commodity.Join(", ") != "Silver" {
+		t.Fatalf("Expected commodity 'Silver', got %s", updated.Commodity.Join(", "))
 	}
 	if updated.ClientID == nil || *updated.ClientID != client.ClientID {
 		t.Fatalf("Expected client_id %d, got %v", client.ClientID, updated.ClientID)
@@ -666,7 +666,7 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "Q-TIER-KG-OK",
 		ShippingMethod: "Air",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
@@ -695,7 +695,7 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "Q-TIER-VAL-OK",
 		ShippingMethod: "Air",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
@@ -724,7 +724,7 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "Q-TIER-ADDKG-OK",
 		ShippingMethod: "Air",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
@@ -752,7 +752,7 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "Q-TIER-ADDKG-FAIL",
 		ShippingMethod: "Air",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
@@ -782,7 +782,7 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "Q-TIER-SHIPMENT-FAIL",
 		ShippingMethod: "Air",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
@@ -813,7 +813,7 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "Q-TIER-INVERTED-FAIL",
 		ShippingMethod: "Air",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
@@ -844,7 +844,7 @@ func TestQuotationService_TieringValidation(t *testing.T) {
 		ClientID:       &client.ClientID,
 		QuotationNo:    "Q-TIER-SHIPMENT-NULL",
 		ShippingMethod: "Air",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Draft",
 		Routes: []models.QuotationRoute{
 			{
@@ -1043,7 +1043,7 @@ func TestQuotationService_ExcelExportAndImport(t *testing.T) {
 		ClientName:        client.Nama,
 		QuotationNo:       "BGS/QUO/TEST/001",
 		ShippingMethod:    "Air Domestic",
-		Commodity:         "Silver",
+		Commodity:         models.StringArray{"Silver"},
 		QuotationValidity: "30 Days",
 		Status:            "Draft",
 		Routes: []models.QuotationRoute{
@@ -1513,7 +1513,7 @@ func TestQuotationService_RoutePostCodeAutoDetect(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "BGS/QUO/POSTCODE/001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         "Draft",
 		CreatedBy:      "test_admin",
 		Routes: []models.QuotationRoute{
@@ -1623,7 +1623,7 @@ func TestQuotationService_StatusPermissions(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "PERM-TEST/2026/001",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "tester",
 		Routes: []models.QuotationRoute{
@@ -1970,7 +1970,7 @@ func TestQuotationService_AcceptedDateAndValidityDate(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-TEST-ACCEPTED-01",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   models.DateOnlyPtr(vDate),
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "admin",
@@ -2026,7 +2026,7 @@ func TestQuotationService_AcceptedDateAndValidityDate(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "QUO-TEST-ACCEPTED-02",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   models.DateOnlyPtr(vDate),
 		Status:         models.QuotationStatusAccepted,
 		CreatedBy:      "admin",
@@ -2060,7 +2060,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-01",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate1,
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "admin",
@@ -2072,7 +2072,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-02",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate2,
 		Status:         models.QuotationStatusIssued,
 		CreatedBy:      "admin",
@@ -2085,7 +2085,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-03",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate3,
 		AcceptedDate:   &acceptedTime,
 		Status:         models.QuotationStatusAccepted,
@@ -2098,7 +2098,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-04",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate4,
 		Status:         models.QuotationStatusRejected,
 		CreatedBy:      "admin",
@@ -2110,7 +2110,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-05",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   futureDate1,
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "admin",
@@ -2122,7 +2122,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-06",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   futureDate2,
 		Status:         models.QuotationStatusAccepted,
 		CreatedBy:      "admin",
@@ -2134,7 +2134,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-07",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   nil,
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "admin",
@@ -2177,7 +2177,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-LAZY-01",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate1,
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "tester",
@@ -2196,7 +2196,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-LAZY-02",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate1,
 		Status:         models.QuotationStatusIssued,
 		CreatedBy:      "tester",
@@ -2215,7 +2215,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-LAZY-03",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate1,
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "tester",
@@ -2232,7 +2232,7 @@ func TestQuotationService_LazyAutoExpire(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-LAZY-04",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate1,
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "tester",
@@ -2264,7 +2264,7 @@ func TestQuotationService_AutoExpireAsync(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "AUTO-EXP-ASYNC-01",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		ValidityDate:   pastDate,
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "tester",
@@ -2317,7 +2317,7 @@ func TestQuotationService_AutoQuotationNo(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "",
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusDraft,
 		CreatedBy:      "tester",
 	}
@@ -2335,7 +2335,7 @@ func TestQuotationService_AutoQuotationNo(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "CUSTOM-QUO-MANUAL/2026/XYZ",
 		ShippingMethod: "Air International",
-		Commodity:      "Silver",
+		Commodity:      models.StringArray{"Silver"},
 		Status:         models.QuotationStatusRejected,
 		CreatedBy:      "tester",
 	}
@@ -2354,7 +2354,7 @@ func TestQuotationService_AutoQuotationNo(t *testing.T) {
 		ClientName:     client.Nama,
 		QuotationNo:    "",
 		ShippingMethod: "Sea Domestic",
-		Commodity:      "General Cargo",
+		Commodity:      models.StringArray{"General Cargo"},
 		Status:         models.QuotationStatusAccepted,
 		CreatedBy:      "tester",
 	}
@@ -2377,7 +2377,7 @@ func TestQuotationService_ArchivedStatusRules(t *testing.T) {
 		ClientID:       &client.ClientID,
 		ClientName:     client.Nama,
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusArchived,
 	}
 	err := svc.Create(ctx, &qDirectArchived)
@@ -2389,7 +2389,7 @@ func TestQuotationService_ArchivedStatusRules(t *testing.T) {
 		ClientID:       &client.ClientID,
 		ClientName:     client.Nama,
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusDraft,
 	}
 	require.NoError(t, svc.Create(ctx, &q))
@@ -2472,7 +2472,7 @@ func TestQuotationService_LifecycleAndStatusTransitions(t *testing.T) {
 		ClientID:       &client.ClientID,
 		ClientName:     client.Nama,
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusDraft,
 	}
 	require.NoError(t, svc.Create(ctx, &qDraft))
@@ -2489,7 +2489,7 @@ func TestQuotationService_LifecycleAndStatusTransitions(t *testing.T) {
 		ClientID:       &client.ClientID,
 		ClientName:     client.Nama,
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusDraft,
 	}
 	require.NoError(t, svc.Create(ctx, &qDraftToDelete))
@@ -2518,7 +2518,7 @@ func TestQuotationService_LifecycleAndStatusTransitions(t *testing.T) {
 		ClientID:       &client.ClientID,
 		ClientName:     client.Nama,
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Gold",
+		Commodity:      models.StringArray{"Gold"},
 		Status:         models.QuotationStatusDraft,
 	}
 	require.NoError(t, svc.Create(ctx, &qIssuedToReject))
@@ -2609,7 +2609,7 @@ func TestQuotationService_AdminPermissionOverride(t *testing.T) {
 		ClientID:       &client.ClientID,
 		ClientName:     client.Nama,
 		ShippingMethod: "Air Domestic",
-		Commodity:      "Electronics",
+		Commodity:      models.StringArray{"Electronics"},
 		Status:         models.QuotationStatusAccepted,
 		AcceptedDate:   &initialAcceptedDate,
 	}
@@ -2687,7 +2687,7 @@ func TestQuotationService_ClearValidityAndRemark(t *testing.T) {
 		QuotationNo:       "QUO-CLEAR-TEST-001",
 		ClientName:        "Test Client Clear",
 		ShippingMethod:    "Air Domestic",
-		Commodity:         "General Cargo",
+		Commodity:         models.StringArray{"General Cargo"},
 		Status:            models.QuotationStatusDraft,
 		QuotationValidity: "31st December 2026",
 		ValidityDate:      &validDate,

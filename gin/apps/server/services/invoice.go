@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"strings"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 	"logistic_bgs/apps/server/dtos"
 	"logistic_bgs/apps/server/models"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
 )
@@ -167,42 +167,58 @@ func (s *invoiceServiceImpl) GenerateFromProforma(ctx context.Context, req dtos.
 		activityMap[act.ID] = act
 	}
 
-	// 4. Calculate exact VAT amounts and final total
+	// 4. Calculate exact VAT amounts and final total using shopspring/decimal
 	isUSD := proformaResult.Currency == "USD"
-	var vat1_1Amount, vat11Amount float64
+	vat1_1Dec := decimal.Zero
+	vat11Dec := decimal.Zero
 	for _, col := range proformaResult.VAT11Columns {
-		vat1_1Amount += calculateColumnVAT(proformaResult.Summary.ColumnTotals[col], 0.011)
+		vat1_1Dec = vat1_1Dec.Add(calculateColumnVATDecimal(proformaResult.Summary.ColumnTotals[col], decimalVATRate1_1))
 	}
 	for _, col := range proformaResult.VATStandardColumns {
-		vat11Amount += calculateColumnVAT(proformaResult.Summary.ColumnTotals[col], 0.11)
+		vat11Dec = vat11Dec.Add(calculateColumnVATDecimal(proformaResult.Summary.ColumnTotals[col], decimalVATRate11))
 	}
 
 	if isUSD {
-		vat1_1Amount = math.Round(vat1_1Amount*100) / 100
-		vat11Amount = math.Round(vat11Amount*100) / 100
+		vat1_1Dec = vat1_1Dec.Round(2)
+		vat11Dec = vat11Dec.Round(2)
 	} else {
-		vat1_1Amount = math.Ceil(vat1_1Amount)
-		vat11Amount = math.Ceil(vat11Amount)
+		vat1_1Dec = vat1_1Dec.Ceil()
+		vat11Dec = vat11Dec.Ceil()
 	}
 
-	totalVAT := vat1_1Amount + vat11Amount
-	subtotalBase := proformaResult.Summary.GrandTotal
-	grandTotal := subtotalBase + totalVAT
+	totalVATDec := vat1_1Dec.Add(vat11Dec)
+	subtotalBaseDec := decimal.NewFromFloat(proformaResult.Summary.GrandTotal)
+	grandTotalDec := subtotalBaseDec.Add(totalVATDec)
 	if isUSD {
-		grandTotal = math.Round(grandTotal*100) / 100
+		grandTotalDec = grandTotalDec.Round(2)
 	}
+
+	vat1_1Amount := vat1_1Dec.InexactFloat64()
+	vat11Amount := vat11Dec.InexactFloat64()
+	totalVAT := totalVATDec.InexactFloat64()
+	subtotalBase := subtotalBaseDec.InexactFloat64()
+	grandTotal := grandTotalDec.InexactFloat64()
 
 	// Calculate converted IDR totals if currency is USD
 	var subtotalNoVATIDR, subtotalVAT1_1IDR, subtotalVAT11IDR, grandTotalIDR float64
 	if isUSD {
-		rate := proformaResult.ExchangeRate
-		subtotalNoVATIDR = math.Round(proformaResult.Summary.TotalNoVAT * rate)
-		subtotalVAT1_1IDR = math.Round(proformaResult.Summary.TotalVAT1_1 * rate)
-		subtotalVAT11IDR = math.Round(proformaResult.Summary.TotalVAT11 * rate)
+		rateDec := decimal.NewFromFloat(proformaResult.ExchangeRate)
+		subtotalNoVATIDRDec := decimal.NewFromFloat(proformaResult.Summary.TotalNoVAT).Mul(rateDec).Round(0)
+		subtotalVAT1_1IDRDec := decimal.NewFromFloat(proformaResult.Summary.TotalVAT1_1).Mul(rateDec).Round(0)
+		subtotalVAT11IDRDec := decimal.NewFromFloat(proformaResult.Summary.TotalVAT11).Mul(rateDec).Round(0)
 
-		vat1_1IDR := math.Ceil(subtotalVAT1_1IDR * 0.011)
-		vat11IDR := math.Ceil(subtotalVAT11IDR * 0.11)
-		grandTotalIDR = subtotalNoVATIDR + subtotalVAT1_1IDR + subtotalVAT11IDR + vat1_1IDR + vat11IDR
+		vat1_1IDRDec := subtotalVAT1_1IDRDec.Mul(decimalVATRate1_1).Ceil()
+		vat11IDRDec := subtotalVAT11IDRDec.Mul(decimalVATRate11).Ceil()
+		grandTotalIDRDec := subtotalNoVATIDRDec.
+			Add(subtotalVAT1_1IDRDec).
+			Add(subtotalVAT11IDRDec).
+			Add(vat1_1IDRDec).
+			Add(vat11IDRDec)
+
+		subtotalNoVATIDR = subtotalNoVATIDRDec.InexactFloat64()
+		subtotalVAT1_1IDR = subtotalVAT1_1IDRDec.InexactFloat64()
+		subtotalVAT11IDR = subtotalVAT11IDRDec.InexactFloat64()
+		grandTotalIDR = grandTotalIDRDec.InexactFloat64()
 	} else {
 		subtotalNoVATIDR = proformaResult.Summary.TotalNoVAT
 		subtotalVAT1_1IDR = proformaResult.Summary.TotalVAT1_1
@@ -623,33 +639,33 @@ func (s *invoiceServiceImpl) Delete(ctx context.Context, id uint, username strin
 	})
 }
 
-// calculateColumnVAT computes VAT for a scalar or trip-based charge total.
-func calculateColumnVAT(val any, rate float64) float64 {
+// calculateColumnVATDecimal computes VAT for a scalar or trip-based charge total using exact decimal arithmetic.
+func calculateColumnVATDecimal(val any, rate decimal.Decimal) decimal.Decimal {
 	if val == nil {
-		return 0
+		return decimal.Zero
 	}
 	switch v := val.(type) {
 	case float64:
-		return v * rate
+		return decimal.NewFromFloat(v).Mul(rate)
 	case int:
-		return float64(v) * rate
+		return decimal.NewFromInt(int64(v)).Mul(rate)
 	case int64:
-		return float64(v) * rate
+		return decimal.NewFromInt(v).Mul(rate)
 	case map[string]float64:
-		var sum float64
+		sum := decimal.Zero
 		for _, subVal := range v {
-			sum += subVal
+			sum = sum.Add(decimal.NewFromFloat(subVal))
 		}
-		return sum * rate
+		return sum.Mul(rate)
 	case map[string]any:
-		var sum float64
+		sum := decimal.Zero
 		for _, subVal := range v {
 			if f, ok := subVal.(float64); ok {
-				sum += f
+				sum = sum.Add(decimal.NewFromFloat(f))
 			}
 		}
-		return sum * rate
+		return sum.Mul(rate)
 	default:
-		return 0
+		return decimal.Zero
 	}
 }

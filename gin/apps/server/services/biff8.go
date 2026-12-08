@@ -3,11 +3,13 @@ package services
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"math"
 	"strconv"
+	stdstrings "strings"
 	"unicode/utf16"
 
 	"github.com/extrame/ole2"
@@ -21,7 +23,7 @@ func decodeRK(rk uint32) string {
 	if isInt == 0 {
 		f := math.Float64frombits(uint64(val) << 34)
 		if multiplied != 0 {
-			f = f / 100
+			f /= 100
 		}
 		return strconv.FormatFloat(f, 'f', -1, 64)
 	}
@@ -94,7 +96,8 @@ func unpackSST(datatab [][]byte, nstrings int) []string {
 			pos += 4
 		}
 
-		accstrg := ""
+		var accstrg stdstrings.Builder
+		accstrg.Grow(nchars)
 		charsgot := 0
 		for charsgot < nchars {
 			charsneed := nchars - charsgot
@@ -109,7 +112,7 @@ func unpackSST(datatab [][]byte, nstrings int) []string {
 					for r := 0; r < charsavail; r++ {
 						runes[r] = binary.LittleEndian.Uint16(data[pos+r*2 : pos+r*2+2])
 					}
-					accstrg += string(utf16.Decode(runes))
+					accstrg.WriteString(string(utf16.Decode(runes)))
 					pos += charsavail * 2
 					charsgot += charsavail
 				}
@@ -120,7 +123,7 @@ func unpackSST(datatab [][]byte, nstrings int) []string {
 					charsavail = charsneed
 				}
 				if charsavail > 0 {
-					accstrg += string(data[pos : pos+charsavail])
+					accstrg.Write(data[pos : pos+charsavail])
 					pos += charsavail
 					charsgot += charsavail
 				}
@@ -170,7 +173,7 @@ func unpackSST(datatab [][]byte, nstrings int) []string {
 			bytesToSkip -= avail
 		}
 
-		strings = append(strings, accstrg)
+		strings = append(strings, accstrg.String())
 	}
 
 	return strings
@@ -202,7 +205,7 @@ func ReadLegacyXLS(buf []byte) ([][]string, error) {
 	}
 	if book == nil {
 		log.Printf("[ERROR] no Workbook stream found in XLS file")
-		return nil, fmt.Errorf("no Workbook stream found in XLS file")
+		return nil, errors.New("no Workbook stream found in XLS file")
 	}
 
 	stream := ole.OpenFile(book, root)
@@ -258,7 +261,7 @@ func ReadLegacyXLS(buf []byte) ([][]string, error) {
 
 	if len(sheetOffsets) == 0 {
 		log.Printf("[ERROR] no sheets found in legacy XLS")
-		return nil, fmt.Errorf("no sheets found in legacy XLS")
+		return nil, errors.New("no sheets found in legacy XLS")
 	}
 
 	// 2. Parse Sheet 0 records

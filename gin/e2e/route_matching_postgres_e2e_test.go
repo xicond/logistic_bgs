@@ -125,7 +125,7 @@ func TestPostgreSql_MatchQuotationRoutesByActivityIDs(t *testing.T) {
 		ClientName:     clientName,
 		QuotationNo:    fmt.Sprintf("Q-E2E-%d", time.Now().UnixNano()),
 		ShippingMethod: "AIR FREIGHT",
-		Commodity:      "GENERAL",
+		Commodity:      models.StringArray{"GENERAL"},
 		Status:         "Accepted",
 		Routes: []models.QuotationRoute{
 			{
@@ -356,7 +356,7 @@ func TestPostgreSql_MatchQuotationRoutes_AWBPrefixCarrier(t *testing.T) {
 		ClientName:     clientName,
 		QuotationNo:    fmt.Sprintf("Q-AWB-MAIN-%d", time.Now().UnixNano()),
 		ShippingMethod: "AIR FREIGHT",
-		Commodity:      "Gold Bars",
+		Commodity:      models.StringArray{"Gold Bars"},
 		Status:         "Accepted",
 		AcceptedDate:   &acceptedNewer,
 		Routes: []models.QuotationRoute{
@@ -425,7 +425,7 @@ func TestPostgreSql_MatchQuotationRoutes_AWBPrefixCarrier(t *testing.T) {
 		ClientName:     clientName,
 		QuotationNo:    fmt.Sprintf("Q-AWB-OLD-%d", time.Now().UnixNano()),
 		ShippingMethod: "AIR FREIGHT",
-		Commodity:      "Gold Bars",
+		Commodity:      models.StringArray{"Gold Bars"},
 		Status:         "Accepted",
 		AcceptedDate:   &acceptedOlder,
 		Routes: []models.QuotationRoute{

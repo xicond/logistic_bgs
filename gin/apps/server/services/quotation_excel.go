@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"logistic_bgs/apps/server/models"
+	"logistic_bgs/pkg/validator"
 
 	"github.com/xuri/excelize/v2"
 	"gorm.io/gorm"
@@ -565,7 +566,7 @@ func (s *quotationServiceImpl) ExportExcel(ctx context.Context, id uint) ([]byte
 	writeFormRow(2, "Quotation No", q.QuotationNo)
 	writeFormRow(3, "Client Name", q.ClientName)
 	writeFormRow(4, "Shipping Method", q.ShippingMethod)
-	writeFormRow(5, "Commodity", q.Commodity)
+	writeFormRow(5, "Commodity", q.Commodity.Join(", "))
 
 	// Row 6: Quotation Validity & Validity Date
 	_ = f.SetRowHeight(sheet, 6, 20)
@@ -1147,7 +1148,7 @@ func parseQuotationSheetRows(sheetRows [][]string) ([]quotationRowData, error) {
 	startRow := tableHeaderIdx + 1
 	getData := func(row []string, key string) string {
 		if idx, ok := colMap[key]; ok && idx < len(row) {
-			return strings.TrimSpace(row[idx])
+			return validator.SanitizeUTF8(strings.TrimSpace(row[idx]))
 		}
 		return ""
 	}
@@ -1376,9 +1377,9 @@ func (s *quotationServiceImpl) ImportExcel(ctx context.Context, r io.Reader, fil
 				method = "Air Domestic"
 			}
 
-			commodity := strings.TrimSpace(item.commodity)
-			if commodity == "" {
-				commodity = "Silver"
+			commodity := models.ParseCommodities(item.commodity)
+			if len(commodity) == 0 {
+				commodity = models.StringArray{"Silver"}
 			}
 
 			clientRaw := strings.TrimSpace(item.clientName)

@@ -67,8 +67,11 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("failed to load RSA public key: %w", err)
 	}
 
-	log.Printf("[INFO] [Auth-FastHTTP] Loaded RSA Public Key successfully from %s (Port: %s, Env: %s)",
-		keyPath, port, appEnv)
+	safeKeyPath := strings.NewReplacer("\r", "", "\n", "").Replace(keyPath)
+	safePort := strings.NewReplacer("\r", "", "\n", "").Replace(port)
+	safeAppEnv := strings.NewReplacer("\r", "", "\n", "").Replace(appEnv)
+	log.Printf("[INFO] [Auth-FastHTTP] Loaded RSA Public Key successfully from %s (Port: %s, Env: %s)", // #nosec G706 -- sanitized startup config
+		safeKeyPath, safePort, safeAppEnv)
 
 	return &Config{
 		Port:            port,
@@ -97,7 +100,8 @@ func loadRSAPublicKey(path string) (*rsa.PublicKey, error) {
 
 	block, _ := pem.Decode(keyBytes)
 	if block == nil {
-		log.Printf("[ERROR] file '%s' does not contain a valid OpenSSL PEM block", path)
+		safePath := strings.NewReplacer("\r", "", "\n", "").Replace(path)
+		log.Printf("[ERROR] file '%s' does not contain a valid OpenSSL PEM block", safePath) // #nosec G706 -- sanitized filepath
 		return nil, fmt.Errorf("file '%s' does not contain a valid OpenSSL PEM block", path)
 	}
 

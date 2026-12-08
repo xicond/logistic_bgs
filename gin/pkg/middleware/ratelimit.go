@@ -2,8 +2,8 @@ package middleware
 
 import (
 	"context"
-	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"logistic_bgs/pkg/config"
@@ -29,7 +29,7 @@ func LoginRateLimiter(rdb *redis.Client, cfg *config.Config) gin.HandlerFunc {
 		}
 
 		clientIP := c.ClientIP()
-		key := fmt.Sprintf("ratelimit:login:%s", clientIP)
+		key := "ratelimit:login:" + clientIP
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 500*time.Millisecond)
 		defer cancel()
@@ -53,7 +53,7 @@ func LoginRateLimiter(rdb *redis.Client, cfg *config.Config) gin.HandlerFunc {
 				retryAfter = 1
 			}
 
-			c.Header("Retry-After", fmt.Sprintf("%d", retryAfter))
+			c.Header("Retry-After", strconv.Itoa(retryAfter))
 			response.Error(c, http.StatusTooManyRequests, "Too many login attempts. Please try again later.", gin.H{
 				"retry_after_seconds": retryAfter,
 			})

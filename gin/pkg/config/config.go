@@ -13,6 +13,7 @@ import (
 // Config represents the application configuration settings loaded from environment
 // variables and .env files, including server, database, JWT, Redis, and GC tuning parameters.
 type Config struct {
+	TrustedProxies             []string
 	ServerPort                 string
 	AppEnv                     string
 	BaseURL                    string
@@ -23,33 +24,32 @@ type Config struct {
 	DBPassword                 string
 	DBName                     string
 	DBSSLMode                  string
-	DBMaxOpenConns             int
-	DBMaxIdleConns             int
-	DBConnMaxLifetimeMinutes   int
 	DBReplicaHosts             string
 	DBReplicaDSNs              string
-	DBReplicationLagWindowSec  int
 	JWTAccessPrivateKeyPath    string
 	JWTAccessPublicKeyPath     string
 	JWTRefreshPrivateKeyPath   string
 	JWTRefreshPublicKeyPath    string
-	JWTAccessExpirationMinutes int
-	JWTRefreshExpirationDays   int
 	GOGC                       string
 	GOMEMLIMIT                 string
 	RedisHost                  string
 	RedisPort                  string
 	RedisPassword              string
-	RedisDB                    int
-	RateLimitRequests          int
-	RateLimitWindowSeconds     int
 	GRPCPort                   string
 	RESTPort                   string
 	AuthGRPCAddr               string
-	EnableGRPCReflection       bool
-	TrustedProxies             []string
 	PythonBin                  string
 	QuotationParserScript      string
+	DBMaxOpenConns             int
+	DBMaxIdleConns             int
+	DBConnMaxLifetimeMinutes   int
+	DBReplicationLagWindowSec  int
+	JWTAccessExpirationMinutes int
+	JWTRefreshExpirationDays   int
+	RedisDB                    int
+	RateLimitRequests          int
+	RateLimitWindowSeconds     int
+	EnableGRPCReflection       bool
 }
 
 // LoadConfig reads configuration settings from environment variables and available .env files,
