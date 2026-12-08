@@ -26,9 +26,16 @@ import (
 // AppVersion defines the release version of the server microservice.
 const AppVersion = "1.0.0"
 
-// main initializes configuration, runtime GC limits, database connection,
-// singleton gRPC auth client, Redis client, and runs the HTTP server with graceful shutdown.
+// main runs the server microservice and exits with the returned status code.
 func main() {
+	if code := run(); code != 0 {
+		os.Exit(code)
+	}
+}
+
+// run initializes configuration, runtime GC limits, database connection,
+// singleton gRPC auth client, Redis client, and runs the HTTP server with graceful shutdown.
+func run() int {
 	cfg := config.LoadConfig()
 	log.Printf("[INFO] [Server] Initializing Logistic BGS Server Microservice v%s (env: %s)", AppVersion, cfg.AppEnv)
 
@@ -92,7 +99,7 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		cancel()
 		log.Printf("[FATAL] [Server] Server forced to shutdown: %v", err)
-		os.Exit(1)
+		return 1
 	}
 	cancel()
 
@@ -104,4 +111,5 @@ func main() {
 	}
 
 	log.Println("[INFO] [Server] Server exited cleanly")
+	return 0
 }

@@ -62,7 +62,7 @@ func (c *GarudaCrawler) Crawl(ctx context.Context, awb string) (float64, error) 
 	params.Set("flag", "0")
 	params.Set("AWBTrackingCaptchaCode", "")
 
-	reqURL := fmt.Sprintf("https://icms.garuda-indonesia.com/Services/Shipment/AWBTrackingService.svc/GetAWBTrackingRecord?%s", params.Encode())
+	reqURL := "https://icms.garuda-indonesia.com/Services/Shipment/AWBTrackingService.svc/GetAWBTrackingRecord?" + params.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {

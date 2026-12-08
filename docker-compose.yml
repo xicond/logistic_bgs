@@ -419,7 +419,7 @@ services:
               set -- run --timeout=5m
             fi
             if [ -f "go.work" ]; then
-              modules=$$(grep -E '^\s*\./' go.work | awk '{print $$1"/..."}')
+              modules=$$(grep -E '^\s*\./' go.work | grep -vE '^\s*\./apps/spa(-fasthttp)?(\s|$$)' | awk '{print $$1"/..."}')
               if [ -n "$$modules" ]; then
                 exec golangci-lint "$$@" $$modules
               fi

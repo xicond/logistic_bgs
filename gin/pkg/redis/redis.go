@@ -222,14 +222,14 @@ func GetCachedJWT(ctx context.Context, tokenStr string) (*CachedJWT, error) {
 		return nil, errors.New("redis unavailable")
 	}
 	if rdb == nil || tokenStr == "" {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Cache miss / empty input intentionally returns nil, nil
 	}
 	key := CacheJWTKey(tokenStr)
 	tCtx, cancel := context.WithTimeout(ctx, 150*time.Millisecond)
 	defer cancel()
 	val, err := rdb.Get(tCtx, key).Result()
 	if errors.Is(err, redis.Nil) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Cache miss intentionally returns nil, nil
 	}
 	if err != nil {
 		MarkUnavailable()
@@ -357,7 +357,7 @@ func GetRolePermissions(ctx context.Context, roleName string) ([]string, error) 
 	defer cancel()
 	val, err := rdb.Get(tCtx, key).Result()
 	if errors.Is(err, redis.Nil) {
-		return nil, nil
+		return nil, nil //nolint:nilnil // Cache miss intentionally returns nil, nil
 	}
 	if err != nil {
 		MarkUnavailable()

@@ -126,7 +126,7 @@ func (d *DateOnly) parseString(s string) error {
 //   - error: nil.
 func (d DateOnly) Value() (driver.Value, error) {
 	if d.IsZero() {
-		return nil, nil
+		return nil, nil //nolint:nilnil // driver.Valuer contract: nil, nil represents SQL NULL
 	}
 	return d.Format("2006-01-02"), nil
 }

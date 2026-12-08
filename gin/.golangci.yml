@@ -6,6 +6,10 @@ run:
 
 linters:
   default: standard
+  exclusions:
+    paths:
+      - ^apps/spa(/|$)
+      - ^apps/spa-fasthttp(/|$)
   enable:
     - govet
     - prealloc

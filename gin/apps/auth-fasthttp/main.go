@@ -71,7 +71,7 @@ func main() {
 		}()
 	}
 
-	addr := fmt.Sprintf(":%s", cfg.Port)
+	addr := ":" + cfg.Port
 
 	server := &fasthttp.Server{
 		Handler:                       authServer.HandleRequest,

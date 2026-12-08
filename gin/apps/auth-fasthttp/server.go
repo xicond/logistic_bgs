@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"logistic_bgs/pkg/database"
 	"logistic_bgs/apps/auth/models"
+	"logistic_bgs/pkg/database"
 	"logistic_bgs/pkg/redis"
 
 	"github.com/golang-jwt/jwt/v5"

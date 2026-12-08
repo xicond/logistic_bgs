@@ -112,7 +112,7 @@ func main() {
 	})
 
 	monSrv := &http.Server{
-		Addr:              fmt.Sprintf(":%s", monPort),
+		Addr:              ":" + monPort,
 		Handler:           httpMux,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,

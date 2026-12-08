@@ -373,6 +373,8 @@ func dbExistsValidation(ctx context.Context, fl validator.FieldLevel) bool {
 		table = strings.TrimSpace(param)
 		column = "id"
 	}
+	table = strings.TrimSpace(table)
+	column = strings.TrimSpace(column)
 	if column == "" {
 		column = "id"
 	}
