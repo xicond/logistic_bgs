@@ -1,12 +1,51 @@
-# To get started with Dependabot version updates, you'll need to specify which
-# package ecosystems to update and where the package manifests are located.
-# Please see the documentation for all configuration options:
+# Dependabot version updates configuration (v2)
 # https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 
 version: 2
 updates:
-  - package-ecosystem: "npm, gomod, docker, docker-compose, gitsubmodule, github-actions, pip, pre-commit" # See documentation for possible values: bundler, gradle, nuget, dotnet-sdk, cargo, terraform, pub, rust-toolchain, sbt, uv, vcpkg, helm, conda, bazel, 
-    directory: "/" # Location of package manifests
-    workflow_dispatch:
-    # schedule:
-    #   interval: "weekly"
+  - package-ecosystem: "gomod"
+    directories:
+      - "/gin"
+      - "/gin/e2e"
+      - "/gin/pkg"
+      - "/gin/apps/auth"
+      - "/gin/apps/auth-fasthttp"
+      - "/gin/apps/generate_cert"
+      - "/gin/apps/server"
+      - "/gin/apps/spa"
+      - "/gin/apps/spa-fasthttp"
+      - "/gin/apps/worker"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(go)"
+
+  - package-ecosystem: "npm"
+    directory: "/vue"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(vue)"
+
+  - package-ecosystem: "docker"
+    directories:
+      - "/gin"
+      - "/production/gateway"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(docker)"
+
+  - package-ecosystem: "docker-compose"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(compose)"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps(actions)"
