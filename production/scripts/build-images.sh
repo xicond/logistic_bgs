@@ -49,16 +49,13 @@ done
 
 is_service_name() {
   case "$1" in
-    auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|worker|gateway|all) return 0 ;;
+    auth|auth-fasthttp|server|client|worker|gateway|all) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 normalize_service_name() {
-  case "$1" in
-    spa|spa-fasthttp|spa-go-fasthttp) echo "client" ;;
-    *) echo "$1" ;;
-  esac
+  echo "$1"
 }
 
 is_registry_string() {
@@ -151,9 +148,8 @@ compile_go() {
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
         sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/server ./apps/server"
       ;;
-    client|spa-fasthttp)
-      docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
-        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa-fasthttp ./apps/spa-fasthttp"
+    client)
+      echo "==> Skipping standalone Go SPA binary compile (apps/spa-fasthttp removed from go.work)"
       ;;
     worker)
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \

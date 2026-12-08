@@ -20,16 +20,13 @@ fi
 
 is_service() {
   case "$1" in
-    auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|all) return 0 ;;
+    auth|auth-fasthttp|server|client|all) return 0 ;;
     *) return 1 ;;
   esac
 }
 
 normalize_service() {
-  case "$1" in
-    spa|spa-fasthttp|spa-go-fasthttp) echo "client" ;;
-    *) echo "$1" ;;
-  esac
+  echo "$1"
 }
 
 SERVICE="all"

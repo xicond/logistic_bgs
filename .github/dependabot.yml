@@ -12,8 +12,6 @@ updates:
       - "/gin/apps/auth-fasthttp"
       - "/gin/apps/generate_cert"
       - "/gin/apps/server"
-      - "/gin/apps/spa"
-      - "/gin/apps/spa-fasthttp"
       - "/gin/apps/worker"
     schedule:
       interval: "weekly"

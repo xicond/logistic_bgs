@@ -5,8 +5,6 @@ use (
 	./apps/auth-fasthttp
 	./apps/generate_cert
 	./apps/server
-	./apps/spa
-	./apps/spa-fasthttp
 	./apps/worker
 	./e2e
 	./pkg

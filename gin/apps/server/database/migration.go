@@ -619,7 +619,7 @@ func runSchemaMigrations(db *gorm.DB) error {
 				SELECT COALESCE(array_agg(cleaned ORDER BY ord), ARRAY[]::text[])
 				FROM (
 					SELECT
-						BTRIM(BTRIM(BOTH '"' FROM REGEXP_REPLACE(elem, '^\{|\}$', '', 'g'))) AS cleaned,
+						BTRIM(BTRIM(REGEXP_REPLACE(elem, '^\{|\}$', '', 'g'), '"')) AS cleaned,
 						ord
 					FROM unnest(commodity) WITH ORDINALITY AS t(elem, ord)
 				) sub
@@ -1251,15 +1251,34 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 			END IF;
 		END $$;`,
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_nama_active ON clients (nama) WHERE deleted_at IS NULL AND nama IS NOT NULL",
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_bill_to_name_active ON clients (bill_to_name) WHERE deleted_at IS NULL AND bill_to_name IS NOT NULL",
+		`DO $$ BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_indexes
+				WHERE schemaname = 'public' AND indexname = 'idx_clients_bill_to_name_active'
+				  AND indexdef NOT ILIKE '%<> ''''%'
+			) THEN
+				DROP INDEX IF EXISTS idx_clients_bill_to_name_active;
+			END IF;
+		END $$;`,
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_bill_to_name_active ON clients (bill_to_name) WHERE deleted_at IS NULL AND bill_to_name IS NOT NULL AND bill_to_name <> ''",
+		`DO $$ BEGIN
+			IF EXISTS (
+				SELECT 1 FROM pg_indexes
+				WHERE schemaname = 'public' AND indexname = 'idx_clients_npwp_active'
+				  AND indexdef NOT ILIKE '%<> ''''%'
+			) THEN
+				DROP INDEX IF EXISTS idx_clients_npwp_active;
+			END IF;
+		END $$;`,
+		`UPDATE clients SET npwp = NULL WHERE npwp IS NOT NULL AND BTRIM(npwp) = ''`,
 		`UPDATE clients SET npwp = NULL WHERE client_id IN (
 			SELECT client_id FROM (
 				SELECT client_id, ROW_NUMBER() OVER (PARTITION BY npwp ORDER BY client_id ASC) AS rn
 				FROM clients
-				WHERE deleted_at IS NULL AND npwp IS NOT NULL
+				WHERE deleted_at IS NULL AND npwp IS NOT NULL AND BTRIM(npwp) <> ''
 			) dup WHERE dup.rn > 1
 		)`,
-		"CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_npwp_active ON clients (npwp) WHERE deleted_at IS NULL AND npwp IS NOT NULL",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_clients_npwp_active ON clients (npwp) WHERE deleted_at IS NULL AND npwp IS NOT NULL AND npwp <> ''",
 
 		// Drop obsolete/redundant unique indexes
 		"DROP INDEX IF EXISTS idx_charge_names_nama_deleted",

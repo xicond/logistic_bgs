@@ -30,18 +30,6 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/auth .
 
-# Build SPA binary
-WORKDIR /workspace/apps/spa
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/spa .
-
-# Build SPA FastHTTP binary
-WORKDIR /workspace/apps/spa-fasthttp
-RUN --mount=type=cache,target=/go/pkg/mod \
-    --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-w -s" -o /workspace/bin/spa-fasthttp .
-
 # Build Auth FastHTTP binary
 WORKDIR /workspace/apps/auth-fasthttp
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -64,12 +52,6 @@ COPY gin/dist/auth /workspace/bin/auth
 FROM scratch AS source-dist-auth-fasthttp
 COPY gin/dist/auth-fasthttp /workspace/bin/auth-fasthttp
 
-FROM scratch AS source-dist-spa
-COPY gin/dist/spa /workspace/bin/spa
-
-FROM scratch AS source-dist-spa-fasthttp
-COPY gin/dist/spa-fasthttp /workspace/bin/spa-fasthttp
-
 FROM scratch AS source-dist-worker
 COPY gin/dist/worker /workspace/bin/worker
 
@@ -77,16 +59,12 @@ COPY gin/dist/worker /workspace/bin/worker
 FROM source-builder AS source-builder-server
 FROM source-builder AS source-builder-auth
 FROM source-builder AS source-builder-auth-fasthttp
-FROM source-builder AS source-builder-spa
-FROM source-builder AS source-builder-spa-fasthttp
 FROM source-builder AS source-builder-worker
 
 # Server Runtime builder selection
 FROM source-${BINARY_SOURCE}-server AS builder-server
 FROM source-${BINARY_SOURCE}-auth AS builder-auth
 FROM source-${BINARY_SOURCE}-auth-fasthttp AS builder-auth-fasthttp
-FROM source-${BINARY_SOURCE}-spa AS builder-spa
-FROM source-${BINARY_SOURCE}-spa-fasthttp AS builder-spa-fasthttp
 FROM source-${BINARY_SOURCE}-worker AS builder-worker
 
 
@@ -159,48 +137,6 @@ COPY healthcheck/dist/healthcheck /app/healthcheck
 EXPOSE 8088
 
 CMD ["/app/worker"]
-
-# Stage 4: SPA Runtime (Alpine 3.20)
-FROM alpine:3.24 AS spa-runtime
-
-RUN apk add --no-cache ca-certificates tzdata
-
-ENV TZ=Asia/Jakarta \
-    PORT=80 \
-    STATIC_DIR=/app/dist \
-    COMPRESSED=auto
-
-WORKDIR /app
-USER nonroot:nonroot
-
-USER nonroot:nonroot
-
-COPY --from=builder-spa /workspace/bin/spa /app/spa
-
-EXPOSE 80
-
-CMD ["/app/spa"]
-
-# Stage 5: SPA FastHTTP Runtime (Alpine 3.20)
-FROM alpine:3.24 AS spa-fasthttp-runtime
-
-RUN apk add --no-cache ca-certificates tzdata
-
-ENV TZ=Asia/Jakarta \
-    PORT=80 \
-    STATIC_DIR=/app/dist \
-    COMPRESSED=auto
-
-WORKDIR /app
-USER nonroot:nonroot
-
-USER nonroot:nonroot
-
-COPY --from=builder-spa-fasthttp /workspace/bin/spa-fasthttp /app/spa-fasthttp
-
-EXPOSE 80
-
-CMD ["/app/spa-fasthttp"]
 
 # ==============================================================================
 # ALPINE RUNTIMES (WITH PYTHON3 & OCR TOOLS VIA alpine:3.24)

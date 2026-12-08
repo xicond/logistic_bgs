@@ -505,7 +505,7 @@
         title="Mode Administrator: Anda memiliki izin quotation:admin untuk mengubah data dan status tanpa batasan."
         type="info" :closable="false" show-icon style="margin-bottom: 16px;" />
       <el-form ref="formRef" :model="form" :rules="formRules" label-position="top" class="quotation-form"
-        v-loading="editDialogLoading" :disabled="!isQuotationAdmin && isEditing && (isExpired || isArchived)">
+        :disabled="!isQuotationAdmin && isEditing && (isExpired || isArchived)">
         <!-- Header Info Group -->
         <div class="form-section-title">
           <el-icon>
@@ -571,7 +571,8 @@
           </el-form-item>
 
           <el-form-item label="Status" prop="status">
-            <el-select v-model="form.status" style="width: 100%" @change="handleStatusChange">
+            <el-select v-model="form.status" style="width: 100%" @change="handleStatusChange"
+              @visible-change="handleHeaderDropdownVisibleChange">
               <el-option v-for="opt in availableStatusOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
             </el-select>
           </el-form-item>
@@ -654,7 +655,10 @@
           </div>
         </div>
 
-        <div v-if="form.routes.length === 0" class="no-routes-alert">
+        <el-alert v-if="editDialogLoading" title="Loading routes & pricing items... Please wait before saving."
+          type="info" :closable="false" show-icon style="margin-bottom: 12px;" />
+
+        <div v-else-if="form.routes.length === 0" class="no-routes-alert">
           <el-alert title="At least one route with pricing items should be defined for quotation." type="info"
             :closable="false" show-icon />
         </div>
@@ -783,7 +787,9 @@
                   rates.</span>
               </div>
 
-              <div v-for="(pi, pIdx) in r.pricing_items" :key="pi._uid || pIdx" class="pricing-item-card">
+              <div v-for="(pi, pIdx) in getVisiblePricingItems(r)" :key="pi._uid || pIdx"
+                v-memo="[pi._uid, pi.charge_name, pi.charge_denom, pi.rate_amount, pi.charge_matrix, pi.min_value_tier, pi.max_value_tier, pi.is_include_vat, isLocked, canAddDeleteRouteAndPricing, isOnline, chargeNameOptions]"
+                class="pricing-item-card">
                 <!-- Line 1: Item Index, Full-width Charge Name, and Action Buttons -->
                 <div class="pi-header-row">
                   <span class="pi-badge">#{{ pIdx + 1 }}</span>
@@ -890,6 +896,9 @@
                   </div>
                 </div>
               </div>
+
+              <div v-if="(r.pricing_items || []).length > getVisiblePricingItems(r).length"
+                :ref="(el) => setPricingSentinelRef(r._uid, el)" class="pricing-load-sentinel" />
             </div>
           </div>
         </div>
@@ -922,12 +931,12 @@
             <Box />
           </el-icon> Archive
         </el-button>
-        <el-button type="primary" :loading="submitLoading"
+        <el-button type="primary" :loading="submitLoading || editDialogLoading"
           :disabled="editDialogLoading || (!isQuotationAdmin && isEditing && (isExpired || isArchived)) || !isOnline"
           @click="submitForm">
-          <el-icon>
+          <el-icon v-if="!submitLoading && !editDialogLoading">
             <Check />
-          </el-icon> {{ isEditing ? 'Save Changes' : 'Create Quotation' }}
+          </el-icon> {{ editDialogLoading ? 'Loading Details...' : (isEditing ? 'Save Changes' : 'Create Quotation') }}
         </el-button>
       </template>
     </el-dialog>
@@ -1173,7 +1182,7 @@ import { chargeNameService } from '@/services/chargeName.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
-import { useOnline } from '@vueuse/core'
+import { useOnline, useIntersectionObserver } from '@vueuse/core'
 // import { useAuthStore } from '@/stores/auth'
 import type { Quotation, QuotationFilter, QuotationRoute, QuotationImportResult } from '@/types/quotation'
 import type { Client, ClientReferenceItem } from '@/types/client'
@@ -1256,10 +1265,12 @@ const DEFAULT_CHARGE_NAMES = [
 ]
 
 const chargeNameOptions = ref<string[]>([...DEFAULT_CHARGE_NAMES])
+const chargeNameOptionsSet = computed(() => new Set(chargeNameOptions.value))
 
 function getChargeNameSelectOptions(currentVal?: string): string[] {
-  if (currentVal && currentVal.trim() && !chargeNameOptions.value.includes(currentVal.trim())) {
-    return [currentVal.trim(), ...chargeNameOptions.value]
+  const trimmed = currentVal?.trim()
+  if (trimmed && !chargeNameOptionsSet.value.has(trimmed)) {
+    return [trimmed, ...chargeNameOptions.value]
   }
   return chargeNameOptions.value
 }
@@ -1337,6 +1348,12 @@ const previewLoading = ref(false)
 const editDialogMounted = ref(false)
 const editDialogVisible = ref(false)
 const editDialogLoading = ref(false)
+const visiblePricingCountMap = ref<Record<string, number>>({})
+const isHeaderDropdownOpen = ref(false)
+const pricingSentinelStops = new Map<string, () => void>()
+let pricingHydrationIdleId: number | null = null
+let pricingHydrationRafId: number | null = null
+let pricingHydrationDelayId: number | null = null
 const isEditing = ref(false)
 const editingId = ref<number | null>(null)
 const submitLoading = ref(false)
@@ -1648,6 +1665,144 @@ function loadMoreRoutesManual() {
 
 function showAllRoutesManual() {
   visibleRouteCount.value = filteredRoutes.value.length
+}
+
+function getVisiblePricingItems(r: QuotationRoute) {
+  const items = r.pricing_items || []
+  const uid = r._uid || ''
+  const limit = visiblePricingCountMap.value[uid]
+  if (limit === undefined || limit >= items.length) {
+    return items
+  }
+  return items.slice(0, limit)
+}
+
+function handleHeaderDropdownVisibleChange(visible: boolean) {
+  isHeaderDropdownOpen.value = visible
+  if (!visible && editDialogVisible.value && editDialogLoading.value) {
+    scheduleNextPricingChunk()
+  }
+}
+
+function clearPricingSentinels() {
+  for (const stop of pricingSentinelStops.values()) {
+    stop()
+  }
+  pricingSentinelStops.clear()
+}
+
+function setPricingSentinelRef(uid: string | undefined, el: unknown) {
+  if (!uid) return
+  const prevStop = pricingSentinelStops.get(uid)
+  if (prevStop) {
+    prevStop()
+    pricingSentinelStops.delete(uid)
+  }
+  if (!(el instanceof HTMLElement)) return
+
+  const { stop } = useIntersectionObserver(
+    el,
+    (entries) => {
+      const entry = entries[0]
+      if (!entry?.isIntersecting || !editDialogVisible.value) return
+      const routeObj = displayedRoutes.value.find((item) => item._uid === uid)
+      if (!routeObj || routeObj.collapsed) return
+      const total = (routeObj.pricing_items || []).length
+      const current = visiblePricingCountMap.value[uid] ?? total
+      if (current >= total) return
+
+      window.requestAnimationFrame(() => {
+        if (!editDialogVisible.value) return
+        const latest = visiblePricingCountMap.value[uid] ?? total
+        visiblePricingCountMap.value[uid] = Math.min(total, latest + 8)
+        if (!hasPendingPricingHydration()) {
+          editDialogLoading.value = false
+          cancelPricingHydration()
+        }
+      })
+    },
+    { threshold: 0.05 }
+  )
+  pricingSentinelStops.set(uid, stop)
+}
+
+function hasPendingPricingHydration(): boolean {
+  for (const r of displayedRoutes.value) {
+    if (r.collapsed) continue
+    const uid = r._uid || ''
+    const total = (r.pricing_items || []).length
+    const current = visiblePricingCountMap.value[uid]
+    if (current !== undefined && current < total) {
+      return true
+    }
+  }
+  return false
+}
+
+function cancelPricingHydration() {
+  if (pricingHydrationDelayId !== null) {
+    clearTimeout(pricingHydrationDelayId)
+    pricingHydrationDelayId = null
+  }
+  if (pricingHydrationIdleId !== null) {
+    cancelIdle(pricingHydrationIdleId)
+    pricingHydrationIdleId = null
+  }
+  if (pricingHydrationRafId !== null && typeof window !== 'undefined') {
+    window.cancelAnimationFrame(pricingHydrationRafId)
+    pricingHydrationRafId = null
+  }
+}
+
+function scheduleNextPricingChunk() {
+  cancelPricingHydration()
+  if (!editDialogVisible.value || isHeaderDropdownOpen.value) return
+  if (!hasPendingPricingHydration()) {
+    editDialogLoading.value = false
+    return
+  }
+
+  const runChunk = () => {
+    pricingHydrationIdleId = null
+    if (!editDialogVisible.value || isHeaderDropdownOpen.value) return
+
+    const sched = (navigator as unknown as { scheduling?: { isInputPending?: () => boolean } }).scheduling
+    if (sched?.isInputPending?.()) {
+      pricingHydrationDelayId = window.setTimeout(scheduleNextPricingChunk, 80)
+      return
+    }
+
+    pricingHydrationRafId = window.requestAnimationFrame(() => {
+      pricingHydrationRafId = null
+      if (!editDialogVisible.value || isHeaderDropdownOpen.value) return
+
+      const PRICING_CHUNK_SIZE = 2
+      let hasMore = false
+      for (const r of displayedRoutes.value) {
+        if (r.collapsed) continue
+        const uid = r._uid || ''
+        const total = (r.pricing_items || []).length
+        const current = visiblePricingCountMap.value[uid]
+        if (current !== undefined && current < total) {
+          visiblePricingCountMap.value[uid] = Math.min(total, current + PRICING_CHUNK_SIZE)
+          if (visiblePricingCountMap.value[uid] < total) {
+            hasMore = true
+          }
+          break
+        }
+      }
+
+      if (hasMore || hasPendingPricingHydration()) {
+        pricingHydrationIdleId = scheduleIdle(runChunk, 120)
+      } else {
+        editDialogLoading.value = false
+      }
+    })
+  }
+
+  pricingHydrationDelayId = window.setTimeout(() => {
+    pricingHydrationIdleId = scheduleIdle(runChunk, 120)
+  }, 40)
 }
 
 function scheduleIdleProgressiveRoutes() {
@@ -2634,6 +2789,10 @@ async function openEditDialog(row: Quotation) {
 
   if (row.quotation_id) {
     editDialogLoading.value = true
+    cancelPricingHydration()
+    clearPricingSentinels()
+    visiblePricingCountMap.value = {}
+    let isHydratingInBackground = false
     try {
       const res = await quotationService.get(row.quotation_id)
       if (res.data && editingId.value === row.quotation_id) {
@@ -2667,23 +2826,38 @@ async function openEditDialog(row: Quotation) {
         originalStatus.value = detail.status || 'Draft'
         if (detail.routes && detail.routes.length > 0) {
           const autoCollapse = detail.routes.length > 3
-          const loadedRoutes = detail.routes.map((r, idx) => ({
-            ...JSON.parse(JSON.stringify(r)),
-            origin: (r.origin_post_code || r.origin_name || '').trim(),
-            destination: (r.dest_post_code || r.destination_name || '').trim(),
-            _uid: generateUid(),
-            collapsed: autoCollapse ? idx > 0 : false,
-            pricing_items: (r.pricing_items || []).map((pi) => ({
-              ...JSON.parse(JSON.stringify(pi)),
+          const initialPricingLimits: Record<string, number> = {}
+          const INITIAL_PRICING_BATCH = 5
+          const loadedRoutes = detail.routes.map((r, idx) => {
+            const uid = generateUid()
+            const collapsed = autoCollapse ? idx > 0 : false
+            const items = (r.pricing_items || []).map((pi) => ({
+              ...pi,
               is_include_vat: (pi.is_include_vat as any) === true ? '1_1' : ((pi.is_include_vat as any) === false ? null : pi.is_include_vat || null),
               charge_denom: pi.charge_denom || 'USD',
               charge_matrix: pi.charge_matrix || 'per_shipment',
               _uid: generateUid(),
-            })),
-          }))
+            }))
+            if (!collapsed && items.length > INITIAL_PRICING_BATCH) {
+              initialPricingLimits[uid] = INITIAL_PRICING_BATCH
+              isHydratingInBackground = true
+            }
+            return {
+              ...r,
+              origin: (r.origin_post_code || r.origin_name || '').trim(),
+              destination: (r.dest_post_code || r.destination_name || '').trim(),
+              _uid: uid,
+              collapsed,
+              pricing_items: items,
+            }
+          })
+          visiblePricingCountMap.value = initialPricingLimits
           form.routes = loadedRoutes
           visibleRouteCount.value = Math.min(loadedRoutes.length, 15)
           scheduleIdleProgressiveRoutes()
+          if (isHydratingInBackground) {
+            pricingHydrationDelayId = window.setTimeout(scheduleNextPricingChunk, 250)
+          }
         } else {
           form.routes = []
         }
@@ -2691,7 +2865,9 @@ async function openEditDialog(row: Quotation) {
     } catch (err: any) {
       ElMessage.error(err.response?.data?.message || 'Failed to load quotation details')
     } finally {
-      editDialogLoading.value = false
+      if (!isHydratingInBackground) {
+        editDialogLoading.value = false
+      }
     }
   }
 }
@@ -2701,6 +2877,11 @@ function handleEditDialogClosed() {
   cancelIdle(idleRouteTimer)
   idleRouteTimer = null
   cancelRouteBatch()
+  cancelPricingHydration()
+  clearPricingSentinels()
+  isHeaderDropdownOpen.value = false
+  editDialogLoading.value = false
+  visiblePricingCountMap.value = {}
   scheduleIdle(() => {
     if (!editDialogVisible.value) {
       form.routes = []
@@ -2985,6 +3166,10 @@ function addPricingItem(routeIdx: number) {
     charge_matrix: 'per_shipment',
     sort_order: form.routes[routeIdx].pricing_items.length + 1,
   })
+  const routeUid = form.routes[routeIdx]._uid
+  if (routeUid && visiblePricingCountMap.value[routeUid] !== undefined) {
+    visiblePricingCountMap.value[routeUid] = form.routes[routeIdx].pricing_items.length
+  }
 }
 
 function removePricingItem(routeIdx: number, pIdx: number) {

@@ -71,4 +71,6 @@ Thumbs.db
 
 # Security Review Reports
 security-review/
+gin/apps/spa/
+gin/apps/spa-fasthttp/
 

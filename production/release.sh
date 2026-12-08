@@ -55,7 +55,7 @@ service_version() {
 validate_services() {
   for svc in "${SERVICES[@]}"; do
     case "${svc}" in
-      auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp|worker|postgres|redis|loki|grafana|infra|gateway) ;;
+      auth|auth-fasthttp|server|client|worker|postgres|redis|loki|grafana|infra|gateway) ;;
       *)
         echo "Error: unknown service '${svc}'. Valid: auth, auth-fasthttp, server, client, worker, postgres, redis, loki, grafana, infra, gateway" >&2
         exit 1
@@ -104,7 +104,7 @@ deploy_target() {
         gateway)
           "${DEPLOY_SH}" gateway "${REGISTRY}"
           ;;
-        auth|auth-fasthttp|server|client|spa|spa-fasthttp|spa-go-fasthttp)
+        auth|auth-fasthttp|server|client)
           "${DEPLOY_SH}" "${COLOR}" "${svc_ver}" "${svc}" "${REGISTRY}"
           ;;
       esac

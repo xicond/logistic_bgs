@@ -312,8 +312,6 @@ services:
              echo '==> Compiling Linux binaries...' &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/server ./apps/server &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth ./apps/auth &&
-             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa ./apps/spa &&
-             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/spa-fasthttp ./apps/spa-fasthttp &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth-fasthttp ./apps/auth-fasthttp &&
              CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/worker ./apps/worker &&
              echo '==> Binaries generated in ./gin/dist'"
@@ -367,50 +365,6 @@ services:
              zig build-exe main.zig -O ReleaseSmall -fstrip -target x86_64-linux-musl -femit-bin=dist/healthcheck &&
              chmod +x dist/healthcheck &&
              echo '==> Binary generated at ./healthcheck/dist/healthcheck'"
-
-  # SPA Go Static Asset Server Tool (build image for docker hub & standalone runtime)
-  spa-go:
-    build:
-      context: .
-      dockerfile: gin/apps/spa/Dockerfile
-      target: runtime
-    image: ${SPA_GO_IMAGE:-registry.gitlab.com/xicond-group/brinks/bgs-spa-go:latest}
-    container_name: logistic_bgs_spa_go
-    profiles: [ "tools" ]
-    ports:
-      - "${SPA_PORT:-8085}:80"
-    environment:
-      PORT: 80
-      COMPRESSED: ${SPA_COMPRESSED:-auto}
-      STATIC_DIR: /app/dist
-      GOGC: 100
-      GOMEMLIMIT: 256MiB
-    volumes:
-      - ./vue/dist:/app/dist:ro
-    restart: unless-stopped
-
-  # docker compose build spa-go-fasthttp
-  # docker compose push spa-go-fasthttp
-  # SPA Go FastHTTP Static Asset Server Tool (build image for docker hub & standalone runtime)
-  spa-go-fasthttp:
-    build:
-      context: .
-      dockerfile: gin/apps/spa-fasthttp/Dockerfile
-      target: runtime
-    image: ${SPA_FASTHTTP_IMAGE:-registry.gitlab.com/xicond-group/brinks/bgs-spa-fasthttp:latest}
-    container_name: logistic_bgs_spa_fasthttp
-    profiles: [ "tools" ]
-    ports:
-      - "${SPA_FASTHTTP_PORT:-8086}:80"
-    environment:
-      PORT: 80
-      COMPRESSED: ${SPA_COMPRESSED:-auto}
-      STATIC_DIR: /app/dist
-      GOGC: 100
-      GOMEMLIMIT: 256MiB
-    volumes:
-      - ./vue/dist:/app/dist:ro
-    restart: unless-stopped
 
   # Manual test tool: go vet, go test, pprof profile (manual invoke: docker compose run --rm test)
   test:
@@ -520,13 +474,3 @@ volumes:
   pgdata_v19:
   redisdata:
   vue_node_modules:
-
-x-bake:
-  spa-go:
-    attestations:
-      provenance: mode=max
-      sbom: true
-  spa-go-fasthttp:
-    attestations:
-      provenance: mode=max
-      sbom: true

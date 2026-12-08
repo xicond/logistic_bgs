@@ -2,6 +2,14 @@
 
 ## \[Done\]
 
+- Removed `gin/apps/spa` & `gin/apps/spa-fasthttp` from Workspace, Git Index, Docker & Production ([go.work](./gin/go.work), [.gitignore](./.gitignore), [docker-compose.yml](./docker-compose.yml), [gin/Dockerfile](./gin/Dockerfile), [release.sh](./production/release.sh), [build-images.sh](./production/scripts/build-images.sh), [push-images.sh](./production/scripts/push-images.sh), [deploy-color.sh](./production/scripts/deploy-color.sh)):
+  - Removed `./apps/spa` and `./apps/spa-fasthttp` from [gin/go.work](./gin/go.work), untracked both directories via `git rm -r --cached`, and ignored them in [.gitignore](./.gitignore).
+  - Removed `spa-go` / `spa-go-fasthttp` services, compiler targets, and Dockerfile stages from [docker-compose.yml](./docker-compose.yml), [gin/Dockerfile](./gin/Dockerfile), and production scripts.
+
+- Fixed Dependabot v2 configuration ([dependabot.yml](./.github/dependabot.yml)):
+  - Replaced invalid comma-separated `package-ecosystem` string and unsupported `workflow_dispatch` key with separate valid Dependabot v2 blocks (`gomod`, `npm`, `docker`, `docker-compose`, `github-actions`, `pip`) using `schedule.interval: "weekly"`.
+  - Scoped `gomod` explicitly to `/gin`, `/gin/e2e`, `/gin/pkg`, and `/gin/apps/*` modules, `npm` to `/vue`, `docker` to `/gin` and `/production/gateway`, `docker-compose` and `github-actions` to `/`, and `pip` to `/python`, `/strix`, and `/agy-cli`.
+
 - Stateless Read-After-Write Middleware ([read_after_write.go](./gin/pkg/middleware/read_after_write.go), [read_after_write_test.go](./gin/pkg/middleware/read_after_write_test.go)):
   - Removed `sticky_writer` `SetCookie`/`Cookie` usage so the REST API remains strictly stateless and cookie-free, keeping `X-Read-After-Write` header and per-user writer pinning.
 
