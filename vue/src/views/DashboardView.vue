@@ -663,12 +663,18 @@ async function runPingTest() {
   const controller = pingAbortController
 
   pingLoading.value = true
-  const start = performance.now()
   try {
-    const res = await systemService.ping(controller.signal)
-    pingLatency.value = Math.round(performance.now() - start)
-    pingStatus.value = res.message
-    ElMessage.success(`Ping response: ${res.message} (${pingLatency.value}ms)`)
+    const data = await systemService.pingRest(controller.signal)
+    if (controller.signal.aborted) return
+
+    pingLatency.value = data.totalMs
+    if (data.ok) {
+      pingStatus.value = 'pong'
+      ElMessage.success(`Ping response: pong (${data.totalMs}ms)`)
+    } else {
+      pingStatus.value = data.error || 'Failed'
+      ElMessage.error(data.error ? `Ping check failed: ${data.error}` : 'Ping check failed')
+    }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     pingStatus.value = 'Failed'
@@ -741,6 +747,8 @@ async function handleChangePassword() {
   }
 }
 
+let initialPingTimer: ReturnType<typeof setTimeout> | null = null
+
 onMounted(() => {
   if (!authStore.user) {
     authStore.fetchProfile().then(() => {
@@ -751,10 +759,18 @@ onMounted(() => {
   } else {
     editForm.fullName = authStore.user.full_name || ''
   }
-  runPingTest()
+  // Defer initial ping slightly so main-thread mount/render doesn't inflate latency
+  initialPingTimer = setTimeout(() => {
+    initialPingTimer = null
+    runPingTest()
+  }, 0)
 })
 
 onUnmounted(() => {
+  if (initialPingTimer) {
+    clearTimeout(initialPingTimer)
+    initialPingTimer = null
+  }
   if (pingAbortController) pingAbortController.abort()
 })
 </script>

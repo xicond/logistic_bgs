@@ -33,9 +33,14 @@ func TestRBACService_CacheInvalidationOnRoleMutations(t *testing.T) {
 
 	roleName := "Finance"
 	err = redis.SetRolePermissions(ctx, roleName, []string{"old:permission"}, 24*time.Hour)
-	if err == nil {
+	redisAvailable := err == nil && redis.GetClient() != nil && redis.IsAvailable()
+	if redisAvailable {
 		cached, _ := redis.GetRolePermissions(ctx, roleName)
-		assert.Equal(t, []string{"old:permission"}, cached)
+		if cached == nil {
+			redisAvailable = false
+		} else {
+			assert.Equal(t, []string{"old:permission"}, cached)
+		}
 	}
 
 	roleReq := &dtos.RoleRequest{
@@ -51,9 +56,11 @@ func TestRBACService_CacheInvalidationOnRoleMutations(t *testing.T) {
 	cachedAfterCreate, _ := redis.GetRolePermissions(ctx, roleName)
 	assert.Nil(t, cachedAfterCreate)
 
-	_ = redis.SetRolePermissions(ctx, roleName, []string{"stale:perm"}, 24*time.Hour)
-	cachedBeforeUpdate, _ := redis.GetRolePermissions(ctx, roleName)
-	assert.Equal(t, []string{"stale:perm"}, cachedBeforeUpdate)
+	if redisAvailable {
+		require.NoError(t, redis.SetRolePermissions(ctx, roleName, []string{"stale:perm"}, 24*time.Hour))
+		cachedBeforeUpdate, _ := redis.GetRolePermissions(ctx, roleName)
+		assert.Equal(t, []string{"stale:perm"}, cachedBeforeUpdate)
+	}
 
 	updateReq := &dtos.RoleRequest{
 		Name:          roleName,

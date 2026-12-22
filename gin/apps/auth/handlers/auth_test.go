@@ -3,17 +3,22 @@ package handlers_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	authDatabase "logistic_bgs/apps/auth/database"
 	"logistic_bgs/apps/auth/handlers"
+	"logistic_bgs/apps/auth/models"
 	"logistic_bgs/apps/auth/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 	"logistic_bgs/pkg/jwt"
 	"logistic_bgs/pkg/middleware"
 
@@ -63,34 +68,52 @@ func TestAuthHandler_Login_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, resp.Success)
 	assert.NotEmpty(t, resp.Data.AccessToken)
-	assert.NotEmpty(t, resp.Data.RefreshToken)
+	assert.Empty(t, resp.Data.RefreshToken)
 	assert.Equal(t, "admin", resp.Data.User.Username)
 	assert.Contains(t, resp.Data.User.Menus, "users")
+	assert.NotEmpty(t, resp.Data.User.Permissions)
+	assert.NotContains(t, resp.Data.User.Permissions, "*")
+	assert.Contains(t, resp.Data.User.Permissions, "client:read")
+	assert.Contains(t, resp.Data.User.Permissions, "quotation:read")
+	// Ensure no duplicates and no wildcard permissions in response
+	seen := make(map[string]struct{}, len(resp.Data.User.Permissions))
+	for _, p := range resp.Data.User.Permissions {
+		assert.NotContains(t, p, "*")
+		_, dup := seen[p]
+		assert.False(t, dup, "duplicate permission: %s", p)
+		seen[p] = struct{}{}
+	}
+	// Ensure raw JSON does not contain duplicate top-level data.permissions
+	var rawResp struct {
+		Data map[string]any `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &rawResp))
+	_, hasTopLevelPerms := rawResp.Data["permissions"]
+	assert.False(t, hasTopLevelPerms)
 }
 
 func TestAuthHandler_RefreshToken(t *testing.T) {
-	_, _, _, _, authHandler := setupTestApp(t)
+	_, dbInstance, jwtService, _, authHandler := setupTestApp(t)
 
 	r := gin.New()
-	r.POST("/login", authHandler.Login)
 	r.POST("/refresh", authHandler.RefreshToken)
 
-	// 1. Login to obtain refresh token
-	loginBody := []byte(`{"username":"admin","password":"password"}`)
-	reqLogin, _ := http.NewRequest(http.MethodPost, "/login", bytes.NewBuffer(loginBody))
-	reqLogin.Header.Set("Content-Type", "application/json")
-	wLogin := httptest.NewRecorder()
-	r.ServeHTTP(wLogin, reqLogin)
-
-	var loginResp struct {
-		Success bool                       `json:"success"`
-		Data    handlers.LoginResponseData `json:"data"`
-	}
-	require.NoError(t, json.Unmarshal(wLogin.Body.Bytes(), &loginResp))
+	// 1. Seed a refresh token directly since /login no longer returns refresh_token
+	var adminUser models.User
+	require.NoError(t, dbInstance.DB.Where("username = ?", "admin").First(&adminUser).Error)
+	tokenPair, err := jwtService.GenerateTokenPair(&adminUser, context.Background())
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte(tokenPair.RefreshToken))
+	require.NoError(t, dbInstance.DB.Create(&models.RefreshToken{
+		UserID:    adminUser.ID,
+		TokenHash: hex.EncodeToString(sum[:]),
+		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
+		Revoked:   false,
+	}).Error)
 
 	// 2. Refresh token
 	refreshBody, _ := json.Marshal(map[string]string{
-		"refresh_token": loginResp.Data.RefreshToken,
+		"refresh_token": tokenPair.RefreshToken,
 	})
 	reqRefresh, _ := http.NewRequest(http.MethodPost, "/refresh", bytes.NewBuffer(refreshBody))
 	reqRefresh.Header.Set("Content-Type", "application/json")
@@ -105,7 +128,11 @@ func TestAuthHandler_RefreshToken(t *testing.T) {
 	require.NoError(t, json.Unmarshal(wRefresh.Body.Bytes(), &refreshResp))
 	assert.True(t, refreshResp.Success)
 	assert.NotEmpty(t, refreshResp.Data.AccessToken)
-	assert.NotEqual(t, loginResp.Data.RefreshToken, refreshResp.Data.RefreshToken)
+	assert.NotEqual(t, tokenPair.RefreshToken, refreshResp.Data.RefreshToken)
+	assert.NotEmpty(t, refreshResp.Data.User.Permissions)
+	assert.NotContains(t, refreshResp.Data.User.Permissions, "*")
+	assert.Contains(t, refreshResp.Data.User.Permissions, "client:read")
+	assert.Contains(t, refreshResp.Data.User.Permissions, "quotation:read")
 }
 
 func TestAuthHandler_Me(t *testing.T) {

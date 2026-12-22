@@ -2719,3 +2719,172 @@ func TestQuotationService_ClearValidityAndRemark(t *testing.T) {
 	assert.Equal(t, "", reloaded.Remark)
 }
 
+func TestValidateQuotationRoutesAndItems_ViseverseConstraints(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	t.Run("rejects viseverse=true for export route", func(t *testing.T) {
+		err := svc.Create(ctx, &models.Quotation{
+			QuotationNo: "QUO-VV-EXP-001",
+			ClientName:  "Test Client VV",
+			Status:      models.QuotationStatusDraft,
+			Routes: []models.QuotationRoute{
+				{
+					RouteName:       "Surabaya - Hong Kong",
+					CarrierCode:     "CX",
+					RouteType:       models.RouteExport,
+					OriginName:      "Surabaya",
+					DestinationName: "Hong Kong",
+					Viseverse:       true,
+				},
+			},
+		})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, services.ErrInvalidQuotationData)
+	})
+
+	t.Run("rejects viseverse=true for import route", func(t *testing.T) {
+		err := svc.Create(ctx, &models.Quotation{
+			QuotationNo: "QUO-VV-IMP-001",
+			ClientName:  "Test Client VV",
+			Status:      models.QuotationStatusDraft,
+			Routes: []models.QuotationRoute{
+				{
+					RouteName:       "Hong Kong - Surabaya",
+					CarrierCode:     "CX",
+					RouteType:       models.RouteImport,
+					OriginName:      "Hong Kong",
+					DestinationName: "Surabaya",
+					Viseverse:       true,
+				},
+			},
+		})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, services.ErrInvalidQuotationData)
+	})
+
+	t.Run("allows export/import with viseverse omitted (default false) and domestic with viseverse=true", func(t *testing.T) {
+		q := models.Quotation{
+			QuotationNo: "QUO-VV-OK-001",
+			ClientName:  "Test Client VV",
+			Status:      models.QuotationStatusDraft,
+			Routes: []models.QuotationRoute{
+				{
+					RouteName:       "Surabaya - Hong Kong",
+					CarrierCode:     "CX",
+					RouteType:       models.RouteExport,
+					OriginName:      "Surabaya",
+					DestinationName: "Hong Kong",
+				},
+				{
+					RouteName:       "Jakarta - Surabaya",
+					CarrierCode:     "GA",
+					RouteType:       models.RouteDomestic,
+					OriginName:      "Jakarta",
+					DestinationName: "Surabaya",
+					Viseverse:       true,
+				},
+			},
+		}
+		err := svc.Create(ctx, &q)
+		require.NoError(t, err)
+
+		reloaded, err := svc.GetByID(ctx, q.QuotationID)
+		require.NoError(t, err)
+		require.Len(t, reloaded.Routes, 2)
+		assert.False(t, reloaded.Routes[0].Viseverse)
+		assert.True(t, reloaded.Routes[1].Viseverse)
+	})
+}
+
+func TestQuotationService_List_RouteExistsFilters(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	require.NoError(t, svc.Create(ctx, &models.Quotation{
+		QuotationNo: "QUO-FLT-001",
+		ClientName:  "Client Filter 1",
+		Status:      models.QuotationStatusDraft,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Surabaya - Hong Kong (CX)",
+				CarrierCode:     "CX",
+				RouteType:       models.RouteExport,
+				OriginName:      "Surabaya",
+				DestinationName: "Hong Kong",
+			},
+		},
+	}))
+	require.NoError(t, svc.Create(ctx, &models.Quotation{
+		QuotationNo: "QUO-FLT-002",
+		ClientName:  "Client Filter 2",
+		Status:      models.QuotationStatusDraft,
+		Routes: []models.QuotationRoute{
+			{
+				RouteName:       "Jakarta - Singapore (SQ)",
+				CarrierCode:     "SQ",
+				RouteType:       models.RouteExport,
+				OriginName:      "Jakarta",
+				DestinationName: "Singapore",
+			},
+		},
+	}))
+
+	resOrig, err := svc.List(ctx, models.QuotationFilter{OriginName: "surabaya"})
+	require.NoError(t, err)
+	require.Len(t, resOrig.Data, 1)
+	assert.Equal(t, "QUO-FLT-001", resOrig.Data[0].QuotationNo)
+
+	resDest, err := svc.List(ctx, models.QuotationFilter{DestinationName: "singapore"})
+	require.NoError(t, err)
+	require.Len(t, resDest.Data, 1)
+	assert.Equal(t, "QUO-FLT-002", resDest.Data[0].QuotationNo)
+
+	resCarrier, err := svc.List(ctx, models.QuotationFilter{CarrierCode: "cx"})
+	require.NoError(t, err)
+	require.Len(t, resCarrier.Data, 1)
+	assert.Equal(t, "QUO-FLT-001", resCarrier.Data[0].QuotationNo)
+
+	resMismatch, err := svc.List(ctx, models.QuotationFilter{OriginName: "Surabaya", CarrierCode: "SQ"})
+	require.NoError(t, err)
+	assert.Empty(t, resMismatch.Data)
+}
+
+func TestQuotationService_List_FilterByStatusArray(t *testing.T) {
+	dbInstance := setupTestDB(t)
+	svc := services.NewQuotationService(dbInstance)
+	ctx := context.Background()
+
+	for _, tc := range []struct {
+		no     string
+		status string
+	}{
+		{no: "QUO-ST-DRAFT", status: models.QuotationStatusDraft},
+		{no: "QUO-ST-ISSUED", status: models.QuotationStatusIssued},
+		{no: "QUO-ST-ACCEPTED", status: models.QuotationStatusAccepted},
+	} {
+		require.NoError(t, svc.Create(ctx, &models.Quotation{
+			QuotationNo: tc.no,
+			ClientName:  "Status Filter Client",
+			Status:      tc.status,
+		}))
+	}
+
+	// Empty status slice -> returns all statuses
+	resAll, err := svc.List(ctx, models.QuotationFilter{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), resAll.Total)
+
+	// Slice with whitespace-only entries -> returns all statuses
+	resBlank, err := svc.List(ctx, models.QuotationFilter{Status: []string{"  ", ""}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), resBlank.Total)
+
+	// Multiple statuses -> Issued + Accepted
+	resMulti, err := svc.List(ctx, models.QuotationFilter{Status: []string{"issued", "Accepted"}})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), resMulti.Total)
+}
+

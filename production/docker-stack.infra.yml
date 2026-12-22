@@ -157,6 +157,7 @@ services:
       REDIS_PORT: 6379
       REDIS_PASSWORD: ""
       REDIS_DB: 0
+      GOMEMLIMIT: ${GOMEMLIMIT_WORKER:-256MiB}
       ASYNCQMON_PORT: ${ASYNCQMON_PORT:-8088}
     ports:
       - target: 8088
@@ -201,7 +202,7 @@ services:
   loki:
     image: grafana/loki:latest
     environment:
-      - GOMEMLIMIT=64MiB
+      - GOMEMLIMIT=128MiB
       - GOGC=80
     ports:
       - target: 3100
@@ -213,7 +214,7 @@ services:
     volumes:
       - log-data:/loki
     configs:
-      - source: loki_config_v6
+      - source: loki_config_v7
         target: /etc/loki/loki-config.yaml
     networks:
       bgs-net:
@@ -233,13 +234,13 @@ services:
       resources:
         limits:
           cpus: "0.25"
-          memory: 96M
+          memory: 192M
         reservations:
           cpus: "0.02"
           memory: 16M
 
   grafana:
-    image: grafana/grafana:latest
+    image: grafana/grafana:latest-distroless-slim
     environment:
       GF_SERVER_DOMAIN: ${GRAFANA_DOMAIN:-dev.api.bgs.brinks.co.id}
       GF_SERVER_ROOT_URL: ${GRAFANA_ROOT_URL:-http://dev.api.bgs.brinks.co.id/grafana/}
@@ -294,7 +295,7 @@ services:
           memory: 64M
 
 configs:
-  loki_config_v6:
+  loki_config_v7:
     file: ./loki/loki-config.yaml
   grafana_datasource_loki:
     file: ./grafana/provisioning/datasources/loki.yml

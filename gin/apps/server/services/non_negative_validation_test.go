@@ -8,6 +8,7 @@ import (
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 	"logistic_bgs/apps/server/dtos"
 	"logistic_bgs/apps/server/models"
 

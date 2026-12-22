@@ -6,11 +6,44 @@ export const AUTH_KEYS = {
   USER: 'user',
 } as const
 
+const MAX_ACCESS_TOKEN_TTL_SECONDS = 24 * 60 * 60 + 60 // 24h (+60s tolerance)
+
+function parseJwtPayload(token: string): { iat?: number; exp?: number } | null {
+  try {
+    const parts = token.split('.')
+    if (parts.length !== 3 || !parts[1]) return null
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+    const decoded = atob(padded)
+    return JSON.parse(decoded) as { iat?: number; exp?: number }
+  } catch {
+    return null
+  }
+}
+
+function isLegacyOrExpiredAccessToken(token: string): boolean {
+  const payload = parseJwtPayload(token)
+  if (!payload || typeof payload.exp !== 'number') return true
+  const nowSec = Math.floor(Date.now() / 1000)
+  if (nowSec >= payload.exp) return true
+  // Detect old 12.5-day (300h) tokens or any token with TTL > 24h
+  if (typeof payload.iat === 'number' && payload.exp - payload.iat > MAX_ACCESS_TOKEN_TTL_SECONDS) {
+    return true
+  }
+  return false
+}
+
 export const authStorage = {
   getAccessToken(): string | null {
     if (typeof window === 'undefined') return null
     try {
-      return localStorage.getItem(AUTH_KEYS.ACCESS_TOKEN)
+      const token = localStorage.getItem(AUTH_KEYS.ACCESS_TOKEN)
+      if (!token) return null
+      if (isLegacyOrExpiredAccessToken(token)) {
+        this.clear()
+        return null
+      }
+      return token
     } catch {
       return null
     }
@@ -32,6 +65,15 @@ export const authStorage = {
       return raw ? JSON.parse(raw) : null
     } catch {
       return null
+    }
+  },
+
+  removeRefreshToken(): void {
+    if (typeof window === 'undefined') return
+    try {
+      localStorage.removeItem(AUTH_KEYS.REFRESH_TOKEN)
+    } catch {
+      // Ignore storage errors
     }
   },
 
@@ -71,7 +113,9 @@ export const authStorage = {
   },
 
   saveSession(data: LoginResponseData): User {
-    this.setTokens(data.access_token, data.refresh_token)
+    // Force remove refresh_token from localStorage during login/session save
+    this.setTokens(data.access_token, null)
+    this.removeRefreshToken()
 
     const existingUser = this.getUser() || ({} as Partial<User>)
     const mergedUser: User = {

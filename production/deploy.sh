@@ -15,8 +15,8 @@ Commands:
   init                                 Initialize Docker Swarm node & overlay network (bgs-net)
   build <version> [service] [repo]     Build Docker image(s) (services: auth, auth-fasthttp, server, client, worker, gateway, all)
   push <version> [service] [repo]      Push Docker image(s) to registry (services: auth, auth-fasthttp, server, client, worker, gateway, all)
-  infra [service|port] [registry|ver]  Deploy shared persistent infrastructure (Postgres, Redis, Worker)
-  gateway                              Deploy HAProxy Gateway reverse proxy
+  infra [service|port] [registry|ver] [--update-config]  Deploy shared persistent infrastructure (Postgres, Redis, Loki, Worker)
+  gateway [--update-config]                             Deploy HAProxy Gateway reverse proxy (or config-only update)
   blue [version] [service] [repo]      Deploy Blue stack or specific microservice
   green [version] [service] [repo]     Deploy Green stack or specific microservice
   switch <color|split>                 Switch active traffic (green, blue, or split for 50/50 canary)
@@ -29,20 +29,20 @@ Examples:
   ./deploy.sh init
   ./deploy.sh infra
   ./deploy.sh build 1.0.0
-  ./deploy.sh push 1.0.0 registry.gitlab.com/xicond-group/brinks
-  ./deploy.sh blue 1.0.0 registry.gitlab.com/xicond-group/brinks
+  ./deploy.sh push 1.0.0 registry.brinks.co.id/bgs-billing
+  ./deploy.sh blue 1.0.0 registry.brinks.co.id/bgs-billing
   ./deploy.sh gateway
   ./deploy.sh switch blue
 
   # Deploy single service update (e.g. server only):
-  ./deploy.sh build 1.0.1 server registry.gitlab.com/xicond-group/brinks
-  ./deploy.sh push 1.0.1 server registry.gitlab.com/xicond-group/brinks
-  ./deploy.sh blue 1.0.1 server registry.gitlab.com/xicond-group/brinks
+  ./deploy.sh build 1.0.1 server registry.brinks.co.id/bgs-billing
+  ./deploy.sh push 1.0.1 server registry.brinks.co.id/bgs-billing
+  ./deploy.sh blue 1.0.1 server registry.brinks.co.id/bgs-billing
 
   # Zero-downtime Green release (full or per-service):
-  ./deploy.sh build 2.0.0 all registry.gitlab.com/xicond-group/brinks
-  ./deploy.sh push 2.0.0 all registry.gitlab.com/xicond-group/brinks
-  ./deploy.sh green 2.0.0 registry.gitlab.com/xicond-group/brinks
+  ./deploy.sh build 2.0.0 all registry.brinks.co.id/bgs-billing
+  ./deploy.sh push 2.0.0 all registry.brinks.co.id/bgs-billing
+  ./deploy.sh green 2.0.0 registry.brinks.co.id/bgs-billing
   # Test Green: curl -H "X-Client-Version: 2.0.0" http://localhost/api/ping
   ./deploy.sh switch green
 EOF

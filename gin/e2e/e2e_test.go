@@ -26,6 +26,7 @@ import (
 	serverModels "logistic_bgs/apps/server/models"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 	"logistic_bgs/pkg/jwt"
 	v1 "logistic_bgs/pkg/proto/v1"
 

@@ -8,6 +8,7 @@ import (
 	"logistic_bgs/apps/server/models"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 )
 
 func TestExchangeRate_UniqueConstraintAndSoftDelete(t *testing.T) {

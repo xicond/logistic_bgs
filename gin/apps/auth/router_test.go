@@ -3,18 +3,22 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	authDatabase "logistic_bgs/apps/auth/database"
 	"logistic_bgs/apps/auth/models"
 	"logistic_bgs/apps/auth/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 	"logistic_bgs/pkg/jwt"
 
 	"github.com/stretchr/testify/assert"
@@ -145,19 +149,32 @@ func TestAuthFlow(t *testing.T) {
 	var loginRes struct {
 		Success bool `json:"success"`
 		Data    struct {
-			AccessToken  string   `json:"access_token"`
-			RefreshToken string   `json:"refresh_token"`
-			Permissions  []string `json:"permissions"`
+			AccessToken string `json:"access_token"`
+			User        struct {
+				Permissions []string `json:"permissions"`
+			} `json:"user"`
 		} `json:"data"`
 	}
 	err := json.Unmarshal(w.Body.Bytes(), &loginRes)
 	require.NoError(t, err)
 	assert.NotEmpty(t, loginRes.Data.AccessToken)
-	assert.NotEmpty(t, loginRes.Data.RefreshToken)
-	assert.NotEmpty(t, loginRes.Data.Permissions)
+	assert.NotEmpty(t, loginRes.Data.User.Permissions)
+	assert.NotContains(t, loginRes.Data.User.Permissions, "*")
 
 	accessToken := loginRes.Data.AccessToken
-	refreshToken := loginRes.Data.RefreshToken
+	// Seed a refresh token directly since /login no longer returns refresh_token
+	var adminUser models.User
+	require.NoError(t, dbInstance.DB.Where("username = ?", "admin").First(&adminUser).Error)
+	tokenPair, err := jwtService.GenerateTokenPair(&adminUser, context.Background())
+	require.NoError(t, err)
+	sum := sha256.Sum256([]byte(tokenPair.RefreshToken))
+	require.NoError(t, dbInstance.DB.Create(&models.RefreshToken{
+		UserID:    adminUser.ID,
+		TokenHash: hex.EncodeToString(sum[:]),
+		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
+		Revoked:   false,
+	}).Error)
+	refreshToken := tokenPair.RefreshToken
 
 	// 3. Forbidden access to /api/v1/auth/me without token
 	req, _ = http.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)

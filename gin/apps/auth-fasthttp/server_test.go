@@ -13,6 +13,7 @@ import (
 
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 	"logistic_bgs/apps/auth/models"
 
 	"github.com/golang-jwt/jwt/v5"

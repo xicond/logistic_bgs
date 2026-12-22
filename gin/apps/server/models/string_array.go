@@ -3,11 +3,14 @@ package models
 import (
 	"database/sql/driver"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/schema"
 )
+
+var jewelryTypoRe = regexp.MustCompile(`(?i)jewel(?:e)?ry`)
 
 // StringArray represents a PostgreSQL TEXT[] column with cross-driver support
 // (native text[] on PostgreSQL, serialized text literal on SQLite for unit tests).
@@ -192,6 +195,7 @@ func NormalizeStringArray(items []string) StringArray {
 		if t == "" {
 			continue
 		}
+		t = jewelryTypoRe.ReplaceAllString(t, "Jewellery")
 		key := strings.ToLower(t)
 		if _, exists := seen[key]; exists {
 			continue

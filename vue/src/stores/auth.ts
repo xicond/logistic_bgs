@@ -7,9 +7,12 @@ import axios from 'axios'
 import type { User, LoginResponseData } from '@/types/auth'
 
 export const useAuthStore = defineStore('auth', () => {
+  // Force purge any stale refresh_token from localStorage on store init
+  authStorage.removeRefreshToken()
+
   const user = ref<User | null>(authStorage.getUser())
   const accessToken = ref<string | null>(authStorage.getAccessToken())
-  const refreshToken = ref<string | null>(authStorage.getRefreshToken())
+  const refreshToken = ref<string | null>(null)
   const loading = ref<boolean>(false)
   const error = ref<string | null>(null)
 
@@ -28,16 +31,16 @@ export const useAuthStore = defineStore('auth', () => {
     if (data.access_token) {
       accessToken.value = data.access_token
     }
-    if (data.refresh_token) {
-      refreshToken.value = data.refresh_token
-    }
+    refreshToken.value = null
+    authStorage.removeRefreshToken()
     const mergedUser = authStorage.saveSession(data)
     user.value = mergedUser
   }
 
   function syncFromStorage() {
     accessToken.value = authStorage.getAccessToken()
-    refreshToken.value = authStorage.getRefreshToken()
+    authStorage.removeRefreshToken()
+    refreshToken.value = null
     user.value = authStorage.getUser()
   }
 

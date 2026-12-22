@@ -1,21 +1,22 @@
 package services_test
 
 import (
-	"logistic_bgs/apps/server/services"
 	"bytes"
 	"context"
 	"errors"
+	"logistic_bgs/apps/server/services"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
-	"logistic_bgs/pkg/config"
-	"logistic_bgs/pkg/database"
 	serverDatabase "logistic_bgs/apps/server/database"
 	"logistic_bgs/apps/server/dtos"
 	"logistic_bgs/apps/server/models"
+	"logistic_bgs/pkg/config"
+	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -972,7 +973,7 @@ func TestActivityService_Update_AllVueParameters(t *testing.T) {
 	newBox := 5.0
 	newCurAmount := "USD 5000"
 	newValueUSD := 5000.0
-	newMetalType := "Gold Bar"
+	newMetalType := "Gold Bars"
 	newTroyOunce := "100.5"
 	newMetalCur := "USD"
 	newMetalPrice := "2600.50"

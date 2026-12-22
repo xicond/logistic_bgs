@@ -68,10 +68,10 @@ if [[ -z "${ARG1}" ]]; then
   echo "Services: auth | auth-fasthttp | server | client | worker | gateway | all (default)"
   echo "Examples:"
   echo "  $0 1.0.0"
-  echo "  $0 worker 10.228.72.4:5000/brinks"
-  echo "  $0 1.0.0 worker 10.228.72.4:5000/brinks"
-  echo "  $0 gateway 10.228.72.4:5000/brinks"
-  echo "  $0 1.0.0 all 10.228.72.4:5000/brinks"
+  echo "  $0 worker registry.brinks.co.id/bgs-billing"
+  echo "  $0 1.0.0 worker registry.brinks.co.id/bgs-billing"
+  echo "  $0 gateway registry.brinks.co.id/bgs-billing"
+  echo "  $0 1.0.0 all registry.brinks.co.id/bgs-billing"
   exit 1
 elif is_service_name "${ARG1}"; then
   # Format: build <service> [registry|version] [version|registry]
@@ -138,22 +138,22 @@ compile_go() {
   case "${target}" in
     auth)
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
-        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth ./apps/auth"
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o dist/auth ./apps/auth"
       ;;
     auth-fasthttp)
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
-        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth-fasthttp ./apps/auth-fasthttp"
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o dist/auth-fasthttp ./apps/auth-fasthttp"
       ;;
     server)
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
-        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/server ./apps/server"
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o dist/server ./apps/server"
       ;;
     client)
       echo "==> Skipping standalone Go SPA binary compile (apps/spa-fasthttp removed from go.work)"
       ;;
     worker)
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler \
-        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/worker ./apps/worker"
+        sh -c "mkdir -p dist && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o dist/worker ./apps/worker"
       ;;
     all)
       docker compose -f "${ROOT_DIR}/docker-compose.yml" run --rm -T compiler

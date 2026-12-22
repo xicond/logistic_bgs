@@ -451,15 +451,18 @@ func (QuotationPricingItem) TableName() string {
 
 // QuotationFilter defines filtering criteria and pagination parameters for quotation queries.
 type QuotationFilter struct {
-	Search         string `json:"search"`
-	ClientID       uint   `json:"client_id,omitempty"`
-	ShippingMethod string `json:"shipping_method"`
-	Commodity      string `json:"commodity"`
-	Status         string `json:"status"`
-	Page           int    `json:"page"`
-	Limit          int    `json:"limit"`
-	SortBy         string `json:"sort_by"`
-	SortOrder      string `json:"sort_order"`
+	Search          string   `json:"search"`
+	ClientID        uint     `json:"client_id,omitempty"`
+	ShippingMethod  string   `json:"shipping_method"`
+	Commodity       string   `json:"commodity"`
+	Status          []string `json:"status"`
+	OriginName      string   `json:"origin_name"`
+	DestinationName string   `json:"destination_name"`
+	CarrierCode     string   `json:"carrier_code"`
+	Page            int      `json:"page"`
+	Limit           int      `json:"limit"`
+	SortBy          string   `json:"sort_by"`
+	SortOrder       string   `json:"sort_order"`
 }
 
 // QuotationImportWarning describes a warning or parsing failure encountered during Excel import.

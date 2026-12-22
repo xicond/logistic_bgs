@@ -4,8 +4,12 @@ services:
   gateway:
     image: ${IMAGE_REGISTRY:-logistic_bgs}/gateway:${GATEWAY_TAG:-latest}
     read_only: true
-    tmpfs:
-      - /tmp
+    volumes:
+      - type: tmpfs
+        target: /tmp
+        tmpfs:
+          size: 16777216 # 16m
+          mode: 01777
     ports:
       - target: 80
         published: ${HTTP_PORT:-80}
@@ -37,7 +41,7 @@ services:
         soft: 262144
         hard: 262144
     configs:
-      - source: gateway_haproxy_cfg_v26
+      - source: gateway_haproxy_cfg_v34
         target: /usr/local/etc/haproxy/haproxy.cfg
       - source: gateway_active_pool_map
         target: /usr/local/etc/haproxy/maps/active_pool.map
@@ -75,7 +79,7 @@ services:
       start_period: 5s
 
 configs:
-  gateway_haproxy_cfg_v26:
+  gateway_haproxy_cfg_v34:
     file: ./gateway/haproxy.cfg
   gateway_active_pool_map:
     file: ./gateway/maps/active_pool.map

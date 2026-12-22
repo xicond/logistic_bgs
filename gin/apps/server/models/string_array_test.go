@@ -64,6 +64,9 @@ func TestStringArray_JSONAndHelpers(t *testing.T) {
 
 	parsed := ParseCommodities("Gold Jewellery, Gold Bars; Gold Granules, gold bars, ")
 	assert.Equal(t, StringArray{"Gold Jewellery", "Gold Bars", "Gold Granules"}, parsed)
+
+	normalizedTypo := ParseCommodities("Jewelry, jewelery, Gold Jewelry, Gold Jewelery, Jewellery")
+	assert.Equal(t, StringArray{"Jewellery", "Gold Jewellery"}, normalizedTypo)
 }
 
 func TestStringArray_GormSQLiteRoundtrip(t *testing.T) {

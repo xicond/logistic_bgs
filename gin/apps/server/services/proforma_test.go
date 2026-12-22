@@ -54,8 +54,8 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 			{
 				RouteName:       "Domestic Cargo Transport",
 				RouteType:       models.RouteDomestic,
-				OriginName:      "",
-				DestinationName: "",
+				OriginName:      "Benete",
+				DestinationName: "Jakarta",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Base Charge",
@@ -637,9 +637,11 @@ func TestProformaService_Generate_GramUoMDivision(t *testing.T) {
 
 	// Route
 	route := models.QuotationRoute{
-		QuotationID: quotation.QuotationID,
-		RouteName:   "Jakarta - Surabaya",
-		RouteType:   models.RouteDomestic,
+		QuotationID:     quotation.QuotationID,
+		RouteName:       "Jakarta - Surabaya",
+		RouteType:       models.RouteDomestic,
+		OriginName:      "Jakarta",
+		DestinationName: "Surabaya",
 	}
 	require.NoError(t, dbInstance.DB.Create(&route).Error)
 
@@ -993,7 +995,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 		DueDate:       &dateJune3,
 		WeightNetto:   580.0,
 		WeightGross:   600.0,
-		ValueUSD:      500000.0,
+		ValueUSD:      50000000.0,
 	}
 
 	// Act 2: June 2, grouped (same client, dates, from-to location)
@@ -1011,7 +1013,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 		DueDate:       &dateJune3,
 		WeightNetto:   680.0,
 		WeightGross:   700.0,
-		ValueUSD:      700000.0,
+		ValueUSD:      70000000.0,
 	}
 
 	// Act 3: June 1, earlier date to verify StartDate sorting
@@ -1029,7 +1031,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 		DueDate:       &dateJune2,
 		WeightNetto:   390.0,
 		WeightGross:   400.0,
-		ValueUSD:      300000.0,
+		ValueUSD:      30000000.0,
 	}
 
 	// Act 4: June 4, different date range -> should NOT be grouped!
@@ -1045,7 +1047,7 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 		DueDate:       &dateJune5,
 		WeightNetto:   480.0,
 		WeightGross:   500.0,
-		ValueUSD:      400000.0,
+		ValueUSD:      40000000.0,
 	}
 
 	require.NoError(t, dbInstance.DB.Create(&act1).Error)
@@ -1719,6 +1721,10 @@ var testPredefinedRegionCities = map[string]map[string]struct{}{
 	"jabodetabek": {
 		"jakarta": {}, "dki jakarta": {}, "bogor": {}, "depok": {}, "tangerang": {},
 		"tangerang selatan": {}, "tangsel": {}, "bekasi": {}, "jabodetabek": {},
+	},
+	"jadetabek": {
+		"jakarta": {}, "dki jakarta": {}, "depok": {}, "tangerang": {},
+		"tangerang selatan": {}, "tangsel": {}, "bekasi": {}, "jadetabek": {},
 	},
 	"jabotabek": {
 		"jakarta": {}, "dki jakarta": {}, "bogor": {}, "tangerang": {},
@@ -4838,8 +4844,10 @@ func TestProformaService_InvoicedActivities_LoadFromInvoiceDetails(t *testing.T)
 		Status:         models.QuotationStatusAccepted,
 		Routes: []models.QuotationRoute{
 			{
-				RouteName: "CGK -> SUB",
-				RouteType: models.RouteDomestic,
+				RouteName:       "CGK -> SUB",
+				RouteType:       models.RouteDomestic,
+				OriginName:      "CGK",
+				DestinationName: "SUB",
 				PricingItems: []models.QuotationPricingItem{
 					{
 						ChargeName:   "Base Charge",

@@ -167,10 +167,10 @@ func (s *quotationServiceImpl) getCommoditiesList(ctx context.Context) []string 
 	if s.dbInstance != nil && s.dbInstance.DB != nil {
 		var names []string
 		if err := s.dbInstance.DB.WithContext(ctx).Model(&models.Commodity{}).Order("nama ASC").Pluck("nama", &names).Error; err == nil && len(names) > 0 {
-			return names
+			return models.NormalizeStringArray(names)
 		}
 	}
-	return DefaultCommodities
+	return models.NormalizeStringArray(DefaultCommodities)
 }
 
 // getChargeNamesList retrieves all active charge names ordered alphabetically, falling back to DefaultChargeNames.
@@ -313,9 +313,21 @@ func addQuotationInstructionsSheet(f *excelize.File, headerStyle, cellTextLeft i
 		{"Charge Name", "Select from dropdown (Column E) or type custom charge name. Custom charge names are allowed without restriction."},
 		{"Carrier Code", "SQ, GA, CX, EK, TK, Hand Carried, Air Cargo. Custom carrier codes are also accepted."},
 		{"Route Type", "domestic, export, import"},
+		{"Origin / Destination", "City name or 5-digit postal code (e.g. Jakarta, Surabaya, Singapore). Supports regional aliases: Jabodetabek, Jadetabek, Jabotabek (matches Jakarta, Bogor, Depok, Tangerang, Tangerang Selatan, Bekasi)."},
 		{"Vice Versa", "Yes, No (or leave blank for No). When set to Yes, this route matches bi-directionally (Origin ⇄ Destination)."},
 		{"Currency / Denom", "USD, IDR, Percent"},
 		{"Charge Matrix", "Dropdown selectable: per_shipment, per_kg, per_additional_kg, per_excess_weight, progressive_val_per_base, per_base, per_vaulting, per_holiday, per_night, per_night_d2, per_trip, per_month"},
+		{"  - per_shipment", "Flat rate per shipment (1 single billing column). ALWAYS use this for main Base Price / Base Charge, EVEN IF the PDF states 'Per trip'."},
+		{"  - per_trip", "ONLY for local CIT/shuttle trip charges that split into Collect & Delivery sub-columns in Proforma. NEVER use for main shipment Base Price."},
+		{"  - per_kg", "Rate * total weight. Supports Min/Max Tier brackets (e.g. 25 - 50 means 25 <= weight < 50)."},
+		{"  - per_additional_kg", "Excess weight above base threshold: MAX(0, weight - Min Tier) * Rate. Leave Max Tier blank."},
+		{"  - per_excess_weight", "Excess weight above value-based allowance (allowance = value * 14 / 1,000,000) * Rate."},
+		{"  - progressive_val_per_base", "Tiered surcharge over base value: Min Tier = Base Limit, Max Tier = Block Interval, Rate = % of Base Charge (Min > Max is valid)."},
+		{"  - per_base / per_value", "per_base = % of Base Charge (or % of Value if Insurance). per_value = % of declared value (e.g. Transit Insurance)."},
+		{"  - per_vaulting", "Vaulting surcharge applied only when shipment stays overnight (Due Date > Start Date)."},
+		{"  - per_night / per_night_d2", "per_night = charged from night 1 (H+0). per_night_d2 = charged from night 2 (H+1, first night free)."},
+		{"  - per_month", "Monthly vault/storage rate: CEIL(days / 30) * Rate (rounded up, minimum 1 month)."},
+		{"  - per_holiday", "Flat surcharge per national holiday / weekend crossed during service."},
 		{"Include VAT", "No VAT, 1.1%, 11%"},
 		{"Routes & Pricing Items", "Rows starting from Row 11 list pricing items for the quotation. Rows sharing the same Route Name are grouped under the same Route."},
 		{"Client Matching", "Client Name is matched against registered clients. If not found, a null client ID is used with the provided client name."},

@@ -39,7 +39,7 @@ services:
     # build:
     #   context: .
     #   dockerfile: gin/Dockerfile.runner
-    image: dhi.io/golang:1.27.4
+    image: dhi.io/golang:1.27.5
     # user: "0:0"
     container_name: logistic_bgs_api
     depends_on:
@@ -93,7 +93,7 @@ services:
     # build:
     #   context: .
     #   dockerfile: gin/Dockerfile.runner
-    image: dhi.io/golang:1.27.4
+    image: dhi.io/golang:1.27.5
     # user: "0:0"
     container_name: logistic_bgs_worker
     depends_on:
@@ -129,7 +129,7 @@ services:
     # build:
     #   context: .
     #   dockerfile: gin/Dockerfile.runner
-    image: dhi.io/golang:1.27.4
+    image: dhi.io/golang:1.27.5
     # user: "0:0"
     container_name: logistic_bgs_auth
     depends_on:
@@ -179,7 +179,7 @@ services:
     # build:
     #   context: .
     #   dockerfile: gin/Dockerfile.runner
-    image: dhi.io/golang:1.27.4
+    image: dhi.io/golang:1.27.5
     # user: "0:0"
     container_name: logistic_bgs_auth_fasthttp
     depends_on:
@@ -197,8 +197,8 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
       DB_NAME: ${DB_NAME:-logistic_bgs}
       DB_SSLMODE: disable
-      DB_MAX_OPEN_CONNS: 100
-      DB_MAX_IDLE_CONNS: 25
+      DB_MAX_OPEN_CONNS: 50
+      DB_MAX_IDLE_CONNS: 10
       DB_CONN_MAX_LIFETIME_MINUTES: 30
       REDIS_HOST: redis
       REDIS_PORT: 6379
@@ -294,7 +294,7 @@ services:
 
   # Binary compiler to production tool (manual invoke only: docker compose run --rm compiler)
   compiler:
-    image: dhi.io/golang:1.27.4
+    image: dhi.io/golang:1.27.5
     # user: "0:0"
     container_name: logistic_bgs_compiler
     profiles: [ "tools" ]
@@ -310,10 +310,10 @@ services:
     command: >
       sh -c "mkdir -p dist &&
              echo '==> Compiling Linux binaries...' &&
-             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/server ./apps/server &&
-             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth ./apps/auth &&
-             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/auth-fasthttp ./apps/auth-fasthttp &&
-             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags='-w -s' -o dist/worker ./apps/worker &&
+             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o dist/server ./apps/server &&
+             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o dist/auth ./apps/auth &&
+             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o dist/auth-fasthttp ./apps/auth-fasthttp &&
+             CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o dist/worker ./apps/worker &&
              echo '==> Binaries generated in ./gin/dist'"
 
   # Windows cert generator compiler (manual invoke: docker compose run --rm compile_cert_generator)
@@ -333,7 +333,7 @@ services:
     command: >
       sh -c "mkdir -p bin &&
              echo '==> Compiling Windows cert generator binary...' &&
-             CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags='-w -s' -o bin/generate_cert.exe ./apps/generate_cert &&
+             CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o bin/generate_cert.exe ./apps/generate_cert &&
              echo '==> Binary generated at ./gin/bin/generate_cert.exe'"
 
   # Speedtest Zig compiler (manual invoke: docker compose run --rm compile_speedtest)
@@ -368,7 +368,7 @@ services:
 
   # Manual test tool: go vet, go test, pprof profile (manual invoke: docker compose run --rm test)
   test:
-    image: dhi.io/golang:1.27.4
+    image: dhi.io/golang:1.27.5
     container_name: logistic_bgs_tester
     profiles: [ "test" ]
     working_dir: /workspace

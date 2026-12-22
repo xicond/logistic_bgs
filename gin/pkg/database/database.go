@@ -15,13 +15,25 @@ import (
 	"logistic_bgs/pkg/redis"
 	"logistic_bgs/pkg/validator"
 
-	"github.com/glebarez/sqlite"
 	"github.com/sony/gobreaker"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/plugin/dbresolver"
 )
+
+// DialectorFactory builds a gorm.Dialector from a DSN/name string.
+type DialectorFactory func(dsn string) gorm.Dialector
+
+var customDialectors = map[string]DialectorFactory{}
+
+// RegisterDialector registers a custom GORM dialector factory for the given driver name
+// (used to keep test-only drivers such as sqlite out of production binaries).
+func RegisterDialector(driver string, factory DialectorFactory) {
+	if driver != "" && factory != nil {
+		customDialectors[driver] = factory
+	}
+}
 
 // DBBreaker is the global database circuit breaker instance to prevent cascading failures
 // when the underlying database experiences downtime or connection saturation.
@@ -308,10 +320,11 @@ func Connect(cfg *config.Config) (*DBInstance, error) {
 		SkipDefaultTransaction: true,
 	}
 
-	switch cfg.DBDriver {
-	case "sqlite":
-		gormDialector = sqlite.Open(cfg.DBName)
-	default:
+	if factory, ok := customDialectors[cfg.DBDriver]; ok {
+		gormDialector = factory(cfg.DBName)
+	} else if cfg.DBDriver == "sqlite" {
+		return nil, fmt.Errorf("sqlite driver is only available in test builds (import logistic_bgs/pkg/database/sqlite)")
+	} else {
 		dsn := fmt.Sprintf(
 			"host=%s user=%s password=%s dbname=%s port=%s sslmode=%s TimeZone=Asia/Jakarta",
 			cfg.DBHost, cfg.DBUser, cfg.DBPassword, cfg.DBName, cfg.DBPort, cfg.DBSSLMode,
@@ -512,8 +525,8 @@ func buildReplicaDialectors(cfg *config.Config, primaryDialector gorm.Dialector)
 			if cleanDSN == "" {
 				continue
 			}
-			if cfg.DBDriver == "sqlite" {
-				replicas = append(replicas, sqlite.Open(cleanDSN))
+			if factory, ok := customDialectors[cfg.DBDriver]; ok {
+				replicas = append(replicas, factory(cleanDSN))
 			} else {
 				replicas = append(replicas, postgres.Open(cleanDSN))
 			}

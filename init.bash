@@ -89,7 +89,7 @@ if [[ "${IS_WINDOWS}" == "true" ]]; then
         echo "    ${YELLOW}[INFO]${NC} ${WIN_BIN} not found, attempting build..."
         if command -v go &>/dev/null; then
             mkdir -p "${GIN_DIR}/bin"
-            (cd "${GIN_DIR}" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -ldflags="-w -s" -o bin/generate_cert.exe ./apps/generate_cert)
+            (cd "${GIN_DIR}" && CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags="-s -w" -o bin/generate_cert.exe ./apps/generate_cert)
             echo "    ${GREEN}[OK]${NC} Built ${WIN_BIN}"
         elif command -v docker &>/dev/null; then
             echo "    Compiling via Docker Compose (compile_cert_generator)..."

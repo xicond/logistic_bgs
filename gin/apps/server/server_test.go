@@ -19,6 +19,7 @@ import (
 	"logistic_bgs/apps/server/services"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 	"logistic_bgs/pkg/jwt"
 	v1 "logistic_bgs/pkg/proto/v1"
 
@@ -324,16 +325,16 @@ func TestClientCRUD(t *testing.T) {
 	}
 
 	var listRes struct {
-		Data struct {
-			Total int64           `json:"total"`
-			Items []models.Client `json:"items"`
-		} `json:"data"`
+		Data       []models.Client `json:"data"`
+		Pagination struct {
+			Total int64 `json:"total"`
+		} `json:"pagination"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &listRes); err != nil {
 		t.Fatalf("Failed to parse list response: %v", err)
 	}
-	if listRes.Data.Total < 1 {
-		t.Errorf("Expected total >= 1, got %d", listRes.Data.Total)
+	if listRes.Pagination.Total < 1 {
+		t.Errorf("Expected total >= 1, got %d", listRes.Pagination.Total)
 	}
 
 	// Step 7: Update Client (PATCH)
@@ -482,11 +483,17 @@ func TestActivityEndpoints(t *testing.T) {
 		if w.Code != http.StatusOK {
 			t.Errorf("Expected 200 for %s, got %d: %s", ep, w.Code, w.Body.String())
 		}
-		var listResp map[string]interface{}
-		json.Unmarshal(w.Body.Bytes(), &listResp)
-		data := listResp["data"].(map[string]interface{})
-		if data["total"].(float64) < 1 {
-			t.Errorf("Expected at least 1 record for %s, got %v", ep, data["total"])
+		var listResp struct {
+			Data       []models.Activity `json:"data"`
+			Pagination struct {
+				Total int64 `json:"total"`
+			} `json:"pagination"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &listResp); err != nil {
+			t.Fatalf("Failed to parse list response for %s: %v", ep, err)
+		}
+		if listResp.Pagination.Total < 1 {
+			t.Errorf("Expected at least 1 record for %s, got %v", ep, listResp.Pagination.Total)
 		}
 	}
 
@@ -527,14 +534,20 @@ func TestActivityEndpoints(t *testing.T) {
 	f.SetSheetName("Sheet1", sheet)
 	// Header row
 	f.SetCellValue(sheet, "B3", "Client")
+	f.SetCellValue(sheet, "C3", "From")
+	f.SetCellValue(sheet, "D3", "To")
 	f.SetCellValue(sheet, "P3", "Instruction No.")
 	f.SetCellValue(sheet, "Q3", "OR Number")
 	// Row 6 (Index 5) - Valid matched
 	f.SetCellValue(sheet, "B6", "PT. Bank CIMB Niaga, Tbk")
+	f.SetCellValue(sheet, "C6", "Jakarta")
+	f.SetCellValue(sheet, "D6", "Surabaya")
 	f.SetCellValue(sheet, "P6", "CGO_EXCEL_001")
 	f.SetCellValue(sheet, "Q6", "OR_EXCEL_001")
 	// Row 7 - Valid unmatched
 	f.SetCellValue(sheet, "B7", "Totally Unknown Client")
+	f.SetCellValue(sheet, "C7", "Jakarta")
+	f.SetCellValue(sheet, "D7", "Medan")
 	f.SetCellValue(sheet, "P7", "CGO_EXCEL_002")
 	f.SetCellValue(sheet, "Q7", "OR_EXCEL_002")
 	// Row 8 - Invalid (missing instruction no) -> warning collected
@@ -587,13 +600,15 @@ func TestActivityEndpoints(t *testing.T) {
 	fUpdate := excelize.NewFile()
 	fUpdate.SetSheetName("Sheet1", sheet)
 	fUpdate.SetCellValue(sheet, "B3", "Client")
+	fUpdate.SetCellValue(sheet, "I3", "From")
+	fUpdate.SetCellValue(sheet, "J3", "To")
 	fUpdate.SetCellValue(sheet, "P3", "Instruction No.")
 	fUpdate.SetCellValue(sheet, "Q3", "OR Number")
-	fUpdate.SetCellValue(sheet, "J3", "To")
 	fUpdate.SetCellValue(sheet, "B6", "PT. Bank CIMB Niaga, Tbk")
+	fUpdate.SetCellValue(sheet, "I6", "Jakarta")
+	fUpdate.SetCellValue(sheet, "J6", "Semarang")
 	fUpdate.SetCellValue(sheet, "P6", "CGO_EXCEL_001")
 	fUpdate.SetCellValue(sheet, "Q6", "OR_EXCEL_001_UPDATED")
-	fUpdate.SetCellValue(sheet, "J6", "Semarang")
 
 	var excelUpdBuf bytes.Buffer
 	fUpdate.Write(&excelUpdBuf)
@@ -628,18 +643,30 @@ func TestActivityEndpoints(t *testing.T) {
 	fMulti1 := excelize.NewFile()
 	fMulti1.SetSheetName("Sheet1", sheet)
 	fMulti1.SetCellValue(sheet, "B3", "Client")
+	fMulti1.SetCellValue(sheet, "I3", "From")
+	fMulti1.SetCellValue(sheet, "J3", "To")
 	fMulti1.SetCellValue(sheet, "P3", "Instruction No.")
+	fMulti1.SetCellValue(sheet, "Q3", "OR Number")
 	fMulti1.SetCellValue(sheet, "B6", "PT. Bank CIMB Niaga, Tbk")
+	fMulti1.SetCellValue(sheet, "I6", "Jakarta")
+	fMulti1.SetCellValue(sheet, "J6", "Surabaya")
 	fMulti1.SetCellValue(sheet, "P6", "CGO_MULTI_001")
+	fMulti1.SetCellValue(sheet, "Q6", "OR_MULTI_001")
 	var multi1Buf bytes.Buffer
 	fMulti1.Write(&multi1Buf)
 
 	fMulti2 := excelize.NewFile()
 	fMulti2.SetSheetName("Sheet1", sheet)
 	fMulti2.SetCellValue(sheet, "B3", "Client")
+	fMulti2.SetCellValue(sheet, "I3", "From")
+	fMulti2.SetCellValue(sheet, "J3", "To")
 	fMulti2.SetCellValue(sheet, "P3", "Instruction No.")
+	fMulti2.SetCellValue(sheet, "Q3", "OR Number")
 	fMulti2.SetCellValue(sheet, "B6", "PT. Bank CIMB Niaga, Tbk")
+	fMulti2.SetCellValue(sheet, "I6", "Jakarta")
+	fMulti2.SetCellValue(sheet, "J6", "Medan")
 	fMulti2.SetCellValue(sheet, "P6", "CGO_MULTI_002")
+	fMulti2.SetCellValue(sheet, "Q6", "OR_MULTI_002")
 	var multi2Buf bytes.Buffer
 	fMulti2.Write(&multi2Buf)
 
@@ -704,7 +731,7 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		"client_name":        "PT Amman Mineral Nusa Tenggara",
 		"quotation_no":       "449/COM-DOM/III2025/AMNT",
 		"shipping_method":    "Air Domestic",
-		"commodity":          "Silver",
+		"commodity":          []string{"Silver"},
 		"quotation_validity": "20th May 2030",
 		"validity_date":      "2030-05-20",
 		"status":             "Draft",
@@ -794,11 +821,16 @@ func TestQuotationEndpoints_CompleteFlow(t *testing.T) {
 		t.Fatalf("Expected 200 OK for list quotations, got %d: %s", w.Code, w.Body.String())
 	}
 	var listRes struct {
-		Data models.QuotationPagination `json:"data"`
+		Data       []models.Quotation `json:"data"`
+		Pagination struct {
+			Total int64 `json:"total"`
+		} `json:"pagination"`
 	}
-	json.Unmarshal(w.Body.Bytes(), &listRes)
-	if listRes.Data.Total != 1 {
-		t.Errorf("Expected total 1 quotation, got %d", listRes.Data.Total)
+	if err := json.Unmarshal(w.Body.Bytes(), &listRes); err != nil {
+		t.Fatalf("Failed to parse quotation list response: %v", err)
+	}
+	if listRes.Pagination.Total != 1 {
+		t.Errorf("Expected total 1 quotation, got %d", listRes.Pagination.Total)
 	}
 
 	// 5. Get Quotation by ID

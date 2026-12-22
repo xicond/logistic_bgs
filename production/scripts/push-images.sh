@@ -58,10 +58,10 @@ if [[ -z "${ARG1}" ]]; then
   echo "Services: auth | auth-fasthttp | server | client | worker | gateway | all (default)"
   echo "Examples:"
   echo "  $0 1.0.0"
-  echo "  $0 worker 10.228.72.4:5000/brinks"
-  echo "  $0 1.0.0 worker 10.228.72.4:5000/brinks"
-  echo "  $0 gateway 10.228.72.4:5000/brinks"
-  echo "  $0 1.0.0 all 10.228.72.4:5000/brinks"
+  echo "  $0 worker registry.brinks.co.id/bgs-billing"
+  echo "  $0 1.0.0 worker registry.brinks.co.id/bgs-billing"
+  echo "  $0 gateway registry.brinks.co.id/bgs-billing"
+  echo "  $0 1.0.0 all registry.brinks.co.id/bgs-billing"
   exit 1
 elif is_service_name "${ARG1}"; then
   # Format: push <service> [registry|version] [version|registry]

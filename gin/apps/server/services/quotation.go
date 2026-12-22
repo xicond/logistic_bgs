@@ -337,8 +337,37 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 				q = q.Where("LOWER(commodity) LIKE ? OR LOWER(commodity) = ?", "%\""+comm+"\"%", comm)
 			}
 		}
-		if filter.Status != "" {
-			q = q.Where("LOWER(status) = ?", strings.ToLower(strings.TrimSpace(filter.Status)))
+		if len(filter.Status) > 0 {
+			statuses := make([]string, 0, len(filter.Status))
+			for _, st := range filter.Status {
+				if trimmed := strings.ToLower(strings.TrimSpace(st)); trimmed != "" {
+					statuses = append(statuses, trimmed)
+				}
+			}
+			if len(statuses) > 0 {
+				q = q.Where("LOWER(status) IN ?", statuses)
+			}
+		}
+		orig := strings.TrimSpace(filter.OriginName)
+		dest := strings.TrimSpace(filter.DestinationName)
+		carrier := strings.TrimSpace(filter.CarrierCode)
+		if orig != "" || dest != "" || carrier != "" {
+			subConds := make([]string, 0, 5)
+			subArgs := make([]any, 0, 3)
+			subConds = append(subConds, "qr.quotation_id = quotations.quotation_id", "qr.deleted_at IS NULL")
+			if orig != "" {
+				subConds = append(subConds, "LOWER(qr.origin_name) LIKE ?")
+				subArgs = append(subArgs, "%"+strings.ToLower(orig)+"%")
+			}
+			if dest != "" {
+				subConds = append(subConds, "LOWER(qr.destination_name) LIKE ?")
+				subArgs = append(subArgs, "%"+strings.ToLower(dest)+"%")
+			}
+			if carrier != "" {
+				subConds = append(subConds, "LOWER(TRIM(qr.carrier_code)) = ?")
+				subArgs = append(subArgs, strings.ToLower(carrier))
+			}
+			q = q.Where("EXISTS (SELECT 1 FROM quotation_routes qr WHERE "+strings.Join(subConds, " AND ")+")", subArgs...)
 		}
 		return q
 	}
@@ -497,6 +526,10 @@ func validateQuotationRoutesAndItems(routes []models.QuotationRoute) error {
 		if r.RouteType != "" && !models.IsValidRouteType(r.RouteType) {
 			log.Printf("[ERROR] %v: invalid route_type '%s'", ErrInvalidQuotationData, r.RouteType)
 			return fmt.Errorf("%w: invalid route_type '%s'", ErrInvalidQuotationData, r.RouteType)
+		}
+		if (r.RouteType == models.RouteExport || r.RouteType == models.RouteImport) && r.Viseverse {
+			log.Printf("[ERROR] %v: route '%s' with route_type '%s' cannot have viseverse=true", ErrInvalidQuotationData, rName, r.RouteType)
+			return fmt.Errorf("%w: route '%s' with route_type '%s' cannot have viseverse=true", ErrInvalidQuotationData, rName, r.RouteType)
 		}
 
 		if strings.TrimSpace(r.OriginName) == "" && strings.TrimSpace(r.OriginPostCode) == "" {
@@ -678,6 +711,7 @@ func (s *quotationServiceImpl) Create(ctx context.Context, q *models.Quotation) 
 	if q == nil {
 		return ErrInvalidQuotationData
 	}
+	q.Commodity = models.NormalizeStringArray(q.Commodity)
 	if models.IsArchivedQuotationStatus(q.Status) {
 		log.Printf("[ERROR] %v: quotation cannot be created with 'Archived' status; can only transition from 'Expired'", ErrQuotationStatusTransition)
 		return fmt.Errorf("%w: quotation cannot be created with 'Archived' status; can only transition from 'Expired'", ErrQuotationStatusTransition)

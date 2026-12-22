@@ -4,15 +4,29 @@
     <div class="glass-panel filter-panel">
       <div class="filter-grid">
         <div class="filter-item">
-          <label class="filter-label">Search</label>
-          <el-input v-model="filter.search" placeholder="No, client, commodity..." clearable tabindex="1"
-            @clear="handleSearch" @keyup.enter="handleSearch">
-            <template #prefix>
-              <el-icon>
-                <Search />
-              </el-icon>
-            </template>
-          </el-input>
+          <label class="filter-label">Origin</label>
+          <el-input v-model="filter.origin_name" placeholder="Origin..." clearable tabindex="6"
+            @keyup.enter="handleSearch" @clear="handleSearch" />
+        </div>
+
+        <div class="filter-item">
+          <label class="filter-label">Destination</label>
+          <el-input v-model="filter.destination_name" placeholder="Destination..." clearable tabindex="7"
+            @keyup.enter="handleSearch" @clear="handleSearch" />
+        </div>
+
+        <div class="filter-item">
+          <label class="filter-label">Carrier</label>
+          <el-select v-model="filter.carrier_code" placeholder="All Carriers" clearable filterable allow-create
+            default-first-option :filter-method="handleCarrierFilter" tabindex="8" style="width: 100%"
+            @change="handleSearch">
+            <el-option v-for="item in filteredCarrierOptions" :key="item.value" :label="item.label" :value="item.value">
+              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                <span style="font-weight: bold; font-family: monospace;">{{ item.label }}</span>
+                <span style="color: var(--el-text-color-secondary); font-size: 12px;">{{ item.fullName }}</span>
+              </div>
+            </el-option>
+          </el-select>
         </div>
 
         <div class="filter-item">
@@ -67,24 +81,42 @@
 
         <div class="filter-item">
           <label class="filter-label">Status</label>
-          <el-select v-model="filter.status" placeholder="All Status" clearable tabindex="5" style="width: 100%"
-            @change="handleSearch">
-            <el-option label="Draft" value="Draft" />
-            <el-option label="Issued" value="Issued" />
-            <el-option label="Accepted" value="Accepted" />
-            <el-option label="Rejected" value="Rejected" />
-            <el-option label="Expired" value="Expired" />
-            <el-option label="Archived" value="Archived" />
+          <el-select v-model="filter.status" multiple :collapse-tags="false" collapse-tags-tooltip
+            placeholder="All Status" clearable tabindex="5" style="width: 100%" @change="handleSearch">
+            <template #tag>
+              <el-tag v-for="item in (Array.isArray(filter.status) ? filter.status : [])" :key="item"
+                :type="getStatusTagType(item)" effect="dark" size="small" round closable
+                @close="removeStatusFilterTag(item)">
+                {{ item }}
+              </el-tag>
+            </template>
+            <el-option v-for="item in STATUS_OPTIONS" :key="item" :label="item" :value="item">
+              <el-tag :type="getStatusTagType(item)" effect="dark" size="small" round>
+                {{ item }}
+              </el-tag>
+            </el-option>
           </el-select>
         </div>
 
+        <div class="filter-item">
+          <label class="filter-label">Search</label>
+          <el-input v-model="filter.search" placeholder="No, client, commodity..." clearable tabindex="1"
+            @clear="handleSearch" @keyup.enter="handleSearch">
+            <template #prefix>
+              <el-icon>
+                <Search />
+              </el-icon>
+            </template>
+          </el-input>
+        </div>
+
         <div class="filter-actions">
-          <el-button type="primary" plain tabindex="6" @click="handleSearch">
+          <el-button type="primary" plain tabindex="9" @click="handleSearch">
             <el-icon>
               <Filter />
             </el-icon> Filter
           </el-button>
-          <el-button plain tabindex="7" @click="resetFilter">
+          <el-button plain tabindex="10" @click="resetFilter">
             <el-icon>
               <Refresh />
             </el-icon> Reset
@@ -156,15 +188,6 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="shipping_method" label="Shipping Method" width="160">
-          <template #default="{ row }">
-            <el-tag :type="row.shipping_method.toLowerCase().includes('international') ? 'warning' : 'primary'"
-              effect="light" round>
-              {{ row.shipping_method }}
-            </el-tag>
-          </template>
-        </el-table-column>
-
         <el-table-column prop="commodity" label="Commodity" min-width="160">
           <template #default="{ row }">
             <div class="commodity-tags-cell">
@@ -174,6 +197,29 @@
                 {{ c }}
               </el-tag>
             </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="status" label="Status" width="120" align="center">
+          <template #default="{ row }">
+            <el-tag :type="getStatusTagType(row.status)" effect="dark" size="small" round class="status-tag">
+              <el-icon v-if="isStatusLocked(row.status)" style="margin-right: 3px; vertical-align: middle;">
+                <Lock />
+              </el-icon>
+              {{ row.status || 'Draft' }}
+            </el-tag>
+            <div v-if="row.accepted_date" class="text-xs text-secondary mt-0.5" style="font-size: 11px;">
+              {{ formatDate(row.accepted_date) }}
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="shipping_method" label="Shipping Method" width="160">
+          <template #default="{ row }">
+            <el-tag :type="row.shipping_method.toLowerCase().includes('international') ? 'warning' : 'primary'"
+              effect="light" round>
+              {{ row.shipping_method }}
+            </el-tag>
           </template>
         </el-table-column>
 
@@ -198,20 +244,6 @@
             <span v-else class="text-xs text-muted">-</span>
           </template>
         </el-table-column> -->
-
-        <el-table-column prop="status" label="Status" width="120" align="center">
-          <template #default="{ row }">
-            <el-tag :type="getStatusTagType(row.status)" effect="dark" size="small" round class="status-tag">
-              <el-icon v-if="isStatusLocked(row.status)" style="margin-right: 3px; vertical-align: middle;">
-                <Lock />
-              </el-icon>
-              {{ row.status || 'Draft' }}
-            </el-tag>
-            <div v-if="row.accepted_date" class="text-xs text-secondary mt-0.5" style="font-size: 11px;">
-              {{ formatDate(row.accepted_date) }}
-            </div>
-          </template>
-        </el-table-column>
 
         <el-table-column label="Actions" width="220" align="right" :fixed="isDesktop ? 'right' : false">
           <template #default="{ row }">
@@ -728,7 +760,8 @@
             <div class="route-inputs-line">
               <el-input v-model="r.route_name" placeholder="Route Name (e.g. Jakarta - Hongkong by SQ)"
                 class="route-input-name" :disabled="isLocked" />
-              <el-select v-model="r.route_type" placeholder="Route Type" class="route-input-type" :disabled="isLocked">
+              <el-select v-model="r.route_type" placeholder="Route Type" class="route-input-type" :disabled="isLocked"
+                @change="handleRouteTypeChange(r)">
                 <el-option label="Domestic" value="domestic" />
                 <el-option label="Export" value="export" />
                 <el-option label="Import" value="import" />
@@ -749,9 +782,11 @@
                 @input="(val: string) => handleOriginInput(r, val)" :disabled="isLocked" />
               <el-input v-model="r.destination" placeholder="Destination" class="route-input-dest"
                 @input="(val: string) => handleDestInput(r, val)" :disabled="isLocked" />
-              <el-tooltip content="Vice Versa: Cocokkan rute bolak-balik (Origin ⇄ Destination)" placement="top">
+              <el-tooltip
+                :content="isViseverseDisabled(r) ? 'Vice Versa tidak berlaku untuk rute Export / Import' : 'Vice Versa: Cocokkan rute bolak-balik (Origin ⇄ Destination)'"
+                placement="top">
                 <el-checkbox v-model="r.viseverse" label="Vice Versa (⇄)" border class="route-input-viseverse"
-                  :disabled="isLocked" />
+                  :disabled="isLocked || isViseverseDisabled(r)" />
               </el-tooltip>
             </div>
 
@@ -1305,12 +1340,43 @@ const clientFilterSearch = ref('')
 const selectedFilterClient = ref<Client | ClientReferenceItem | null>(null)
 const totalClientFilterPages = computed(() => Math.max(1, Math.ceil(clientFilterTotal.value / 10)))
 
+const DEFAULT_STATUS_FILTER = ['Issued', 'Accepted']
+
+function parseStatusFromQuery(): string[] {
+  const raw = route.query.status
+  if (raw === undefined) {
+    return [...DEFAULT_STATUS_FILTER]
+  }
+  const values = Array.isArray(raw) ? raw : [raw]
+  const parsed = values
+    .flatMap((v) => (typeof v === 'string' ? v.split(',') : []))
+    .map((v) => v.trim())
+    .filter((v) => v !== '' && v.toLowerCase() !== 'all')
+  return parsed
+}
+
+function serializeStatusForQuery(statuses?: string | string[]): string {
+  const arr = Array.isArray(statuses)
+    ? statuses.map((s) => s.trim()).filter(Boolean)
+    : typeof statuses === 'string' && statuses.trim()
+      ? [statuses.trim()]
+      : []
+  if (arr.length === 0) return 'all'
+  const isDefault =
+    arr.length === DEFAULT_STATUS_FILTER.length &&
+    DEFAULT_STATUS_FILTER.every((d) => arr.includes(d))
+  return isDefault ? '' : arr.join(',')
+}
+
 const filter = reactive<QuotationFilter>({
   search: getQueryString('search', ''),
   client_id: getQueryNumber('client_id'),
   shipping_method: getQueryString('shipping_method', ''),
   commodity: getQueryString('commodity', ''),
-  status: getQueryString('status', ''),
+  status: parseStatusFromQuery(),
+  origin_name: getQueryString('origin_name', ''),
+  destination_name: getQueryString('destination_name', ''),
+  carrier_code: getQueryString('carrier_code', ''),
   page: getQueryNumber('page', 1) || 1,
   limit: getQueryNumber('limit', 10) || 10,
   sort_by: getQueryString('sort_by', 'quotation_id'),
@@ -1324,7 +1390,10 @@ const syncUrl = () => {
       client_id: filter.client_id,
       shipping_method: filter.shipping_method,
       commodity: filter.commodity,
-      status: filter.status,
+      status: serializeStatusForQuery(filter.status),
+      origin_name: filter.origin_name,
+      destination_name: filter.destination_name,
+      carrier_code: filter.carrier_code,
       page: filter.page,
       limit: filter.limit,
       sort_by: filter.sort_by,
@@ -2006,7 +2075,10 @@ function resetFilter() {
   filter.client_id = undefined
   filter.shipping_method = ''
   filter.commodity = ''
-  filter.status = ''
+  filter.status = [...DEFAULT_STATUS_FILTER]
+  filter.origin_name = ''
+  filter.destination_name = ''
+  filter.carrier_code = ''
   filter.page = 1
   filter.limit = 10
   filter.sort_by = 'quotation_id'
@@ -2054,7 +2126,11 @@ watch(
     const cId = getQueryNumber('client_id')
     const sm = getQueryString('shipping_method', '')
     const comm = getQueryString('commodity', '')
-    const st = getQueryString('status', '')
+    const st = parseStatusFromQuery()
+    const currentSt = Array.isArray(filter.status) ? filter.status : (filter.status ? [filter.status] : [])
+    const stChanged =
+      currentSt.length !== st.length ||
+      currentSt.some((v, idx) => v !== st[idx])
     const p = getQueryNumber('page', 1) || 1
     const l = getQueryNumber('limit', 10) || 10
     const sb = getQueryString('sort_by', 'quotation_id')
@@ -2065,7 +2141,7 @@ watch(
       filter.client_id !== cId ||
       filter.shipping_method !== sm ||
       filter.commodity !== comm ||
-      filter.status !== st ||
+      stChanged ||
       filter.page !== p ||
       filter.limit !== l ||
       filter.sort_by !== sb ||
@@ -3096,7 +3172,7 @@ function duplicateRoute(idx: number) {
     _uid: generateUid(),
     route_name: source.route_name ? `${source.route_name} (Copy)` : 'Copy of Route',
     collapsed: false,
-    viseverse: !!source.viseverse,
+    viseverse: isViseverseDisabled(source) ? false : !!source.viseverse,
     pricing_items: (source.pricing_items || []).map((pi) => ({
       ...JSON.parse(JSON.stringify(pi)),
       item_id: undefined,
@@ -3178,6 +3254,16 @@ function removePricingItem(routeIdx: number, pIdx: number) {
     return
   }
   form.routes[routeIdx].pricing_items?.splice(pIdx, 1)
+}
+
+function isViseverseDisabled(r: { route_type?: string }): boolean {
+  return r.route_type === 'export' || r.route_type === 'import'
+}
+
+function handleRouteTypeChange(r: { route_type?: string; viseverse?: boolean }) {
+  if (isViseverseDisabled(r)) {
+    r.viseverse = false
+  }
 }
 
 function handleOriginInput(r: any, val: string) {
@@ -3459,7 +3545,7 @@ async function submitForm() {
           destination_name: destName,
           origin_post_code: origPost || undefined,
           dest_post_code: destPost || undefined,
-          viseverse: !!r.viseverse,
+          viseverse: isViseverseDisabled(r) ? false : !!r.viseverse,
           sort_order: rIdx + 1,
           pricing_items: (r.pricing_items || []).map((pi, pIdx) => {
             let minVal: number | null = (pi.min_value_tier === '' || pi.min_value_tier === undefined || pi.min_value_tier === null) ? null : Number(pi.min_value_tier)
@@ -3645,7 +3731,15 @@ async function archiveCurrentQuotation() {
   }
 }
 
-function getStatusTagType(status: string): string {
+const STATUS_OPTIONS = ['Draft', 'Issued', 'Accepted', 'Rejected', 'Expired', 'Archived']
+
+function removeStatusFilterTag(statusToRemove: string) {
+  if (!Array.isArray(filter.status)) return
+  filter.status = filter.status.filter((s) => s !== statusToRemove)
+  handleSearch()
+}
+
+function getStatusTagType(status: string): 'success' | 'primary' | 'danger' | 'warning' | 'info' {
   switch (status?.toLowerCase()) {
     case 'accepted':
       return 'success'

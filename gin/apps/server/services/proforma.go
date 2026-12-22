@@ -2607,11 +2607,11 @@ func calculateProformaSummary(
 		}
 	}
 
-	// Order columns grouped: No VAT first, then VAT 1.1%, then VAT 11%
+	// Order columns grouped: VAT 1.1% first, then VAT 11%, then No VAT
 	groupedColumnOrder := make([]string, 0, len(chargeColumnOrder))
-	groupedColumnOrder = append(groupedColumnOrder, noVATCols...)
 	groupedColumnOrder = append(groupedColumnOrder, vat1_1Cols...)
 	groupedColumnOrder = append(groupedColumnOrder, vat11Cols...)
+	groupedColumnOrder = append(groupedColumnOrder, noVATCols...)
 
 	chargeColumns := make([]models.ProformaChargeColumn, 0, len(groupedColumnOrder))
 	for _, cName := range groupedColumnOrder {
@@ -3727,14 +3727,6 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 		isTrip     bool
 	}
 	var expandedCols []proformaExcelColumn
-	for _, cName := range result.NoVATColumns {
-		if isTripCol(result, cName) {
-			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "Collect", vatType: "none", isTrip: true})
-			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "Delivery", vatType: "none", isTrip: true})
-		} else {
-			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "", vatType: "none", isTrip: false})
-		}
-	}
 	for _, cName := range result.VAT11Columns {
 		if isTripCol(result, cName) {
 			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "Collect", vatType: "1_1", isTrip: true})
@@ -3749,6 +3741,14 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "Delivery", vatType: "11", isTrip: true})
 		} else {
 			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "", vatType: "11", isTrip: false})
+		}
+	}
+	for _, cName := range result.NoVATColumns {
+		if isTripCol(result, cName) {
+			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "Collect", vatType: "none", isTrip: true})
+			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "Delivery", vatType: "none", isTrip: true})
+		} else {
+			expandedCols = append(expandedCols, proformaExcelColumn{chargeName: cName, subColName: "", vatType: "none", isTrip: false})
 		}
 	}
 
@@ -3769,12 +3769,12 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	totalCols := 8 + len(expandedCols) + 1
 	totalColIndex := totalCols
 
-	startNoVatCol := 9
-	endNoVatCol := startNoVatCol + numNoVatCols - 1
-	startVat1_1Col := startNoVatCol + numNoVatCols
+	startVat1_1Col := 9
 	endVat1_1Col := startVat1_1Col + numVat1_1Cols - 1
 	startVat11Col := startVat1_1Col + numVat1_1Cols
 	endVat11Col := startVat11Col + numVat11Cols - 1
+	startNoVatCol := startVat11Col + numVat11Cols
+	endNoVatCol := startNoVatCol + numNoVatCols - 1
 
 	hasVAT1_1 := len(result.VAT11Columns) > 0
 	hasVAT11 := len(result.VATStandardColumns) > 0
@@ -3811,14 +3811,6 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 		_ = f.SetCellValue(sheet, "A4", "CARGO ACTIVITY DETAILS")
 		_ = f.SetCellStyle(sheet, "A4", "H4", superActivityStyle)
 
-		if numNoVatCols > 0 {
-			c1, _ := excelize.CoordinatesToCellName(startNoVatCol, 4)
-			c2, _ := excelize.CoordinatesToCellName(endNoVatCol, 4)
-			_ = f.MergeCell(sheet, c1, c2)
-			_ = f.SetCellValue(sheet, c1, "INVOICE (Non VAT)")
-			_ = f.SetCellStyle(sheet, c1, c2, superNoVatStyle)
-		}
-
 		if numVat1_1Cols > 0 {
 			c1, _ := excelize.CoordinatesToCellName(startVat1_1Col, 4)
 			c2, _ := excelize.CoordinatesToCellName(endVat1_1Col, 4)
@@ -3833,6 +3825,14 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			_ = f.MergeCell(sheet, c1, c2)
 			_ = f.SetCellValue(sheet, c1, "INVOICE (VAT 11%)")
 			_ = f.SetCellStyle(sheet, c1, c2, superVat11Style)
+		}
+
+		if numNoVatCols > 0 {
+			c1, _ := excelize.CoordinatesToCellName(startNoVatCol, 4)
+			c2, _ := excelize.CoordinatesToCellName(endNoVatCol, 4)
+			_ = f.MergeCell(sheet, c1, c2)
+			_ = f.SetCellValue(sheet, c1, "INVOICE (Non VAT)")
+			_ = f.SetCellStyle(sheet, c1, c2, superNoVatStyle)
 		}
 
 		totC, _ := excelize.CoordinatesToCellName(totalColIndex, 4)
@@ -3884,9 +3884,9 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 				}
 			}
 
-			renderGroupHeader(result.NoVATColumns, headerNoVatStyle)
 			renderGroupHeader(result.VAT11Columns, headerVat1_1Style)
 			renderGroupHeader(result.VATStandardColumns, headerVat11Style)
+			renderGroupHeader(result.NoVATColumns, headerNoVatStyle)
 
 			// Total column merged vertically rows 5 to 6
 			tot1, _ := excelize.CoordinatesToCellName(totalColIndex, 5)
@@ -3906,12 +3906,6 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 			}
 
 			currCol := 9
-			for _, colName := range result.NoVATColumns {
-				c, _ := excelize.CoordinatesToCellName(currCol, 5)
-				_ = f.SetCellValue(sheet, c, colName)
-				_ = f.SetCellStyle(sheet, c, c, headerNoVatStyle)
-				currCol++
-			}
 			for _, colName := range result.VAT11Columns {
 				c, _ := excelize.CoordinatesToCellName(currCol, 5)
 				_ = f.SetCellValue(sheet, c, colName)
@@ -3922,6 +3916,12 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 				c, _ := excelize.CoordinatesToCellName(currCol, 5)
 				_ = f.SetCellValue(sheet, c, colName)
 				_ = f.SetCellStyle(sheet, c, c, headerVat11Style)
+				currCol++
+			}
+			for _, colName := range result.NoVATColumns {
+				c, _ := excelize.CoordinatesToCellName(currCol, 5)
+				_ = f.SetCellValue(sheet, c, colName)
+				_ = f.SetCellStyle(sheet, c, c, headerNoVatStyle)
 				currCol++
 			}
 

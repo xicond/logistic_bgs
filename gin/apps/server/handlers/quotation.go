@@ -18,11 +18,11 @@ import (
 	"strings"
 	"time"
 
-	"logistic_bgs/pkg/middleware"
 	"logistic_bgs/apps/server/models"
+	"logistic_bgs/apps/server/services"
+	"logistic_bgs/pkg/middleware"
 	pkgRedis "logistic_bgs/pkg/redis"
 	"logistic_bgs/pkg/response"
-	"logistic_bgs/apps/server/services"
 	"logistic_bgs/pkg/validator"
 
 	"github.com/gin-gonic/gin"
@@ -278,6 +278,33 @@ func NewQuotationHandler(service services.QuotationService) *QuotationHandler {
 //
 // Params:
 //   - c: *gin.Context HTTP context.
+//
+// parseStatusQuery extracts quotation status filters from repeated or comma-separated query parameters.
+// Returns an empty slice when no non-empty statuses are provided (meaning no status filter / all statuses).
+func parseStatusQuery(c *gin.Context) []string {
+	rawValues := append(c.QueryArray("status"), c.QueryArray("status[]")...)
+	if len(rawValues) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(rawValues))
+	statuses := make([]string, 0, len(rawValues))
+	for _, raw := range rawValues {
+		for _, part := range strings.Split(raw, ",") {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				continue
+			}
+			key := strings.ToLower(trimmed)
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			statuses = append(statuses, trimmed)
+		}
+	}
+	return statuses
+}
+
 func (h *QuotationHandler) List(c *gin.Context) {
 	c.Header("X-Accel-Buffering", "no")
 	ctx := c.Request.Context()
@@ -291,7 +318,10 @@ func (h *QuotationHandler) List(c *gin.Context) {
 	search := c.Query("search")
 	shippingMethod := c.Query("shipping_method")
 	commodity := c.Query("commodity")
-	status := c.Query("status")
+	statuses := parseStatusQuery(c)
+	originName := c.Query("origin_name")
+	destinationName := c.Query("destination_name")
+	carrierCode := c.Query("carrier_code")
 	sortBy := c.DefaultQuery("sort_by", "quotation_id")
 	sortOrder := c.DefaultQuery("sort_order", "desc")
 
@@ -303,15 +333,18 @@ func (h *QuotationHandler) List(c *gin.Context) {
 	}
 
 	filter := models.QuotationFilter{
-		Search:         search,
-		ClientID:       clientID,
-		ShippingMethod: shippingMethod,
-		Commodity:      commodity,
-		Status:         status,
-		Page:           page,
-		Limit:          limit,
-		SortBy:         sortBy,
-		SortOrder:      sortOrder,
+		Search:          search,
+		ClientID:        clientID,
+		ShippingMethod:  shippingMethod,
+		Commodity:       commodity,
+		Status:          statuses,
+		OriginName:      originName,
+		DestinationName: destinationName,
+		CarrierCode:     carrierCode,
+		Page:            page,
+		Limit:           limit,
+		SortBy:          sortBy,
+		SortOrder:       sortOrder,
 	}
 
 	res, err := h.service.List(ctx, filter)

@@ -82,7 +82,10 @@ export interface QuotationFilter {
   client_id?: number
   shipping_method?: string
   commodity?: string
-  status?: string
+  status?: string | string[]
+  origin_name?: string
+  destination_name?: string
+  carrier_code?: string
   page?: number
   limit?: number
   sort_by?: string

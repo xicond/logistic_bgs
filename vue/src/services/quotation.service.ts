@@ -21,7 +21,17 @@ export const quotationService = {
     if (filter.client_id) params.append('client_id', String(filter.client_id))
     if (filter.shipping_method) params.append('shipping_method', filter.shipping_method)
     if (filter.commodity) params.append('commodity', filter.commodity)
-    if (filter.status) params.append('status', filter.status)
+    if (Array.isArray(filter.status)) {
+      const cleaned = filter.status.map((s) => s.trim()).filter(Boolean)
+      if (cleaned.length > 0) {
+        cleaned.forEach((s) => params.append('status', s))
+      }
+    } else if (filter.status) {
+      params.append('status', filter.status)
+    }
+    if (filter.origin_name) params.append('origin_name', filter.origin_name)
+    if (filter.destination_name) params.append('destination_name', filter.destination_name)
+    if (filter.carrier_code) params.append('carrier_code', filter.carrier_code)
     if (filter.sort_by) params.append('sort_by', filter.sort_by)
     if (filter.sort_order) params.append('sort_order', filter.sort_order)
 

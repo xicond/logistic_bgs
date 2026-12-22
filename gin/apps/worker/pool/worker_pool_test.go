@@ -9,6 +9,7 @@ import (
 	"logistic_bgs/apps/server/models"
 	"logistic_bgs/pkg/config"
 	"logistic_bgs/pkg/database"
+	_ "logistic_bgs/pkg/database/sqlite"
 	"logistic_bgs/pkg/tasks"
 
 	"github.com/stretchr/testify/assert"

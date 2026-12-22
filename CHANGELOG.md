@@ -2,6 +2,288 @@
 
 ## \[Done\]
 
+- Fixed HAProxy 3.5.1 config startup crash (`invalid args in converter 'word' : Empty separators list`) in [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg) by replacing `var(txn.client_ip),word(1,',')` with `req.hdr_ip(X-Forwarded-For,1)` (trusted proxy) / `src` fallback and guarding `track-sc0` with `{ var(txn.client_ip_clean) -m found }`. Validated with `haproxy -c` (exit 0).
+- Added safe HAProxy `stick-table` (`gpc0_rate(10s)`) scanner protection in [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg) that only counts HAProxy-rejected scanner/probe/no-token requests and never blocks authenticated users, `OPTIONS`, `/auth/login`, `/auth/refresh`, ping endpoints, or backend API 404s.
+- Extended HAProxy `is_scanner` and `probe_files` ACLs in [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg) with scanner extensions (`do|action|ashx|cgi|ini|conf|yml|yaml`) and prefixes (`/h5`, `/wap`, `/mt5`, `/public`, `/static`, `/admin`, `/geweb`) observed in `data/scanner.log`.
+- Hardened gateway `/tmp` tmpfs mount (`size=16m`, `mode=01777`) in [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml) and applied to `bgs_gateway_gateway` and `bgs_prod_gateway_gateway`.
+- Fixed HAProxy gateway crash (`Read-only file system [/tmp/haproxy.sock]`) on Swarm by replacing unsupported `tmpfs: [/tmp]` with Swarm-compatible `volumes: [{type: tmpfs, target: /tmp}]` in [production/docker-stack.gateway.yml](./production/docker-stack.gateway.yml) and adding `--mount-add type=tmpfs,destination=/tmp` to both `bgs_gateway_gateway` and `bgs_prod_gateway_gateway`.
+- Updated HAProxy scanner tarpit rule in [production/gateway/haproxy.cfg](./production/gateway/haproxy.cfg) to `http-request tarpit deny_status 404 if is_scanner` so blocked scanner probes return `404` instead of default `500`.
+- Added [vue/scripts/deploy-expect.sh](./vue/scripts/deploy-expect.sh) for deploying Vue builds via Jump Server SFTP (`expect`, default `akbar.herlambang@10.228.2.26:2222`) with configurable `PREFIX_JUMP` (`/DEFAULT/04-BGS/id-siji-bgs/mnt/webgate/{dev,prod}`).
+- Added `--skip-health` flag (`SKIP_HEALTH=true`) to [production/release.sh](./production/release.sh) to allow skipping the post-deploy `curl /api/ping` health check when `PING_HOST` is not directly reachable from the deployer machine.
+- Styled `el-select` status filter tags and dropdown options in [vue/src/components/QuotationManagement.vue](./vue/src/components/QuotationManagement.vue) with colored `<el-tag>` matching the table `Status` column (`getStatusTagType`).
+- Mapped 21 nested quotations, Service Agreements, Change Orders, LOI, and BOQ from `/Users/xicond/Downloads/Quoatation` (`#228–#248`) into separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - [228_802_ANTAM_REVII.xlsx](./data/quotations_batch/228_802_ANTAM_REVII.xlsx) (`802/COM-DOM/I-XII2026/ANTAM-REVII` — PT Aneka Tambang Tbk, 82 routes)
+  - [229_346_PEGADAIAN_REV2.xlsx](./data/quotations_batch/229_346_PEGADAIAN_REV2.xlsx) (`346/COM-DOM/X2024/PEGADAIAN – REV II` — PT Pegadaian, 41 routes)
+  - [230_655_PELSART_REV1.xlsx](./data/quotations_batch/230_655_PELSART_REV1.xlsx) (`655/COM-DOM/I2026/PTK-REV I` — PT Pelsart Tambang Kencana, 4 routes)
+  - [231_7917-1_PELSART_AMD1.xlsx](./data/quotations_batch/231_7917-1_PELSART_AMD1.xlsx) (`7917-1/CRG-PTK/VII/26` — PT Pelsart Tambang Kencana Amd 1, 5 routes)
+  - [232_543_VERONIQUE_SUB_JFK.xlsx](./data/quotations_batch/232_543_VERONIQUE_SUB_JFK.xlsx) (`543/COM-EX/VII2025/VERONIQUE` — PT VERONIQUE INDONESIA, 2 routes)
+  - [233_568_HARTADINATA_BSI.xlsx](./data/quotations_batch/233_568_HARTADINATA_BSI.xlsx) (`568/COM-DOM/VIII2025/HA` — PT Hartadinata Abadi Tbk, 1 route)
+  - [234_980_HARTADINATA_BSI.xlsx](./data/quotations_batch/234_980_HARTADINATA_BSI.xlsx) (`980/COM-DOM/X2026/HA` — PT Hartadinata Abadi Tbk, 2 routes)
+  - [235_648_AMNT_SILVER_TRUCKING.xlsx](./data/quotations_batch/235_648_AMNT_SILVER_TRUCKING.xlsx) (`648/COM-DOM/XII2025/AMNT` — PT Amman Mineral Nusa Tenggara, 2 routes)
+  - [236_871_AMNT_CO05_GOLD_DOM.xlsx](./data/quotations_batch/236_871_AMNT_CO05_GOLD_DOM.xlsx) (`871/COM-DOM/VII2026/AMNT` — PT Amman Mineral Nusa Tenggara CO#05, 1 route)
+  - [237_691_AURORA_SUB_HKG.xlsx](./data/quotations_batch/237_691_AURORA_SUB_HKG.xlsx) (`691/COM-EX/II2026/APM` — Aurora Precious Metal, 1 route)
+  - [238_786.1_AURORA_DJ_HKG.xlsx](./data/quotations_batch/238_786.1_AURORA_DJ_HKG.xlsx) (`786.1/COM-EX/XI2026/ARR` — Aurora Precious Metal, 2 routes)
+  - [239_795_IGG_REV3.xlsx](./data/quotations_batch/239_795_IGG_REV3.xlsx) (`795/COM-EX/X2026/IGG-REV III` — PT Indo Global Gold, 3 routes)
+  - [240_821_IPI_DXB.xlsx](./data/quotations_batch/240_821_IPI_DXB.xlsx) (`821/COM-EX/VI2026/IPI` — PT Indo Prosperity International, 2 routes)
+  - [241_767_KINESIS_BTH_CGK.xlsx](./data/quotations_batch/241_767_KINESIS_BTH_CGK.xlsx) (`767/COM-DOM/IV2026/KINESIS` — KINESIS, 1 route)
+  - [242_991_KINESIS_BTH_SIN.xlsx](./data/quotations_batch/242_991_KINESIS_BTH_SIN.xlsx) (`991/COM-DOM/X2026/KINESIS` — KINESIS, 2 routes)
+  - [243_784_TREASURY_ILP.xlsx](./data/quotations_batch/243_784_TREASURY_ILP.xlsx) (`784/COM-DOM/V2026/TREASURY` — PT Indo Logam Pratama, 14 routes)
+  - [244_882_JIN_HUANG_SILVER.xlsx](./data/quotations_batch/244_882_JIN_HUANG_SILVER.xlsx) (`882/COM-EX/VII2026/JH` — Jin Huang, 4 routes)
+  - [245_7426_JINSUNG_SA.xlsx](./data/quotations_batch/245_7426_JINSUNG_SA.xlsx) (`7426/CRG-JinSung/IX/24` — Jin Sung International Pte. Ltd., 3 routes)
+  - [246_7883_PETS_PANI_SA.xlsx](./data/quotations_batch/246_7883_PETS_PANI_SA.xlsx) (`7883/CRG-PETS/III/26` — PT Puncak Emas Tani Sejahtera, combined with LOI/PETS/014, 4 routes)
+  - [247_SM2400171_FREEPORT_CO.xlsx](./data/quotations_batch/247_SM2400171_FREEPORT_CO.xlsx) (`SM2400171-001 (CO#01-03)` — PT Freeport Indonesia, combined CO#01–03, 9 routes)
+  - [248_025_EAI_ANTAM_BOQ.xlsx](./data/quotations_batch/248_025_EAI_ANTAM_BOQ.xlsx) (`025/EAI/PROC-TU.308/2026.07` — PT Emas Antam Indonesia, 6 routes)
+- Updated `Base Charge` `Charge Matrix` from `per_trip` to `per_shipment` in [Quotation_Mogems_Putri_International_849.xlsx](./data/Quotation_Mogems_Putri_International_849.xlsx) to match Mogems Proforma single `BASE CHARGE` column.
+- Documented regional `Origin` / `Destination` aliases (`Jabodetabek`, `Jadetabek`, `Jabotabek`) in [GUIDE.md](./GUIDE.md) and in the exported Excel `Instructions` sheet ([gin/apps/server/services/quotation_excel.go](./gin/apps/server/services/quotation_excel.go)).
+- Excluded unchecked selectable activity rows from `SubTotal`, `VAT 1.1%`, `VAT 11%`, `Total`, per-column footer totals, and IDR dual footer in [vue/src/components/ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue), styling excluded rows with full-row strikethrough and dimmed opacity.
+- Mapped quotation images from `Qoutation` sheet of [2026 - Agincourt Resources (Domestic).xlsx](./data/All%20Proforma%20Sample/2026%20-%20Agincourt%20Resources%20(Domestic).xlsx) (`Handling and Transport of Dore and Bullion - AMD - A` & `Temporary Service Order No. 4712/T-CRG-AR/III/14`) to Excel template:
+  - [227_4712_AGINCOURT_DOMESTIC.xlsx](./data/quotations_batch/227_4712_AGINCOURT_DOMESTIC.xlsx) (`4712/T-CRG-AR/III/14 (AMD-A)` — PT. Agincourt Resources, 6 routes, 16 rows)
+- Added `visibilitychange` (when tab becomes visible) and `online` event listeners in [vue/src/pwa.ts](./vue/src/pwa.ts) to trigger immediate `registration.update()` checks.
+- Restored bi-directional `Jabodetabek` regional alias matching and added `Jadetabek` and `Jabotabek` in PostgreSQL `is_city_match` stored function ([gin/apps/server/database/migration.go](./gin/apps/server/database/migration.go)) and updated matching tests.
+- Mapped 8 expired quotation & Service Agreement rate files from `/Users/xicond/Downloads/00. quote` (`#219–#226`, plus `447` & `449` AMNT already in `#201` & `#203`) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - [219_0379_PAMAPERSADA.xlsx](./data/quotations_batch/219_0379_PAMAPERSADA.xlsx) (`0379rev.1/IAY/PMPN-SL(19Loc)/VI/2026` — PT Pamapersada Nusantara, 12 routes)
+  - [220_0409_TSC_JKT_CILEGON.xlsx](./data/quotations_batch/220_0409_TSC_JKT_CILEGON.xlsx) (`0409rev.1/IAY/TSC-SL(JKT-CILEGON)/VI/2026` — PT Tirta Samudera Caraka, 1 route)
+  - [221_0231_BAHARI_LAJU.xlsx](./data/quotations_batch/221_0231_BAHARI_LAJU.xlsx) (`0231/IAY/BLA-SL/IV/2026` — PT Bahari Laju Anugerah, 1 route)
+  - [222_119_PPC_BERKAT.xlsx](./data/quotations_batch/222_119_PPC_BERKAT.xlsx) (`119/COM-IM/V2024/PPC` — PT PPC Berkat Indonesia, 1 route)
+  - [223_461_MSM_CRUCIBLE.xlsx](./data/quotations_batch/223_461_MSM_CRUCIBLE.xlsx) (`461/COM-DOM/IV2025/MSM` — PT Meares Soputan Mining, 3 routes)
+  - [224_7533_AMNT_SA.xlsx](./data/quotations_batch/224_7533_AMNT_SA.xlsx) (`7533/CRG-AMNT/I/25` — PT Amman Mineral Nusa Tenggara, 20 routes)
+  - [225_6622_AGINCOURT_SA.xlsx](./data/quotations_batch/225_6622_AGINCOURT_SA.xlsx) (`6622/INTL-CRG-AR/VI/22` — PT Agincourt Resources, 3 routes)
+  - [226_6833_MSM_TTN_SA.xlsx](./data/quotations_batch/226_6833_MSM_TTN_SA.xlsx) (`6833/INTL-CRG-BSI/III/23` — PT Meares Soputan Mining & PT Tambang Todano Nusajaya, 6 routes)
+- Mapped 14 non-expired quotation & contract/LOA rate files from `/Users/xicond/Downloads/00. quote` (`#205–#218`, skipping expired quotations/SAs, Proforma Billing `.xlsx`, Official Service Receipt `DomJan.012026.PDF`, empty `Rate` sheet `10. 2026 - Sulawesi Terang Marinusa Final.xlsx`, and legal-only amendments/contracts without rate tables) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - [205_759_SCC_REV01.xlsx](./data/quotations_batch/205_759_SCC_REV01.xlsx) (`759/COM-DOM/IV2026/SCC. Rev01` — PT SULAWESI CAHAYA CEMERLANG, 17 routes)
+  - [206_843_CBDS_REV01.xlsx](./data/quotations_batch/206_843_CBDS_REV01.xlsx) (`843/COM-DOM/VI2026/CBDS.Rev01` — PT CAKRA BESTARI DINAMIKA SWADAYA, 16 routes)
+  - [207_848_MOGEMS_REV01.xlsx](./data/quotations_batch/207_848_MOGEMS_REV01.xlsx) (`848/COM-DOM/VI2026/MRA.Rev01` — PT MOGEMS PUTRI INTERNATIONAL, 17 routes)
+  - [208_857_CPM_REV01.xlsx](./data/quotations_batch/208_857_CPM_REV01.xlsx) (`857/COM-DOM/VI2026/CPM-REV I` — PT Citra Palu Minerals, 4 routes)
+  - [209_878_LUVITASINDO.xlsx](./data/quotations_batch/209_878_LUVITASINDO.xlsx) (`878/COM-DOM/VII2026/LUVITASINDO` — PT LUVITASINDO, 1 route)
+  - [210_883_MSM_REV01.xlsx](./data/quotations_batch/210_883_MSM_REV01.xlsx) (`883/COM-DOM/VII2026/MSM – REV I` — PT Meares Soputan Mining, 3 routes)
+  - [211_927_MTJ_BDO_DPS.xlsx](./data/quotations_batch/211_927_MTJ_BDO_DPS.xlsx) (`927/COM-DOM/VIII2026/MTJ` — MT Jewellery, 1 route)
+  - [212_972_SMM_JKT_VAULT.xlsx](./data/quotations_batch/212_972_SMM_JKT_VAULT.xlsx) (`972/COM-DOM/X2026/SMM` — PT Swarnim Murni Mulia, 1 route)
+  - [213_973_MOGEMS_BALI_CILACAP.xlsx](./data/quotations_batch/213_973_MOGEMS_BALI_CILACAP.xlsx) (`973/COM-DOM/X2026/MRA` — PT MOGEMS PUTRI INTERNATIONAL, 1 route)
+  - [214_985_BNI_JKT_METRO.xlsx](./data/quotations_batch/214_985_BNI_JKT_METRO.xlsx) (`985/COM-DOM/X2026/BNI` — PT. Bank Negara Indonesia (Persero) Tbk, 2 routes)
+  - [215_769_BNP_DELIVERY_VAULT.xlsx](./data/quotations_batch/215_769_BNP_DELIVERY_VAULT.xlsx) (`769/COM-DOM/IV/BNP` — PT Bitmax Nusantara Pratama, 1 route)
+  - [216_015_BSI_3RD_AMD.xlsx](./data/quotations_batch/216_015_BSI_3RD_AMD.xlsx) (`015/BSI-SITE/SRVC/III/2022 (3rd Amd)` — PT Bumi Suksesindo, 4 routes)
+  - [217_7659_SAMPOERNA_GOLD.xlsx](./data/quotations_batch/217_7659_SAMPOERNA_GOLD.xlsx) (`7659/CRG-SGI/IV/26` — PT SAMPOERNA GOLD INDONESIA, 1 route)
+  - [218_26CRS0141_UOB_LOA_CARGO.xlsx](./data/quotations_batch/218_26CRS0141_UOB_LOA_CARGO.xlsx) (`26/CRS/0141` — PT Bank UOB Indonesia, 1,666 cargo delivery routes)
+- Updated quotation `status` filter to support array/multi-select (`[]string` in `gin/apps/server`, empty = all statuses without filtering) with default `['Issued', 'Accepted']` in `vue/src/components/QuotationManagement.vue`.
+- Mapped 8 PT Amman Mineral Nusa Tenggara (AMNT) quotation PDFs (`#197–#204`) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - [197_959_AMNT_VAULTING.xlsx](./data/quotations_batch/197_959_AMNT_VAULTING.xlsx) (`959/COM-INT/IX2026/AMNT` — Vaulting & Storage in Dubai, Zurich, and Hong Kong)
+  - [198_646-02_AMNT_SILVER_AIR_INTL.xlsx](./data/quotations_batch/198_646-02_AMNT_SILVER_AIR_INTL.xlsx) (`646-02/COM-EX/XII2025/AMNT` — Silver Air International & Interline, 25 routes)
+  - [199_264_AMNT_GOLD_EXPORT.xlsx](./data/quotations_batch/199_264_AMNT_GOLD_EXPORT.xlsx) (`264/COM-EX/VIII2024/AMNT` — Gold Export from Jakarta, 7 routes)
+  - [200_279_AMNT_GOLD_DOMESTIC.xlsx](./data/quotations_batch/200_279_AMNT_GOLD_DOMESTIC.xlsx) (`279/COM-DOM/VIII2024/AMNT` — Gold Domestic, 11 routes)
+  - [201_447_AMNT_AIR_INTL.xlsx](./data/quotations_batch/201_447_AMNT_AIR_INTL.xlsx) (`447/COM-EX/III2025/AMNT` — Silver Air International from Jakarta, 9 routes)
+  - [202_448_AMNT_VESSEL_DOM_INTL.xlsx](./data/quotations_batch/202_448_AMNT_VESSEL_DOM_INTL.xlsx) (`448/COM-EX/III2025/AMNT` — Silver Vessel Domestic & International, 23 routes)
+  - [203_449_AMNT_AIR_DOMESTIC.xlsx](./data/quotations_batch/203_449_AMNT_AIR_DOMESTIC.xlsx) (`449/COM-DOM/III2025/AMNT` — Silver Air Domestic Benete - Surabaya)
+  - [204_526_AMNT_BDO_BENETE.xlsx](./data/quotations_batch/204_526_AMNT_BDO_BENETE.xlsx) (`526/COM-DOM/VI2025/AMNT` — Gold Air Domestic Bandung - Benete)
+- Mapped Batch 10 (final 16 unique quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#181–#196`, completing all 219 top-level PDFs; skipping `106812300069 POD import UBS glory 10-03-2025.pdf` [POD/HAWB], `407` [already `#42`], `659` [already `#159`], `SIN-BDO-290925-01-01` [already `#170`], `456 SUB-NRT` duplicate, and `404` duplicate) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - [181_456_BAGONG_SUB_NRT.xlsx](./data/quotations_batch/181_456_BAGONG_SUB_NRT.xlsx) (`456/COM-EX/III2025/BSA` — PT. BAGONG SEJAHTERA ABADI)
+  - [182_240_SMM_CGK_BKK.xlsx](./data/quotations_batch/182_240_SMM_CGK_BKK.xlsx) (`240/COM-EX/VII2024/SMM` — PT Swarnim Murni Mulia)
+  - [183_599_1_KUM_BKK_BDO.xlsx](./data/quotations_batch/183_599_1_KUM_BKK_BDO.xlsx) (`599-1/COM-IM/XI2025/KUPM` — PT Karya Utama Putra Mandiri (YT Gold))
+  - [184_371_FASHION_CGK_AMS.xlsx](./data/quotations_batch/184_371_FASHION_CGK_AMS.xlsx) (`371/COM-EX/2024/FASHION – REV II` — PT PASSION INDONESIA TRADING COMPANY)
+  - [185_244_KEB_HANA_ICN_CGK.xlsx](./data/quotations_batch/185_244_KEB_HANA_ICN_CGK.xlsx) (`244/COM-IM/VII2024/KEB` — PT Bank KEB Hana Indonesia)
+  - [186_578_CMK_HKG_CGK_REVI.xlsx](./data/quotations_batch/186_578_CMK_HKG_CGK_REVI.xlsx) (`578/COM-IM/IX2025/CMK-REV I` — CENTRAL MEGA KENCANA)
+  - [187_622_CPM_SILVER_BKK.xlsx](./data/quotations_batch/187_622_CPM_SILVER_BKK.xlsx) (`622/COM-EX/XI2025/CPM` — PT Citra Palu Minerals)
+  - [188_446_LOTUS_BDO_AMM.xlsx](./data/quotations_batch/188_446_LOTUS_BDO_AMM.xlsx) (`446/COM-EX/III2025/LOTUS` — PT Lotus Lingga Pratama)
+  - [189_604_BSA_SUB_HKG.xlsx](./data/quotations_batch/189_604_BSA_SUB_HKG.xlsx) (`604/COM-EX/X2025/BSA` — PT Bagong Sejahtera Abadi)
+  - [190_SM2400171_001_003_PTFI.xlsx](./data/quotations_batch/190_SM2400171_001_003_PTFI.xlsx) (`SM2400171-001-003` — PT FREEPORT INDONESIA)
+  - [191_539_CVPM_SUB_NRT_KIX.xlsx](./data/quotations_batch/191_539_CVPM_SUB_NRT_KIX.xlsx) (`539/COM-EX/VII2025/CVPM` — CV PESONA MUTIARA)
+  - [192_621_CPM_GOLD_BKK.xlsx](./data/quotations_batch/192_621_CPM_GOLD_BKK.xlsx) (`621/COM-EX/XI2025/CPM` — PT Citra Palu Minerals)
+  - [193_PTFI_SILVER_ARGOR_20250813.xlsx](./data/quotations_batch/193_PTFI_SILVER_ARGOR_20250813.xlsx) (`PTFI-SWIFTRIDER-ARGOR-20250813` — PT Freeport Indonesia)
+  - [194_SIN_BDO_170221_LOTUS.xlsx](./data/quotations_batch/194_SIN_BDO_170221_LOTUS.xlsx) (`SIN-BDO-170221-01` — PT Lotus Lingga)
+  - [195_1236_BOLLORE_CGK_DIOR.xlsx](./data/quotations_batch/195_1236_BOLLORE_CGK_DIOR.xlsx) (`1236/SS/BLI-SL/XII/2022` — PT Bollore Logistics Indonesia)
+  - [196_430_YTGOLD_SIN_BDO.xlsx](./data/quotations_batch/196_430_YTGOLD_SIN_BDO.xlsx) (`430/COM-EX/II2025/YTGold` — YT Gold)
+- Mapped Batch 9 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#161–#180`, splitting `jasa kirim brinks_250825_095756.pdf` into `553` & `559`, skipping `FMR-AGX-010` [email thread], `532` unsigned duplicate, `723 Adjusted Rate` & `701 REV II` duplicates, `404 NRT-HKG` duplicate, and already-mapped `594.1`, `341`, `701 REV III`, `613`, `543&700`, `531`, `673`, `696`, `695`, `748/747`, `453`) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - [161_349_LOTUS_BDO_NRT_REVI.xlsx](./data/quotations_batch/161_349_LOTUS_BDO_NRT_REVI.xlsx) (`349/COM-EX/X2024/LOTUS – REV I` — PT Lotus)
+  - [162_542_CATZUKO_ICN_CGK.xlsx](./data/quotations_batch/162_542_CATZUKO_ICN_CGK.xlsx) (`542/COM-IM/VII2025/CATZUKO` — CATZUKO Pte. Ltd.)
+  - [163_737_LOTUS_BDO_SGN.xlsx](./data/quotations_batch/163_737_LOTUS_BDO_SGN.xlsx) (`737/COM-EX/IV2026/LOTUS` — PT LOTUS LINGGA PRATAMA)
+  - [164_744_WKI_PEK_CGK.xlsx](./data/quotations_batch/164_744_WKI_PEK_CGK.xlsx) (`744/COM-IM/IV2026/WKI` — PT Wahyu Kartumasindo International)
+  - [165_575_KINESIS_BTH_SIN.xlsx](./data/quotations_batch/165_575_KINESIS_BTH_SIN.xlsx) (`575/COM-EX/IX2025/KINESIS` — KINESIS)
+  - [166_553_ANTAM_JKT_SDA.xlsx](./data/quotations_batch/166_553_ANTAM_JKT_SDA.xlsx) (`553/COM-DOM/VI2025/ANTAM` — PT ANEKA TAMBANG)
+  - [167_559_ANTAM_JKT_PNK_KOE_KTG.xlsx](./data/quotations_batch/167_559_ANTAM_JKT_PNK_KOE_KTG.xlsx) (`559/COM-DOM/VIII2025/ANTAM` — PT ANEKA TAMBANG)
+  - [168_566_SWARNIM_CGK_ATQ.xlsx](./data/quotations_batch/168_566_SWARNIM_CGK_ATQ.xlsx) (`566/COM-EX/IX2025/SMM` — PT Swarnim Murni Mulia)
+  - [169_611_UBS_SUB_DXB.xlsx](./data/quotations_batch/169_611_UBS_SUB_DXB.xlsx) (`611/COM-EX/XI2025/UBS` — PT Untung Bersama Sejahtera)
+  - [170_SIN_BDO_290925_LOTUS.xlsx](./data/quotations_batch/170_SIN_BDO_290925_LOTUS.xlsx) (`SIN-BDO-290925-01-01` — PT Lotus Lingga)
+  - [171_746_LMN_SIN_SUB.xlsx](./data/quotations_batch/171_746_LMN_SIN_SUB.xlsx) (`746/COM-IM/IV2026/LMN` — PT LOGAM MURNI NUSANTARA)
+  - [172_724_KINGHALIM_SUB_DXB_MIA.xlsx](./data/quotations_batch/172_724_KINGHALIM_SUB_DXB_MIA.xlsx) (`724/COM-EX/III2026/KINGHALIM` — KING HALIM)
+  - [173_532_PTFMI_DOM_EX_SILVER.xlsx](./data/quotations_batch/173_532_PTFMI_DOM_EX_SILVER.xlsx) (`532/COM-DOM&EX/VII2025/PTFMI` — PT Freeport Mining Indonesia)
+  - [174_606_JTU_SIN_CGK.xlsx](./data/quotations_batch/174_606_JTU_SIN_CGK.xlsx) (`606/COM-IM/X2025/JTU` — PT Jardin Traco Utama)
+  - [175_333_537_UBS_BACKDATE.xlsx](./data/quotations_batch/175_333_537_UBS_BACKDATE.xlsx) (`333 &537/502/COM-EX/BACKDATE/UBS` — PT UNTUNG BERSAMA SEJAHTERA)
+  - [176_708_KUM_BDO_HKG.xlsx](./data/quotations_batch/176_708_KUM_BDO_HKG.xlsx) (`708/COM-EX/III2026/KUM` — PT Karya Utamaputra Mandiri)
+  - [177_591_APM_GOLD_CGK_SUB_BDO_HKG.xlsx](./data/quotations_batch/177_591_APM_GOLD_CGK_SUB_BDO_HKG.xlsx) (`591/COM-EX/X2025/APM` — Aurora Precious Metal)
+  - [178_489_AGINCOURT_DOM_EXIM.xlsx](./data/quotations_batch/178_489_AGINCOURT_DOM_EXIM.xlsx) (`489/COM-DOM-EXIM/VII2025/AR` — PT Agincourt Resources)
+  - [179_584_SWARNIM_CGK_JABODETABEK.xlsx](./data/quotations_batch/179_584_SWARNIM_CGK_JABODETABEK.xlsx) (`584/COM-IM/IX2025/SMM` — PT Swarnim Murni Mulia)
+  - [180_404_BAGONG_NRT_HKG.xlsx](./data/quotations_batch/180_404_BAGONG_NRT_HKG.xlsx) (`404/COM-EX/I2025/BSA` — PT Bagong Sejahtera Abadi)
+- Mapped Batch 8 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#141–#160`, skipping `Invoice & Packing list rev.pdf` [not a quotation], `QUOTATION 563 - AMNT...pdf` [superseded by signed `(4)` copy], `Quotation 599 - KUM BKK-BDO GOLD.pdf` [duplicate of `#109`], and `740/COM-EX/V2026/ARR` [already mapped]) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - [141_202_LOTUS_CGK_BDO_Gold.xlsx](./data/quotations_batch/141_202_LOTUS_CGK_BDO_Gold.xlsx) (`202/COM/DOM/V2024/LLP` — PT Lotus Lingga Pratama)
+  - [142_StoneX_SUB_ZRH_Gold.xlsx](./data/quotations_batch/142_StoneX_SUB_ZRH_Gold.xlsx) (`16/FEB/2024/STONEX-SUB-ZRH` — StoneX)
+  - [143_193_YLG_CGK_SUB_HKG.xlsx](./data/quotations_batch/143_193_YLG_CGK_SUB_HKG.xlsx) (`193/COM-EX/IV2024/YLG` — YLG Bullion Singapore Pte Ltd)
+  - [144_144_UBS_SUB_YYZ.xlsx](./data/quotations_batch/144_144_UBS_SUB_YYZ.xlsx) (`144/COM-EX/II2024/UBS` — PT Untung Bersama Sejahtera)
+  - [145_863_EMA_CGK_HKG.xlsx](./data/quotations_batch/145_863_EMA_CGK_HKG.xlsx) (`863/COM-EX/XI2026/EMA-REV I` — PT EMAS MURNI ASLI)
+  - [146_1003_UBSGOLD_SUB_SDQ.xlsx](./data/quotations_batch/146_1003_UBSGOLD_SUB_SDQ.xlsx) (`1003/COM-EX/XI2026/UBSGOLD.Rev02` — PT UNTUNG BERSAMA SEJAHTERA)
+  - [147_688_JH_CGK_KUL.xlsx](./data/quotations_batch/147_688_JH_CGK_KUL.xlsx) (`688/COM-EX/II2026/JH` — Jin Huang Bullion Pte Ltd)
+  - [148_723_LOTUS_EXPORT.xlsx](./data/quotations_batch/148_723_LOTUS_EXPORT.xlsx) (`723/COM-EX/III2026/LOTUS` — PT LOTUS LINGGA PRATAMA)
+  - [149_519_LOTUS_CGK_BDO.xlsx](./data/quotations_batch/149_519_LOTUS_CGK_BDO.xlsx) (`519/COM-DOM/VI2025/LOTUS` — PT Lotus Lingga Pratama)
+  - [150_401_BGS_KOREA_SUB_ICN.xlsx](./data/quotations_batch/150_401_BGS_KOREA_SUB_ICN.xlsx) (`401/COM-EX/I2025/BGS KOREA` — BGS KOREA)
+  - [151_538_SJU_HKG_SUB.xlsx](./data/quotations_batch/151_538_SJU_HKG_SUB.xlsx) (`538/COM-IM/VII2025/SJU` — PT SIMBA JAYA UTAMA)
+  - [152_739_BAGONG_SUB_NRT.xlsx](./data/quotations_batch/152_739_BAGONG_SUB_NRT.xlsx) (`739/COM-EX/IV2026/BAGONG.Rev01` — PT BAGONG SEJAHTERA ABADI)
+  - [153_594_SJU_HKG_SUB_REVI.xlsx](./data/quotations_batch/153_594_SJU_HKG_SUB_REVI.xlsx) (`594/COM-IM/X2025/SJU-REV I` — PT SIMBA JAYA UTAMA)
+  - [154_591_APM_CGK_SUB_BDO_HKG.xlsx](./data/quotations_batch/154_591_APM_CGK_SUB_BDO_HKG.xlsx) (`591/COM-EX/X2025/APM` — Aurora Precious Metal)
+  - [155_712_JTU_CGK_SIN.xlsx](./data/quotations_batch/155_712_JTU_CGK_SIN.xlsx) (`712/COM-EX/III2026/JTU` — PT Jardin Traco Utama)
+  - [156_633_JH_CGK_BDO_BKK_HKG_DXB.xlsx](./data/quotations_batch/156_633_JH_CGK_BDO_BKK_HKG_DXB.xlsx) (`633/COM-EX/XI2025/JH` — Jin Huang Bullion Pte Ltd)
+  - [157_587_UBS_SUB_DXB_TIB.xlsx](./data/quotations_batch/157_587_UBS_SUB_DXB_TIB.xlsx) (`587/COM-TIB/IX2025/UBS` — PT Untung Bersama Sejahtera)
+  - [158_556_JTU_HKG_CGK_REVI.xlsx](./data/quotations_batch/158_556_JTU_HKG_CGK_REVI.xlsx) (`556/COM-IM/VIII2025/JTU-REV I` — PT Jardin Traco Utama)
+  - [159_659_UBS_SUB_VCE_TIB.xlsx](./data/quotations_batch/159_659_UBS_SUB_VCE_TIB.xlsx) (`659/COM-EX(TIB/TEB)/XII2025/UBS` — PT Untung Bersama Sejahtera)
+  - [160_563_AMNT_LOP_ZRH.xlsx](./data/quotations_batch/160_563_AMNT_LOP_ZRH.xlsx) (`563/COM-EX/VIII2025/AMNT` — PT AMMAN Mineral Nusa Tenggara, Tbk)
+- Mapped Batch 7 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#121–#140`, skipping `Quotation KING HALIM - DXB DTD DTA.pdf` duplicate of `557`, `Quotation Jordan_0001 (1).pdf` duplicate of `416`, and `Quote 248` original superseded by `Quote 248 REV I`) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - `121_140_CIMB_TNJ_SIN.xlsx` (`140/COM-EX/II2024/CIMB`)
+  - `122_286_LOTUS_BDO_KUL.xlsx` (`286/COM-EX/VIII2024/LOTUS`)
+  - `123_206_RIM_PKU_ATQ.xlsx` (`206/COM-EX/V2024/RIM`)
+  - `124_387_SIMBA_SUB_BKK.xlsx` (`387/COM-EX/XII2024/SJU`)
+  - `125_119_PPC_SIN_CGK_JAN2024_REVI.xlsx` (`119/COM-IM/I2024/PPC`)
+  - `126_708_KUM_BDO_HKG_DTA.xlsx` (`708/COM-EX/III2026/KUM`)
+  - `127_136_MSM_SUB_BDO_BKK.xlsx` (`136/COM-EX/II2024/MSM`)
+  - `128_326_JASUINDO_ICN_SUB_REVII.xlsx` (`326/COM-IM/IX2024/Jasuindo – REV II`)
+  - `129_792_LOTUS_BDO_YYZ.xlsx` (`792/COM-EX/V2026/LOTUS`)
+  - `130_802_KUM_BKK_BDO.xlsx` (`802/COM-IM/V2026/KUM`)
+  - `131_572_KINGHALIM_SUB_JFK.xlsx` (`572/COM-EX/VIII2025/KH`)
+  - `132_335_BSA_SUB_HKG_REVI.xlsx` (`335/COM-EX/X2024/BSA – REV I`)
+  - `133_187_STONEX_SUB_ZRH_REVI.xlsx` (`187/COM-EX/IV2024/StoneX`)
+  - `134_797_LOTUS_BDO_NRT_REV01.xlsx` (`797/COM-EX/V2026/LOTUS. Rev01`)
+  - `135_137_SGI_CGK_DXB.xlsx` (`137/COM-EX/II2024/SGI`)
+  - `136_191_STONEX_CGK_ZRH.xlsx` (`191/COM-EX/IV2024/StoneX`)
+  - `137_093_GIMT_CGK_HYD_MAA.xlsx` (`093/COM-EX/XII2023/GIMT`)
+  - `138_903_UBSGOLD_SUB_HKG_REV02.xlsx` (`903/COM-EX/VIII2026/UBS.Rev02`)
+  - `139_163_BSA_SUB_NRT.xlsx` (`163/COM-EXIM/III2024/BSA`)
+  - `140_248_JINSUNG_CGK_BKK_REVI.xlsx` (`248/COM-EX/VI2024/Jin Sung – Rev I`)
+- Mapped Batch 6 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#101–#120`, skipping `749` duplicate of `#85` and `Quotation MJKT - DXB_0001 (1).pdf` duplicate of `Quotation KH JKT - DXB_0001 (1).pdf`) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - `101_099_JTP_PEK_SUB.xlsx` (`099/COM-IM/XII2023/JTP`)
+  - `102_601_LLP_HKG_BDO.xlsx` (`601/COM-IM/X2025/LLP`)
+  - `103_557_KINGHALIM_MOJOKERTO_DXB.xlsx` (`557/COM-EX/VIII2025/KH`)
+  - `104_864_HARTADINATA_BDO_HKG_DDB.xlsx` (`864/COM-EX/VII2026/HRTA`)
+  - `105_145_UBS_SUB_YYZ.xlsx` (`145/COM-EX/II2024/UBS`)
+  - `106_072_AGINCOURT_CGK_BDO_SUB.xlsx` (`072/COM/DOM/XI2023/PTAR`)
+  - `107_764_KUM_BDO_HKG_REV01.xlsx` (`764/COM-EX/IV2026/KUM.Rev01`)
+  - `108_189_STONEX_CGK_MEL.xlsx` (`189/COM-EX/IV2024/StoneX`)
+  - `109_599_KUM_BKK_BDO.xlsx` (`599/COM-IM/X2025/KUPM`)
+  - `110_062_KEBHANA_ICN_CGK.xlsx` (`062/COM-IM/X2023/KEB`)
+  - `111_164_GD_CGK_MUC.xlsx` (`164/COM-EX/III2024/G&D`)
+  - `112_751_CMK_CGK_HKG_DDB.xlsx` (`751/COM-EX/IV2026/CMK`)
+  - `113_807_LOTUS_BDO_HKG_REV02.xlsx` (`807/COM-EX/VII2026/LOTUS. Rev02`)
+  - `114_793_LOTUS_BDO_MEX.xlsx` (`793/COM-EX/V2026/LOTUS`)
+  - `115_788_UBSGOLD_SUB_SIN_REV02.xlsx` (`788/COM-EX/V2026/UBSGOLD.Rev02`)
+  - `116_799_LOTUS_BDO_SUB_LAX.xlsx` (`799/COM-EX/V2026/LOTUS`)
+  - `117_770_KINGHALIM_SIN_SUB.xlsx` (`770/COM-IM/IV2026/KINGHALIM`)
+  - `118_119_PPC_SIN_CGK_REVI.xlsx` (`119/COM-IM/V2024/PPC`)
+  - `119_416_KINGHALIM_MOJOKERTO_AMM.xlsx` (`416/COM-EX/I2025/KH`)
+  - `120_656_BSI_CGK_BKK.xlsx` (`656/COM-EX/XII2025/BSI`)
+- Mapped Batch 5 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#81–#100`, skipping `333 (1) (1)` duplicate) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - `81_333_UBS_SUB_AMM.xlsx` (`333/COM-EX/X2024/UBS – REV II`), `82_299_1_BOLLORE_CGK_CDG.xlsx` (`299.1/COM-EX-IM/IX2024/BOLLORE`), `83_249_JINSUNG_CGK_TPE.xlsx` (`249/COM-EX/VI2024/Jin Sung`), `84_807_LOTUS_BDO_HKG.xlsx` (`807/COM-EX/V2026/LLP`), `85_749_BABA_SUB_DARTMOUTH.xlsx` (`749/COM-EX/IV2026/BPM`), `86_315_CITIBANK_DOM.xlsx` (`315/COM-DOM/IX2024/CITI`), `87_228_KUM_BDO_JFK.xlsx` (`228/COM-EX/VI2024/KUM`), `88_969_CEVA_GVA_CDG_REV01.xlsx` (`969/COM-EX/IX2026/CEVA.Rev01`), `89_796_UBS_SUB_SYD_REV01.xlsx` (`796/COM-EX/V2026/UBSGOLD.Rev01`), `90_YLG_18SEP2024_SIN_HKG.xlsx` (`YLG-20240918`), `91_165_GD_MUC_CGK.xlsx` (`165/COM-IM/V2024/G&D`), `92_276_HARTADINATA_BDO_HKG_TIB.xlsx` (`276/COM-EX/VIII2024/HA`), `93_313_YTGOLD_BDO_MXP.xlsx` (`313/COM-IM/IX2024/YTGold – REV I`), `94_190_STONEX_CGK_LHR.xlsx` (`190/COM-EX/IV2024/StoneX`), `95_374_SMM_CGK_BKK.xlsx` (`374/COM-EX/XI2024/SMM`), `96_594_SJU_HKG_SUB.xlsx` (`594/COM-IM/X2025/SJU`), `97_253_MT_JEWELRY_BDO_SIN.xlsx` (`253/COM-EX/VI2024/MT`), `98_766_LOTUS_BCN_SYD_NRT_REV01.xlsx` (`766/COM-EX/IV2026/LOTUS.Rev01`), `99_806_LINO_HKG_CGK_BDO.xlsx` (`806/COM-IM/V2026/LPM`), `100_291_BGSSIN_DPS_SIN.xlsx` (`291/COM-EX/VIII2024/BGSSIN`).
+
+- Mapped Batch 4 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#61–#80`, skipping `453 (1)` duplicate) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - `61_JKTSIN_01042022_ICBC_GOLD.xlsx` (`JKTSIN-01042022-01-GOLD`), `62_466_HWT_DXB_SUB_REV1.xlsx` (`466/COM-DOM/IV2025/HWT – REV I`), `63_475_TIME_JKT_SUB.xlsx` (`475/COM-DOM/IV2025/TIME`), `64_516_NIKIJOYO_SIN_CGK.xlsx` (`516/COM-IM/VI2025/NIKIJOYO`), `65_SJL_SUB_DPS.xlsx` (`SJL-SUB-DPS-20251201`), `66_454_YTGOLD_CC_CGK_BDO.xlsx` (`454/COM-DOM/III2025/YTGOLD`), `67_350_UBS_SUB_YQB.xlsx` (`350/COM-EX/X2024/UBS`), `68_473_BGSHKG_CGK_HKG.xlsx` (`473/COM-EX/IV2025/BGSHKG`), `69_492_KNI_BTG_FRA.xlsx` (`492/COM-EX/V2025/KNI`), `70_413_UBS_HKG_IST_TIB.xlsx` (`413/COM-EX/I2025/UBS – REV I`), `71_JKTSIN_01042022_ICBC_SILVER.xlsx` (`JKTSIN-01042022-01-SILVER`), `72_543_VERONIQUE_SUB_JFK.xlsx` (`543/COM-EX/VII2025/VERONIQUE`), `73_512_AURORA_CGK_HKG.xlsx` (`512/COM-EX/VI2025/APM`), `74_167_JINHUANG_CGK_HKG.xlsx` (`167/COM-EX/III2024/JIN`), `75_150_SJR_SWQ_JKT.xlsx` (`150/COM/DOM/III2024/SJR`), `76_320_UBS_SUB_CAI.xlsx` (`320/COM-EX/IX2024/UBS`), `77_867_BABA_SUB_YYZ.xlsx` (`867/COM-EX/VII2026/BABA.Rev01`), `78_784_HARTADINATA_BDO_DXB.xlsx` (`784/COM-EX/IV2026/HARTADINATA`), `79_278_UBS_HKG_VCE_TIB.xlsx` (`278/COM-EX/VIII2024/UBS`), `80_168_MIND_CGK_SIN.xlsx` (`168/COM-EX/III2024/MIND`).
+
+- Mapped Batch 3 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#41–#60`, skipping `531` un-revised duplicate & deferring noisy-OCR `RATE FREEPORT EXP DOM.pdf`) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - `41_161_SIAM_SUB_BDO_BKK.xlsx` (`161/COM-EX/III2024/SIAM`), `42_407_JINHUANG_CGK_DXB.xlsx` (`407/COM-EX/I2026/Jin Huang`), `43_409_UBS_SUB_SOLA_GRATIA.xlsx` (`409/COM-EX/I2025/UBS`), `44_385_UBS_SUB_MIA_SDQ.xlsx` (`385/COM-EX/XII2024/UBS – REV I`), `45_482_HWT_DXB_SUB.xlsx` (`482/COM-DOM/IV2025/HWT – REV I`), `46_571_UBS_SUB_DXB_DTA.xlsx` (`571/COM-EX/VIII2025/UBS`), `47_529_SMM_HKG_DEL.xlsx` (`529/COM-EX/VI2025/SMM`), `48_544_UBS_SUB_SYD.xlsx` (`544/COM-EX/VII2025/UBS – REV I`), `49_453_AURORA_CGK_SUB_SIN.xlsx` (`453/COM-EX/III2025/AURORA`), `50_243_BAGONG_SUB_HKG.xlsx` (`243/COM-EX/VII2024/BAGONG – REV I`), `51_466_HWT_DXB_SUB.xlsx` (`466/COM-DOM/IV2025/HWT`), `52_Quote_Brinks_CGK_DXB_JINHUANG.xlsx` (`Quote_Brinks_CGK_DXB_20260922`), `53_510_LOTUS_SUB_BCN_ZARAGOZA.xlsx` (`510/COM-EX/VI2025/LOTUS`), `54_477_UBS_DOM_SUB.xlsx` (`477/COM-DOM/IV2025/UBS`), `55_422_GEMOPIA_SUB_HKG_TIB.xlsx` (`422/COM-EX/II2025/GEMOPIA – REV I`), `56_497_PTFMI_MANPOWER.xlsx` (`497/COM/DOM/VI2025/PTFMI – REV II`), `57_486_SMM_CGK_BOM_DG.xlsx` (`486/COM-EX/IV2025/SMM – REV I`), `58_277_UBS_SUB_HKG_TIB.xlsx` (`277/COM-EX/VIII2024/UBS`), `59_438_GGSI_CGK_KIX.xlsx` (`438/COM-EX/III2025/GGSI`), `60_535_NIKIJOYO_SIN_SUB.xlsx` (`535/COM-IM/VII2025/NIKIJOYO`).
+
+- Mapped Batch 2 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`, `#21–#40`, skipping `701 REV II` duplicate) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - `21_962_NIKIJOYO_CGK_SIN.xlsx` (`962/COM-EX/IX2026/NIKIJOYO`), `22_910_1_DWS_HKG_CGK.xlsx` (`910.1/COM-IM/IX2026/DWS`), `23_879_NIKIJOYO_SUB_HKG.xlsx` (`879/COM-EX/VII2026/NIKIJOYO`), `24_791_SMM_SUB_BKK.xlsx` (`791/COM-EX/IV2026/SMM`), `25_740_ARR_BDO_SIN.xlsx` (`740/COM-EX/IV2026/ARR`), `26_594_1_SJU_HKG_SUB.xlsx` (`594.1/COM-IM/I2026/SJU`), `27_341_UBS_HKG_SUB.xlsx` (`341/COM-IM/IV2026/UBS – REV I`), `28_701_SIAM_JEWELRY_BKK_HKG.xlsx` (`701/COM-EX/VIII2026/SJC – REV III`), `29_613_HANABANK_ICN_CGK.xlsx` (`613/COM-IM/XII2025/HANABANK`), `30_543_700_VERONIQUE_HKG_JFK.xlsx` (`543&700/COM-EX/III2026/VERONIQUE – REV I`), `31_531_UBS_SUB_LAX.xlsx` (`531/COM-EX/IV2026/UBS – REV I`), `32_673_CEVA_DOM_JKT.xlsx` (`673/COM-DOM/I2026/CAOI`), `33_696_AURORA_SUB_ZRH.xlsx` (`696/COM-EX/II2026/APM`), `34_695_JTU_HKG_SIN_CGK.xlsx` (`695/COM-IM/II2026/JTU`), `35_748_IPI_CGK_HKG.xlsx` (`748/COM-EX/IV2026/IPI`), `36_659_UBS_SUB_VCE_TIB.xlsx` (`659/COM-EX(TIB/TEB)/XII2025/UBS`), `37_JKTZRH_01012021_INTL_ASIA.xlsx` (`JKTZRH-01012021-01`), `38_496_AURORA_CGK_SUB_DXB.xlsx` (`496/COM-EX/V2025/AURORA`), `39_445_UBS_SUB_BCN_ZARAGOZA.xlsx` (`445/COM-EX/III2025/UBS – REV I`), `40_386_UBS_CAI_SUB.xlsx` (`386/COM-IM/XII2024/UBS`).
+
+- Mapped Batch 1 (20 quotation PDFs from `/Users/xicond/Downloads/QUOTATION`) to separate Excel workbooks in [data/quotations_batch/](./data/quotations_batch/):
+  - `01_795_IGG_CGK_DXB.xlsx` (`795/COM-EX/V2026/IGG-REV II`), `02_689_LLP_HKG_BDO.xlsx` (`689/COM-IM/II2026/LLP`), `03_769_BNP_DOM_VAULT.xlsx` (`769/COM-DOM/IV/BNP`), `04_786_ARR_SUB_HKG.xlsx` (`786/COM-EX/IV2026/ARR`), `05_913_JS_CGK_DXB.xlsx` (`913/COM-EX/VIII2026/JS`), `06_908_GIMT_CGK_DXB.xlsx` (`908/COM-EX/VIII2026/GIMT`), `07_995_LMJ_CGK_SIN.xlsx` (`995/COM-EX/X2026/LMJ`), `08_861_CVPM_SUB_HKG.xlsx` (`861/COM-EX/VI2026/CVPM`), `09_809_GEMOPIA_SOC_MEX.xlsx` (`809/COM-EX/V2026/GEMOPIA`), `10_792_SMM_SUB_HKG.xlsx` (`792/COM-EX/IV2026/SMM`), `11_947_1_JINHUANG_BKK.xlsx` (`947.1/COM-EX/IX2026/JH`), `12_786_1_ARR_CGK_SUB_HKG.xlsx` (`786.1/COM-EX/XI2026/ARR`), `13_905_BSI_DXB_HYD.xlsx` (`905/COM-EX/VIII2026/BSI`), `14_BID20260127HKGSUB433_SJU_IMPORT.xlsx` (`BID20260127HKGSUB433`), `15_781_KNI_BTG_FRA.xlsx` (`781/COM-EX/IV2026/KNI`), `16_819_IPI_SUB_BKK_HKG_SIN.xlsx` (`819/COM-EX/V2026/IPI`), `17_747_IIG_SUB_HKG.xlsx` (`747/COM-EX/IV2026/IIG`), `18_780_YLG_SIN_HKG_BKK.xlsx` (`780/COM-EX/IV2026/YLG`), `19_860_CVPM_SUB_KIX.xlsx` (`860/COM-EX/VI2026/CVPM`), `20_895_LHI_ICN_CGK.xlsx` (`895/COM-IM/VII2026/LHI`).
+
+- Updated [authStorage.ts](./vue/src/services/authStorage.ts) (`getAccessToken`) to decode JWT `iat`/`exp` claims, automatically clear the session (`clear()`), and force re-login when an access token is expired or has a legacy TTL `> 24h` (such as the previous 12.5-day / 300h tokens).
+
+- Updated HAProxy auth failure responses in [haproxy.cfg](./production/gateway/haproxy.cfg), [haproxy.dev.cfg](./vue/haproxy.dev.cfg), and [haproxy.prod.cfg](./vue/haproxy.prod.cfg): requests without `Authorization` header or `?token=` return `404 Not Found`, while requests with an expired/invalid token (`has_auth` or `has_token_param` with `!txn.auth_ok`) return `401 Unauthorized` (with `Access-Control-Allow-Origin: *`) so the frontend Axios interceptor logs out cleanly.
+
+- Added `origin_name`, `destination_name`, and `carrier_code` filters to Quotation Management:
+  - Backend ([models/quotation.go](./gin/apps/server/models/quotation.go), [handlers/quotation.go](./gin/apps/server/handlers/quotation.go), [services/quotation.go](./gin/apps/server/services/quotation.go)): `List` filters `quotation_routes` via `WHERE EXISTS (SELECT 1 FROM quotation_routes qr WHERE ...)`.
+  - Frontend ([types/quotation.ts](./vue/src/types/quotation.ts), [quotation.service.ts](./vue/src/services/quotation.service.ts), [QuotationManagement.vue](./vue/src/components/QuotationManagement.vue)): added `Origin` input, `Destination` input, and `Carrier` dropdown (`filteredCarrierOptions` with `allow-create` & `filterable`), synced with URL query & `resetFilter()`.
+
+- Updated [release.sh](./production/release.sh) to load [production/.env](./production/.env) (and refresh `REGISTRY` from `IMAGE_REGISTRY` per target env while preserving CLI `IMAGE_REGISTRY` overrides) instead of defaulting to `registry.brinks.co.id/bgs-billing`.
+
+- Reordered Proforma Invoice VAT column grouping from `Non-VAT -> VAT 1.1% -> VAT 11%` to `VAT 1.1% -> VAT 11% -> Non-VAT` across [proforma.go](./gin/apps/server/services/proforma.go) (`calculateProformaSummary` and `ExportToExcel`) and [ProformaInvoice.vue](./vue/src/components/ProformaInvoice.vue) so `Base Charge` (`VAT 1.1%`) appears on the left before `Non-VAT` charges (`Insurance`, etc.).
+
+- Updated [GUIDE.md](./GUIDE.md), [data/GUIDE.md](./data/GUIDE.md), and the Excel template `Instructions` sheet in [quotation_excel.go](./gin/apps/server/services/quotation_excel.go) to clearly document all Charge Matrices (`per_shipment`, `per_trip`, `per_kg`, `per_additional_kg`, `per_excess_weight`, `progressive_val_per_base`, `per_base`, `per_value`, `per_vaulting`, `per_night`, `per_night_d2`, `per_month`, `per_holiday`) and explicitly warn that main shipment `Base Price` / `Base Charge` must use `per_shipment` (even when a PDF states `"Per trip"`), while `per_trip` is strictly for trip charges that split into `Collect` & `Delivery` sub-columns. Verified with `go test -v ./services -run 'Excel'` via Docker.
+
+- Fixed PostgreSQL `ERROR: function log(integer, double precision) does not exist (SQLSTATE 42883)` in [uom_detector.go](./gin/apps/server/services/uom_detector.go) by replacing `LOG(10, ...)` with `LOG10(...)` for baseline median/MAD queries.
+
+- Standardized commodity spelling `Jewelery` / `Jewelry` -> `Jewellery`:
+  - [string_array.go](./gin/apps/server/models/string_array.go), [quotation.go](./gin/apps/server/services/quotation.go), [quotation_excel.go](./gin/apps/server/services/quotation_excel.go): `NormalizeStringArray` (used by quotation create, update, PDF import, Excel import `ParseCommodities`, and Excel template/export `getCommoditiesList` dropdown/Instructions sheet) now forces `jewelry`/`jewelery` (including compounds like `Gold Jewelry`) to `Jewellery` and deduplicates.
+  - [migration.go](./gin/apps/server/database/migration.go): updated `DefaultCommodities` seed list, schema/data migrations for `commodities` and `quotations.commodity` (`TEXT[]`), and `match_quotation_routes_by_activity_ids` `a.category` normalization (`jewel(e)?ry` -> `Jewellery`).
+
+- Added `viseverse` constraint for `export` / `import` quotation routes:
+  - Backend ([quotation.go](./gin/apps/server/services/quotation.go), [quotation_test.go](./gin/apps/server/services/quotation_test.go)): `validateQuotationRoutesAndItems` rejects `viseverse: true` when `route_type` is `export` or `import` (`ErrInvalidQuotationData`), while omitting `viseverse` defaults to `false`.
+  - Frontend ([QuotationManagement.vue](./vue/src/components/QuotationManagement.vue)): selecting `export` or `import` automatically unticks `viseverse` (`false`), disables the Vice Versa checkbox, and enforces `viseverse: false` on duplicate/submit.
+
+- Updated `vite` to `8.4.2` (with `package-lock.json` updated and production builds verified) across [logistic_bgs/vue](./vue/package.json), `GuangJiApps/vue`, `pos/client`, and `template_go/template/vue`.
+
+- Added `Access-Control-Max-Age: 86400` CORS preflight caching header to [haproxy.dev.cfg](./vue/haproxy.dev.cfg) and [haproxy.prod.cfg](./vue/haproxy.prod.cfg).
+
+- Improved ping latency accuracy in [system.service.ts](./vue/src/services/system.service.ts) (`pingRest`) using `PerformanceResourceTiming` (`responseEnd - requestStart` / `duration`), `credentials: 'same-origin'`, and removing custom `Cache-Control`/`Pragma` request headers so cross-origin `HEAD /probe?_t=...` runs as a simple CORS request without an `OPTIONS` preflight roundtrip; deferred initial `runPingTest()` in [DashboardView.vue](./vue/src/views/DashboardView.vue) past mount/render.
+
+- Updated [useOfflineNotification.ts](./vue/src/composables/useOfflineNotification.ts) (`checkRealInternet`) to use `systemService.pingRest(undefined, 2000)` (matching [PingView.vue](./vue/src/views/PingView.vue)) and check `res.ok` before falling back to Cloudflare `generate_204`.
+
+- Hardened HAProxy Gateway Against HTTP Smuggling & IP Header Spoofing ([haproxy.cfg](./production/gateway/haproxy.cfg)):
+  - Blocked `TRACE`/`CONNECT` methods (`405`), duplicate `Content-Length` headers (`req.hdr_cnt(content-length) gt 1`), and `Content-Length` + `Transfer-Encoding` combinations across all HTTP methods.
+  - Restricted `X-Forwarded-For` and `X-Real-IP` trust to `is_trusted_proxy` (`127.0.0.0/8`, `172.16.0.0/12`), stripping and overwriting untrusted client-supplied IP headers with `src`.
+
+- Fixed Failing Pre-Existing Go Unit Tests Across Auth & Server ([rbac_test.go](./gin/apps/auth/services/rbac_test.go), [server_test.go](./gin/apps/server/server_test.go), [proforma_test.go](./gin/apps/server/services/proforma_test.go)):
+  - Guarded Redis-dependent assertions in `TestRBACService_CacheInvalidationOnRoleMutations` ([rbac_test.go](./gin/apps/auth/services/rbac_test.go)) when Redis is unavailable in `--no-deps` test containers.
+  - Updated `TestClientCRUD`, `TestActivityEndpoints`, and `TestQuotationEndpoints_CompleteFlow` ([server_test.go](./gin/apps/server/server_test.go)) to parse `SuccessWithPagination` (`data` array + `pagination.total`), use `commodity` array payload, and include mandatory `From`/`To`/`OR Number` Excel import headers.
+  - Updated `TestProformaService_Generate_DomesticAndTiers`, `TestProformaService_Generate_GramUoMDivision`, `TestProformaService_VirtualGroupingAndSorting`, and `TestProformaService_InvoicedActivities_LoadFromInvoiceDetails` ([proforma_test.go](./gin/apps/server/services/proforma_test.go)) with explicit `OriginName`/`DestinationName` and realistic Gold Kg `ValueUSD` so `DetectActivityUoMAnomaly` does not misclassify 400–600 Kg as Grams.
+  - Verified full Go test suite (`./pkg/...`, `./apps/auth/...`, `./apps/auth-fasthttp/...`, `./apps/server/...`, `./apps/worker/...`) via `docker --context=kiri compose` with 100% PASS.
+
+- Upgraded `github.com/gorilla/websocket` to `v1.5.4-0.20240701034025-d67f41855da4` ([go.work](./gin/go.work), [go.work.sum](./gin/go.work.sum)):
+  - Added workspace `replace` directive in [go.work](./gin/go.work) and regenerated [go.work.sum](./gin/go.work.sum) via `go work sync` so `github.com/gorilla/websocket` resolves to `v1.5.4-0.20240701034025-d67f41855da4` instead of `v0.0.0-20170926233335-4201258b820c`.
+
+- Updated Dashboard Ping Check to Use `pingRest` ([DashboardView.vue](./vue/src/views/DashboardView.vue)):
+  - Switched `runPingTest` in [DashboardView.vue](./vue/src/views/DashboardView.vue) from `systemService.ping` to `systemService.pingRest` (matching [PingView.vue](./vue/src/views/PingView.vue)), preserving `pong` status styling and reporting `data.totalMs` latency.
+
+- Upgraded `golang.org/x/crypto` to `v0.61.0` Across All Active Workspace Modules ([pkg/go.mod](./gin/pkg/go.mod), [apps/auth/go.mod](./gin/apps/auth/go.mod), [apps/auth-fasthttp/go.mod](./gin/apps/auth-fasthttp/go.mod), [apps/server/go.mod](./gin/apps/server/go.mod), [apps/worker/go.mod](./gin/apps/worker/go.mod), [e2e/go.mod](./gin/e2e/go.mod)):
+  - Ran `go get golang.org/x/crypto@v0.61.0 && go mod tidy` and `go work sync` in `dhi.io/golang:1.27.5`.
+
+- Tuned `auth-fasthttp` DB Pool & `loki`/`auth`/`worker` Memory Limits ([docker-compose.yml](./docker-compose.yml), [docker-stack.blue.yml](./production/docker-stack.blue.yml), [docker-stack.green.yml](./production/docker-stack.green.yml), [docker-stack.infra.yml](./production/docker-stack.infra.yml), [.env.example](./production/.env.example)):
+  - Set `auth-fasthttp` defaults to `DB_MAX_OPEN_CONNS=50` and `DB_MAX_IDLE_CONNS=10` across Compose, Blue/Green stacks, and staging/production `.env` files.
+  - Tuned `auth` `GOMEMLIMIT` to `80MiB` (`limits.memory: 128M`), `worker` `GOMEMLIMIT` to `256MiB` (`limits.memory: 384M`), and `loki` `GOMEMLIMIT=128MiB` with `limits.memory: 192M` (`reservations.memory: 16M`).
+
+- Added Config-Only Update Workflow (`--update-config`) for Loki & Gateway ([bump-config.sh](./production/scripts/bump-config.sh), [deploy-infra.sh](./production/scripts/deploy-infra.sh), [deploy-gateway.sh](./production/scripts/deploy-gateway.sh), [deploy.sh](./production/deploy.sh), [release.sh](./production/release.sh)):
+  - Added [bump-config.sh](./production/scripts/bump-config.sh) to atomically increment `loki_config_vN` in [docker-stack.infra.yml](./production/docker-stack.infra.yml) and `gateway_haproxy_cfg_vN` in [docker-stack.gateway.yml](./production/docker-stack.gateway.yml).
+  - Integrated `--update-config` (bump + config swap) and `--apply-config` (config swap only via `docker config create` + `docker service update --config-rm/--config-add`) into [deploy-infra.sh](./production/scripts/deploy-infra.sh), [deploy-gateway.sh](./production/scripts/deploy-gateway.sh), [deploy.sh](./production/deploy.sh), and [release.sh](./production/release.sh).
+
+- Switched Go Runtime Images to `FROM scratch` ([gin/Dockerfile](./gin/Dockerfile), [gin/apps/auth-fasthttp/Dockerfile](./gin/apps/auth-fasthttp/Dockerfile)):
+  - Migrated `server-runtime`, `auth-runtime`, `auth-fasthttp-runtime`, and `worker-runtime` from `gcr.io/distroless/static-debian13:nonroot` to `FROM scratch` with `USER 65532:65532` and `COPY --chown=65532:65532`.
+  - Added `scratch-assets` stage in [gin/Dockerfile](./gin/Dockerfile) to supply `/usr/share/zoneinfo/Asia/Jakarta` for all 4 services, `/etc/ssl/certs/ca-certificates.crt` only for `server` and `worker` (verified `auth` and `auth-fasthttp` make no outbound HTTPS calls), and writable `/tmp` for `server`.
+
+- Applied `-tags nomsgpack -trimpath -ldflags="-s -w"` to All Go Build Targets ([docker-compose.yml](./docker-compose.yml), [gin/Dockerfile](./gin/Dockerfile), [gin/apps/auth-fasthttp/Dockerfile](./gin/apps/auth-fasthttp/Dockerfile), [build-images.sh](./production/scripts/build-images.sh), [init.bash](./init.bash), [init.sh](./init.sh), [production/init.sh](./production/init.sh)):
+  - Updated all `go build` invocations for `auth`, `auth-fasthttp`, `server`, `worker`, and `generate_cert` to use `-tags nomsgpack -trimpath -ldflags="-s -w"`.
+
+- Decoupled SQLite Driver from `pkg/database` Production Builds ([database.go](./gin/pkg/database/database.go), [sqlite.go](./gin/pkg/database/sqlite/sqlite.go)):
+  - Removed direct `github.com/glebarez/sqlite` import from [database.go](./gin/pkg/database/database.go) and introduced `DialectorFactory` / `RegisterDialector(driver, factory)`.
+  - Added [pkg/database/sqlite/sqlite.go](./gin/pkg/database/sqlite/sqlite.go) to register the `sqlite` dialector only when imported by unit/e2e tests (`_ "logistic_bgs/pkg/database/sqlite"`).
+  - Reduced unstripped binary sizes across production apps (`auth`: 58M→53M, `server`: 64M→60M, `worker`: 48M→43M, `auth-fasthttp`: 33M).
+
+- Fixed `release.sh` Build/Push Fallback for Infra Services ([release.sh](./production/release.sh)):
+  - Added `needs_build_push` in [release.sh](./production/release.sh) so `postgres`, `redis`, `loki`, `grafana`, and `infra` skip `deploy.sh build` and `deploy.sh push` instead of falling back to `SERVICE="all"` (which previously built all app images).
+
+- Switched Grafana Image to `grafana/grafana:latest-distroless-slim` ([docker-stack.infra.yml](./production/docker-stack.infra.yml), [deploy-infra.sh](./production/scripts/deploy-infra.sh)):
+  - Updated `grafana` service image from `grafana/grafana:latest` to `grafana/grafana:latest-distroless-slim` in [docker-stack.infra.yml](./production/docker-stack.infra.yml) and default `GRAFANA_IMAGE` in [deploy-infra.sh](./production/scripts/deploy-infra.sh).
+
+- Fixed Stuck Offline Notification in `useOfflineNotification` ([useOfflineNotification.ts](./vue/src/composables/useOfflineNotification.ts)):
+  - Added a `networkCheckSeq` guard to discard stale async `checkRealInternet()` results when `online`/`focus`/`visibilitychange` events fire concurrently.
+  - Guarded `onClose` so an older closing `ElNotification` instance cannot null out a newer `offlineNotificationHandle`, and tracked all active offline notification handles in `activeOfflineHandles` so `closeOfflineNotifications()` always dismisses every open warning.
+
+- Expanded Leaf Permissions & Deduplicated Auth Login/Refresh Responses ([auth.go](./gin/apps/auth/handlers/auth.go), [auth_test.go](./gin/apps/auth/handlers/auth_test.go), [router_test.go](./gin/apps/auth/router_test.go), [collection.json](./gin/docs/postman/collection.json)):
+  - Removed duplicate top-level `roles`, `permissions`, and `menus` from `LoginResponseData` in [auth.go](./gin/apps/auth/handlers/auth.go) so `data.user` is the single source of truth on both `/login` and `/refresh`.
+  - Added `AuthHandler.resolveLeafPermissions` to expand wildcard permissions (`*`, `resource:*`) into deduplicated, concrete lowest-level permissions from the `permissions` table (including for System Admin) across `/login`, `/refresh`, and `/me`.
+  - Updated [auth_test.go](./gin/apps/auth/handlers/auth_test.go), [router_test.go](./gin/apps/auth/router_test.go), and Postman sample responses in [collection.json](./gin/docs/postman/collection.json).
+
+- Updated Loki Retention & Compaction Settings ([loki-config.yaml](./production/loki/loki-config.yaml), [docker-stack.infra.yml](./production/docker-stack.infra.yml)):
+  - Increased `limits_config.retention_period` from `72h` to `168h` (7 days), set `compactor.compaction_interval` to `1h`, and added `compactor.retention_delete_worker_count: 20` in [loki-config.yaml](./production/loki/loki-config.yaml).
+  - Bumped Swarm config version from `loki_config_v6` to `loki_config_v7` in [docker-stack.infra.yml](./production/docker-stack.infra.yml).
+
+- Disabled `refresh_token` Delivery on Login & Forced `localStorage` Cleanup ([auth.go](./gin/apps/auth/handlers/auth.go), [auth_test.go](./gin/apps/auth/handlers/auth_test.go), [auth.ts](./vue/src/types/auth.ts), [authStorage.ts](./vue/src/services/authStorage.ts), [auth.ts](./vue/src/stores/auth.ts)):
+  - Commented out refresh token persistence and `refresh_token` response delivery in `AuthHandler.Login` ([auth.go](./gin/apps/auth/handlers/auth.go)) and marked `LoginResponseData.RefreshToken` with `omitempty` (preparing for WebAuthn remember-me migration).
+  - Updated `LoginResponseData.refresh_token` to optional in [vue/src/types/auth.ts](./vue/src/types/auth.ts), added `authStorage.removeRefreshToken()` in [authStorage.ts](./vue/src/services/authStorage.ts), and forced removal of `refresh_token` from `localStorage` on store init, `updateSession`, `syncFromStorage`, and `saveSession`.
+
 - Removed `gin/apps/spa` & `gin/apps/spa-fasthttp` from Workspace, Git Index, Docker & Production ([go.work](./gin/go.work), [.gitignore](./.gitignore), [docker-compose.yml](./docker-compose.yml), [gin/Dockerfile](./gin/Dockerfile), [release.sh](./production/release.sh), [build-images.sh](./production/scripts/build-images.sh), [push-images.sh](./production/scripts/push-images.sh), [deploy-color.sh](./production/scripts/deploy-color.sh)):
   - Removed `./apps/spa` and `./apps/spa-fasthttp` from [gin/go.work](./gin/go.work), untracked both directories via `git rm -r --cached`, and ignored them in [.gitignore](./.gitignore).
   - Removed `spa-go` / `spa-go-fasthttp` services, compiler targets, and Dockerfile stages from [docker-compose.yml](./docker-compose.yml), [gin/Dockerfile](./gin/Dockerfile), and production scripts.
@@ -109,7 +391,7 @@
   - Dropped legacy `customer_id` column from `quotations` and `activities` if present.
 
 - Build, Push & Deploy `server` (`0.0.0.1`) to Staging & Production:
-  - Built and pushed `10.228.72.4:5000/brinks/server:0.0.0.1` (`sha256:e36b9ae6956baddf47294ae3f0a7d6dbe43ff16538f84dafacfb47fd852c2157`) via `desktop-linux` (`production/deploy.sh`).
+  - Built and pushed `registry.brinks.co.id/bgs-billing/server:0.0.0.1` (`sha256:e36b9ae6956baddf47294ae3f0a7d6dbe43ff16538f84dafacfb47fd852c2157`) via `desktop-linux` (`production/deploy.sh`).
   - Deployed `bgs_blue_server` (2/2) to **staging** and verified `http://10.228.73.54:8085/api/ping` returns `{"message":"pong"}`.
   - Deployed `bgs_prod_blue_server` (2/2) to **production** and verified `http://10.228.73.54:8080/api/ping` returns `{"message":"pong"}`.
 
@@ -125,7 +407,7 @@
 - Non-Blocking Hit-and-Run Coroutine for `AutoExpireQuotations` (`gin/apps/server/services/quotation.go`, `gin/apps/server/services/proforma.go`, `gin/apps/server/services/quotation_test.go`):
   - Added `AutoExpireQuotationsAsync(db *gorm.DB)` and `(s *quotationServiceImpl) AutoExpireAsync()` guarded by per-DB `atomic.Bool` in-flight lock and a 10-second cooldown (`autoExpireAsyncCooldown`) with a 5-second background context timeout so high-concurrency `GET` paths (`List`, `GetByID`, `GetByQuotationNo`, `ListByClient`, and `proforma.resolveQuotationsAndCurrency`) never block or contend on PostgreSQL `UPDATE` row locks.
   - Added in-memory `applyEffectiveExpiredStatus` normalization on loaded quotation records so read responses immediately reflect `Expired` status even while the async DB sweep runs in the background.
-  - Added `TestQuotationService_AutoExpireAsync` and verified `go vet ./services`, `TestQuotationService_LazyAutoExpire`, `TestQuotationService_AutoExpireAsync`, and all `TestProformaService_*` tests pass in `dhi.io/golang:1.27.4`.
+  - Added `TestQuotationService_AutoExpireAsync` and verified `go vet ./services`, `TestQuotationService_LazyAutoExpire`, `TestQuotationService_AutoExpireAsync`, and all `TestProformaService_*` tests pass in `dhi.io/golang:1.27.5`.
 
 - Load-Balance Swarm Replicas via HAProxy `server-template` & `balance leastconn` (`production/gateway/haproxy.cfg`, `production/docker-stack.gateway.yml`, `vue/haproxy.dev.cfg`, `vue/haproxy.prod.cfg`, `vue/nginx.dev.conf`, `vue/nginx.prod.conf`):
   - Replaced single static `server` lines and removed `option prefer-last-server` in `be_grpc_{blue,green}`, `be_auth_fast_{blue,green}`, `be_auth_{blue,green}`, and `be_server_{blue,green}` with `balance leastconn` and `server-template` (`1-4` for auth/grpc, `1-6` for server) using `resolvers docker`.
@@ -145,7 +427,7 @@
   - Exposed `USER_AGENT` in `docker-compose.yml` under the `pentest` service environment.
 
 - Build, Push & Deploy `auth`, `auth-fasthttp`, and `server` (`0.0.0.1`) with Memory & Regexp Hardening to Staging & Production:
-  - Built and pushed `10.228.72.4:5000/brinks/auth:0.0.0.1`, `10.228.72.4:5000/brinks/auth-fasthttp:0.0.0.1`, and `10.228.72.4:5000/brinks/server:0.0.0.1` via `desktop-linux` (`production/deploy.sh`).
+  - Built and pushed `registry.brinks.co.id/bgs-billing/auth:0.0.0.1`, `registry.brinks.co.id/bgs-billing/auth-fasthttp:0.0.0.1`, and `registry.brinks.co.id/bgs-billing/server:0.0.0.1` via `desktop-linux` (`production/deploy.sh`).
   - Deployed to **staging** (`bgs_blue_auth` 1/1 with `GOMEMLIMIT=96MiB`, `bgs_blue_auth-fasthttp` 2/2, `bgs_blue_server` 2/2) and verified `http://10.228.73.54:8085/api/ping` returns `{"message":"pong"}`.
   - Deployed to **production** (`bgs_prod_blue_auth` 1/1 with `GOMEMLIMIT=96MiB`, `bgs_prod_blue_auth-fasthttp` 2/2, `bgs_prod_blue_server` 2/2) and verified `http://10.228.73.54:8080/api/ping` returns `{"message":"pong"}`.
 
@@ -163,7 +445,7 @@
 
 - Build, Push & Deploy `auth`, `auth-fasthttp`, and `server` (`0.0.0.1`) to Staging & Production (`production/deploy.sh`):
   - Verified `TestActivityCountCache` and `TestActivityCountCache_BoundedRistrettoFallback` unit tests pass (`PASS`).
-  - Built and pushed `10.228.72.4:5000/brinks/auth:0.0.0.1`, `10.228.72.4:5000/brinks/auth-fasthttp:0.0.0.1`, and `10.228.72.4:5000/brinks/server:0.0.0.1` via `desktop-linux`.
+  - Built and pushed `registry.brinks.co.id/bgs-billing/auth:0.0.0.1`, `registry.brinks.co.id/bgs-billing/auth-fasthttp:0.0.0.1`, and `registry.brinks.co.id/bgs-billing/server:0.0.0.1` via `desktop-linux`.
   - Deployed to **staging** (`bgs_blue_auth` 1/1, `bgs_blue_auth-fasthttp` 2/2, `bgs_blue_server` 2/2) and verified `http://10.228.73.54:8085/api/ping` returns `200 OK` (`{"message":"pong"}`).
   - Deployed to **production** (`bgs_prod_blue_auth` 1/1, `bgs_prod_blue_auth-fasthttp` 2/2, `bgs_prod_blue_server` 2/2) and verified `http://10.228.73.54:8080/api/ping` returns `200 OK` (`{"message":"pong"}`).
 
@@ -198,17 +480,17 @@
   - Added support for `row.category || row.commodity` in matrix view and print preview, and extended `InvoiceDetail` type in `vue/src/types/invoice.ts`.
   - Included `footerCharges.value?.charge_columns` in the insurance columns check to maintain parity with proforma behavior.
 
-- Direct `dhi.io/golang:1.27.4` Runner in `docker-compose.yml`:
+- Direct `dhi.io/golang:1.27.5` Runner in `docker-compose.yml`:
   - Commented out custom image build `gin/Dockerfile.runner` for services `api`, `auth`, `auth-fasthttp`, and `worker` in `docker-compose.yml`, while preserving the multi-stage Python/OCR definition in `gin/Dockerfile.runner` for future reference.
-  - Services now use `image: dhi.io/golang:1.27.4` directly with `user: "0:0"`.
-  - Verified container startup, `/api/ping`, `/api/v1/auth/login`, and `/api/v1/clients/list` running on pure `dhi.io/golang:1.27.4`.
+  - Services now use `image: dhi.io/golang:1.27.5` directly with `user: "0:0"`.
+  - Verified container startup, `/api/ping`, `/api/v1/auth/login`, and `/api/v1/clients/list` running on pure `dhi.io/golang:1.27.5`.
 
 - Multi-Stage Python & OCR Runtime in `gin/Dockerfile.runner`:
-  - Implemented multi-stage build in `gin/Dockerfile.runner` using `debian:trixie-slim` (matching the same Debian 13 / glibc 2.41 base as `dhi.io/golang:1.27.4`).
-  - Bundled `python3`, `python3-pip`, `pdfplumber`, `pytesseract`, `pypdfium2`, and `tesseract-ocr` along with all required shared libraries (`/usr/lib/x86_64-linux-gnu`) and tessdata models into the `dhi.io/golang:1.27.4` base runner.
+  - Implemented multi-stage build in `gin/Dockerfile.runner` using `debian:trixie-slim` (matching the same Debian 13 / glibc 2.41 base as `dhi.io/golang:1.27.5`).
+  - Bundled `python3`, `python3-pip`, `pdfplumber`, `pytesseract`, `pypdfium2`, and `tesseract-ocr` along with all required shared libraries (`/usr/lib/x86_64-linux-gnu`) and tessdata models into the `dhi.io/golang:1.27.5` base runner.
   - Verified `python3`, `tesseract`, and Python library imports (`pdfplumber`, `pytesseract`, `pypdfium2`) inside `logistic_bgs_api` container, ensuring quotation PDF import features work seamlessly while maintaining the hardened Go runner.
 
-  - Updated `gin/Dockerfile.runner` strictly to `dhi.io/golang:1.27.4` with `USER 0:0` (root UID) to resolve file permission issues on mounted compiler cache volumes (`go-compiler-cache`, `go-modules-cache`).
+  - Updated `gin/Dockerfile.runner` strictly to `dhi.io/golang:1.27.5` with `USER 0:0` (root UID) to resolve file permission issues on mounted compiler cache volumes (`go-compiler-cache`, `go-modules-cache`).
   - Added `user: "0:0"` to `compiler` service to ensure clean binary generation to `/workspace/dist/`.
   - Configured services `api`, `auth`, `auth-fasthttp`, and `worker` in `docker-compose.yml` to automatically execute precompiled binaries from `/workspace/dist/` when present, falling back to `go run .` when needed.
   - Eliminated high memory pressure and swap thrashing on limited-memory Docker environments (e.g. Kiri VM 3GB limit), reducing per-container memory usage from ~1.2GB during parallel JIT compilation to ~25-45MB RSS and ~0% idle CPU with instant startup.

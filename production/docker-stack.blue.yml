@@ -31,7 +31,7 @@ services:
       JWT_REFRESH_PRIVATE_KEY_PATH: ${JWT_REFRESH_PRIVATE_KEY_PATH:-/app/certs/jwt_refresh_private.pem}
       JWT_REFRESH_PUBLIC_KEY_PATH: ${JWT_REFRESH_PUBLIC_KEY_PATH:-/app/certs/jwt_refresh_public.pem}
       GOGC: ${GOGC:-100}
-      GOMEMLIMIT: ${GOMEMLIMIT_AUTH:-96MiB}
+      GOMEMLIMIT: ${GOMEMLIMIT_AUTH:-80MiB}
     secrets:
       - source: jwt_access_private_pem
         target: /app/certs/jwt_access_private.pem
@@ -114,8 +114,8 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-SuperSecretSecureDBPassword2026!}
       DB_NAME: ${DB_NAME:-logistic_bgs_prod}
       DB_SSLMODE: ${DB_SSLMODE:-disable}
-      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS_AUTH_FAST:-100}
-      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS_AUTH_FAST:-15}
+      DB_MAX_OPEN_CONNS: ${DB_MAX_OPEN_CONNS_AUTH_FAST:-50}
+      DB_MAX_IDLE_CONNS: ${DB_MAX_IDLE_CONNS_AUTH_FAST:-10}
       REDIS_HOST: ${REDIS_HOST:-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
       REDIS_PASSWORD: ${REDIS_PASSWORD:-}

@@ -10,7 +10,8 @@ export interface User {
 
 export interface LoginResponseData {
   access_token: string
-  refresh_token: string
+  // Optional: /login no longer returns refresh_token while migrating to WebAuthn remember-me
+  refresh_token?: string
   token_type: string
   expires_in: number
   user: User

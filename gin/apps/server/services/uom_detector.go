@@ -206,7 +206,7 @@ client_med AS (
 		COUNT(*) AS sample_count,
 		MIN(w_gross) AS min_w,
 		MAX(w_gross) AS max_w,
-		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY LOG(10, w_gross)) AS med_log,
+		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY LOG10(w_gross)) AS med_log,
 		COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CASE WHEN w_val > 0 AND val_usd > 0 THEN val_usd / w_val END), 0) AS med_usd
 	FROM base
 	WHERE client_id IS NOT NULL AND cat != ''
@@ -216,7 +216,7 @@ client_med AS (
 client_mad AS (
 	SELECT
 		b.client_id, b.cat, b.uom,
-		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ABS(LOG(10, b.w_gross) - cm.med_log)) AS mad_log
+		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ABS(LOG10(b.w_gross) - cm.med_log)) AS mad_log
 	FROM base b
 	JOIN client_med cm ON cm.client_id = b.client_id AND cm.cat = b.cat AND cm.uom = b.uom
 	GROUP BY b.client_id, b.cat, b.uom
@@ -227,7 +227,7 @@ global_cat_med AS (
 		COUNT(*) AS sample_count,
 		MIN(w_gross) AS min_w,
 		MAX(w_gross) AS max_w,
-		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY LOG(10, w_gross)) AS med_log,
+		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY LOG10(w_gross)) AS med_log,
 		COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CASE WHEN w_val > 0 AND val_usd > 0 THEN val_usd / w_val END), 0) AS med_usd
 	FROM base
 	WHERE cat != ''
@@ -237,7 +237,7 @@ global_cat_med AS (
 global_cat_mad AS (
 	SELECT
 		b.cat, b.metal, b.uom,
-		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ABS(LOG(10, b.w_gross) - gm.med_log)) AS mad_log
+		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ABS(LOG10(b.w_gross) - gm.med_log)) AS mad_log
 	FROM base b
 	JOIN global_cat_med gm ON gm.cat = b.cat AND gm.metal = b.metal AND gm.uom = b.uom
 	GROUP BY b.cat, b.metal, b.uom
@@ -248,7 +248,7 @@ global_metal_med AS (
 		COUNT(*) AS sample_count,
 		MIN(w_gross) AS min_w,
 		MAX(w_gross) AS max_w,
-		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY LOG(10, w_gross)) AS med_log,
+		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY LOG10(w_gross)) AS med_log,
 		COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY CASE WHEN w_val > 0 AND val_usd > 0 THEN val_usd / w_val END), 0) AS med_usd
 	FROM base
 	WHERE metal != ''
@@ -258,7 +258,7 @@ global_metal_med AS (
 global_metal_mad AS (
 	SELECT
 		b.metal, b.uom,
-		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ABS(LOG(10, b.w_gross) - mm.med_log)) AS mad_log
+		PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ABS(LOG10(b.w_gross) - mm.med_log)) AS mad_log
 	FROM base b
 	JOIN global_metal_med mm ON mm.metal = b.metal AND mm.uom = b.uom
 	GROUP BY b.metal, b.uom

@@ -1,8 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ARG1="${1:-}"
-ARG2="${2:-}"
+ARG1=""
+ARG2=""
+UPDATE_CONFIG="false"
+APPLY_CONFIG="false"
+
+for arg in "$@"; do
+  case "${arg}" in
+    --update-config) UPDATE_CONFIG="true" ;;
+    --apply-config)  APPLY_CONFIG="true" ;;
+    *)
+      if [[ -z "${ARG1}" ]]; then
+        ARG1="${arg}"
+      elif [[ -z "${ARG2}" ]]; then
+        ARG2="${arg}"
+      fi
+      ;;
+  esac
+done
 
 CLI_ARG_PORT=""
 REGISTRY=""
@@ -79,6 +95,37 @@ echo "Docker Context: ${DEPLOY_CONTEXT}"
 echo "Published Port: HTTP:${TARGET_PORT}"
 echo "Registry:       ${IMAGE_REGISTRY:-logistic_bgs}"
 echo "=========================================================="
+
+# Config-only update path (--update-config or --apply-config)
+if [[ "${UPDATE_CONFIG}" == "true" || "${APPLY_CONFIG}" == "true" ]]; then
+  SWARM_SVC="${STACK_NAME}_gateway"
+  if [[ "${UPDATE_CONFIG}" == "true" ]]; then
+    CFG_NAME=$("${SCRIPT_DIR}/bump-config.sh" gateway)
+    echo "==> Bumped Gateway HAProxy Swarm config version to ${CFG_NAME}."
+  else
+    CFG_NAME=$("${SCRIPT_DIR}/bump-config.sh" gateway --current)
+  fi
+  SWARM_CFG_NAME="${STACK_NAME}_${CFG_NAME}"
+  if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
+    if ! docker config inspect "${SWARM_CFG_NAME}" >/dev/null 2>&1; then
+      echo "==> Creating Swarm config ${SWARM_CFG_NAME}..."
+      docker config create "${SWARM_CFG_NAME}" "${PROD_DIR}/gateway/haproxy.cfg" >/dev/null
+    fi
+    OLD_CFGS=$(docker service inspect "${SWARM_SVC}" --format '{{range .Spec.TaskTemplate.ContainerSpec.Configs}}{{.ConfigName}} {{end}}' 2>/dev/null || true)
+    UPDATE_ARGS=(--config-add "source=${SWARM_CFG_NAME},target=/usr/local/etc/haproxy/haproxy.cfg")
+    for old_cfg in ${OLD_CFGS}; do
+      if [[ "${old_cfg}" == "${STACK_NAME}_gateway_haproxy_cfg_v"* && "${old_cfg}" != "${SWARM_CFG_NAME}" ]]; then
+        UPDATE_ARGS+=(--config-rm "${old_cfg}")
+      fi
+    done
+    echo "==> Updating ${SWARM_SVC} config -> ${SWARM_CFG_NAME}..."
+    docker service update "${UPDATE_ARGS[@]}" "${SWARM_SVC}"
+    echo "==> Gateway HAProxy config successfully updated to ${SWARM_CFG_NAME}!"
+    exit 0
+  else
+    echo "==> ${SWARM_SVC} not found in swarm. Falling back to full gateway stack deploy..."
+  fi
+fi
 
 # Build gateway image if not exists
 if ! docker image inspect "${IMAGE_REGISTRY:-logistic_bgs}/gateway:latest" >/dev/null 2>&1; then

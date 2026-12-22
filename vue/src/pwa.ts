@@ -21,10 +21,22 @@ export function setupPWA(router: Router) {
     },
     onRegisteredSW(_swUrl, registration) {
       if (registration) {
+        const checkForUpdates = () => {
+          if (navigator.onLine) {
+            registration.update().catch(() => {})
+          }
+        }
+
         // Periodically check for updated assets every 60 seconds
-        setInterval(() => {
-          registration.update().catch(() => {})
-        }, 60 * 1000)
+        setInterval(checkForUpdates, 60 * 1000)
+
+        // Immediately check for updates when tab becomes active or network reconnects
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            checkForUpdates()
+          }
+        })
+        window.addEventListener('online', checkForUpdates)
       }
     },
   })

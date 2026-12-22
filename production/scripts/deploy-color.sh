@@ -12,7 +12,7 @@ if [[ "${COLOR}" != "blue" && "${COLOR}" != "green" ]]; then
   echo "Examples:"
   echo "  $0 blue 1.0.0"
   echo "  $0 blue 1.0.0 server"
-  echo "  $0 blue 1.0.0 server registry.gitlab.com/xicond-group/brinks"
+  echo "  $0 blue 1.0.0 server registry.brinks.co.id/bgs-billing"
   echo "  $0 green 2.0.0"
   echo "  $0 green 2.0.0 auth-fasthttp"
   exit 1

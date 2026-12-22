@@ -36,7 +36,8 @@
       </div>
 
       <div class="filter-right">
-        <el-button v-if="canCreate('client')" type="primary" class="add-btn" :disabled="!isOnline" tabindex="5" @click="openCreateDialog">
+        <el-button v-if="canCreate('client')" type="primary" class="add-btn" :disabled="!isOnline" tabindex="5"
+          @click="openCreateDialog">
           <el-icon>
             <Plus />
           </el-icon>&nbsp;New Client
@@ -70,25 +71,11 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="npwp" label="NPWP" width="180">
-          <template #default="{ row }">
-            <span v-if="row.npwp" class="npwp-tag">{{ row.npwp }}</span>
-            <span v-else class="text-muted">-</span>
-          </template>
-        </el-table-column>
-
         <el-table-column prop="kurs" label="Exchange Rate (Kurs)" width="150" align="center">
           <template #default="{ row }">
             <el-tag :type="getKursTagType(row.kurs)" effect="dark" round class="kurs-tag">
               {{ row.kurs.toUpperCase() }}
             </el-tag>
-          </template>
-        </el-table-column>
-
-        <el-table-column prop="carrier_code" label="Carrier Code" width="130" align="center">
-          <template #default="{ row }">
-            <el-tag v-if="row.carrier_code" size="small" effect="plain">{{ row.carrier_code }}</el-tag>
-            <span v-else class="text-muted">-</span>
           </template>
         </el-table-column>
 
@@ -100,6 +87,13 @@
             <div v-if="row.weight_type === 'troyounce' && row.troyounce_rate" class="rate-subtext">
               @ {{ row.troyounce_rate }}
             </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="npwp" label="NPWP" width="180">
+          <template #default="{ row }">
+            <span v-if="row.npwp" class="npwp-tag">{{ row.npwp }}</span>
+            <span v-else class="text-muted">-</span>
           </template>
         </el-table-column>
 
@@ -139,7 +133,8 @@
                   <Edit />
                 </el-icon> Edit
               </el-button>
-              <el-button v-if="canDelete('client')" type="danger" link size="small" :disabled="!isOnline" @click="confirmDelete(row)">
+              <el-button v-if="canDelete('client')" type="danger" link size="small" :disabled="!isOnline"
+                @click="confirmDelete(row)">
                 <el-icon>
                   <Delete />
                 </el-icon> Delete
@@ -187,11 +182,6 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item label="Carrier Code (Optional)" prop="carrier_code">
-          <el-input v-model="form.carrier_code" placeholder="e.g. SQ, GA, CX (leave empty if not applicable)"
-            maxlength="32" tabindex="13" />
-        </el-form-item>
-
         <el-form-item label="Weight Type Basis" prop="weight_type">
           <el-select v-model="form.weight_type" placeholder="Select Weight Basis" style="width: 100%" tabindex="14"
             @change="handleWeightTypeChange">
@@ -226,7 +216,8 @@
       <template #footer>
         <span class="dialog-footer">
           <el-button tabindex="18" @click="dialogVisible = false">Cancel</el-button>
-          <el-button type="primary" :loading="submitLoading" :disabled="submitLoading || !isOnline" tabindex="19" @click="submitForm">
+          <el-button type="primary" :loading="submitLoading" :disabled="submitLoading || !isOnline" tabindex="19"
+            @click="submitForm">
             {{ isEditing ? 'Save Changes' : 'Create Client' }}
           </el-button>
         </span>

@@ -10,10 +10,10 @@
 - never use fallback before confirmation, code in ideal condition, for non-ideal please do confirmation by multiple choices questions
 - validations(input and permission) must both in client and server side, client side may simple validations, but server side must has all client side validations and all more complex validations.
 
-# Golang (server side)
+## Golang (server side)
 
 - go version >=1.26.8+
-- my local use 1.24.2, docker dhi.io/golang:1.27.4, target >=1.26.8+, so use docker compose
+- my local use 1.24.2, docker dhi.io/golang:1.27.5, target >=1.26.8+, so use docker compose
 - do code in ./gin folder
 - use gin gonic as restful framework
 - use go.work, go workspace as microservice to seperate binary each endpoint as different app to reduce size
@@ -47,7 +47,7 @@
 - use joho/godotenv: to define all configuration, and put in docker compose env
 - use reportbro editor for reporting
 
-# HTTP
+## HTTP
 
 - configurable baseUrl in env
 - Auth using bearier: secret token
@@ -59,7 +59,7 @@
 - add go pprof for development
 - all Permission of RBAC is handled in `gin/apps/auth-fasthttp/matcher.go`
 
-# Menu / Frontend vue
+## Menu / Frontend vue
 
 - Use Vue3 typescript and use ElementFE and use pwa workbox,
 - use best practice in vue3 and typescript also ElementFE
@@ -79,7 +79,7 @@
 - vue: All client `localStorage` interactions must be centralized in dedicated Pinia stores.
 - vue: Direct, ad-hoc calls to `localStorage.getItem()` / `localStorage.setItem()` inside arbitrary UI views or individual components are strictly prohibited.
 
-# Database
+## Database
 
 - use asymetric password hash encryption in DB with salt
 - create default user login admin/password
@@ -94,7 +94,7 @@
 - gorm: always optimize n+1 preload() vs join(), if possible using subQuery where exists(subQuery) similar for laraver whereHas
 - minimize latency
 
-# Docker Compose
+## Docker Compose
 
 - postgres, utilize stored procedure if possible
 - optimize postgres setting DB for huge concurrency and async in newest version
@@ -104,19 +104,19 @@
 - binary compiler to production tool (manual invoke only)
 - test: utilize as well manual invoke test tool, go vet, go test, go pprof
 
-# ORM
+## ORM
 
 - still using ORM
 - use lazy load and eager load
 - use transaction if impact multiple insert update query
 
-# Deployment (blue green)
+## Deployment (blue green)
 
 - use blue green deployment for release to production (microservices)
 - blue green may use in load balance transition 50% ~ 50%
 - take care versioning api dan client PWA dan SPA when both blue green exist
 
-## documentation
+### documentation
 
 - task that done, immediately put in CHANGELOG.md ( done only )
 - use escape char properly for markdown, example `\[Done\]` instead of `[Done]`
@@ -146,7 +146,7 @@
 5. Vaulting & Storage: Secure overnight holding and storage of high-value shipments inside protected vaults.
 6. Armed Security Escort: Optional deployment of additional security assets, including extra secure vehicles, police guard personnel, and airport overnight protection.
 
-### Pricing Methods
+## Pricing Methods
 
 - Fixed Base Price per Shipment: A flat baseline fee charged per routing to cover core logistics and operational overhead.
 - Tiered Weight Brackets (Handling): Fixed handling fee blocks scaled according to total shipment weight ranges (e.g., 500Kgs–2000Kgs, 2000Kgs–3000Kgs, 3000Kgs–5000Kgs UP).
@@ -156,7 +156,7 @@
 - Time-Based / Duration Pricing: Fees billed per unit of time (e.g., vaulting storage charged per shipment per night).
 - Fixed Add-On Fees: Standard flat fees for documentation and terminal handling (e.g., MAWB preparation fee or cargo terminal fees per kg).
 
-### Mapping Activities to Pricing
+## Mapping Activities to Pricing
 
 End-to-End Transport Execution:
 

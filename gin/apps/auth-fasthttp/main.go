@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"net"
 	"os"
@@ -13,6 +12,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/valyala/fasthttp"
 
@@ -71,7 +72,30 @@ func main() {
 		}()
 	}
 
+	// ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	addr := ":" + cfg.Port
+
+	// Konfigurasi ListenConfig dengan SO_REUSEPORT
+	lc := net.ListenConfig{
+		Control: func(network, address string, c syscall.RawConn) error {
+			var opErr error
+			err := c.Control(func(fd uintptr) {
+				opErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1)
+			})
+			if err != nil {
+				return err
+			}
+			return opErr
+		},
+	}
+
+	ln, err := lc.Listen(ctx, "tcp", addr)
+	if err != nil {
+		cancel()
+		log.Fatalf("[Auth-FastHTTP] Failed to listen on %s: %v", addr, err)
+	}
 
 	server := &fasthttp.Server{
 		Handler:                       authServer.HandleRequest,
@@ -86,12 +110,25 @@ func main() {
 		DisableHeaderNamesNormalizing: false,
 	}
 
-	// Bind TCP listener synchronously so port is listening immediately on process start
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
-	if err != nil {
-		cancel()
-		log.Fatalf("[Auth-FastHTTP] Failed to listen on %s: %v", addr, err)
-	}
+	// server := &fasthttp.Server{
+	// 	Handler:                       authServer.HandleRequest,
+	// 	Name:                          "Auth-FastHTTP/" + AppVersion,
+	// 	ReadTimeout:                   5 * time.Second,
+	// 	WriteTimeout:                  5 * time.Second,
+	// 	IdleTimeout:                   60 * time.Second,
+	// 	MaxConnsPerIP:                 0,
+	// 	MaxRequestsPerConn:            0,
+	// 	TCPKeepalive:                  true,
+	// 	TCPKeepalivePeriod:            1 * time.Minute,
+	// 	DisableHeaderNamesNormalizing: false,
+	// }
+
+	// // Bind TCP listener synchronously so port is listening immediately on process start
+	// ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+	// if err != nil {
+	// 	cancel()
+	// 	log.Fatalf("[Auth-FastHTTP] Failed to listen on %s: %v", addr, err)
+	// }
 
 	stopChan := make(chan os.Signal, 1)
 	signal.Notify(stopChan, os.Interrupt, syscall.SIGTERM, syscall.SIGINT)

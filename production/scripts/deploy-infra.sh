@@ -1,9 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ARG1="${1:-}"
-ARG2="${2:-}"
-ARG3="${3:-}"
+ARG1=""
+ARG2=""
+ARG3=""
+UPDATE_CONFIG="false"
+APPLY_CONFIG="false"
+
+for arg in "$@"; do
+  case "${arg}" in
+    --update-config) UPDATE_CONFIG="true" ;;
+    --apply-config)  APPLY_CONFIG="true" ;;
+    *)
+      if [[ -z "${ARG1}" ]]; then
+        ARG1="${arg}"
+      elif [[ -z "${ARG2}" ]]; then
+        ARG2="${arg}"
+      elif [[ -z "${ARG3}" ]]; then
+        ARG3="${arg}"
+      fi
+      ;;
+  esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROD_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -100,7 +118,7 @@ if [[ "${SERVICE}" != "all" ]]; then
     postgres) TARGET_IMAGE="${POSTGRES_IMAGE:-postgres:19-alpine}" ;;
     redis)    TARGET_IMAGE="${REDIS_IMAGE:-redis:8-alpine}" ;;
     loki)     TARGET_IMAGE="${LOKI_IMAGE:-grafana/loki:latest}" ;;
-    grafana)  TARGET_IMAGE="${GRAFANA_IMAGE:-grafana/grafana:latest}" ;;
+    grafana)  TARGET_IMAGE="${GRAFANA_IMAGE:-grafana/grafana:latest-distroless-slim}" ;;
     *)
       echo "Unknown infra service: ${SERVICE}" >&2
       exit 1
@@ -117,6 +135,35 @@ if [[ "${SERVICE}" != "all" ]]; then
   echo "=========================================================="
 
   if docker service inspect "${SWARM_SVC}" >/dev/null 2>&1; then
+    if [[ "${UPDATE_CONFIG}" == "true" || "${APPLY_CONFIG}" == "true" ]]; then
+      if [[ "${SERVICE}" != "loki" ]]; then
+        echo "Error: --update-config/--apply-config in infra is currently supported for 'loki' only." >&2
+        exit 1
+      fi
+      if [[ "${UPDATE_CONFIG}" == "true" ]]; then
+        CFG_NAME=$("${SCRIPT_DIR}/bump-config.sh" loki)
+        echo "==> Bumped Loki Swarm config version to ${CFG_NAME}."
+      else
+        CFG_NAME=$("${SCRIPT_DIR}/bump-config.sh" loki --current)
+      fi
+      SWARM_CFG_NAME="${STACK_NAME}_${CFG_NAME}"
+      if ! docker config inspect "${SWARM_CFG_NAME}" >/dev/null 2>&1; then
+        echo "==> Creating Swarm config ${SWARM_CFG_NAME}..."
+        docker config create "${SWARM_CFG_NAME}" "${PROD_DIR}/loki/loki-config.yaml" >/dev/null
+      fi
+      OLD_CFGS=$(docker service inspect "${SWARM_SVC}" --format '{{range .Spec.TaskTemplate.ContainerSpec.Configs}}{{.ConfigName}} {{end}}' 2>/dev/null || true)
+      UPDATE_ARGS=(--config-add "source=${SWARM_CFG_NAME},target=/etc/loki/loki-config.yaml")
+      for old_cfg in ${OLD_CFGS}; do
+        if [[ "${old_cfg}" == "${STACK_NAME}_loki_config_v"* && "${old_cfg}" != "${SWARM_CFG_NAME}" ]]; then
+          UPDATE_ARGS+=(--config-rm "${old_cfg}")
+        fi
+      done
+      echo "==> Updating ${SWARM_SVC} config -> ${SWARM_CFG_NAME}..."
+      docker service update "${UPDATE_ARGS[@]}" "${SWARM_SVC}"
+      echo "==> ${SERVICE} config successfully updated to ${SWARM_CFG_NAME}!"
+      exit 0
+    fi
+
     echo "==> Updating ${SWARM_SVC} with image ${TARGET_IMAGE}..."
     docker service update \
       --with-registry-auth \

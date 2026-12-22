@@ -7,6 +7,9 @@ set -euo pipefail
 #   ./production/release.sh server             # build, push, deploy server (v0.0.0.1, blue)
 #   ./production/release.sh worker gateway     # build, push, deploy non-color worker & gateway (latest)
 #   ./production/release.sh --deploy-only gateway
+#   ./production/release.sh --skip-health gateway
+#   ./production/release.sh loki --update-config
+#   ./production/release.sh gateway --update-config
 #   ./production/release.sh auth auth-fasthttp server
 #   ./production/release.sh server worker gateway
 #   VERSION=0.0.0.2 COLOR=green ./production/release.sh server
@@ -16,15 +19,37 @@ DEPLOY_SH="${PROD_DIR}/deploy.sh"
 STAGING_ENV="${PROD_DIR}/env/staging/.env"
 PROD_ENV="${PROD_DIR}/env/production/.env"
 
+CLI_IMAGE_REGISTRY="${IMAGE_REGISTRY:-}"
+
+load_env_file() {
+  local env_file="$1"
+  if [[ -f "${env_file}" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    source <(grep -v '^[[:space:]]*#' "${env_file}" | grep -v '^[[:space:]]*$' | tr -d '\r')
+    set +a
+  fi
+}
+
+if [[ -f "${PROD_DIR}/.env" ]]; then
+  load_env_file "${PROD_DIR}/.env"
+elif [[ -f "${PROD_DIR}/.env.example" ]]; then
+  load_env_file "${PROD_DIR}/.env.example"
+fi
+
+[[ -n "${CLI_IMAGE_REGISTRY}" ]] && IMAGE_REGISTRY="${CLI_IMAGE_REGISTRY}"
+
 VERSION="${VERSION:-0.0.0.1}"
 VERSION_WORKER="${VERSION_WORKER:-latest}"
 VERSION_GATEWAY="${VERSION_GATEWAY:-latest}"
 COLOR="${COLOR:-blue}"
-REGISTRY="${IMAGE_REGISTRY:-10.228.72.4:5000/brinks}"
+REGISTRY="${IMAGE_REGISTRY:-registry.brinks.co.id/bgs-billing}"
 PING_HOST="${PING_HOST:-10.228.73.54}"
 DEPLOY_ONLY="${DEPLOY_ONLY:-false}"
+UPDATE_CONFIG="${UPDATE_CONFIG:-false}"
+SKIP_HEALTH="${SKIP_HEALTH:-false}"
 
-export DOCKER_BUILD_CONTEXT="${DOCKER_BUILD_CONTEXT:-desktop-linux}"
+export DOCKER_BUILD_CONTEXT="${DOCKER_BUILD_CONTEXT:-kiri}"
 export DOCKER_PUSH_CONTEXT="${DOCKER_PUSH_CONTEXT:-${DOCKER_BUILD_CONTEXT}}"
 
 SERVICES=()
@@ -32,6 +57,12 @@ for arg in "$@"; do
   case "${arg}" in
     --deploy-only)
       DEPLOY_ONLY="true"
+      ;;
+    --update-config)
+      UPDATE_CONFIG="true"
+      ;;
+    --skip-health)
+      SKIP_HEALTH="true"
       ;;
     *)
       SERVICES+=("${arg}")
@@ -49,6 +80,13 @@ service_version() {
     gateway) echo "${VERSION_GATEWAY}" ;;
     postgres|redis|loki|grafana|infra) echo "latest" ;;
     *) echo "${VERSION}" ;;
+  esac
+}
+
+needs_build_push() {
+  case "$1" in
+    auth|auth-fasthttp|server|client|worker|gateway) return 0 ;;
+    *) return 1 ;;
   esac
 }
 
@@ -88,6 +126,8 @@ deploy_target() {
 
   (
     load_env "${env_file}"
+    [[ -n "${CLI_IMAGE_REGISTRY}" ]] && IMAGE_REGISTRY="${CLI_IMAGE_REGISTRY}"
+    REGISTRY="${IMAGE_REGISTRY:-${REGISTRY}}"
     for svc in "${SERVICES[@]}"; do
       local svc_ver
       svc_ver="$(service_version "${svc}")"
@@ -95,14 +135,25 @@ deploy_target() {
         worker)
           "${DEPLOY_SH}" infra worker "${REGISTRY}" "${svc_ver}"
           ;;
-        postgres|redis|loki|grafana)
+        postgres|redis|grafana)
           "${DEPLOY_SH}" infra "${svc}"
+          ;;
+        loki)
+          if [[ "${UPDATE_CONFIG}" == "true" ]]; then
+            "${DEPLOY_SH}" infra loki --apply-config
+          else
+            "${DEPLOY_SH}" infra "${svc}"
+          fi
           ;;
         infra)
           "${DEPLOY_SH}" infra
           ;;
         gateway)
-          "${DEPLOY_SH}" gateway "${REGISTRY}"
+          if [[ "${UPDATE_CONFIG}" == "true" ]]; then
+            "${DEPLOY_SH}" gateway --apply-config
+          else
+            "${DEPLOY_SH}" gateway "${REGISTRY}"
+          fi
           ;;
         auth|auth-fasthttp|server|client)
           "${DEPLOY_SH}" "${COLOR}" "${svc_ver}" "${svc}" "${REGISTRY}"
@@ -110,10 +161,14 @@ deploy_target() {
       esac
     done
 
-    local port="${HTTP_PORT:-${default_port}}"
-    echo "==> Verifying ${label} health: http://${PING_HOST}:${port}/api/ping"
-    curl -fsS -m 10 "http://${PING_HOST}:${port}/api/ping"
-    echo ""
+    if [[ "${SKIP_HEALTH}" == "true" ]]; then
+      echo "==> Skipping ${label} health check (--skip-health)"
+    else
+      local port="${HTTP_PORT:-${default_port}}"
+      echo "==> Verifying ${label} health: http://${PING_HOST}:${port}/api/ping"
+      curl -fsS -m 10 "http://${PING_HOST}:${port}/api/ping"
+      echo ""
+    fi
   )
 }
 
@@ -126,13 +181,35 @@ echo "Context:     build=${DOCKER_BUILD_CONTEXT}, push=${DOCKER_PUSH_CONTEXT}"
 echo "Deploy-only: ${DEPLOY_ONLY}"
 echo "=========================================================="
 
-if [[ "${DEPLOY_ONLY}" != "true" ]]; then
+if [[ "${UPDATE_CONFIG}" == "true" ]]; then
   for svc in "${SERVICES[@]}"; do
-    "${DEPLOY_SH}" build "$(service_version "${svc}")" "${svc}" "${REGISTRY}"
+    case "${svc}" in
+      loki|gateway)
+        BUMPED_CFG=$("${PROD_DIR}/scripts/bump-config.sh" "${svc}")
+        echo "==> Bumped ${svc} Swarm config version to ${BUMPED_CFG}."
+        ;;
+      *)
+        echo "Error: --update-config is only supported for 'loki' and 'gateway' (got '${svc}')." >&2
+        exit 1
+        ;;
+    esac
+  done
+  echo "==> Skipping build & push (--update-config enabled)."
+elif [[ "${DEPLOY_ONLY}" != "true" ]]; then
+  for svc in "${SERVICES[@]}"; do
+    if needs_build_push "${svc}"; then
+      "${DEPLOY_SH}" build "$(service_version "${svc}")" "${svc}" "${REGISTRY}"
+    else
+      echo "==> Skipping build for upstream/infra target '${svc}'."
+    fi
   done
 
   for svc in "${SERVICES[@]}"; do
-    "${DEPLOY_SH}" push "$(service_version "${svc}")" "${svc}" "${REGISTRY}"
+    if needs_build_push "${svc}"; then
+      "${DEPLOY_SH}" push "$(service_version "${svc}")" "${svc}" "${REGISTRY}"
+    else
+      echo "==> Skipping push for upstream/infra target '${svc}'."
+    fi
   done
 else
   echo "==> Skipping build & push (--deploy-only enabled)."

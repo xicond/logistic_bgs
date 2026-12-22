@@ -83,8 +83,8 @@ func NewJWTService(cfg *config.Config) (*JWTService, error) {
 		accessPublicKey:   accessPub,
 		refreshPrivateKey: refreshPriv,
 		refreshPublicKey:  refreshPub,
-		accessTTL:         time.Duration(cfg.JWTAccessExpirationMinutes) * 20 * time.Hour,
-		refreshTTL:        time.Duration(cfg.JWTRefreshExpirationDays) * 7 * 24 * time.Hour,
+		accessTTL:         time.Duration(cfg.JWTAccessExpirationMinutes) * 4 * 24 * time.Minute,
+		refreshTTL:        time.Duration(cfg.JWTRefreshExpirationDays) * 24 * time.Hour,
 		issuer:            "logistic_bgs",
 	}, nil
 }

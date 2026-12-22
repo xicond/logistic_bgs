@@ -35,7 +35,7 @@ var DefaultCommodities = []string{
 	"Gold Pendant",
 	"Gold Scrap",
 	"Hologram",
-	"Jewelery",
+	"Jewellery",
 	"Luxury Goods",
 	"Luxury Watch",
 	"Pearls",
@@ -690,6 +690,32 @@ func runSchemaMigrations(db *gorm.DB) error {
 	// 5b. Commodities: ensure active unique constraint on nama WHERE deleted_at IS NULL
 	if m.HasTable("commodities") {
 		db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_commodities_nama_active ON commodities (nama) WHERE deleted_at IS NULL`)
+		// Standardize 'Jewelery' / 'Jewelry' -> 'Jewellery' safely under unique index
+		db.Exec(`UPDATE commodities SET deleted_at = CURRENT_TIMESTAMP WHERE LOWER(TRIM(nama)) IN ('jewelery', 'jewelry') AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM commodities c2 WHERE LOWER(TRIM(c2.nama)) = 'jewellery' AND c2.deleted_at IS NULL)`)
+		db.Exec(`UPDATE commodities SET nama = 'Jewellery' WHERE LOWER(TRIM(nama)) IN ('jewelery', 'jewelry') AND deleted_at IS NULL`)
+	}
+
+	// 5b-2. Quotations: standardize TEXT[] commodity 'Jewelery' / 'Jewelry' -> 'Jewellery' with deduplication
+	if m.HasTable("quotations") && db.Name() == "postgres" {
+		db.Exec(`
+			UPDATE quotations
+			SET commodity = COALESCE((
+				SELECT array_agg(val ORDER BY first_ord)
+				FROM (
+					SELECT
+						REGEXP_REPLACE(BTRIM(elem), 'jewel(e)?ry', 'Jewellery', 'gi') AS val,
+						MIN(ord) AS first_ord
+					FROM unnest(commodity) WITH ORDINALITY AS t(elem, ord)
+					WHERE BTRIM(elem) <> ''
+					GROUP BY REGEXP_REPLACE(BTRIM(elem), 'jewel(e)?ry', 'Jewellery', 'gi')
+				) dedup
+			), '{}'::text[])
+			WHERE commodity IS NOT NULL
+			  AND EXISTS (
+				  SELECT 1 FROM unnest(commodity) AS elem
+				  WHERE elem ~* 'jewel(e)?ry'
+			  )
+		`)
 	}
 
 	// 5c. ChargeNames: ensure active unique constraint on nama WHERE deleted_at IS NULL
@@ -877,6 +903,28 @@ DECLARE
     c1 TEXT := LOWER(TRIM(COALESCE(city1, '')));
     c2 TEXT := LOWER(TRIM(COALESCE(city2, '')));
     part TEXT;
+    v_jabodetabek TEXT[] := ARRAY[
+        'jakarta', 'dki jakarta', 'jakarta pusat', 'jakarta utara', 'jakarta barat', 'jakarta selatan', 'jakarta timur',
+        'bogor', 'kota bogor', 'kabupaten bogor',
+        'depok', 'kota depok',
+        'tangerang', 'kota tangerang', 'kabupaten tangerang', 'tangerang selatan', 'tangsel',
+        'bekasi', 'kota bekasi', 'kabupaten bekasi',
+        'jabodetabek', 'jadetabek', 'jabotabek'
+    ];
+    v_jadetabek TEXT[] := ARRAY[
+        'jakarta', 'dki jakarta', 'jakarta pusat', 'jakarta utara', 'jakarta barat', 'jakarta selatan', 'jakarta timur',
+        'depok', 'kota depok',
+        'tangerang', 'kota tangerang', 'kabupaten tangerang', 'tangerang selatan', 'tangsel',
+        'bekasi', 'kota bekasi', 'kabupaten bekasi',
+        'jadetabek'
+    ];
+    v_jabotabek TEXT[] := ARRAY[
+        'jakarta', 'dki jakarta', 'jakarta pusat', 'jakarta utara', 'jakarta barat', 'jakarta selatan', 'jakarta timur',
+        'bogor', 'kota bogor', 'kabupaten bogor',
+        'tangerang', 'kota tangerang', 'kabupaten tangerang', 'tangerang selatan', 'tangsel',
+        'bekasi', 'kota bekasi', 'kabupaten bekasi',
+        'jabotabek'
+    ];
 BEGIN
     IF c1 = '' OR c2 = '' THEN
         RETURN FALSE;
@@ -887,7 +935,18 @@ BEGIN
         RETURN TRUE;
     END IF;
 
-    -- 2. Slash delimiter split check (e.g. 'jakarta/surabaya' matching 'jakarta' or 'surabaya')
+    -- 2. Jabodetabek / Jadetabek / Jabotabek Regional Alias Match (bi-directional)
+    IF (c1 = 'jabodetabek' AND c2 = ANY(v_jabodetabek)) OR (c2 = 'jabodetabek' AND c1 = ANY(v_jabodetabek)) THEN
+        RETURN TRUE;
+    END IF;
+    IF (c1 = 'jadetabek' AND c2 = ANY(v_jadetabek)) OR (c2 = 'jadetabek' AND c1 = ANY(v_jadetabek)) THEN
+        RETURN TRUE;
+    END IF;
+    IF (c1 = 'jabotabek' AND c2 = ANY(v_jabotabek)) OR (c2 = 'jabotabek' AND c1 = ANY(v_jabotabek)) THEN
+        RETURN TRUE;
+    END IF;
+
+    -- 3. Slash delimiter split check (e.g. 'jakarta/surabaya' matching 'jakarta' or 'surabaya')
     IF POSITION('/' IN c1) > 0 THEN
         FOREACH part IN ARRAY string_to_array(c1, '/') LOOP
             IF is_city_match(TRIM(part), c2) THEN
@@ -1101,7 +1160,7 @@ BEGIN
         WHERE qr.quotation_id = p_quotation_id
           AND q.client_id = a.quotation_client_id
           AND qr.deleted_at IS NULL
-          AND is_commodity_match(q.commodity, a.category)
+          AND is_commodity_match(q.commodity, REGEXP_REPLACE(COALESCE(a.category, ''), 'jewel(e)?ry', 'Jewellery', 'gi'))
           AND (
               p_ignore_dates
               OR (LOWER(q.status) = 'accepted' AND q.validity_date IS NULL)

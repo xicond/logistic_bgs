@@ -90,9 +90,16 @@ func TestPostgreSql_IsCityMatchFunction(t *testing.T) {
 		{"Surabaya", "Jakarta/Surabaya", true},
 		{"Bandung", "Jakarta/Surabaya", false},
 
-		// Ideal strict condition: no ad-hoc prefix / region matching
+		// Jabodetabek, Jadetabek, Jabotabek regional alias matching (bi-directional)
+		{"Jabodetabek", "Bogor", true},
+		{"Depok", "jabodetabek", true},
+		{"Jadetabek", "Depok", true},
+		{"Jadetabek", "Bogor", false},
+		{"Jabotabek", "Bogor", true},
+		{"Jabotabek", "Depok", false},
+
+		// Ideal strict condition: no other ad-hoc prefix / region matching
 		{"Semarang Pandanaran", "Semarang", false},
-		{"Jabodetabek", "Bogor", false},
 		{"Bandung Raya", "Cimahi", false},
 	}
 

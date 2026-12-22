@@ -15,11 +15,9 @@
         <div class="status-indicator">
           <span class="dot"></span>
           <span class="status-title">{{ isSuccess ? 'Gateway Operational' : (loading ? 'Testing...' : 'Offline')
-            }}</span>
+          }}</span>
         </div>
-        <div class="response-payload font-mono">
-          <pre>{{ responseText }}</pre>
-        </div>
+        <div class="ping-val font-mono">{{ isSuccess ? responseText : 'Not tested yet' }}</div>
         <div v-if="latency !== null" class="latency-tag">
           Round-trip: {{ latency }}ms
         </div>
@@ -64,16 +62,28 @@ async function testPing() {
   const controller = currentAbortController
 
   loading.value = true
-  const start = performance.now()
+  // const start = performance.now()
   try {
-    const data = await systemService.ping(controller.signal)
-    latency.value = Math.round(performance.now() - start)
-    isSuccess.value = data.message === 'pong'
-    responseText.value = JSON.stringify(data, null, 2)
+    isSuccess.value = false
+    latency.value = 0
+    const data = await systemService.pingRest(controller.signal)
+    // latency.value = Math.round(performance.now() - start)
+    // isSuccess.value = data.message === 'pong'
+    // responseText.value = JSON.stringify(data, null, 2)
+
+    if (data.ok) {
+      isSuccess.value = true
+      latency.value = data.totalMs
+      responseText.value = 'PONG'
+    } else {
+      isSuccess.value = false
+      latency.value = data.totalMs
+      responseText.value = data.error || 'Error'
+    }
   } catch (err: unknown) {
     if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
     isSuccess.value = false
-    latency.value = null
+    latency.value = 0
     if (axios.isAxiosError(err)) {
       responseText.value = JSON.stringify(err.response?.data || { error: err.message }, null, 2)
     } else if (err instanceof Error) {

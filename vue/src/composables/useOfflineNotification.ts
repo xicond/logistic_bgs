@@ -27,7 +27,10 @@ export function useOfflineNotification(options: OfflineNotificationOptions = {})
   const isOnline = useOnline()
   const isRealInternet = ref(true)
   let offlineNotificationHandle: ReturnType<typeof ElNotification> | null = null
+  const activeOfflineHandles = new Set<ReturnType<typeof ElNotification>>()
   let wasOffline = false
+  let networkCheckSeq = 0
+  let isIntentionalClose = false
 
   // Verifies real internet connectivity by pinging local API or public generate_204 endpoint
   const checkRealInternet = async (): Promise<boolean> => {
@@ -40,61 +43,88 @@ export function useOfflineNotification(options: OfflineNotificationOptions = {})
       return isOnline.value
     }
 
-    // Try app ping first via systemService
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 2000)
-
+    // Try app ping first via systemService.pingRest
     try {
-      await systemService.ping(controller.signal)
-      clearTimeout(timer)
-      return true
-    } catch {
-      clearTimeout(timer)
-      // If systemService.ping fails or times out, fallback to Cloudflare 204
-      if (typeof fetch !== 'undefined') {
-        try {
-          const cfController = new AbortController()
-          const cfTimer = setTimeout(() => cfController.abort(), 1500)
-          await fetch('https://cp.cloudflare.com/generate_204', {
-            method: 'HEAD',
-            mode: 'no-cors',
-            cache: 'no-store',
-            signal: cfController.signal,
-          })
-          clearTimeout(cfTimer)
-          return true
-        } catch {
-          return false
-        }
+      const res = await systemService.pingRest(undefined, 2000)
+      if (res.ok) {
+        return true
       }
-      return false
+    } catch {
+      // Fallback to Cloudflare 204 below
     }
+
+    // If systemService.pingRest fails or times out, fallback to Cloudflare 204
+    if (typeof fetch !== 'undefined') {
+      try {
+        const cfController = new AbortController()
+        const cfTimer = setTimeout(() => cfController.abort(), 1500)
+        await fetch('https://cp.cloudflare.com/generate_204', {
+          method: 'HEAD',
+          mode: 'no-cors',
+          cache: 'no-store',
+          signal: cfController.signal,
+        })
+        clearTimeout(cfTimer)
+        return true
+      } catch {
+        return false
+      }
+    }
+    return false
+  }
+
+  const closeOfflineNotifications = () => {
+    isIntentionalClose = true
+    if (offlineNotificationHandle) {
+      activeOfflineHandles.add(offlineNotificationHandle)
+      offlineNotificationHandle = null
+    }
+    for (const handle of activeOfflineHandles) {
+      try {
+        handle.close()
+      } catch {
+        // Ignore close errors if already unmounted
+      }
+    }
+    activeOfflineHandles.clear()
   }
 
   const showOfflineNotification = () => {
-    if (!offlineNotificationHandle) {
-      offlineNotificationHandle = ElNotification.warning({
-        title: offlineTitle,
-        message: offlineMessage,
-        duration: 0, // Never dismiss automatically
-        showClose: false, // Prevent manual dismissal until back online
-        onClose: () => {
-          offlineNotificationHandle = null
-          // If dismissed externally while still offline, restore it immediately
-          if (!isOnline.value || !isRealInternet.value) {
-            setTimeout(() => {
-              if (!isOnline.value || !isRealInternet.value) {
-                showOfflineNotification()
-              }
-            }, 100)
-          }
-        },
-      })
+    if (offlineNotificationHandle) {
+      return
     }
+    isIntentionalClose = false
+    let handle: ReturnType<typeof ElNotification> | null = null
+    handle = ElNotification.warning({
+      title: offlineTitle,
+      message: offlineMessage,
+      duration: 0, // Never dismiss automatically
+      showClose: false, // Prevent manual dismissal until back online
+      onClose: () => {
+        if (handle) {
+          activeOfflineHandles.delete(handle)
+        }
+        // Only clear reference if it still points to this exact instance
+        if (offlineNotificationHandle === handle) {
+          offlineNotificationHandle = null
+        }
+        // If dismissed externally while still offline, restore it immediately
+        if (!isIntentionalClose && (!isOnline.value || !isRealInternet.value)) {
+          setTimeout(() => {
+            if (!isIntentionalClose && (!isOnline.value || !isRealInternet.value)) {
+              showOfflineNotification()
+            }
+          }, 100)
+        }
+      },
+    })
+    offlineNotificationHandle = handle
+    activeOfflineHandles.add(handle)
   }
 
   // Manage notification based on online/offline state
   const handleNetworkChange = async () => {
+    const seq = ++networkCheckSeq
     const online = isOnline.value && (typeof navigator === 'undefined' || navigator.onLine)
     console.log('[Network] Status check. useOnline:', isOnline.value, 'navigator.onLine:', typeof navigator !== 'undefined' ? navigator.onLine : 'N/A')
 
@@ -109,6 +139,10 @@ export function useOfflineNotification(options: OfflineNotificationOptions = {})
     }
 
     const connected = await checkRealInternet()
+    // Discard stale async check results if a newer network/focus event fired
+    if (seq !== networkCheckSeq) {
+      return
+    }
     isRealInternet.value = connected
     console.log('[Network] Real connectivity result:', connected)
 
@@ -120,11 +154,8 @@ export function useOfflineNotification(options: OfflineNotificationOptions = {})
       wasOffline = true
       showOfflineNotification()
     } else {
-      // Reconnected
-      if (offlineNotificationHandle) {
-        offlineNotificationHandle.close()
-        offlineNotificationHandle = null
-      }
+      // Reconnected: close all active offline notifications
+      closeOfflineNotifications()
 
       if (wasOffline && showOnlineNotice) {
         ElNotification.success({
@@ -169,10 +200,7 @@ export function useOfflineNotification(options: OfflineNotificationOptions = {})
       document.removeEventListener('visibilitychange', handleBrowserFocus)
     }
 
-    if (offlineNotificationHandle) {
-      offlineNotificationHandle.close()
-      offlineNotificationHandle = null
-    }
+    closeOfflineNotifications()
   })
 
   return {

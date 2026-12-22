@@ -144,15 +144,24 @@ For routine releases that build, push, and sequentially roll out to **Staging** 
 ./production/release.sh --deploy-only gateway
 ./production/release.sh --deploy-only postgres
 
+# Config-only update (auto-bumps Swarm config version once, skips build/push, swaps config on Staging & Production)
+./production/release.sh loki --update-config
+./production/release.sh gateway --update-config
+
+# Single-environment config-only update via deploy.sh (auto-bumps Swarm config version + swaps config on target service)
+./production/deploy.sh infra loki --update-config
+./production/deploy.sh gateway --update-config
+
 # Custom version or pool color
 VERSION=0.0.0.2 COLOR=green ./production/release.sh server
 ```
 
 **How `release.sh` routes services:**
+
 - **Colored services** (`auth`, `auth-fasthttp`, `server`, `client`): builds/pushes `VERSION` (default `0.0.0.1`) and deploys via `deploy.sh <color> <version> <service> <registry>`.
 - **Non-color infra services** (`worker`, `postgres`, `redis`, `loki`, `grafana`, `infra`): `worker` builds/pushes `VERSION_WORKER` (default `latest`); all individual infra services update via `deploy.sh infra <service>` (`docker service update` when already running).
 - **Gateway** (`gateway`): builds/pushes `VERSION_GATEWAY` (default `latest`) and deploys via `deploy.sh gateway <registry>`.
-- **Flags & Overrides**: `--deploy-only` (or `DEPLOY_ONLY=true`), `DOCKER_BUILD_CONTEXT` / `DOCKER_PUSH_CONTEXT` (default `desktop-linux`), `IMAGE_REGISTRY` (default `10.228.72.4:5000/brinks`).
+- **Flags & Overrides**: `--deploy-only` (or `DEPLOY_ONLY=true`), `--update-config` (for `loki` and `gateway`: bumps `loki_config_vN` / `gateway_haproxy_cfg_vN` via `scripts/bump-config.sh` and swaps the Swarm config via `docker service update --config-rm/--config-add`), `DOCKER_BUILD_CONTEXT` / `DOCKER_PUSH_CONTEXT` (default `desktop-linux`), `IMAGE_REGISTRY` (default `registry.brinks.co.id/bgs-billing`).
 
 ---
 
@@ -336,7 +345,7 @@ Contoh tampilan di `docker service ls`:
 
 ```text
 ID             NAME                 MODE         REPLICAS   IMAGE
-j2w0qtclv73t   bgs_prod_blue_auth   replicated   0/1        registry.gitlab.com/xicond-group/brinks/auth:0.0.1
+j2w0qtclv73t   bgs_prod_blue_auth   replicated   0/1        registry.brinks.co.id/bgs-billing/auth:0.0.1
 ```
 
 #### Langkah 1: Cek Alasan Task Gagal / Pending (`docker service ps`)
@@ -415,7 +424,7 @@ Deploy ulang dengan flag `--force` & resolve-image:
 ./deploy.sh blue 0.0.1 auth
 
 # Atau paksa update langsung ke Swarm service:
-docker service update --force --with-registry-auth --image registry.gitlab.com/xicond-group/brinks/auth:0.0.1 bgs_prod_blue_auth
+docker service update --force --with-registry-auth --image registry.brinks.co.id/bgs-billing/auth:0.0.1 bgs_prod_blue_auth
 ```
 
 ---

@@ -53,16 +53,13 @@ func NewAuthHandler(dbInstance *database.DBInstance, jwtService *jwt.JWTService)
 	}
 }
 
-// LoginResponseData encapsulates issued access/refresh tokens, sanitized user info, and RBAC permissions.
+// LoginResponseData encapsulates issued access/refresh tokens and sanitized user info (with roles, leaf permissions, and menus).
 type LoginResponseData struct {
 	AccessToken  string        `json:"access_token"`
-	RefreshToken string        `json:"refresh_token"`
+	RefreshToken string        `json:"refresh_token,omitempty"`
 	TokenType    string        `json:"token_type"`
 	ExpiresIn    int64         `json:"expires_in"`
 	User         *dtos.UserDTO `json:"user"`
-	Roles        []string      `json:"roles,omitempty"`
-	Permissions  []string      `json:"permissions"`
-	Menus        []string      `json:"menus,omitempty"`
 }
 
 // computeUserMenus calculates the accessible navigation menu tabs based on user permissions and roles.
@@ -111,24 +108,84 @@ func computeUserMenus(role string, roles []string, permissions []string) []strin
 	return menus
 }
 
-func (h *AuthHandler) buildUserDTOAndResponse(ctx context.Context, user *models.User) (*dtos.UserDTO, []string, []string, []string) {
-	permissions, _ := h.dbInstance.GetUserPermissions(ctx, user.ID)
-	roles, _ := h.dbInstance.GetUserRoles(ctx, user.ID)
+// resolveLeafPermissions expands any wildcard permissions (* or resource:*) and deduplicates
+// against all concrete lowest-level permissions stored in the permissions table.
+func (h *AuthHandler) resolveLeafPermissions(ctx context.Context, rawPerms []string, isAdmin bool) []string {
+	var allLeafPerms []string
+	if err := h.dbInstance.DB.WithContext(ctx).
+		Table("permissions").
+		Where("action <> ? AND slug <> ? AND slug NOT LIKE ?", "all", "*", "%:*").
+		Order("id ASC").
+		Pluck("slug", &allLeafPerms).Error; err != nil {
+		// Fallback to non-wildcard raw permissions if DB query fails
+		seen := make(map[string]struct{}, len(rawPerms))
+		res := make([]string, 0, len(rawPerms))
+		for _, p := range rawPerms {
+			if p == "*" || strings.HasSuffix(p, ":*") {
+				continue
+			}
+			if _, ok := seen[p]; !ok {
+				seen[p] = struct{}{}
+				res = append(res, p)
+			}
+		}
+		return res
+	}
 
-	primaryRole := ""
-	if len(roles) > 0 {
-		primaryRole = roles[0]
-		for _, r := range roles {
-			if strings.EqualFold(r, user.Role) {
-				primaryRole = r
+	hasWildcardAll := isAdmin
+	if !hasWildcardAll {
+		for _, p := range rawPerms {
+			if p == "*" {
+				hasWildcardAll = true
 				break
 			}
 		}
 	}
 
+	seen := make(map[string]struct{}, len(allLeafPerms))
+	resolved := make([]string, 0, len(allLeafPerms))
+	for _, leaf := range allLeafPerms {
+		if _, ok := seen[leaf]; ok {
+			continue
+		}
+		if hasWildcardAll {
+			seen[leaf] = struct{}{}
+			resolved = append(resolved, leaf)
+			continue
+		}
+		for _, p := range rawPerms {
+			if models.MatchPermission(p, leaf) {
+				seen[leaf] = struct{}{}
+				resolved = append(resolved, leaf)
+				break
+			}
+		}
+	}
+	return resolved
+}
+
+func (h *AuthHandler) buildUserDTOAndResponse(ctx context.Context, user *models.User) *dtos.UserDTO {
+	rawPermissions, _ := h.dbInstance.GetUserPermissions(ctx, user.ID)
+	roles, _ := h.dbInstance.GetUserRoles(ctx, user.ID)
+
+	primaryRole := ""
+	isAdmin := strings.EqualFold(user.Role, "admin")
+	if len(roles) > 0 {
+		primaryRole = roles[0]
+		for _, r := range roles {
+			if strings.EqualFold(r, "admin") {
+				isAdmin = true
+			}
+			if strings.EqualFold(r, user.Role) {
+				primaryRole = r
+			}
+		}
+	}
+
+	permissions := h.resolveLeafPermissions(ctx, rawPermissions, isAdmin)
 	menus := computeUserMenus(primaryRole, roles, permissions)
 
-	userDTO := &dtos.UserDTO{
+	return &dtos.UserDTO{
 		ID:          user.ID,
 		Username:    user.Username,
 		FullName:    user.FullName,
@@ -137,8 +194,6 @@ func (h *AuthHandler) buildUserDTOAndResponse(ctx context.Context, user *models.
 		Permissions: permissions,
 		Menus:       menus,
 	}
-
-	return userDTO, roles, permissions, menus
 }
 
 // formatAuthValidationErrors groups validator.ValidationErrors into map[string][]string.
@@ -269,32 +324,30 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 
-	tokenHash := hashToken(tokenPair.RefreshToken)
-	err = h.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		refreshToken := models.RefreshToken{
-			UserID:    user.ID,
-			TokenHash: tokenHash,
-			ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
-			Revoked:   false,
-		}
-		return tx.Create(&refreshToken).Error
-	})
-	if err != nil {
-		response.Error(c, http.StatusInternalServerError, "Failed to store session", err.Error())
-		return
-	}
+	// Commented out refresh token persistence & delivery on login (planned migration to WebAuthn remember-me).
+	// tokenHash := hashToken(tokenPair.RefreshToken)
+	// err = h.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	// 	refreshToken := models.RefreshToken{
+	// 		UserID:    user.ID,
+	// 		TokenHash: tokenHash,
+	// 		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
+	// 		Revoked:   false,
+	// 	}
+	// 	return tx.Create(&refreshToken).Error
+	// })
+	// if err != nil {
+	// 	response.Error(c, http.StatusInternalServerError, "Failed to store session", err.Error())
+	// 	return
+	// }
 
-	userDTO, roles, permissions, menus := h.buildUserDTOAndResponse(ctx, &user)
+	userDTO := h.buildUserDTOAndResponse(ctx, &user)
 
 	response.Success(c, http.StatusOK, "Login successful", &LoginResponseData{
-		AccessToken:  tokenPair.AccessToken,
-		RefreshToken: tokenPair.RefreshToken,
-		TokenType:    tokenPair.TokenType,
-		ExpiresIn:    tokenPair.ExpiresIn,
-		User:         userDTO,
-		Roles:        roles,
-		Permissions:  permissions,
-		Menus:        menus,
+		AccessToken: tokenPair.AccessToken,
+		// RefreshToken: tokenPair.RefreshToken,
+		TokenType: tokenPair.TokenType,
+		ExpiresIn: tokenPair.ExpiresIn,
+		User:      userDTO,
 	})
 }
 
@@ -383,7 +436,7 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	userDTO, roles, permissions, menus := h.buildUserDTOAndResponse(ctx, &user)
+	userDTO := h.buildUserDTOAndResponse(ctx, &user)
 
 	response.Success(c, http.StatusOK, "Token refreshed successfully", &LoginResponseData{
 		AccessToken:  newTokenPair.AccessToken,
@@ -391,9 +444,6 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		TokenType:    newTokenPair.TokenType,
 		ExpiresIn:    newTokenPair.ExpiresIn,
 		User:         userDTO,
-		Roles:        roles,
-		Permissions:  permissions,
-		Menus:        menus,
 	})
 }
 
@@ -425,7 +475,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		return
 	}
 
-	userDTO, _, _, _ := h.buildUserDTOAndResponse(ctx, &user)
+	userDTO := h.buildUserDTOAndResponse(ctx, &user)
 
 	response.Success(c, http.StatusOK, "Profile retrieved", userDTO)
 }
@@ -564,7 +614,7 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 		}
 	}
 
-	userDTO, _, _, _ := h.buildUserDTOAndResponse(ctx, &user)
+	userDTO := h.buildUserDTOAndResponse(ctx, &user)
 	response.Success(c, http.StatusOK, "Profile updated successfully", userDTO)
 }
 
