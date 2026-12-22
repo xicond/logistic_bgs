@@ -31,7 +31,25 @@ var (
 	ErrInvalidActivityData = errors.New("invalid activity data")
 	// ErrInstructionNoTaken indicates the instruction number already exists.
 	ErrInstructionNoTaken = errors.New("instruction number already exists")
+
+	reJeweleryCategory = regexp.MustCompile(`(?i)\bjewel(e)?ry\b`)
 )
+
+// NormalizeActivityCategory normalizes activity commodity/category spelling variants
+// such as "Jewelery"/"Jewelry" and "Gold Jewelery"/"Gold Jewelry" to "Jewellery" and "Gold Jewellery".
+//
+// Params:
+//   - raw: raw category string from API request or Excel import cell.
+//
+// Returns:
+//   - string: normalized category string.
+func NormalizeActivityCategory(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	return reJeweleryCategory.ReplaceAllString(trimmed, "Jewellery")
+}
 
 // ActivityService defines contract operations for managing cargo activity records and Excel imports.
 type ActivityService interface {
@@ -772,7 +790,7 @@ func (s *activityServiceImpl) Create(ctx context.Context, req *dtos.ActivityRequ
 		QuotationClientID:   quotationClientID,
 		Client:              clientName,
 		SubClient:           strVal(req.SubClient),
-		Category:            strVal(req.Category),
+		Category:            NormalizeActivityCategory(strVal(req.Category)),
 		BillTo1:             strVal(req.BillTo1),
 		BillTo2:             strVal(req.BillTo2),
 		RefNo:               strVal(req.RefNo),
@@ -906,7 +924,7 @@ func (s *activityServiceImpl) Update(ctx context.Context, id uint, req *dtos.Act
 		updates["sub_client"] = *req.SubClient
 	}
 	if req.Category != nil {
-		updates["category"] = *req.Category
+		updates["category"] = NormalizeActivityCategory(*req.Category)
 	}
 	if req.BillTo1 != nil {
 		updates["bill_to1"] = *req.BillTo1
@@ -1426,7 +1444,7 @@ func (s *activityServiceImpl) ImportExcel(ctx context.Context, r io.Reader, file
 			QuotationClientID:   quotationClientID,
 			Client:              client,
 			SubClient:           getCell(row, 3),
-			Category:            getCell(row, 4),
+			Category:            NormalizeActivityCategory(getCell(row, 4)),
 			BillTo1:             billTo1,
 			BillTo2:             getCell(row, 6),
 			RefNo:               getCell(row, 7),

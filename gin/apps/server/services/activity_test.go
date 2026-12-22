@@ -1235,3 +1235,28 @@ func TestExtractCityAndAddress_MultiByteUTF8Safe(t *testing.T) {
 		t.Errorf("Expected addr=%q, got %q", input, addr)
 	}
 }
+
+func TestNormalizeActivityCategory(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"Jewelery", "Jewellery"},
+		{"jewelery", "Jewellery"},
+		{"  JEWELERY  ", "Jewellery"},
+		{"Gold Jewelery", "Gold Jewellery"},
+		{"gold jewelery", "gold Jewellery"},
+		{"Jewelry", "Jewellery"},
+		{"Gold Jewelry", "Gold Jewellery"},
+		{"Jewellery", "Jewellery"},
+		{"Gold Jewellery", "Gold Jewellery"},
+		{"Bank Notes", "Bank Notes"},
+		{"", ""},
+	}
+
+	for _, tc := range cases {
+		if got := services.NormalizeActivityCategory(tc.input); got != tc.want {
+			t.Errorf("NormalizeActivityCategory(%q) = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}

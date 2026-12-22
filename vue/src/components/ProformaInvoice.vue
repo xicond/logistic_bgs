@@ -1060,7 +1060,7 @@
               <td class="text-right font-mono">{{ formatNumber(ins.amount, 2) }}</td>
               <td class="text-right font-mono">{{ formatNumber(ins.exchange_rate, 0) }}</td>
               <td class="text-right font-mono">{{ formatNumber(ins.amount_idr, 0) }}</td>
-              <td class="text-center font-mono font-bold">{{ (ins.insurance_rate * 100).toFixed(2) }}%</td>
+              <td class="text-center font-mono font-bold">{{ formatInsuranceRate(ins.insurance_rate) }}%</td>
               <td class="text-right font-mono font-bold text-amber-600">{{ formatNumber(ins.insurance_amount_idr, 0) }}
               </td>
             </tr>
@@ -2254,6 +2254,14 @@ function formatWeight(num: number | null | undefined): string {
 function formatCellCharge(val: number | undefined, currency: string = 'USD'): string {
   if (val === undefined || val === null || val === 0) return '-'
   return formatNumber(val, currency === 'USD' ? 2 : 0)
+}
+
+function formatInsuranceRate(rate: number | null | undefined): string {
+  if (rate === null || rate === undefined || isNaN(rate)) return '0'
+  return rate.toLocaleString('id-ID', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 4,
+  })
 }
 
 function parseOrNumbers(raw?: string): string[] {
