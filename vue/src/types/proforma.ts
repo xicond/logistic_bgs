@@ -12,6 +12,7 @@ export interface ProformaFilter {
   start_date: string
   due_date: string
   shipment?: 'domestic' | 'import' | 'export' | string
+  commodity?: string[]
   exchange_rate?: number
   view_mode?: 'both' | 'usd' | 'idr' | string
   invoice_status?: 'all' | 'uninvoiced' | 'invoiced' | string

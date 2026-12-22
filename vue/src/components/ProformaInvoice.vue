@@ -71,6 +71,14 @@
           </el-select>
         </div>
 
+        <div class="filter-item">
+          <label class="filter-label">Commodity</label>
+          <el-select v-model="filter.commodity" multiple collapse-tags collapse-tags-tooltip filterable clearable
+            placeholder="All Commodities" :loading="commodityLoading" class="full-width" tabindex="4">
+            <el-option v-for="item in commodityOptions" :key="item.nama" :label="item.nama" :value="item.nama" />
+          </el-select>
+        </div>
+
         <div v-if="!isClientKmkOrJisdor" class="filter-item">
           <label class="filter-label">Exchange Rate (USD to IDR)</label>
           <el-input-number v-model="filter.exchange_rate" :min="1" :step="50" :precision="0" controls-position="right"
@@ -1097,7 +1105,9 @@ import {
 } from '@element-plus/icons-vue'
 import { clientService } from '@/services/client.service'
 import { proformaService } from '@/services/proforma.service'
+import { commodityService } from '@/services/commodity.service'
 import { invoiceService } from '@/services/invoice.service'
+import type { Commodity } from '@/types/commodity'
 import { useQuerySync } from '@/composables/useQuerySync'
 import { useResponsive } from '@/composables/useResponsive'
 import { usePermissions } from '@/composables/usePermissions'
@@ -1363,6 +1373,10 @@ const viewMode = ref<'both' | 'usd' | 'idr'>(
 )
 
 const initialInvoiceStatus = getQueryString('invoice_status') || 'uninvoiced'
+const initialCommodityRaw = getQueryString('commodity')
+const initialCommodity = initialCommodityRaw
+  ? initialCommodityRaw.split(',').map((s) => s.trim()).filter(Boolean)
+  : []
 
 const filter = ref<ProformaFilter>({
   client_id: initialClientId,
@@ -1371,9 +1385,37 @@ const filter = ref<ProformaFilter>({
   start_date: initialStart,
   due_date: initialDue,
   shipment: initialShipment,
+  commodity: initialCommodity,
   exchange_rate: initialRate,
   invoice_status: initialInvoiceStatus,
 })
+
+const commodityOptions = ref<Commodity[]>([])
+const commodityLoading = ref(false)
+let commodityAbortController: AbortController | null = null
+
+async function fetchCommodityOptions() {
+  if (commodityAbortController) {
+    commodityAbortController.abort()
+  }
+  commodityAbortController = new AbortController()
+  const controller = commodityAbortController
+  commodityLoading.value = true
+  try {
+    const res = await commodityService.list(undefined, controller.signal)
+    if (res.status && Array.isArray(res.data)) {
+      commodityOptions.value = res.data
+    }
+  } catch (err) {
+    if (axios.isCancel(err) || (err instanceof Error && (err.name === 'CanceledError' || err.name === 'AbortError'))) return
+    console.error('Failed to load commodity options:', err)
+  } finally {
+    if (commodityAbortController === controller) {
+      commodityLoading.value = false
+    }
+  }
+}
+fetchCommodityOptions()
 
 const hasInvoicedComponents = computed(() => {
   return Boolean(
@@ -1553,6 +1595,7 @@ const syncUrl = () => {
       start_date: filter.value.start_date,
       due_date: filter.value.due_date,
       shipment: filter.value.shipment,
+      commodity: filter.value.commodity && filter.value.commodity.length > 0 ? filter.value.commodity.join(',') : undefined,
       exchange_rate: isClientKmkOrJisdor.value ? undefined : filter.value.exchange_rate,
       view_mode: viewMode.value,
       client: undefined,
@@ -2170,6 +2213,7 @@ function resetFilter() {
     start_date: '',
     due_date: '',
     shipment: 'domestic',
+    commodity: [],
     exchange_rate: 17717,
     invoice_status: 'uninvoiced',
   }

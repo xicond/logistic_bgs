@@ -512,7 +512,22 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 	}
 
 	// 3. Scrape missing dates concurrently with sync.WaitGroup
-	var wg sync.WaitGroup
+	var (
+		wg       sync.WaitGroup
+		errMu    sync.Mutex
+		firstErr error
+	)
+	recordErr := func(e error) {
+		if e == nil {
+			return
+		}
+		errMu.Lock()
+		if firstErr == nil {
+			firstErr = e
+		}
+		errMu.Unlock()
+	}
+
 	scrapeTimeoutCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 
@@ -540,12 +555,14 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 
 			if err != nil {
 				log.Printf("[ERROR] [ExchangeRateScraper] Eager scrape failed for %s on %s: %v", kursLower, targetDate.Format("2006-01-02"), err)
+				recordErr(err)
 				return
 			}
 
 			if len(rates) > 0 {
 				if saveErr := s.SaveRates(scrapeTimeoutCtx, rates); saveErr != nil {
 					log.Printf("[ERROR] [ExchangeRateScraper] Failed to save eager scraped rates for %s on %s: %v", kursLower, targetDate.Format("2006-01-02"), saveErr)
+					recordErr(fmt.Errorf("when saving currency rate (%s %s): %w", strings.ToUpper(kursLower), targetDate.Format("2006-01-02"), saveErr))
 				} else {
 					log.Printf("[INFO] [ExchangeRateScraper] Successfully eager-scraped and saved %d rates for %s on %s", len(rates), kursLower, targetDate.Format("2006-01-02"))
 				}
@@ -554,6 +571,9 @@ func (s *exchangeRateServiceImpl) PrefetchRates(ctx context.Context, kursType mo
 	}
 
 	wg.Wait()
+	if firstErr != nil && (errors.Is(firstErr, context.DeadlineExceeded) || errors.Is(firstErr, context.Canceled) || scrapeTimeoutCtx.Err() != nil || ctx.Err() != nil) {
+		return firstErr
+	}
 	return nil
 }
 
@@ -575,7 +595,10 @@ func (s *exchangeRateServiceImpl) ScrapeKMK(ctx context.Context, targetDate time
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		log.Printf("[ERROR] [ExchangeRate] KMK HTTP request failed: %v", err)
-		return nil, fmt.Errorf("KMK HTTP request failed: %w", err)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("timeout: when get currency rate from %s: %w", targetURL, err)
+		}
+		return nil, fmt.Errorf("when get currency rate from %s: %w", targetURL, err)
 	}
 	defer resp.Body.Close()
 
@@ -674,7 +697,10 @@ func (s *exchangeRateServiceImpl) ScrapeJISDOR(ctx context.Context, targetDate t
 	respGet, err := client.Do(reqGet)
 	if err != nil {
 		log.Printf("[ERROR] [ExchangeRate] JISDOR GET request failed: %v", err)
-		return nil, fmt.Errorf("JISDOR GET request failed: %w", err)
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, fmt.Errorf("timeout: when get currency rate from %s: %w", jisdorURL, err)
+		}
+		return nil, fmt.Errorf("when get currency rate from %s: %w", jisdorURL, err)
 	}
 	defer respGet.Body.Close()
 

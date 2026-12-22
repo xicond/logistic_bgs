@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -52,6 +53,17 @@ func parseProformaQueryFilter(c *gin.Context, filter *models.ProformaFilter) {
 		filter.DueDate = strings.TrimSpace(c.Query("end_date"))
 	}
 	filter.Shipment = strings.TrimSpace(c.Query("shipment"))
+	var commodities []string
+	for _, raw := range c.QueryArray("commodity") {
+		for _, part := range strings.Split(raw, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				commodities = append(commodities, trimmed)
+			}
+		}
+	}
+	if len(commodities) > 0 {
+		filter.Commodity = commodities
+	}
 	filter.ViewMode = strings.TrimSpace(c.Query("view_mode"))
 	if filter.ViewMode == "" {
 		filter.ViewMode = strings.TrimSpace(c.Query("view"))
@@ -114,6 +126,14 @@ func (h *ProformaHandler) Generate(c *gin.Context) {
 			})
 			return
 		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			response.Error(c, http.StatusGatewayTimeout, "Failed to generate proforma: "+err.Error(), nil)
+			return
+		}
+		if errors.Is(err, context.Canceled) {
+			response.Error(c, http.StatusRequestTimeout, "Failed to generate proforma: "+err.Error(), nil)
+			return
+		}
 		response.Error(c, http.StatusInternalServerError, "Failed to generate proforma: "+err.Error(), nil)
 		return
 	}
@@ -157,6 +177,14 @@ func (h *ProformaHandler) Report(c *gin.Context) {
 			response.ValidationError(c, http.StatusBadRequest, "Validation failed", map[string][]string{
 				"due_date": {"due_date range from start_date cannot exceed 31 days"},
 			})
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			response.Error(c, http.StatusGatewayTimeout, "Failed to generate proforma excel report: "+err.Error(), nil)
+			return
+		}
+		if errors.Is(err, context.Canceled) {
+			response.Error(c, http.StatusRequestTimeout, "Failed to generate proforma excel report: "+err.Error(), nil)
 			return
 		}
 		response.Error(c, http.StatusInternalServerError, "Failed to generate proforma excel report: "+err.Error(), nil)
