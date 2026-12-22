@@ -14,7 +14,7 @@ require (
 	github.com/shopspring/decimal v1.6.0
 	github.com/stretchr/testify v1.11.1
 	github.com/xuri/excelize/v2 v2.11.1
-	google.golang.org/grpc v1.84.0
+	google.golang.org/grpc v1.86.0
 	gorm.io/datatypes v1.2.7
 	gorm.io/gorm v1.31.2
 	logistic_bgs/pkg v0.0.0
