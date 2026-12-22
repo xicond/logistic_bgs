@@ -110,16 +110,16 @@ func ShouldCrawlActivity(ctx context.Context, db *database.DBInstance, act *mode
 		return false, nil
 	}
 
-	// 2. Check Client weight_type == 'gross'
+	// 2. Check Client weight_type == 'gross' for the activity's shipment type
 	var client models.Client
 	clientID := uint(0)
 	if act.ClientID != nil && *act.ClientID > 0 {
 		clientID = *act.ClientID
-		if err := db.DB.WithContext(ctx).First(&client, "client_id = ?", clientID).Error; err != nil {
+		if err := db.DB.WithContext(ctx).Preload("Shipments").First(&client, "client_id = ?", clientID).Error; err != nil {
 			return false, nil
 		}
 	} else if strings.TrimSpace(act.Client) != "" {
-		if err := db.DB.WithContext(ctx).First(&client, "LOWER(nama) = LOWER(?)", strings.TrimSpace(act.Client)).Error; err != nil {
+		if err := db.DB.WithContext(ctx).Preload("Shipments").First(&client, "LOWER(nama) = LOWER(?)", strings.TrimSpace(act.Client)).Error; err != nil {
 			return false, nil
 		}
 		clientID = client.ClientID
@@ -127,8 +127,9 @@ func ShouldCrawlActivity(ctx context.Context, db *database.DBInstance, act *mode
 		return false, nil
 	}
 
-	if client.WeightType != models.WeightGross &&
-		!strings.EqualFold(string(client.WeightType), "gross") {
+	shipmentCfg := resolveClientShipment(&client, act.Shipment)
+	if shipmentCfg == nil || (shipmentCfg.WeightType != models.WeightGross &&
+		!strings.EqualFold(string(shipmentCfg.WeightType), "gross")) {
 		return false, nil
 	}
 

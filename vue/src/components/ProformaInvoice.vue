@@ -1706,10 +1706,21 @@ const isClientKmkOrJisdor = computed(() => {
   return k === 'kmk' || k === 'jisdor'
 })
 
+// Resolve active client shipment weight_type (falls back to domestic then first config)
+function resolveActiveClientWeightType(): string | undefined {
+  const activeClient = (proformaResult.value?.client || selectedClient.value) as Client | null | undefined
+  const shipments = activeClient?.shipments
+  if (!shipments || shipments.length === 0) return undefined
+  const activeShipment = (proformaResult.value?.shipment || filter.value.shipment || 'domestic').toLowerCase()
+  const match = shipments.find((s) => s.shipment === activeShipment)
+    || shipments.find((s) => s.shipment === 'domestic')
+    || shipments[0]
+  return match?.weight_type
+}
+
 // Auto-detect VAT inclusion categorization
 const weightHeaderLabel = computed(() => {
-  const wType = proformaResult.value?.client?.weight_type || (selectedClient.value as Client | null)?.weight_type
-  if (wType === 'troyounce') {
+  if (resolveActiveClientWeightType() === 'troyounce') {
     return 'Weight (Tr.Oz)'
   }
   return 'Weight (Kg)'
@@ -2199,7 +2210,7 @@ function formatNumber(num: number | null | undefined, decimals = 0): string {
 
 function formatWeight(num: number | null | undefined): string {
   if (num === null || num === undefined || isNaN(num)) return '0'
-  const isTroy = proformaResult.value?.client?.weight_type === 'troyounce' || (selectedClient.value as Client | null)?.weight_type === 'troyounce'
+  const isTroy = resolveActiveClientWeightType() === 'troyounce'
   const dec = isTroy ? 2 : 3
   return num.toLocaleString('id-ID', {
     minimumFractionDigits: dec,

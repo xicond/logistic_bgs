@@ -24,7 +24,7 @@ func TestInvoiceService_GenerateFromProforma_Success(t *testing.T) {
 		NPWP:       "01.000.111.2-333.000",
 		Kurs:       models.KursKMK,
 		Alamat:     "Jakarta",
-		WeightType: models.WeightNet,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 		ModifiedBy: "admin",
 	}
 	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&client).Error)
@@ -244,7 +244,7 @@ func TestInvoiceService_GenerateFromProforma_NoClientDefault(t *testing.T) {
 		NPWP:       "01.222.333.4-555.000",
 		Kurs:       models.KursKMK,
 		Alamat:     "Jakarta Pusat",
-		WeightType: models.WeightNet,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 		ModifiedBy: "admin",
 	}
 	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&billToClient).Error)

@@ -75,7 +75,7 @@ func TestShouldCrawlActivity(t *testing.T) {
 	// 3. Create client with non-gross weight
 	clientNonGross := models.Client{
 		Nama:       "Non Gross Client",
-		WeightType: models.WeightNet,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 	}
 	require.NoError(t, inst.DB.Create(&clientNonGross).Error)
 
@@ -88,7 +88,7 @@ func TestShouldCrawlActivity(t *testing.T) {
 	// 4. Create client with gross weight
 	clientGross := models.Client{
 		Nama:       "Gross Client",
-		WeightType: models.WeightGross,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, inst.DB.Create(&clientGross).Error)
 

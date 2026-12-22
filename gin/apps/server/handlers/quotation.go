@@ -120,6 +120,7 @@ type QuotationRequest struct {
 	ClientName        *string                 `json:"client_name" validate:"omitempty,min=2,max=255"`
 	QuotationNo       *string                 `json:"quotation_no" validate:"omitempty,min=2,max=128"`
 	ShippingMethod    *string                 `json:"shipping_method" validate:"omitempty,max=64"`
+	Shipment          *models.ShipmentType    `json:"shipment" validate:"omitempty,oneof=export import domestic"`
 	Commodity         models.StringArray      `json:"commodity" validate:"omitempty,dive,min=1,max=128"`
 	QuotationValidity *string                 `json:"quotation_validity" validate:"omitempty,max=64"`
 	ValidityDate      *models.DateOnly        `json:"validity_date" validate:"omitempty"`
@@ -317,6 +318,7 @@ func (h *QuotationHandler) List(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	search := c.Query("search")
 	shippingMethod := c.Query("shipping_method")
+	shipment := c.Query("shipment")
 	commodity := c.Query("commodity")
 	statuses := parseStatusQuery(c)
 	originName := c.Query("origin_name")
@@ -336,6 +338,7 @@ func (h *QuotationHandler) List(c *gin.Context) {
 		Search:          search,
 		ClientID:        clientID,
 		ShippingMethod:  shippingMethod,
+		Shipment:        shipment,
 		Commodity:       commodity,
 		Status:          statuses,
 		OriginName:      originName,
@@ -476,11 +479,17 @@ func (h *QuotationHandler) Create(c *gin.Context) {
 		acceptedDate = &now
 	}
 
+	shipment := models.InferQuotationShipment(shippingMethod, quotationNo)
+	if req.Shipment != nil && models.IsValidShipmentType(*req.Shipment) {
+		shipment = *req.Shipment
+	}
+
 	quotation := models.Quotation{
 		ClientID:          req.ClientID,
 		ClientName:        clientName,
 		QuotationNo:       quotationNo,
 		ShippingMethod:    shippingMethod,
+		Shipment:          shipment,
 		Commodity:         commodities,
 		QuotationValidity: quotationValidity,
 		ValidityDate:      validityDate,
@@ -577,6 +586,9 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 	}
 	if req.ShippingMethod != nil {
 		quotation.ShippingMethod = *req.ShippingMethod
+	}
+	if req.Shipment != nil && models.IsValidShipmentType(*req.Shipment) {
+		quotation.Shipment = *req.Shipment
 	}
 	if req.Commodity != nil {
 		commodities := models.NormalizeStringArray(req.Commodity)

@@ -38,7 +38,7 @@ func TestProformaService_Generate_DomesticAndTiers(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Agincourt Resources",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -210,7 +210,7 @@ func TestProformaService_Generate_ExportAndCarrierMatching(t *testing.T) {
 	client := models.Client{
 		Nama:        "PT Amman Mineral",
 		CarrierCode: stringPtr("SQ"),
-		WeightType:  models.WeightNet,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -312,7 +312,7 @@ func TestProformaService_Generate_BankNotesCategory(t *testing.T) {
 		Nama:       "Bank CIMB Niaga, PT. Tbk",
 		NPWP:       "01.000.111.2-333.000",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -499,7 +499,7 @@ func TestProformaService_HolidayTableIntegration(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Holiday Test Corp",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -620,7 +620,7 @@ func TestProformaService_Generate_GramUoMDivision(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Gold Logistics",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -708,7 +708,7 @@ func TestProformaService_GenerateExcel(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Excel Export Test Corp",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -909,10 +909,9 @@ func TestProformaService_VirtualGroupingAndSorting(t *testing.T) {
 	// 1. Create Client with InstCombine = split_flat
 	sf := models.InstCombineSplitFlat
 	client := models.Client{
-		Nama:        "PT Consolidated Mining Ltd",
-		WeightType:  models.WeightGross,
-		Kurs:        models.KursKMK,
-		InstCombine: &sf,
+		Nama:      "PT Consolidated Mining Ltd",
+		Kurs:      models.KursKMK,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross, InstCombine: &sf}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -1107,10 +1106,9 @@ func TestProformaService_InstCombineBaseAdditional(t *testing.T) {
 	// 1. Client with InstCombine = base_additional
 	ba := models.InstCombineBaseAdditional
 	client := models.Client{
-		Nama:        "PT Tambang Emas Sejahtera",
-		WeightType:  models.WeightGross,
-		Kurs:        models.KursKMK,
-		InstCombine: &ba,
+		Nama:      "PT Tambang Emas Sejahtera",
+		Kurs:      models.KursKMK,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross, InstCombine: &ba}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -1282,7 +1280,7 @@ func TestProformaService_PreserveChargesAndExcludeImport(t *testing.T) {
 		Nama:       "Bank CIMB Niaga, PT. Tbk",
 		NPWP:       "01.111.222.3-444.000",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client108).Error)
 
@@ -1392,7 +1390,7 @@ func TestProformaService_NullTierNonTieringBaseCharge(t *testing.T) {
 	client := models.Client{
 		Nama:        "Bank CIMB Niaga, PT. Tbk",
 		CarrierCode: stringPtr("GA"),
-		WeightType:  models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -1477,7 +1475,7 @@ func TestProformaService_Generate_CNHandJPYConversion(t *testing.T) {
 		Nama:       "Bank Test Client",
 		NPWP:       "01.000.111.2-333.000",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -1569,7 +1567,7 @@ func TestProformaService_ViseverseRouteMatching(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Viseverse Test",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -1635,7 +1633,7 @@ func TestProformaService_ShipmentFilter(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Shipment Filter Test",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -2160,7 +2158,7 @@ func TestProformaService_ProgressiveValPerBase(t *testing.T) {
 
 	client := models.Client{
 		Nama:       "PT Bank Rakyat Indonesia (Persero) Tbk",
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -2371,8 +2369,7 @@ func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
 	client := models.Client{
 		Nama:          "PT Troy Ounce Client",
 		Kurs:          models.KursKMK,
-		WeightType:    models.WeightTroyounce,
-		TroyounceRate: &rate32_151,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightTroyounce, TroyounceRate: &rate32_151}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -2454,8 +2451,7 @@ func TestProformaService_Generate_TroyounceConversion(t *testing.T) {
 	clientLegacy := models.Client{
 		Nama:          "PT Custom Troyounce Client",
 		Kurs:          models.KursKMK,
-		WeightType:    models.WeightTroyounce,
-		TroyounceRate: &rate32_0,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightTroyounce, TroyounceRate: &rate32_0}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&clientLegacy).Error)
 
@@ -2540,8 +2536,7 @@ func TestProformaService_WeightCeilDecimals_TroyounceAndKg(t *testing.T) {
 	clientTroy := models.Client{
 		Nama:          "PT Troy Ounce Precision",
 		Kurs:          models.KursKMK,
-		WeightType:    models.WeightTroyounce,
-		TroyounceRate: &rate32_151,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightTroyounce, TroyounceRate: &rate32_151}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&clientTroy).Error)
 
@@ -2604,7 +2599,7 @@ func TestProformaService_WeightCeilDecimals_TroyounceAndKg(t *testing.T) {
 	clientKg := models.Client{
 		Nama:       "PT Kg Precision",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightNet,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&clientKg).Error)
 
@@ -2672,7 +2667,7 @@ func TestProformaService_PerKg_WeightTiersAndMinimum(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Antam Logistik",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightNet,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -2854,7 +2849,7 @@ func TestProformaService_PerVaulting(t *testing.T) {
 	// 1. Create client
 	client := models.Client{
 		Nama:       "PT Vaulting Client",
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 		Kurs:       models.KursKMK,
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
@@ -2971,7 +2966,7 @@ func TestProformaService_PerVaulting(t *testing.T) {
 		clientBN := models.Client{
 			Nama:       "PT Bank Central IDR",
 			Kurs:       models.KursKMK,
-			WeightType: models.WeightGross,
+			Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 		}
 		require.NoError(t, dbInstance.DB.Create(&clientBN).Error)
 
@@ -3061,7 +3056,7 @@ func TestProformaService_CommodityRouteMatching(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Multi Commodity Mining",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -3190,7 +3185,7 @@ func TestProformaService_MultipleQuotationsLatestAcceptedDate(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Multi Quote Test",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -3298,7 +3293,7 @@ func TestProformaService_MultipleQuotationsDateRangeFiltering(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Date Range Test",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -3431,7 +3426,7 @@ func TestProformaService_NoClientID_TwoColumnsOnly(t *testing.T) {
 
 	client := models.Client{
 		Nama:       "No Client Test " + time.Now().Format("150405"),
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 		Kurs:       models.KursKMK,
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
@@ -3561,7 +3556,7 @@ func TestProformaService_BankNotes_InsuranceForceIDR(t *testing.T) {
 	client := models.Client{
 		Nama:       "Test Bank Notes Bank",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -3694,7 +3689,7 @@ func TestProformaService_ClientKMK_ForcesExchangeRateFromTable(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT KMK Client",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -3877,7 +3872,7 @@ func TestProformaService_AcceptedWithoutValidityDate_MatchesAnyActivityDate(t *t
 	client := models.Client{
 		Nama:       "PT Accepted No Validity Test",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -3959,7 +3954,7 @@ func TestProformaService_MultiCommodityRouteMatching(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Multi Commodity Split Test",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -4108,8 +4103,8 @@ func TestProformaService_FilterClientsByBillTo(t *testing.T) {
 	svc := services.NewProformaService(dbInstance)
 	ctx := context.Background()
 
-	c1 := models.Client{Nama: "Bank of America", BillToName: "Bank of America", Kurs: models.KursKMK, WeightType: models.WeightGross}
-	c2 := models.Client{Nama: "Bank Rakyat Indonesia", BillToName: "Bank Rakyat Indonesia", Kurs: models.KursKMK, WeightType: models.WeightGross}
+	c1 := models.Client{Nama: "Bank of America", BillToName: "Bank of America", Kurs: models.KursKMK, Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}}}
+	c2 := models.Client{Nama: "Bank Rakyat Indonesia", BillToName: "Bank Rakyat Indonesia", Kurs: models.KursKMK, Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}}}
 	require.NoError(t, dbInstance.DB.Create(&c1).Error)
 	require.NoError(t, dbInstance.DB.Create(&c2).Error)
 
@@ -4146,7 +4141,7 @@ func TestProformaService_VaultingPercentagePerDay(t *testing.T) {
 		Nama:       "PT Emas Antam Indonesia",
 		BillToName: "PT Emas Antam Indonesia",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -4298,8 +4293,7 @@ func TestProformaService_UniqueTripHandCarried(t *testing.T) {
 		Nama:        "PT Emas Antam Indonesia Unique Trip",
 		BillToName:  "PT Emas Antam Indonesia Unique Trip",
 		Kurs:        models.KursKMK,
-		WeightType:  models.WeightGross,
-		InstCombine: &uniqueTripCombine,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross, InstCombine: &uniqueTripCombine}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -4673,8 +4667,7 @@ func TestProformaService_AirCargoCommodityPrecedence(t *testing.T) {
 		Nama:        "PT Emas Antam Precedence Test",
 		BillToName:  "PT Emas Antam Precedence Test",
 		Kurs:        models.KursKMK,
-		WeightType:  models.WeightGross,
-		InstCombine: &combineMode,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross, InstCombine: &combineMode}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -4831,7 +4824,7 @@ func TestProformaService_InvoicedActivities_LoadFromInvoiceDetails(t *testing.T)
 	client := models.Client{
 		Nama:       "PT Invoiced Test Client",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 
@@ -5087,7 +5080,7 @@ func TestProformaService_AWBPrefixCarrierMatching(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT AWB Unit Test",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInstance.DB.Create(&client).Error)
 

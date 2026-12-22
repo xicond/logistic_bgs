@@ -120,7 +120,7 @@ func TestPostgreSql_MatchQuotationRoutesByActivityIDs(t *testing.T) {
 	clientName := fmt.Sprintf("E2E_Client_%d", time.Now().UnixNano())
 	testClient := models.Client{
 		Nama:       clientName,
-		WeightType: models.WeightGross,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 		Kurs:       models.KursKMK,
 	}
 	require.NoError(t, dbInst.DB.WithContext(ctx).Create(&testClient).Error)
@@ -349,7 +349,7 @@ func TestPostgreSql_MatchQuotationRoutes_AWBPrefixCarrier(t *testing.T) {
 	testClient := models.Client{
 		Nama:       clientName,
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightGross,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}},
 	}
 	require.NoError(t, dbInst.DB.WithContext(ctx).Create(&testClient).Error)
 	defer dbInst.DB.Exec("DELETE FROM clients WHERE client_id = ?", testClient.ClientID)

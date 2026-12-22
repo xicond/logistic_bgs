@@ -1083,7 +1083,7 @@ func TestQuotationClientMapping(t *testing.T) {
 		Nama:       "PT Antam Tbk",
 		BillToName: "PT Aneka Tambang Billing",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightNet,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 	}
 	if err := dbInst.DB.Create(&c1).Error; err != nil {
 		t.Fatalf("failed to create c1: %v", err)
@@ -1093,7 +1093,7 @@ func TestQuotationClientMapping(t *testing.T) {
 		Nama:       "PT Freeport Indonesia",
 		BillToName: "Freeport Billing",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightNet,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 	}
 	if err := dbInst.DB.Create(&c2).Error; err != nil {
 		t.Fatalf("failed to create c2: %v", err)

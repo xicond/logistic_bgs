@@ -140,15 +140,17 @@ func TestClient_EnumPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to initialize test DB: %v", err)
 	}
-	_ = dbInstance.DB.AutoMigrate(&models.Client{})
+	_ = dbInstance.DB.AutoMigrate(&models.Client{}, &models.ClientShipment{})
 
 	client := models.Client{
 		Nama:       "PT Logistik Nusantara",
 		NPWP:       "01.234.567.8-123.000",
 		Kurs:       models.KursOnDemand,
-		WeightType: models.WeightGross,
 		Alamat:     "Jakarta",
 		ModifiedBy: "admin",
+		Shipments: []models.ClientShipment{
+			{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross},
+		},
 	}
 
 	if err := dbInstance.DB.Create(&client).Error; err != nil {
@@ -156,14 +158,15 @@ func TestClient_EnumPersistence(t *testing.T) {
 	}
 
 	var fetched models.Client
-	if err := dbInstance.DB.First(&fetched, "client_id = ?", client.ClientID).Error; err != nil {
+	if err := dbInstance.DB.Preload("Shipments").First(&fetched, "client_id = ?", client.ClientID).Error; err != nil {
 		t.Fatalf("Failed to fetch client: %v", err)
 	}
 
 	if fetched.Kurs != models.KursOnDemand {
 		t.Errorf("Expected Kurs=ondemand, got %s", fetched.Kurs)
 	}
-	if fetched.WeightType != models.WeightGross {
-		t.Errorf("Expected WeightType=gross, got %s", fetched.WeightType)
+	dom := fetched.ShipmentConfig(models.ShipmentDomestic)
+	if dom == nil || dom.WeightType != models.WeightGross {
+		t.Errorf("Expected domestic WeightType=gross, got %+v", dom)
 	}
 }

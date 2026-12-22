@@ -13,6 +13,7 @@ import (
 	"logistic_bgs/pkg/database"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 var (
@@ -208,7 +209,9 @@ func (s *clientServiceImpl) List(ctx context.Context, filter ClientFilter) (*Cli
 	go func() {
 		defer wg.Done()
 		findQuery := buildQuery(s.dbInstance.DB.WithContext(ctx))
-		if err := findQuery.Order("client_id DESC").Offset(offset).Limit(limit).Find(&items).Error; err != nil {
+		if err := findQuery.Preload("Shipments", func(db *gorm.DB) *gorm.DB {
+			return db.Order("shipment ASC")
+		}).Order("client_id DESC").Offset(offset).Limit(limit).Find(&items).Error; err != nil {
 			findErr = fmt.Errorf("failed to query clients: %w", err)
 		}
 	}()
@@ -245,7 +248,9 @@ func (s *clientServiceImpl) GetByID(ctx context.Context, id uint) (*models.Clien
 	}
 
 	var client models.Client
-	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+	if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments", func(db *gorm.DB) *gorm.DB {
+		return db.Order("shipment ASC")
+	}).First(&client, "client_id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrClientNotFound
 		}
@@ -256,7 +261,68 @@ func (s *clientServiceImpl) GetByID(ctx context.Context, id uint) (*models.Clien
 	return &client, nil
 }
 
-// Create inserts a new client record into the database.
+// normalizeAndValidateShipments validates a slice of ClientShipment configs, applies defaults
+// for missing shipment types (export, import, domestic), and normalizes troyounce_rate / inst_combine.
+func normalizeAndValidateShipments(input []models.ClientShipment) ([]models.ClientShipment, error) {
+	byType := make(map[models.ShipmentType]models.ClientShipment, len(models.AllShipmentTypes))
+	for _, s := range input {
+		st, ok := models.ParseShipmentType(string(s.Shipment))
+		if !ok {
+			return nil, fmt.Errorf("%w: invalid shipment %q", ErrInvalidClientData, s.Shipment)
+		}
+		wt := s.WeightType
+		if wt == "" {
+			wt = models.WeightNet
+		}
+		if !models.IsValidWeightType(wt) {
+			return nil, fmt.Errorf("%w: invalid weight_type %q for shipment %s", ErrInvalidClientData, wt, st)
+		}
+		var tr *float64
+		if s.TroyounceRate != nil {
+			if *s.TroyounceRate < 0 {
+				return nil, fmt.Errorf("%w: troyounce_rate must be non-negative for shipment %s", ErrInvalidClientData, st)
+			}
+			v := *s.TroyounceRate
+			tr = &v
+		}
+		if wt == models.WeightTroyounce && (tr == nil || *tr <= 0) {
+			defRate := 32.151
+			tr = &defRate
+		}
+		if wt != models.WeightTroyounce {
+			tr = nil
+		}
+		var ic *models.InstCombineType
+		if s.InstCombine != nil && *s.InstCombine != "" {
+			if !models.IsValidInstCombineType(*s.InstCombine) {
+				return nil, fmt.Errorf("%w: invalid inst_combine %q for shipment %s", ErrInvalidClientData, *s.InstCombine, st)
+			}
+			v := *s.InstCombine
+			ic = &v
+		}
+		byType[st] = models.ClientShipment{
+			Shipment:      st,
+			WeightType:    wt,
+			TroyounceRate: tr,
+			InstCombine:   ic,
+		}
+	}
+
+	result := make([]models.ClientShipment, 0, len(models.AllShipmentTypes))
+	for _, st := range models.AllShipmentTypes {
+		if cfg, ok := byType[st]; ok {
+			result = append(result, cfg)
+		} else {
+			result = append(result, models.ClientShipment{
+				Shipment:   st,
+				WeightType: models.WeightNet,
+			})
+		}
+	}
+	return result, nil
+}
+
+// Create inserts a new client record along with its 3 client_shipment configurations in a transaction.
 //
 // Params:
 //   - ctx: context.Context supporting cancellation signal from caller.
@@ -280,27 +346,29 @@ func (s *clientServiceImpl) Create(ctx context.Context, client *models.Client) e
 		log.Printf("[ERROR] %v: invalid kurs %q", ErrInvalidClientData, client.Kurs)
 		return fmt.Errorf("%w: invalid kurs %q", ErrInvalidClientData, client.Kurs)
 	}
-	if client.WeightType == "" {
-		client.WeightType = models.WeightNet
-	}
-	if !models.IsValidWeightType(client.WeightType) {
-		log.Printf("[ERROR] %v: invalid weight_type %q", ErrInvalidClientData, client.WeightType)
-		return fmt.Errorf("%w: invalid weight_type %q", ErrInvalidClientData, client.WeightType)
-	}
-	if client.WeightType == models.WeightTroyounce && (client.TroyounceRate == nil || *client.TroyounceRate <= 0) {
-		defRate := 32.151
-		client.TroyounceRate = &defRate
-	}
-	if client.InstCombine != nil && *client.InstCombine != "" {
-		if !models.IsValidInstCombineType(*client.InstCombine) {
-			log.Printf("[ERROR] %v: invalid inst_combine %q", ErrInvalidClientData, *client.InstCombine)
-			return fmt.Errorf("%w: invalid inst_combine %q", ErrInvalidClientData, *client.InstCombine)
-		}
-	} else {
-		client.InstCombine = nil
-	}
 
-	if err := s.dbInstance.DB.WithContext(ctx).Create(client).Error; err != nil {
+	shipments, err := normalizeAndValidateShipments(client.Shipments)
+	if err != nil {
+		log.Printf("[ERROR] %v", err)
+		return err
+	}
+	client.Shipments = shipments
+
+	if err := s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		toInsert := client.Shipments
+		client.Shipments = nil
+		if err := tx.Create(client).Error; err != nil {
+			return err
+		}
+		for i := range toInsert {
+			toInsert[i].ClientID = client.ClientID
+		}
+		if err := tx.Create(&toInsert).Error; err != nil {
+			return err
+		}
+		client.Shipments = toInsert
+		return nil
+	}); err != nil {
 		log.Printf("[ERROR] failed to create client: %v", err)
 		return fmt.Errorf("failed to create client: %w", err)
 	}
@@ -326,7 +394,9 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 	}
 
 	var client models.Client
-	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+	if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments", func(db *gorm.DB) *gorm.DB {
+		return db.Order("shipment ASC")
+	}).First(&client, "client_id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrClientNotFound
 		}
@@ -360,90 +430,90 @@ func (s *clientServiceImpl) Update(ctx context.Context, id uint, updates map[str
 		updates["kurs"] = k
 	}
 
-	if wVal, ok := updates["weight_type"]; ok {
-		var w models.WeightType
-		switch v := wVal.(type) {
-		case models.WeightType:
-			w = v
-		case string:
-			w = models.WeightType(v)
-		default:
-			log.Printf("[ERROR] %v: invalid weight_type format", ErrInvalidClientData)
-			return nil, fmt.Errorf("%w: invalid weight_type format", ErrInvalidClientData)
+	var shipmentUpdates []models.ClientShipment
+	hasShipmentUpdates := false
+	if sVal, ok := updates["shipments"]; ok {
+		delete(updates, "shipments")
+		rawShipments, okCast := sVal.([]models.ClientShipment)
+		if !okCast {
+			log.Printf("[ERROR] %v: invalid shipments format", ErrInvalidClientData)
+			return nil, fmt.Errorf("%w: invalid shipments format", ErrInvalidClientData)
 		}
-		if !models.IsValidWeightType(w) {
-			log.Printf("[ERROR] %v: invalid weight_type %q", ErrInvalidClientData, w)
-			return nil, fmt.Errorf("%w: invalid weight_type %q", ErrInvalidClientData, w)
-		}
-		updates["weight_type"] = w
-		if w == models.WeightTroyounce && updates["troyounce_rate"] == nil && (client.TroyounceRate == nil || *client.TroyounceRate <= 0) {
-			defRate := 32.151
-			updates["troyounce_rate"] = defRate
-		}
-	}
-
-	if trVal, ok := updates["troyounce_rate"]; ok && trVal != nil {
-		switch v := trVal.(type) {
-		case float64:
-			if v < 0 {
-				log.Printf("[ERROR] %v: troyounce_rate must be non-negative", ErrInvalidClientData)
-				return nil, fmt.Errorf("%w: troyounce_rate must be non-negative", ErrInvalidClientData)
+		// Validate each supplied shipment entry individually (allow partial update of 1-3 shipments)
+		for _, s := range rawShipments {
+			st, okSt := models.ParseShipmentType(string(s.Shipment))
+			if !okSt {
+				return nil, fmt.Errorf("%w: invalid shipment %q", ErrInvalidClientData, s.Shipment)
 			}
-			updates["troyounce_rate"] = v
-		case *float64:
-			if v != nil {
-				if *v < 0 {
-					log.Printf("[ERROR] %v: troyounce_rate must be non-negative", ErrInvalidClientData)
-					return nil, fmt.Errorf("%w: troyounce_rate must be non-negative", ErrInvalidClientData)
+			wt := s.WeightType
+			if wt == "" {
+				wt = models.WeightNet
+			}
+			if !models.IsValidWeightType(wt) {
+				return nil, fmt.Errorf("%w: invalid weight_type %q for shipment %s", ErrInvalidClientData, wt, st)
+			}
+			var tr *float64
+			if s.TroyounceRate != nil {
+				if *s.TroyounceRate < 0 {
+					return nil, fmt.Errorf("%w: troyounce_rate must be non-negative for shipment %s", ErrInvalidClientData, st)
 				}
-				updates["troyounce_rate"] = *v
+				v := *s.TroyounceRate
+				tr = &v
 			}
-		}
-	}
-
-	if icVal, ok := updates["inst_combine"]; ok {
-		if icVal == nil {
-			updates["inst_combine"] = nil
-		} else {
-			var ic models.InstCombineType
-			switch v := icVal.(type) {
-			case models.InstCombineType:
-				ic = v
-			case *models.InstCombineType:
-				if v == nil || *v == "" {
-					ic = ""
-				} else {
-					ic = *v
+			if wt == models.WeightTroyounce && (tr == nil || *tr <= 0) {
+				defRate := 32.151
+				tr = &defRate
+			}
+			if wt != models.WeightTroyounce {
+				tr = nil
+			}
+			var ic *models.InstCombineType
+			if s.InstCombine != nil && *s.InstCombine != "" {
+				if !models.IsValidInstCombineType(*s.InstCombine) {
+					return nil, fmt.Errorf("%w: invalid inst_combine %q for shipment %s", ErrInvalidClientData, *s.InstCombine, st)
 				}
-			case string:
-				ic = models.InstCombineType(v)
-			default:
-				log.Printf("[ERROR] %v: invalid inst_combine format", ErrInvalidClientData)
-				return nil, fmt.Errorf("%w: invalid inst_combine format", ErrInvalidClientData)
+				v := *s.InstCombine
+				ic = &v
 			}
-			if ic == "" {
-				updates["inst_combine"] = nil
-			} else {
-				if !models.IsValidInstCombineType(ic) {
-					log.Printf("[ERROR] %v: invalid inst_combine %q", ErrInvalidClientData, ic)
-					return nil, fmt.Errorf("%w: invalid inst_combine %q", ErrInvalidClientData, ic)
-				}
-				updates["inst_combine"] = ic
-			}
+			shipmentUpdates = append(shipmentUpdates, models.ClientShipment{
+				ClientID:      id,
+				Shipment:      st,
+				WeightType:    wt,
+				TroyounceRate: tr,
+				InstCombine:   ic,
+			})
 		}
+		hasShipmentUpdates = len(shipmentUpdates) > 0
 	}
 
 	if modifiedBy != "" {
 		updates["modified_by"] = modifiedBy
 	}
 
-	if err := s.dbInstance.DB.WithContext(ctx).Model(&client).Updates(updates).Error; err != nil {
+	if err := s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if len(updates) > 0 {
+			if err := tx.Model(&client).Updates(updates).Error; err != nil {
+				return err
+			}
+		}
+		if hasShipmentUpdates {
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "client_id"}, {Name: "shipment"}},
+				DoUpdates: clause.AssignmentColumns([]string{"weight_type", "troyounce_rate", "inst_combine", "updated_at"}),
+			}).Create(&shipmentUpdates).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
 		log.Printf("[ERROR] failed to update client: %v", err)
 		return nil, fmt.Errorf("failed to update client: %w", err)
 	}
 
-	// Reload updated record
-	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+	// Reload updated record with shipments
+	if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments", func(db *gorm.DB) *gorm.DB {
+		return db.Order("shipment ASC")
+	}).First(&client, "client_id = ?", id).Error; err != nil {
 		log.Printf("[ERROR] failed to reload updated client: %v", err)
 		return nil, fmt.Errorf("failed to reload updated client: %w", err)
 	}
@@ -467,7 +537,9 @@ func (s *clientServiceImpl) Delete(ctx context.Context, id uint, deletedBy strin
 	}
 
 	var client models.Client
-	if err := s.dbInstance.DB.WithContext(ctx).First(&client, "client_id = ?", id).Error; err != nil {
+	if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments", func(db *gorm.DB) *gorm.DB {
+		return db.Order("shipment ASC")
+	}).First(&client, "client_id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrClientNotFound
 		}
@@ -680,9 +752,9 @@ func (s *clientServiceImpl) SeedClientsFromExcel(ctx context.Context, buf []byte
 			Nama:       clientName,
 			NPWP:       "1234567890123456",
 			Kurs:       models.KursKMK,
-			WeightType: models.WeightNet,
 			Alamat:     address,
 			ModifiedBy: modifiedBy,
+			Shipments:  models.DefaultClientShipments(0),
 		}
 
 		if err := s.dbInstance.DB.WithContext(ctx).Create(&newClient).Error; err != nil {

@@ -18,6 +18,40 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// mapClientShipmentRequests converts DTO shipment payloads into ClientShipment models.
+func mapClientShipmentRequests(reqs []dtos.ClientShipmentRequest) []models.ClientShipment {
+	if len(reqs) == 0 {
+		return nil
+	}
+	out := make([]models.ClientShipment, 0, len(reqs))
+	for _, r := range reqs {
+		wt := models.WeightNet
+		if r.WeightType != nil && *r.WeightType != "" {
+			wt = *r.WeightType
+		}
+		var tr *float64
+		if r.TroyounceRate != nil {
+			v := *r.TroyounceRate
+			tr = &v
+		} else if wt == models.WeightTroyounce {
+			defRate := 32.151
+			tr = &defRate
+		}
+		var ic *models.InstCombineType
+		if r.InstCombine != nil && *r.InstCombine != "" {
+			v := *r.InstCombine
+			ic = &v
+		}
+		out = append(out, models.ClientShipment{
+			Shipment:      r.Shipment,
+			WeightType:    wt,
+			TroyounceRate: tr,
+			InstCombine:   ic,
+		})
+	}
+	return out
+}
+
 // ClientHandler provides HTTP endpoint handlers for managing clients.
 type ClientHandler struct {
 	service services.ClientService
@@ -223,16 +257,6 @@ func (h *ClientHandler) Create(c *gin.Context) {
 		modifiedBy = "system"
 	}
 
-	weightType := models.WeightNet
-	if req.WeightType != nil && *req.WeightType != "" {
-		weightType = *req.WeightType
-	}
-
-	var instCombine *models.InstCombineType
-	if req.InstCombine != nil && *req.InstCombine != "" {
-		instCombine = req.InstCombine
-	}
-
 	npwp := ""
 	if req.NPWP != nil {
 		npwp = *req.NPWP
@@ -243,25 +267,17 @@ func (h *ClientHandler) Create(c *gin.Context) {
 		alamat = *req.Alamat
 	}
 
-	var troyounceRate *float64
-	if req.TroyounceRate != nil {
-		troyounceRate = req.TroyounceRate
-	} else if weightType == models.WeightTroyounce {
-		defRate := 32.151
-		troyounceRate = &defRate
-	}
+	shipments := mapClientShipmentRequests(req.Shipments)
 
 	client := models.Client{
-		Nama:          namaVal,
-		BillToName:    billToNameVal,
-		NPWP:          npwp,
-		Kurs:          *req.Kurs,
-		Alamat:        alamat,
-		CarrierCode:   req.CarrierCode,
-		WeightType:    weightType,
-		TroyounceRate: troyounceRate,
-		InstCombine:   instCombine,
-		ModifiedBy:    modifiedBy,
+		Nama:        namaVal,
+		BillToName:  billToNameVal,
+		NPWP:        npwp,
+		Kurs:        *req.Kurs,
+		Alamat:      alamat,
+		CarrierCode: req.CarrierCode,
+		Shipments:   shipments,
+		ModifiedBy:  modifiedBy,
 	}
 
 	if err := h.service.Create(ctx, &client); err != nil {
@@ -329,18 +345,8 @@ func (h *ClientHandler) Update(c *gin.Context) {
 	if req.CarrierCode != nil {
 		updates["carrier_code"] = req.CarrierCode
 	}
-	if req.WeightType != nil {
-		updates["weight_type"] = *req.WeightType
-	}
-	if req.TroyounceRate != nil {
-		updates["troyounce_rate"] = req.TroyounceRate
-	}
-	if req.InstCombine != nil {
-		if *req.InstCombine == "" {
-			updates["inst_combine"] = nil
-		} else {
-			updates["inst_combine"] = *req.InstCombine
-		}
+	if req.Shipments != nil {
+		updates["shipments"] = mapClientShipmentRequests(req.Shipments)
 	}
 
 	if len(updates) == 0 {

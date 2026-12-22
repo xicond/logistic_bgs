@@ -1,4 +1,4 @@
-import type { Client } from './client'
+import type { Client, ShipmentType } from './client'
 
 export type RouteType = 'domestic' | 'export' | 'import' | 'vaulting'
 export type ChargeDenom = 'USD' | 'IDR' | 'Percent'
@@ -62,6 +62,7 @@ export interface Quotation {
   client_name: string
   quotation_no: string
   shipping_method: string // Air Domestic | Air International
+  shipment?: ShipmentType
   commodity: string[] // ['Silver', 'Gold', ...]
   quotation_validity?: string
   validity_date?: string | null
@@ -81,6 +82,7 @@ export interface QuotationFilter {
   search?: string
   client_id?: number
   shipping_method?: string
+  shipment?: ShipmentType | string
   commodity?: string
   status?: string | string[]
   origin_name?: string
@@ -104,6 +106,7 @@ export interface QuotationRequest {
   client_name?: string
   quotation_no?: string
   shipping_method?: string
+  shipment?: ShipmentType | string
   commodity?: string[]
   quotation_validity?: string
   validity_date?: string | null

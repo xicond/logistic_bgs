@@ -118,6 +118,7 @@ export interface ProformaSummary {
 export interface ProformaResult {
   client?: Client
   client_name: string
+  shipment?: string
   start_date: string
   due_date: string
   exchange_rate: number

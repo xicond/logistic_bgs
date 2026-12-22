@@ -54,9 +54,9 @@ func TestParseFloat_NegativeClamping(t *testing.T) {
 }
 
 func TestComputeChargeableWeight_NonNegativeAssertion(t *testing.T) {
-	clientGross := &models.Client{WeightType: models.WeightGross}
-	clientNet := &models.Client{WeightType: models.WeightNet}
-	clientTroy := &models.Client{WeightType: models.WeightTroyounce}
+	clientGross := &models.Client{Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightGross}}}
+	clientNet := &models.Client{Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}}}
+	clientTroy := &models.Client{Shipments: []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightTroyounce}}}
 
 	// 1. Both negative weights must clamp strictly to 0
 	w1 := computeChargeableWeight(clientGross, -50.0, -100.0)
@@ -87,7 +87,7 @@ func TestInvoiceService_NegativeGrandTotalRejected(t *testing.T) {
 	client := models.Client{
 		Nama:       "PT Negative Test",
 		Kurs:       models.KursKMK,
-		WeightType: models.WeightNet,
+		Shipments:  []models.ClientShipment{{Shipment: models.ShipmentDomestic, WeightType: models.WeightNet}},
 		ModifiedBy: "admin",
 	}
 	require.NoError(t, dbInstance.DB.WithContext(ctx).Create(&client).Error)

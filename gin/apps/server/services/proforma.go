@@ -360,13 +360,18 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 			s.exchangeRateService.PreloadBatch(ctx, client.Kurs, minDate, maxDate)
 		}
 
-		// 4. Pre-calculate metrics and consolidate virtual base charge groups
-		preCalcs, groupMap, calcWarnings := s.calculateVirtualBaseGroups(ctx, client, uninvoicedActivities, matchedRouteMap, expiredRouteMap, activeCurrency, needExchangeRate, fallbackExchangeRate, holidayMap, filter.ViewMode)
-		warnings = append(warnings, calcWarnings...)
-		warnings = append(warnings, expiredWarnings...)
+	shipmentFilter := strings.ToLower(strings.TrimSpace(filter.Shipment))
+	if shipmentFilter == "" {
+		shipmentFilter = string(models.ShipmentDomestic)
+	}
 
-		// 5. Generate activity rows with dynamic quotation charges
-		uninvoicedRows, uColOrder, uColMap, bWarnings, err := s.buildActivityRows(ctx, client, preCalcs, groupMap, activeCurrency, holidayMap, warnings, filter.ViewMode)
+	// 4. Pre-calculate metrics and consolidate virtual base charge groups
+	preCalcs, groupMap, calcWarnings := s.calculateVirtualBaseGroups(ctx, client, uninvoicedActivities, matchedRouteMap, expiredRouteMap, activeCurrency, needExchangeRate, fallbackExchangeRate, holidayMap, filter.ViewMode, shipmentFilter)
+	warnings = append(warnings, calcWarnings...)
+	warnings = append(warnings, expiredWarnings...)
+
+	// 5. Generate activity rows with dynamic quotation charges
+	uninvoicedRows, uColOrder, uColMap, bWarnings, err := s.buildActivityRows(ctx, client, preCalcs, groupMap, activeCurrency, holidayMap, warnings, filter.ViewMode, shipmentFilter)
 		if err != nil {
 			return nil, err
 		}
@@ -587,9 +592,15 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		}
 	}
 
+	resShipment := strings.ToLower(strings.TrimSpace(filter.Shipment))
+	if resShipment == "" {
+		resShipment = string(models.ShipmentDomestic)
+	}
+
 	return &models.ProformaResult{
 		Client:             client,
 		ClientName:         clientName,
+		Shipment:           resShipment,
 		StartDate:          trimmedStart,
 		DueDate:            trimmedDue,
 		ExchangeRate:       fallbackExchangeRate,
@@ -620,13 +631,13 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 	var client *models.Client
 	if filter.ClientID != nil && *filter.ClientID > 0 {
 		var c models.Client
-		if err := s.dbInstance.DB.WithContext(ctx).First(&c, *filter.ClientID).Error; err == nil {
+		if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments").First(&c, *filter.ClientID).Error; err == nil {
 			client = &c
 		}
 	}
 	if client == nil && strings.TrimSpace(filter.ClientName) != "" {
 		var c models.Client
-		if err := s.dbInstance.DB.WithContext(ctx).
+		if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments").
 			Where("LOWER(nama) = LOWER(?)", strings.TrimSpace(filter.ClientName)).
 			First(&c).Error; err == nil {
 			client = &c
@@ -728,17 +739,17 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 	if client == nil && len(activities) > 0 {
 		if activities[0].QuotationClientID != nil && *activities[0].QuotationClientID > 0 {
 			var c models.Client
-			if err := s.dbInstance.DB.WithContext(ctx).First(&c, *activities[0].QuotationClientID).Error; err == nil {
+			if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments").First(&c, *activities[0].QuotationClientID).Error; err == nil {
 				client = &c
 			}
 		} else if activities[0].ClientID != nil && *activities[0].ClientID > 0 {
 			var c models.Client
-			if err := s.dbInstance.DB.WithContext(ctx).First(&c, *activities[0].ClientID).Error; err == nil {
+			if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments").First(&c, *activities[0].ClientID).Error; err == nil {
 				client = &c
 			}
 		} else if strings.TrimSpace(activities[0].Client) != "" {
 			var c models.Client
-			if err := s.dbInstance.DB.WithContext(ctx).
+			if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments").
 				Where("LOWER(nama) = LOWER(?)", strings.TrimSpace(activities[0].Client)).
 				First(&c).Error; err == nil {
 				client = &c
@@ -935,7 +946,7 @@ currencyScanLoop:
 			weightNet /= 1000.0
 			weightGross /= 1000.0
 		}
-		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross)
+		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross, act.Shipment)
 
 		matchedRoute := matchedRouteMap[act.ID]
 		if matchedRoute != nil {
@@ -1417,7 +1428,13 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 	defaultFallbackExchangeRate float64,
 	holidayMap map[int]struct{},
 	viewMode string,
+	shipmentOpt ...string,
 ) ([]activityPreCalc, map[string]*virtualBaseGroup, []string) {
+	shipment := string(models.ShipmentDomestic)
+	if len(shipmentOpt) > 0 && strings.TrimSpace(shipmentOpt[0]) != "" {
+		shipment = shipmentOpt[0]
+	}
+	clientCfg := resolveClientShipment(client, shipment)
 	warnings := make([]string, 0)
 	preCalcs := make([]activityPreCalc, len(activities))
 	groupMap := make(map[string]*virtualBaseGroup)
@@ -1451,7 +1468,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			weightNet /= 1000.0
 			weightGross /= 1000.0
 		}
-		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross)
+		chargeableWeight := computeChargeableWeight(client, weightNet, weightGross, act.Shipment)
 		weightNet = roundUpDecimals(weightNet, 3)
 		weightGross = roundUpDecimals(weightGross, 3)
 
@@ -1520,7 +1537,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 
 		fromLocClean := strings.TrimSpace(act.FromLocation)
 		toLocClean := strings.TrimSpace(act.ToLocation)
-		hasCombine := client != nil && client.InstCombine != nil && (*client.InstCombine == models.InstCombineSplitFlat || *client.InstCombine == models.InstCombineBaseAdditional)
+		hasCombine := clientCfg != nil && clientCfg.InstCombine != nil && (*clientCfg.InstCombine == models.InstCombineSplitFlat || *clientCfg.InstCombine == models.InstCombineBaseAdditional)
 		canGroup := hasCombine && fromLocClean != "" && toLocClean != "" && act.StartDate != nil && act.DueDate != nil && matchedRoute != nil
 
 		groupKey := ""
@@ -1544,7 +1561,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			if !exists {
 				grp = &virtualBaseGroup{
 					key:               groupKey,
-					combineMode:       *client.InstCombine,
+					combineMode:       *clientCfg.InstCombine,
 					startDate:         act.StartDate,
 					dueDate:           act.DueDate,
 					matchedRoute:      matchedRoute,
@@ -1558,8 +1575,8 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			grp.totalWeightNet += weightNet
 			grp.totalWeightGross += weightGross
 			rate := 32.151
-			if client != nil && client.TroyounceRate != nil && *client.TroyounceRate > 0 {
-				rate = *client.TroyounceRate
+			if clientCfg != nil && clientCfg.TroyounceRate != nil && *clientCfg.TroyounceRate > 0 {
+				rate = *clientCfg.TroyounceRate
 			}
 			grp.totalTroyOunce += roundUpDecimals(weightNet*rate, 2)
 			grp.totalValue += value
@@ -1596,7 +1613,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 			continue
 		}
 
-		grp.totalChargeableW = computeChargeableWeight(client, grp.totalWeightNet, grp.totalWeightGross)
+		grp.totalChargeableW = computeChargeableWeight(client, grp.totalWeightNet, grp.totalWeightGross, shipment)
 
 		// Sort activity indices in the group by InstructionNo ASC, then ID ASC
 		sort.SliceStable(grp.activityIndices, func(a, b int) bool {
@@ -1736,7 +1753,7 @@ func (s *proformaServiceImpl) calculateVirtualBaseGroups(
 					absorbed := math.Min(w, remainingQuota)
 					remainingQuota -= absorbed
 					wDec := 3
-					if client != nil && client.WeightType == models.WeightTroyounce {
+					if clientCfg != nil && clientCfg.WeightType == models.WeightTroyounce {
 						wDec = 2
 					}
 					pre.billableAdditionalKg = roundUpDecimals(w-absorbed, wDec)
@@ -1919,6 +1936,11 @@ func (s *proformaServiceImpl) buildActivityRows(
 	if len(viewModeOpt) > 0 {
 		viewMode = viewModeOpt[0]
 	}
+	shipment := string(models.ShipmentDomestic)
+	if len(viewModeOpt) > 1 && strings.TrimSpace(viewModeOpt[1]) != "" {
+		shipment = viewModeOpt[1]
+	}
+	clientCfg := resolveClientShipment(client, shipment)
 	warnings := initialWarnings
 	chargeColumnMap := make(map[string]models.ProformaChargeColumn)
 	chargeColumnOrder := make([]string, 0, 16)
@@ -1935,7 +1957,7 @@ func (s *proformaServiceImpl) buildActivityRows(
 	//      Only the earliest/highest precedence activity in the group retains Base Charge.
 	//      All subsequent activities in the group get Base Charge = 0.
 	uniqueTripClients := make(map[uint]bool)
-	if client != nil && client.InstCombine != nil && *client.InstCombine == models.InstCombineUniqueTripCommodityPrecedence {
+	if client != nil && clientCfg != nil && clientCfg.InstCombine != nil && *clientCfg.InstCombine == models.InstCombineUniqueTripCommodityPrecedence {
 		uniqueTripClients[client.ClientID] = true
 	} else {
 		var cIDs []uint
@@ -1954,10 +1976,11 @@ func (s *proformaServiceImpl) buildActivityRows(
 		}
 		if len(cIDs) > 0 {
 			var cls []models.Client
-			if err := s.dbInstance.DB.WithContext(ctx).Where("client_id IN ?", cIDs).Find(&cls).Error; err == nil {
-				for _, c := range cls {
-					if c.InstCombine != nil && *c.InstCombine == models.InstCombineUniqueTripCommodityPrecedence {
-						uniqueTripClients[c.ClientID] = true
+			if err := s.dbInstance.DB.WithContext(ctx).Preload("Shipments").Where("client_id IN ?", cIDs).Find(&cls).Error; err == nil {
+				for i := range cls {
+					cfg := resolveClientShipment(&cls[i], shipment)
+					if cfg != nil && cfg.InstCombine != nil && *cfg.InstCombine == models.InstCombineUniqueTripCommodityPrecedence {
+						uniqueTripClients[cls[i].ClientID] = true
 					}
 				}
 			}
@@ -2984,10 +3007,27 @@ func roundUpDecimals(val float64, decimals int) float64 {
 	return math.Round(res*pow) / pow
 }
 
-// computeChargeableWeight resolves and rounds the chargeable weight based on client WeightType:
+// resolveClientShipment returns the ClientShipment config matching the given shipment type.
+// If no exact match exists and the client has exactly one shipment config, it falls back to that config.
+func resolveClientShipment(client *models.Client, shipment string) *models.ClientShipment {
+	if client == nil || len(client.Shipments) == 0 {
+		return nil
+	}
+	if st, ok := models.ParseShipmentType(shipment); ok {
+		if cfg := client.ShipmentConfig(st); cfg != nil {
+			return cfg
+		}
+	}
+	if cfg := client.ShipmentConfig(models.ShipmentDomestic); cfg != nil {
+		return cfg
+	}
+	return &client.Shipments[0]
+}
+
+// computeChargeableWeight resolves and rounds the chargeable weight based on client shipment WeightType:
 // - TroyOunce: 2 decimal places rounded up (ceil)
 // - Kg (Net/Gross/default): 3 decimal places rounded up (ceil)
-func computeChargeableWeight(client *models.Client, weightNet, weightGross float64) float64 {
+func computeChargeableWeight(client *models.Client, weightNet, weightGross float64, shipmentOpt ...string) float64 {
 	// Assert non-negative inputs
 	if weightNet < 0 {
 		weightNet = 0.0
@@ -2996,19 +3036,25 @@ func computeChargeableWeight(client *models.Client, weightNet, weightGross float
 		weightGross = 0.0
 	}
 
-	isTroy := client != nil && client.WeightType == models.WeightTroyounce
+	shipment := string(models.ShipmentDomestic)
+	if len(shipmentOpt) > 0 && strings.TrimSpace(shipmentOpt[0]) != "" {
+		shipment = shipmentOpt[0]
+	}
+	cfg := resolveClientShipment(client, shipment)
+
+	isTroy := cfg != nil && cfg.WeightType == models.WeightTroyounce
 	var rawWeight float64
 
-	if client != nil {
-		switch client.WeightType {
+	if cfg != nil {
+		switch cfg.WeightType {
 		case models.WeightNet:
 			rawWeight = weightNet
 		case models.WeightGross:
 			rawWeight = weightGross
 		case models.WeightTroyounce:
 			rate := 32.151
-			if client.TroyounceRate != nil && *client.TroyounceRate > 0 {
-				rate = *client.TroyounceRate
+			if cfg.TroyounceRate != nil && *cfg.TroyounceRate > 0 {
+				rate = *cfg.TroyounceRate
 			}
 			rawWeight = weightNet * rate
 		}
@@ -3026,8 +3072,8 @@ func computeChargeableWeight(client *models.Client, weightNet, weightGross float
 		}
 		if isTroy && rawWeight > 0 {
 			rate := 32.151
-			if client != nil && client.TroyounceRate != nil && *client.TroyounceRate > 0 {
-				rate = *client.TroyounceRate
+			if cfg != nil && cfg.TroyounceRate != nil && *cfg.TroyounceRate > 0 {
+				rate = *cfg.TroyounceRate
 			}
 			rawWeight *= rate
 		}
@@ -3629,7 +3675,8 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	})
 
 	numFmtWeight := "#,##0.###;(#,##0.###);\"-\""
-	if result.Client != nil && result.Client.WeightType == models.WeightTroyounce {
+	resultCfg := resolveClientShipment(result.Client, result.Shipment)
+	if resultCfg != nil && resultCfg.WeightType == models.WeightTroyounce {
 		numFmtWeight = "#,##0.00;(#,##0.00);\"-\""
 	}
 	cellWeightStyle, _ := f.NewStyle(&excelize.Style{
@@ -3801,7 +3848,7 @@ func (s *proformaServiceImpl) GenerateExcel(ctx context.Context, filter models.P
 	_ = f.SetRowHeight(sheet, 4, 24)
 
 	weightHeader := "Weight (Kg)"
-	if result.Client != nil && result.Client.WeightType == models.WeightTroyounce {
+	if resultCfg != nil && resultCfg.WeightType == models.WeightTroyounce {
 		weightHeader = "Weight (Tr.Oz)"
 	}
 

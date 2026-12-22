@@ -1,6 +1,18 @@
 export type KursType = 'kmk' | 'jisdor' | 'ondemand'
+export type ShipmentType = 'export' | 'import' | 'domestic'
 export type WeightType = 'net' | 'gross' | 'troyounce'
 export type InstCombineType = 'split_flat' | 'base_additional' | 'unique_trip_commodity_precedence'
+
+export interface ClientShipment {
+  id?: number
+  client_id?: number
+  shipment: ShipmentType
+  weight_type: WeightType
+  troyounce_rate?: number | null
+  inst_combine?: InstCombineType | null
+  created_at?: string
+  updated_at?: string
+}
 
 export interface Client {
   client_id: number
@@ -10,9 +22,7 @@ export interface Client {
   kurs: KursType
   alamat?: string
   carrier_code?: string | null
-  weight_type: WeightType
-  troyounce_rate?: number | null
-  inst_combine?: InstCombineType | null
+  shipments?: ClientShipment[]
   modified_by?: string
   created_at: string
   updated_at: string
@@ -54,9 +64,7 @@ export interface CreateClientDTO {
   kurs: KursType
   alamat?: string
   carrier_code?: string | null
-  weight_type?: WeightType
-  troyounce_rate?: number | null
-  inst_combine?: InstCombineType | null
+  shipments?: ClientShipment[]
 }
 
 export interface UpdateClientDTO {
@@ -66,8 +74,6 @@ export interface UpdateClientDTO {
   kurs?: KursType
   alamat?: string
   carrier_code?: string | null
-  weight_type?: WeightType
-  troyounce_rate?: number | null
-  inst_combine?: InstCombineType | null
+  shipments?: ClientShipment[]
 }
 

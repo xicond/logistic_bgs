@@ -79,13 +79,30 @@
           </template>
         </el-table-column>
 
-        <el-table-column prop="weight_type" label="Weight Basis" width="130" align="center">
+        <el-table-column label="Shipment Config (Weight / Combine)" min-width="290">
           <template #default="{ row }">
-            <el-tag :type="getWeightTagType(row.weight_type)" size="small" effect="light">
-              {{ (row.weight_type || 'net').toUpperCase() }}
-            </el-tag>
-            <div v-if="row.weight_type === 'troyounce' && row.troyounce_rate" class="rate-subtext">
-              @ {{ row.troyounce_rate }}
+            <div class="shipment-config-list">
+              <div v-for="cfg in getOrderedShipments(row.shipments)" :key="cfg.shipment" class="shipment-config-row">
+                <el-tag size="small" :type="getShipmentTagType(cfg.shipment)" effect="dark" class="shipment-badge">
+                  {{ cfg.shipment.toUpperCase() }}
+                </el-tag>
+                <el-tag :type="getWeightTagType(cfg.weight_type)" size="small" effect="light">
+                  {{ (cfg.weight_type || 'net').toUpperCase() }}
+                </el-tag>
+                <span v-if="cfg.weight_type === 'troyounce' && cfg.troyounce_rate" class="rate-subtext">
+                  @{{ cfg.troyounce_rate }}
+                </span>
+                <el-tag v-if="cfg.inst_combine === 'split_flat'" size="small" type="success" effect="plain">
+                  Split Flat
+                </el-tag>
+                <el-tag v-else-if="cfg.inst_combine === 'base_additional'" size="small" type="warning" effect="plain">
+                  Base + Add
+                </el-tag>
+                <el-tag v-else-if="cfg.inst_combine === 'unique_trip_commodity_precedence'" size="small" type="primary"
+                  effect="plain">
+                  Unique Trip
+                </el-tag>
+              </div>
             </div>
           </template>
         </el-table-column>
@@ -93,22 +110,6 @@
         <el-table-column prop="npwp" label="NPWP" width="180">
           <template #default="{ row }">
             <span v-if="row.npwp" class="npwp-tag">{{ row.npwp }}</span>
-            <span v-else class="text-muted">-</span>
-          </template>
-        </el-table-column>
-
-        <el-table-column prop="inst_combine" label="Instruction Combine" width="170" align="center">
-          <template #default="{ row }">
-            <el-tag v-if="row.inst_combine === 'split_flat'" size="small" type="success" effect="plain">
-              Split Flat
-            </el-tag>
-            <el-tag v-else-if="row.inst_combine === 'base_additional'" size="small" type="warning" effect="plain">
-              Base + Additional
-            </el-tag>
-            <el-tag v-else-if="row.inst_combine === 'unique_trip_commodity_precedence'" size="small" type="primary"
-              effect="plain">
-              Unique Trip + Commodity Precedence
-            </el-tag>
             <span v-else class="text-muted">-</span>
           </template>
         </el-table-column>
@@ -158,7 +159,7 @@
 
     <!-- Create / Edit Dialog -->
     <el-dialog v-model="dialogVisible" :title="isEditing ? 'Edit Client Profile' : 'Register New Client'"
-      :width="isMobile ? '92%' : '540px'" destroy-on-close class="client-modal">
+      :width="isMobile ? '95%' : '680px'" destroy-on-close class="client-modal">
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="client-form">
         <el-form-item label="Bill To Name" prop="bill_to_name">
           <el-input v-model="form.bill_to_name" placeholder="e.g. PT Mitra Logistik Utama" maxlength="255"
@@ -182,41 +183,56 @@
           </el-select>
         </el-form-item>
 
-        <el-form-item label="Weight Type Basis" prop="weight_type">
-          <el-select v-model="form.weight_type" placeholder="Select Weight Basis" style="width: 100%" tabindex="14"
-            @change="handleWeightTypeChange">
-            <el-option label="Net Weight (net)" value="net" />
-            <el-option label="Gross Weight (gross)" value="gross" />
-            <el-option label="Troy Ounce (troyounce)" value="troyounce" />
-          </el-select>
-        </el-form-item>
+        <el-divider content-position="left">Shipment Billing Config (Export / Import / Domestic)</el-divider>
 
-        <el-form-item v-if="form.weight_type === 'troyounce'" label="Troy Ounce Rate (per Kg)" prop="troyounce_rate">
-          <el-input-number v-model="form.troyounce_rate" :precision="3" :step="0.001" :min="32.001" :max="32.700"
-            placeholder="32.XXX" style="width: 100%" tabindex="15" />
-        </el-form-item>
+        <div class="shipment-cards">
+          <div v-for="(cfg, idx) in form.shipments" :key="cfg.shipment" class="shipment-card">
+            <div class="shipment-card-header">
+              <el-tag size="small" :type="getShipmentTagType(cfg.shipment)" effect="dark">
+                {{ cfg.shipment.toUpperCase() }}
+              </el-tag>
+            </div>
+            <div class="shipment-card-grid">
+              <el-form-item label="Weight Type Basis" :prop="`shipments.${idx}.weight_type`" class="compact-form-item">
+                <el-select v-model="cfg.weight_type" placeholder="Select Weight Basis" style="width: 100%"
+                  :tabindex="14 + idx * 3" @change="(val: WeightType) => handleWeightTypeChange(cfg, val)">
+                  <el-option label="Net Weight (net)" value="net" />
+                  <el-option label="Gross Weight (gross)" value="gross" />
+                  <el-option label="Troy Ounce (troyounce)" value="troyounce" />
+                </el-select>
+              </el-form-item>
 
-        <el-form-item label="Instruction Combine Mode" prop="inst_combine">
-          <el-select v-model="form.inst_combine" placeholder="None (Default)" clearable style="width: 100%"
-            tabindex="16">
-            <el-option label="None (Default)" :value="null" />
-            <el-option label="Split Flat (split_flat)" value="split_flat" />
-            <el-option label="Base + Additional (base_additional)" value="base_additional" />
-            <el-option label="Unique Trip + Commodity Precedence (unique_trip_commodity_precedence)"
-              value="unique_trip_commodity_precedence" />
-          </el-select>
-        </el-form-item>
+              <el-form-item label="Instruction Combine Mode" :prop="`shipments.${idx}.inst_combine`"
+                class="compact-form-item">
+                <el-select v-model="cfg.inst_combine" placeholder="None (Default)" clearable style="width: 100%"
+                  :tabindex="15 + idx * 3">
+                  <el-option label="None (Default)" :value="null" />
+                  <el-option label="Split Flat (split_flat)" value="split_flat" />
+                  <el-option label="Base + Additional (base_additional)" value="base_additional" />
+                  <el-option label="Unique Trip + Commodity Precedence"
+                    value="unique_trip_commodity_precedence" />
+                </el-select>
+              </el-form-item>
+
+              <el-form-item v-if="cfg.weight_type === 'troyounce'" label="Troy Ounce Rate (per Kg)"
+                :prop="`shipments.${idx}.troyounce_rate`" :rules="troyounceRateRule(cfg)" class="compact-form-item">
+                <el-input-number v-model="cfg.troyounce_rate" :precision="3" :step="0.001" :min="32.001" :max="32.700"
+                  placeholder="32.XXX" style="width: 100%" :tabindex="16 + idx * 3" />
+              </el-form-item>
+            </div>
+          </div>
+        </div>
 
         <el-form-item label="Address" prop="alamat">
           <el-input v-model="form.alamat" type="textarea" :rows="3"
-            placeholder="Complete warehouse or office address..." maxlength="1000" show-word-limit tabindex="17" />
+            placeholder="Complete warehouse or office address..." maxlength="1000" show-word-limit tabindex="24" />
         </el-form-item>
       </el-form>
 
       <template #footer>
         <span class="dialog-footer">
-          <el-button tabindex="18" @click="dialogVisible = false">Cancel</el-button>
-          <el-button type="primary" :loading="submitLoading" :disabled="submitLoading || !isOnline" tabindex="19"
+          <el-button tabindex="25" @click="dialogVisible = false">Cancel</el-button>
+          <el-button type="primary" :loading="submitLoading" :disabled="submitLoading || !isOnline" tabindex="26"
             @click="submitForm">
             {{ isEditing ? 'Save Changes' : 'Create Client' }}
           </el-button>
@@ -246,7 +262,55 @@ import { clientService } from '@/services/client.service'
 import { usePermissions } from '@/composables/usePermissions'
 import { useResponsive } from '@/composables/useResponsive'
 import { useQuerySync } from '@/composables/useQuerySync'
-import type { Client, KursType, WeightType, InstCombineType } from '@/types/client'
+import type { Client, ClientShipment, KursType, ShipmentType, WeightType } from '@/types/client'
+
+const SHIPMENT_ORDER: ShipmentType[] = ['export', 'import', 'domestic']
+
+function createDefaultShipments(): ClientShipment[] {
+  return SHIPMENT_ORDER.map((shipment) => ({
+    shipment,
+    weight_type: 'net' as WeightType,
+    troyounce_rate: 32.151,
+    inst_combine: null,
+  }))
+}
+
+function getOrderedShipments(raw?: ClientShipment[]): ClientShipment[] {
+  const byType = new Map<ShipmentType, ClientShipment>()
+  for (const s of raw || []) {
+    byType.set(s.shipment, s)
+  }
+  return SHIPMENT_ORDER.map((shipment) => {
+    const existing = byType.get(shipment)
+    if (existing) {
+      return {
+        ...existing,
+        weight_type: existing.weight_type || 'net',
+        troyounce_rate: existing.troyounce_rate ?? 32.151,
+        inst_combine: existing.inst_combine ?? null,
+      }
+    }
+    return {
+      shipment,
+      weight_type: 'net',
+      troyounce_rate: 32.151,
+      inst_combine: null,
+    }
+  })
+}
+
+function getShipmentTagType(s: ShipmentType): 'primary' | 'success' | 'warning' | 'info' {
+  switch (s) {
+    case 'export':
+      return 'warning'
+    case 'import':
+      return 'success'
+    case 'domestic':
+      return 'primary'
+    default:
+      return 'info'
+  }
+}
 
 const { canCreate, canUpdate, canDelete } = usePermissions()
 const { isMobile, isDesktop } = useResponsive()
@@ -291,9 +355,7 @@ const form = reactive<{
   npwp: string
   kurs: KursType
   carrier_code: string
-  weight_type: WeightType
-  troyounce_rate: number | null
-  inst_combine: InstCombineType | null
+  shipments: ClientShipment[]
   alamat: string
 }>({
   nama: '',
@@ -301,9 +363,7 @@ const form = reactive<{
   npwp: '',
   kurs: 'kmk',
   carrier_code: '',
-  weight_type: 'net',
-  troyounce_rate: 32.151,
-  inst_combine: null,
+  shipments: createDefaultShipments(),
   alamat: '',
 })
 
@@ -318,13 +378,13 @@ const rules: FormRules = {
   kurs: [
     { required: true, message: 'Kurs selection is required', trigger: 'change' },
   ],
-  weight_type: [
-    { required: true, message: 'Weight basis is required', trigger: 'change' },
-  ],
-  troyounce_rate: [
+}
+
+function troyounceRateRule(cfg: ClientShipment) {
+  return [
     {
-      validator: (_rule, value, callback) => {
-        if (form.weight_type === 'troyounce') {
+      validator: (_rule: unknown, value: number | null | undefined, callback: (err?: Error) => void) => {
+        if (cfg.weight_type === 'troyounce') {
           if (value === null || value === undefined || value <= 32 || value >= 32.7) {
             callback(new Error('Troy ounce rate must be greater than 32 and less than 32.7'))
             return
@@ -334,7 +394,7 @@ const rules: FormRules = {
       },
       trigger: ['blur', 'change'],
     },
-  ],
+  ]
 }
 
 function getKursTagType(kurs: KursType): 'primary' | 'success' | 'warning' | 'info' {
@@ -363,9 +423,9 @@ function getWeightTagType(w: WeightType): 'primary' | 'success' | 'warning' | 'i
   }
 }
 
-function handleWeightTypeChange(val: WeightType) {
-  if (val === 'troyounce' && (!form.troyounce_rate || form.troyounce_rate <= 32 || form.troyounce_rate >= 32.7)) {
-    form.troyounce_rate = 32.151
+function handleWeightTypeChange(cfg: ClientShipment, val: WeightType) {
+  if (val === 'troyounce' && (!cfg.troyounce_rate || cfg.troyounce_rate <= 32 || cfg.troyounce_rate >= 32.7)) {
+    cfg.troyounce_rate = 32.151
   }
 }
 
@@ -508,9 +568,7 @@ function openCreateDialog() {
   form.npwp = ''
   form.kurs = 'kmk'
   form.carrier_code = ''
-  form.weight_type = 'net'
-  form.troyounce_rate = 32.151
-  form.inst_combine = null
+  form.shipments = createDefaultShipments()
   form.alamat = ''
   dialogVisible.value = true
 }
@@ -523,9 +581,7 @@ function openEditDialog(row: Client) {
   form.npwp = row.npwp || ''
   form.kurs = row.kurs
   form.carrier_code = row.carrier_code || ''
-  form.weight_type = row.weight_type || 'net'
-  form.troyounce_rate = row.troyounce_rate !== undefined && row.troyounce_rate !== null ? row.troyounce_rate : 32.151
-  form.inst_combine = row.inst_combine || null
+  form.shipments = getOrderedShipments(row.shipments)
   form.alamat = row.alamat || ''
   dialogVisible.value = true
 }
@@ -549,6 +605,12 @@ async function submitForm() {
 
     submitLoading.value = true
     try {
+      const shipmentsPayload: ClientShipment[] = form.shipments.map((s) => ({
+        shipment: s.shipment,
+        weight_type: s.weight_type,
+        troyounce_rate: s.weight_type === 'troyounce' ? (s.troyounce_rate || 32.151) : null,
+        inst_combine: s.inst_combine || null,
+      }))
       const effectiveNama = form.nama.trim() || form.bill_to_name.trim()
       if (isEditing.value && editingId.value) {
         await clientService.update(editingId.value, {
@@ -557,9 +619,7 @@ async function submitForm() {
           npwp: form.npwp,
           kurs: form.kurs,
           carrier_code: form.carrier_code || null,
-          weight_type: form.weight_type,
-          troyounce_rate: form.weight_type === 'troyounce' ? (form.troyounce_rate || 32.151) : null,
-          inst_combine: form.inst_combine || null,
+          shipments: shipmentsPayload,
           alamat: form.alamat,
         })
         ElMessage.success('Client profile updated successfully')
@@ -570,9 +630,7 @@ async function submitForm() {
           npwp: form.npwp,
           kurs: form.kurs,
           carrier_code: form.carrier_code || null,
-          weight_type: form.weight_type,
-          troyounce_rate: form.weight_type === 'troyounce' ? (form.troyounce_rate || 32.151) : null,
-          inst_combine: form.inst_combine || null,
+          shipments: shipmentsPayload,
           alamat: form.alamat,
         })
         ElMessage.success('Client registered successfully')
@@ -744,6 +802,60 @@ onUnmounted(() => {
 .date-text {
   font-size: 12px;
   color: var(--el-text-color-secondary);
+}
+
+.shipment-config-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shipment-config-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.shipment-badge {
+  min-width: 72px;
+  text-align: center;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.rate-subtext {
+  font-size: 11px;
+  color: var(--el-text-color-secondary);
+  font-family: monospace;
+}
+
+.shipment-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.shipment-card {
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  padding: 12px;
+  background: var(--el-fill-color-lighter);
+}
+
+.shipment-card-header {
+  margin-bottom: 10px;
+}
+
+.shipment-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.compact-form-item {
+  margin-bottom: 0;
 }
 
 .action-buttons {

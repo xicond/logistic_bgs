@@ -606,10 +606,12 @@ func TestEndToEndApiFlow(t *testing.T) {
 	// 12. E2E Client CRUD Flow
 	t.Run("E2E Client CRUD Lifecycle", func(t *testing.T) {
 		// A. Create Client Validation Failure
-		badPayload, _ := json.Marshal(map[string]string{
-			"nama":        "",
-			"kurs":        "invalid_kurs",
-			"weight_type": "invalid_weight",
+		badPayload, _ := json.Marshal(map[string]any{
+			"nama": "",
+			"kurs": "invalid_kurs",
+			"shipments": []map[string]any{
+				{"shipment": "domestic", "weight_type": "invalid_weight"},
+			},
 		})
 		badReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/clients", bytes.NewBuffer(badPayload))
 		badReq.Header.Set("Authorization", "Bearer "+asymAccessToken)
@@ -639,8 +641,8 @@ func TestEndToEndApiFlow(t *testing.T) {
 		if len(valErrRes.Errors["kurs"]) == 0 {
 			t.Errorf("Expected error for 'kurs', got %v", valErrRes.Errors)
 		}
-		if len(valErrRes.Errors["weight_type"]) == 0 {
-			t.Errorf("Expected error for 'weight_type', got %v", valErrRes.Errors)
+		if len(valErrRes.Errors["shipments[0].weight_type"]) == 0 && len(valErrRes.Errors["weight_type"]) == 0 {
+			t.Errorf("Expected error for 'shipments[0].weight_type', got %v", valErrRes.Errors)
 		}
 
 		// B. Create Valid Client
@@ -759,8 +761,9 @@ func TestEndToEndApiFlow(t *testing.T) {
 		// D. Update Client (PATCH)
 		patchPayload, _ := json.Marshal(map[string]any{
 			"kurs":           "ondemand",
-			"weight_type":    "troyounce",
-			"troyounce_rate": 32.151,
+			"shipments": []map[string]any{
+				{"shipment": "domestic", "weight_type": "troyounce", "troyounce_rate": 32.151},
+			},
 		})
 		patchReq, _ := http.NewRequest(http.MethodPatch, fmt.Sprintf("%s/api/v1/clients/%d", ts.URL, clientID), bytes.NewBuffer(patchPayload))
 		patchReq.Header.Set("Authorization", "Bearer "+asymAccessToken)
@@ -783,11 +786,12 @@ func TestEndToEndApiFlow(t *testing.T) {
 		if patchRes.Data.Kurs != serverModels.KursOnDemand {
 			t.Errorf("Expected Kurs=ondemand, got %s", patchRes.Data.Kurs)
 		}
-		if patchRes.Data.WeightType != serverModels.WeightTroyounce {
-			t.Errorf("Expected WeightType=troyounce, got %s", patchRes.Data.WeightType)
+		dom := patchRes.Data.ShipmentConfig(serverModels.ShipmentDomestic)
+		if dom == nil || dom.WeightType != serverModels.WeightTroyounce {
+			t.Errorf("Expected domestic WeightType=troyounce, got %+v", dom)
 		}
-		if patchRes.Data.TroyounceRate == nil || *patchRes.Data.TroyounceRate != 32.151 {
-			t.Errorf("Expected TroyounceRate=32.151, got %v", patchRes.Data.TroyounceRate)
+		if dom == nil || dom.TroyounceRate == nil || *dom.TroyounceRate != 32.151 {
+			t.Errorf("Expected domestic TroyounceRate=32.151, got %+v", dom)
 		}
 
 		// E. Delete Client (Soft delete)

@@ -25,6 +25,7 @@ type Quotation struct {
 	ClientName        string           `gorm:"type:varchar(255);not null;index:idx_quotations_client_name" json:"client_name"`
 	QuotationNo       string           `gorm:"type:varchar(128);not null" json:"quotation_no"`
 	ShippingMethod    string           `gorm:"type:varchar(64);not null;index:idx_quotations_method" json:"shipping_method"` // Air International / Air Domestic
+	Shipment          ShipmentType     `gorm:"type:shipment_type;not null;default:'domestic';index:idx_quotations_shipment;column:shipment" json:"shipment"` // export, import, domestic
 	QuotationValidity string           `gorm:"type:varchar(64)" json:"quotation_validity"`                                   // e.g. "20th May 2025"
 	Remark            string           `gorm:"type:text" json:"remark"`
 	Status            string           `gorm:"type:varchar(32);default:'Draft';index:idx_quotations_validity_status,priority:2;index" json:"status"` // Draft, Issued, Accepted, Rejected, Expired
@@ -454,6 +455,7 @@ type QuotationFilter struct {
 	Search          string   `json:"search"`
 	ClientID        uint     `json:"client_id,omitempty"`
 	ShippingMethod  string   `json:"shipping_method"`
+	Shipment        string   `json:"shipment"`
 	Commodity       string   `json:"commodity"`
 	Status          []string `json:"status"`
 	OriginName      string   `json:"origin_name"`

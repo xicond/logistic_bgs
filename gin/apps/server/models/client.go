@@ -241,25 +241,42 @@ func (t *InstCombineType) UnmarshalJSON(data []byte) error {
 }
 
 // Client represents a logistics client profile corresponding to the "clients" table.
-// Supports automated primary keys, audit tracking via ModifiedBy, and GORM soft deletion.
+// Supports automated primary keys, audit tracking via ModifiedBy, per-shipment billing config via Shipments, and GORM soft deletion.
 type Client struct {
-	ClientID      uint             `gorm:"primaryKey;autoIncrement;column:client_id" json:"client_id"`
-	Nama          string           `gorm:"type:varchar(255);not null;index:idx_clients_nama" json:"nama"`
-	BillToName    string           `gorm:"column:bill_to_name;type:varchar(255);index:idx_clients_bill_to_name" json:"bill_to_name"`
-	NPWP          string           `gorm:"type:varchar(64);index:idx_clients_npwp" json:"npwp"`
-	Kurs          KursType         `gorm:"type:kurs_type;not null;default:'kmk';index:idx_clients_kurs" json:"kurs"`
-	Alamat        string           `gorm:"type:text" json:"alamat"`
-	CarrierCode   *string          `gorm:"type:varchar(32)" json:"carrier_code"`
-	WeightType    WeightType       `gorm:"type:weight_type;not null;default:'net';index:idx_clients_weight_type" json:"weight_type"`
-	TroyounceRate *float64         `gorm:"type:numeric(15,4);column:troyounce_rate" json:"troyounce_rate"`
-	InstCombine   *InstCombineType `gorm:"type:inst_combine_type;column:inst_combine" json:"inst_combine"`
-	ModifiedBy    string           `gorm:"type:varchar(128)" json:"modified_by"`
-	CreatedAt     time.Time        `json:"created_at"`
-	UpdatedAt     time.Time        `json:"updated_at"`
-	DeletedAt     gorm.DeletedAt   `gorm:"index:idx_clients_deleted" json:"-"`
+	ClientID    uint           `gorm:"primaryKey;autoIncrement;column:client_id" json:"client_id"`
+	Nama        string         `gorm:"type:varchar(255);not null;index:idx_clients_nama" json:"nama"`
+	BillToName  string         `gorm:"column:bill_to_name;type:varchar(255);index:idx_clients_bill_to_name" json:"bill_to_name"`
+	NPWP        string         `gorm:"type:varchar(64);index:idx_clients_npwp" json:"npwp"`
+	Kurs        KursType       `gorm:"type:kurs_type;not null;default:'kmk';index:idx_clients_kurs" json:"kurs"`
+	Alamat      string         `gorm:"type:text" json:"alamat"`
+	CarrierCode *string        `gorm:"type:varchar(32)" json:"carrier_code"`
+	ModifiedBy  string         `gorm:"type:varchar(128)" json:"modified_by"`
+	CreatedAt   time.Time      `json:"created_at"`
+	UpdatedAt   time.Time      `json:"updated_at"`
+	DeletedAt   gorm.DeletedAt `gorm:"index:idx_clients_deleted" json:"-"`
 
 	// Relations
-	Quotations []Quotation `gorm:"foreignKey:ClientID;references:ClientID;constraint:-" json:"quotations,omitempty"`
+	Shipments  []ClientShipment `gorm:"foreignKey:ClientID;references:ClientID;constraint:OnDelete:CASCADE" json:"shipments,omitempty"`
+	Quotations []Quotation      `gorm:"foreignKey:ClientID;references:ClientID;constraint:-" json:"quotations,omitempty"`
+}
+
+// ShipmentConfig returns the ClientShipment configuration matching the given shipment type, or nil if not present.
+//
+// Params:
+//   - shipment: ShipmentType to look up (export, import, domestic).
+//
+// Returns:
+//   - *ClientShipment: pointer to matching config or nil.
+func (c *Client) ShipmentConfig(shipment ShipmentType) *ClientShipment {
+	if c == nil {
+		return nil
+	}
+	for i := range c.Shipments {
+		if c.Shipments[i].Shipment == shipment {
+			return &c.Shipments[i]
+		}
+	}
+	return nil
 }
 
 // TableName explicitly specifies the database table name for Client.

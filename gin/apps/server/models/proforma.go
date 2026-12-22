@@ -132,6 +132,7 @@ type ProformaResult struct {
 	Rows               []ProformaActivityRow  `json:"rows"`
 	Warnings           []string               `json:"warnings,omitempty"`
 	ClientName         string                 `json:"client_name"`
+	Shipment           string                 `json:"shipment,omitempty"`
 	StartDate          string                 `json:"start_date"`
 	DueDate            string                 `json:"due_date"`
 	KursType           KursType               `json:"kurs_type"`

@@ -329,6 +329,11 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		if filter.ShippingMethod != "" {
 			q = q.Where("LOWER(shipping_method) = ?", strings.ToLower(strings.TrimSpace(filter.ShippingMethod)))
 		}
+		if filter.Shipment != "" {
+			if st, ok := models.ParseShipmentType(filter.Shipment); ok {
+				q = q.Where("shipment = ?", st)
+			}
+		}
 		if filter.Commodity != "" {
 			comm := strings.ToLower(strings.TrimSpace(filter.Commodity))
 			if db.Name() == "postgres" {
@@ -389,7 +394,7 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		defer wg.Done()
 		listQuery := buildQuery(s.dbInstance.DB.WithContext(ctx))
 		listQuery = listQuery.Preload("Client", func(tx *gorm.DB) *gorm.DB {
-			return tx.Unscoped().Select("client_id", "nama", "bill_to_name", "kurs", "weight_type", "inst_combine")
+			return tx.Unscoped().Select("client_id", "nama", "bill_to_name", "kurs")
 		})
 
 		sortCol := "quotation_id"
@@ -987,6 +992,9 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 		if q.ShippingMethod != "" {
 			existing.ShippingMethod = strings.TrimSpace(q.ShippingMethod)
 		}
+		if q.Shipment != "" && models.IsValidShipmentType(q.Shipment) {
+			existing.Shipment = q.Shipment
+		}
 		if len(q.Commodity) > 0 {
 			existing.Commodity = models.NormalizeStringArray(q.Commodity)
 		}
@@ -1293,6 +1301,7 @@ type parsedQuotationPayload struct {
 	ClientName        string                        `json:"client_name"`
 	QuotationNo       string                        `json:"quotation_no"`
 	ShippingMethod    string                        `json:"shipping_method"`
+	Shipment          string                        `json:"shipment"`
 	Commodity         string                        `json:"commodity"`
 	QuotationValidity string                        `json:"quotation_validity"`
 	ValidityDate      string                        `json:"validity_date"`
@@ -1587,11 +1596,17 @@ func (s *quotationServiceImpl) SaveQuotationFromRawJSON(ctx context.Context, raw
 			}
 		}
 
+		shipmentVal, okShip := models.ParseShipmentType(payload.Shipment)
+		if !okShip {
+			shipmentVal = models.InferQuotationShipment(payload.ShippingMethod, payload.QuotationNo)
+		}
+
 		newQ := models.Quotation{
 			ClientID:          targetClientID,
 			ClientName:        clientName,
 			QuotationNo:       payload.QuotationNo,
 			ShippingMethod:    payload.ShippingMethod,
+			Shipment:          shipmentVal,
 			Commodity:         models.ParseCommodities(payload.Commodity),
 			QuotationValidity: payload.QuotationValidity,
 			ValidityDate:      validityDate,

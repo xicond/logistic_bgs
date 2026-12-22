@@ -224,11 +224,13 @@ func TestClientCRUD(t *testing.T) {
 		t.Errorf("Expected 403 for Forbidden client request, got %d", w.Code)
 	}
 
-	// Step 3: Validation Error on creation (missing nama, invalid kurs & invalid weight_type)
-	invalidClient, _ := json.Marshal(map[string]string{
-		"nama":        "",
-		"kurs":        "invalid_kurs",
-		"weight_type": "invalid_weight",
+	// Step 3: Validation Error on creation (missing nama, invalid kurs & invalid shipment weight_type)
+	invalidClient, _ := json.Marshal(map[string]any{
+		"nama": "",
+		"kurs": "invalid_kurs",
+		"shipments": []map[string]any{
+			{"shipment": "domestic", "weight_type": "invalid_weight"},
+		},
 	})
 	req, _ := http.NewRequest(http.MethodPost, "/api/v1/clients", bytes.NewBuffer(invalidClient))
 	setTestAuth(req, token)
@@ -256,8 +258,8 @@ func TestClientCRUD(t *testing.T) {
 	if len(valErrRes.Errors["kurs"]) == 0 {
 		t.Errorf("Expected errors for field 'kurs', got %v", valErrRes.Errors)
 	}
-	if len(valErrRes.Errors["weight_type"]) == 0 {
-		t.Errorf("Expected errors for field 'weight_type', got %v", valErrRes.Errors)
+	if len(valErrRes.Errors["shipments[0].weight_type"]) == 0 && len(valErrRes.Errors["weight_type"]) == 0 {
+		t.Errorf("Expected errors for field 'shipments[0].weight_type', got %v", valErrRes.Errors)
 	}
 
 	// Step 4: Successful Creation
@@ -338,10 +340,12 @@ func TestClientCRUD(t *testing.T) {
 	}
 
 	// Step 7: Update Client (PATCH)
-	updatePayload, _ := json.Marshal(map[string]string{
-		"nama":        "PT Berkah Jaya Abadi",
-		"kurs":        "jisdor",
-		"weight_type": "gross",
+	updatePayload, _ := json.Marshal(map[string]any{
+		"nama": "PT Berkah Jaya Abadi",
+		"kurs": "jisdor",
+		"shipments": []map[string]any{
+			{"shipment": "domestic", "weight_type": "gross"},
+		},
 	})
 	req, _ = http.NewRequest(http.MethodPatch, fmt.Sprintf("/api/v1/clients/%d", clientID), bytes.NewBuffer(updatePayload))
 	setTestAuth(req, token)
@@ -363,8 +367,8 @@ func TestClientCRUD(t *testing.T) {
 	if patchRes.Data.Kurs != models.KursJisdor {
 		t.Errorf("Expected updated kurs 'jisdor', got %s", patchRes.Data.Kurs)
 	}
-	if patchRes.Data.WeightType != models.WeightGross {
-		t.Errorf("Expected updated weight_type 'gross', got %s", patchRes.Data.WeightType)
+	if dom := patchRes.Data.ShipmentConfig(models.ShipmentDomestic); dom == nil || dom.WeightType != models.WeightGross {
+		t.Errorf("Expected updated domestic weight_type 'gross', got %+v", dom)
 	}
 
 	// Step 8: Delete Client (Soft Delete)

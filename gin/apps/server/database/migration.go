@@ -84,6 +84,7 @@ var (
 	allActivityUoMs     = []string{"Kg", "Gram"}
 	allVatTypes         = []string{"include", "exclude", "non_vat"}
 	allInstCombineTypes = []string{"split_flat", "base_additional", "unique_trip_commodity_precedence"}
+	allShipmentTypes    = []string{"export", "import", "domestic"}
 )
 
 // AutoMigrate performs complete auto migration, enum initialization, legacy schema updates,
@@ -111,6 +112,7 @@ func AutoMigrate(ctx context.Context, d *database.DBInstance, driver ...string) 
 	// 2. AutoMigrate Server Models
 	if err := d.AutoMigrate(
 		&models.Client{},
+		&models.ClientShipment{},
 		&models.Activity{},
 		&models.Commodity{},
 		&models.ChargeName{},
@@ -512,14 +514,26 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 			) THEN
 				ALTER TYPE inst_combine_type RENAME TO inst_combine_type_old;
 				CREATE TYPE inst_combine_type AS ENUM ('split_flat', 'base_additional', 'unique_trip_commodity_precedence');
-				ALTER TABLE clients ALTER COLUMN inst_combine DROP DEFAULT;
-				ALTER TABLE clients ALTER COLUMN inst_combine TYPE inst_combine_type 
-					USING (
-						CASE 
-							WHEN inst_combine::text IN ('total_commodity_precedence', 'unique_trip', 'unique_trip_commodity_precedence') THEN 'unique_trip_commodity_precedence'::inst_combine_type
-							ELSE inst_combine::text::inst_combine_type 
-						END
-					);
+				IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'clients' AND column_name = 'inst_combine') THEN
+					ALTER TABLE clients ALTER COLUMN inst_combine DROP DEFAULT;
+					ALTER TABLE clients ALTER COLUMN inst_combine TYPE inst_combine_type 
+						USING (
+							CASE 
+								WHEN inst_combine::text IN ('total_commodity_precedence', 'unique_trip', 'unique_trip_commodity_precedence') THEN 'unique_trip_commodity_precedence'::inst_combine_type
+								ELSE inst_combine::text::inst_combine_type 
+							END
+						);
+				END IF;
+				IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'client_shipment' AND column_name = 'inst_combine') THEN
+					ALTER TABLE client_shipment ALTER COLUMN inst_combine DROP DEFAULT;
+					ALTER TABLE client_shipment ALTER COLUMN inst_combine TYPE inst_combine_type 
+						USING (
+							CASE 
+								WHEN inst_combine::text IN ('total_commodity_precedence', 'unique_trip', 'unique_trip_commodity_precedence') THEN 'unique_trip_commodity_precedence'::inst_combine_type
+								ELSE inst_combine::text::inst_combine_type 
+							END
+						);
+				END IF;
 				DROP TYPE inst_combine_type_old;
 			END IF;
 		END$$;
@@ -546,6 +560,29 @@ func initDatabaseEnums(db *gorm.DB, driver string) error {
 
 	for _, ic := range allInstCombineTypes {
 		_ = db.Exec(fmt.Sprintf("ALTER TYPE inst_combine_type ADD VALUE IF NOT EXISTS '%s'", ic)).Error
+	}
+
+	// 11. Create or ensure shipment_type enum (export, import, domestic)
+	var shipmentVals []string
+	for _, s := range allShipmentTypes {
+		shipmentVals = append(shipmentVals, fmt.Sprintf("'%s'", s))
+	}
+	createShipmentSQL := fmt.Sprintf(`
+		DO $$
+		BEGIN
+			IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'shipment_type') THEN
+				CREATE TYPE shipment_type AS ENUM (%s);
+			END IF;
+		END$$;
+	`, strings.Join(shipmentVals, ", "))
+
+	if err := db.Exec(createShipmentSQL).Error; err != nil {
+		log.Printf("[ERROR] [Server Migration] failed to create shipment_type enum type: %v", err)
+		return fmt.Errorf("failed to create shipment_type enum type: %w", err)
+	}
+
+	for _, s := range allShipmentTypes {
+		_ = db.Exec(fmt.Sprintf("ALTER TYPE shipment_type ADD VALUE IF NOT EXISTS '%s'", s)).Error
 	}
 
 	return nil
@@ -755,12 +792,118 @@ func runSchemaMigrations(db *gorm.DB) error {
 		}
 	}
 
-	// 8. Clients: ensure troyounce_rate exists and migrate tryounce to troyounce
-	if m.HasTable("clients") {
+	// 8. Clients -> client_shipment migration (move weight_type, troyounce_rate, inst_combine to client_shipment)
+	if m.HasTable("clients") && m.HasTable("client_shipment") {
 		if db.Name() == "postgres" {
-			db.Exec(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS troyounce_rate numeric(15,4)`)
-			db.Exec(`UPDATE clients SET weight_type = 'troyounce' WHERE weight_type::text = 'tryounce'`)
-			db.Exec(`UPDATE clients SET troyounce_rate = 32.151 WHERE weight_type::text = 'troyounce' AND (troyounce_rate IS NULL OR troyounce_rate <= 0)`)
+			hasWeight := m.HasColumn("clients", "weight_type")
+			hasTroy := m.HasColumn("clients", "troyounce_rate")
+			hasInst := m.HasColumn("clients", "inst_combine")
+			if hasWeight {
+				db.Exec(`UPDATE clients SET weight_type = 'troyounce' WHERE weight_type::text = 'tryounce'`)
+			}
+			if hasWeight && hasTroy {
+				db.Exec(`UPDATE clients SET troyounce_rate = 32.151 WHERE weight_type::text = 'troyounce' AND (troyounce_rate IS NULL OR troyounce_rate <= 0)`)
+			}
+			weightExpr := `'net'::weight_type`
+			if hasWeight {
+				weightExpr = `COALESCE(NULLIF(c.weight_type::text, ''), 'net')::weight_type`
+			}
+			troyExpr := `NULL::numeric(15,4)`
+			if hasTroy {
+				troyExpr = `c.troyounce_rate`
+			}
+			instExpr := `NULL::inst_combine_type`
+			if hasInst {
+				instExpr = `c.inst_combine`
+			}
+			if hasWeight || hasTroy || hasInst {
+				backfillSQL := fmt.Sprintf(`
+					INSERT INTO client_shipment (client_id, shipment, weight_type, troyounce_rate, inst_combine, created_at, updated_at)
+					SELECT c.client_id, s.shipment::shipment_type, %s, %s, %s, NOW(), NOW()
+					FROM clients c
+					CROSS JOIN (VALUES ('export'), ('import'), ('domestic')) AS s(shipment)
+					ON CONFLICT (client_id, shipment) DO NOTHING
+				`, weightExpr, troyExpr, instExpr)
+				if err := db.Exec(backfillSQL).Error; err != nil {
+					log.Printf("[WARN] [Server Migration] failed to backfill client_shipment from clients: %v", err)
+				}
+			}
+			// Ensure every existing client has all 3 shipment rows
+			db.Exec(`
+				INSERT INTO client_shipment (client_id, shipment, weight_type, created_at, updated_at)
+				SELECT c.client_id, s.shipment::shipment_type, 'net'::weight_type, NOW(), NOW()
+				FROM clients c
+				CROSS JOIN (VALUES ('export'), ('import'), ('domestic')) AS s(shipment)
+				ON CONFLICT (client_id, shipment) DO NOTHING
+			`)
+			// Drop deprecated columns from clients after successful backfill
+			if hasWeight {
+				_ = m.DropColumn("clients", "weight_type")
+			}
+			if hasTroy {
+				_ = m.DropColumn("clients", "troyounce_rate")
+			}
+			if hasInst {
+				_ = m.DropColumn("clients", "inst_combine")
+			}
+			db.Exec(`DROP INDEX IF EXISTS idx_clients_weight_type`)
+			db.Exec(`DROP INDEX IF EXISTS idx_clients_inst_combine`)
+		} else {
+			// SQLite / non-postgres test compatibility: ensure defaults exist and drop legacy columns
+			var legacyRows []struct {
+				ClientID      uint
+				WeightType    string
+				TroyounceRate *float64
+				InstCombine   *string
+			}
+			if m.HasColumn("clients", "weight_type") {
+				_ = db.Table("clients").Select("client_id, weight_type, troyounce_rate, inst_combine").Scan(&legacyRows).Error
+				for _, r := range legacyRows {
+					wt := models.WeightType(r.WeightType)
+					if !models.IsValidWeightType(wt) {
+						wt = models.WeightNet
+					}
+					var ic *models.InstCombineType
+					if r.InstCombine != nil && models.IsValidInstCombineType(models.InstCombineType(*r.InstCombine)) {
+						v := models.InstCombineType(*r.InstCombine)
+						ic = &v
+					}
+					for _, st := range models.AllShipmentTypes {
+						cs := models.ClientShipment{
+							ClientID:      r.ClientID,
+							Shipment:      st,
+							WeightType:    wt,
+							TroyounceRate: r.TroyounceRate,
+							InstCombine:   ic,
+						}
+						db.Where("client_id = ? AND shipment = ?", r.ClientID, st).FirstOrCreate(&cs)
+					}
+				}
+				_ = m.DropColumn("clients", "weight_type")
+			}
+			if m.HasColumn("clients", "troyounce_rate") {
+				_ = m.DropColumn("clients", "troyounce_rate")
+			}
+			if m.HasColumn("clients", "inst_combine") {
+				_ = m.DropColumn("clients", "inst_combine")
+			}
+		}
+	}
+
+	// 8b. Quotations: backfill shipment enum from shipping_method & quotation_no
+	if m.HasTable("quotations") && m.HasColumn("quotations", "shipment") {
+		if db.Name() == "postgres" {
+			db.Exec(`
+				UPDATE quotations
+				SET shipment = CASE
+					WHEN shipping_method ILIKE '%export%'
+						OR (shipping_method ILIKE '%air international%' AND quotation_no ILIKE '%EX%') THEN 'export'::shipment_type
+					WHEN shipping_method ILIKE '%import%'
+						OR (shipping_method ILIKE '%air international%' AND quotation_no ILIKE '%IM%') THEN 'import'::shipment_type
+					ELSE 'domestic'::shipment_type
+				END
+				WHERE shipment IS NULL OR shipment::text = '' OR shipment::text = 'domestic'
+			`)
 		}
 	}
 
@@ -1297,9 +1440,13 @@ func syncDatabaseIndexes(db *gorm.DB) error {
 		"CREATE INDEX IF NOT EXISTS idx_clients_npwp ON clients (npwp)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_kurs ON clients (kurs)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_kurs_active ON clients (kurs) WHERE deleted_at IS NULL",
-		"CREATE INDEX IF NOT EXISTS idx_clients_weight_type ON clients (weight_type)",
-		"CREATE INDEX IF NOT EXISTS idx_clients_inst_combine ON clients (inst_combine)",
 		"CREATE INDEX IF NOT EXISTS idx_clients_deleted ON clients (deleted_at)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_client_shipment_unique ON client_shipment (client_id, shipment)",
+		"CREATE INDEX IF NOT EXISTS idx_client_shipment_client ON client_shipment (client_id)",
+		"CREATE INDEX IF NOT EXISTS idx_client_shipment_shipment ON client_shipment (shipment)",
+		"CREATE INDEX IF NOT EXISTS idx_client_shipment_weight_type ON client_shipment (weight_type)",
+		"CREATE INDEX IF NOT EXISTS idx_client_shipment_inst_combine ON client_shipment (inst_combine)",
+		"CREATE INDEX IF NOT EXISTS idx_quotations_shipment ON quotations (shipment)",
 		`DO $$ BEGIN
 			IF EXISTS (
 				SELECT 1 FROM pg_indexes
