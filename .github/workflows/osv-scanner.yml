@@ -27,6 +27,8 @@ permissions:
   security-events: write
   # Read commit contents
   contents: read
+  # Required by google/osv-scanner-action reusable workflow v2.7.1
+  actions: read
 
 jobs:
   scan-scheduled:
