@@ -3,7 +3,7 @@ module logistic_bgs/apps/server
 go 1.26.0
 
 require (
-	github.com/PuerkitoBio/goquery v1.13.0
+	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/dgraph-io/ristretto v0.2.0
 	github.com/extrame/ole2 v0.0.0-20160812065207-d69429661ad7
 	github.com/gin-gonic/gin v1.12.0
@@ -22,7 +22,7 @@ require (
 
 require (
 	filippo.io/edwards25519 v1.1.1 // indirect
-	github.com/andybalholm/cascadia v1.3.4 // indirect
+	github.com/andybalholm/cascadia v1.3.5 // indirect
 	github.com/bep/debounce v1.2.1 // indirect
 	github.com/bytedance/gopkg v0.1.3 // indirect
 	github.com/bytedance/sonic v1.15.0 // indirect
