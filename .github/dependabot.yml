@@ -2,6 +2,12 @@
 # https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
 
 version: 2
+registries:
+  dhi:
+    type: docker-registry
+    url: https://dhi.io
+    username: ${{secrets.DHI_USERNAME}}
+    password: ${{secrets.DHI_TOKEN}}
 updates:
   - package-ecosystem: "gomod"
     directories:
@@ -28,6 +34,8 @@ updates:
     directories:
       - "/gin"
       - "/production/gateway"
+    registries:
+      - dhi
     schedule:
       interval: "weekly"
     commit-message:
@@ -35,6 +43,8 @@ updates:
 
   - package-ecosystem: "docker-compose"
     directory: "/"
+    registries:
+      - dhi
     schedule:
       interval: "weekly"
     commit-message:
