@@ -5,7 +5,6 @@ version: 2
 updates:
   - package-ecosystem: "gomod"
     directories:
-      - "/gin"
       - "/gin/e2e"
       - "/gin/pkg"
       - "/gin/apps/auth"
