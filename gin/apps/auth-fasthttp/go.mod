@@ -3,7 +3,7 @@ module logistic_bgs/apps/auth-fasthttp
 go 1.26.8
 
 require (
-	github.com/golang-jwt/jwt/v5 v5.3.1
+	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/valyala/bytebufferpool v1.0.0
 	github.com/valyala/fasthttp v1.70.0
 	golang.org/x/sys v0.51.0
