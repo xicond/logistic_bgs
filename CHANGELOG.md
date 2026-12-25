@@ -2,6 +2,8 @@
 
 ## \[Done\]
 
+- Applied all Go & npm package bumps (`golang.org/x/crypto v0.62.0`, `golang.org/x/net v0.65.0`, `google.golang.org/grpc v1.86.0`, `github.com/grpc-ecosystem/grpc-gateway/v2 v2.35.0`, `github.com/go-playground/validator/v10 v10.30.6`, `github.com/redis/go-redis/v9 v9.24.1`, `vue 3.5.48`, `axios 1.22.0`, `@types/node 26.6.12`) across `pos`, `GuangJiApps`, and `template_go/template` (only updating packages already used by each repo/module, with `go mod tidy`, `go work sync`, and `npm audit --omit=dev` → `0 vulnerabilities`).
+- Bumped `axios` to `1.22.0` in `./vue` (`0 vulnerabilities`, `npx vue-tsc --noEmit` passed) and confirmed `golang.org/x/net` at `v0.65.0` across all `./gin` modules using it (`pkg`, `apps/auth`, `apps/server`, `e2e`) with `go mod tidy`, `go work sync`, and refreshed `go.work.sum` via Docker (`--context=kiri`).
 - Bumped Go packages across `./gin` workspace (`github.com/go-playground/validator/v10` → `v10.30.6`, `github.com/redis/go-redis/v9` → `v9.24.1`, `google.golang.org/grpc` confirmed `v1.86.0`) with `go mod tidy`, `go work sync`, and regenerated `go.work.sum` via Docker (`--context=kiri`). Bumped npm packages in `./vue`: `vue` → `3.5.48` and `@types/node` → `26.6.12` (`npx vue-tsc --noEmit` passed).
 - Bumped `github.com/grpc-ecosystem/grpc-gateway/v2` to `v2.35.0` (from `v2.31.0`) in `pkg`, `apps/auth`, `apps/server`, and `e2e`, ran `go mod tidy`, and regenerated `go.work.sum` via Docker (`--context=kiri`).
 - Bumped `google.golang.org/grpc` to `v1.86.0` across all Go workspace modules in `./gin`, ran `go mod tidy`, and regenerated `go.work.sum` via Docker (`--context=kiri`).
