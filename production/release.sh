@@ -44,7 +44,8 @@ VERSION_WORKER="${VERSION_WORKER:-latest}"
 VERSION_GATEWAY="${VERSION_GATEWAY:-latest}"
 COLOR="${COLOR:-blue}"
 REGISTRY="${IMAGE_REGISTRY:-registry.brinks.co.id/bgs-billing}"
-PING_HOST="${PING_HOST:-10.228.73.54}"
+PING_STAGING_URL="${PING_STAGING_URL:-https://dev.api.bgs.brinks.co.id/api/ping}"
+PING_PROD_URL="${PING_PROD_URL:-https://api.bgs.brinks.co.id/api/ping}"
 DEPLOY_ONLY="${DEPLOY_ONLY:-false}"
 UPDATE_CONFIG="${UPDATE_CONFIG:-false}"
 SKIP_HEALTH="${SKIP_HEALTH:-false}"
@@ -118,7 +119,7 @@ load_env() {
 deploy_target() {
   local label="$1"
   local env_file="$2"
-  local default_port="$3"
+  local ping_url="$3"
 
   echo "=========================================================="
   echo "==> Deploying [${SERVICES[*]}] to ${label}..."
@@ -164,9 +165,8 @@ deploy_target() {
     if [[ "${SKIP_HEALTH}" == "true" ]]; then
       echo "==> Skipping ${label} health check (--skip-health)"
     else
-      local port="${HTTP_PORT:-${default_port}}"
-      echo "==> Verifying ${label} health: http://${PING_HOST}:${port}/api/ping"
-      curl -fsS -m 10 "http://${PING_HOST}:${port}/api/ping"
+      echo "==> Verifying ${label} health: ${ping_url}"
+      curl -fsS -m 10 "${ping_url}"
       echo ""
     fi
   )
@@ -215,8 +215,8 @@ else
   echo "==> Skipping build & push (--deploy-only enabled)."
 fi
 
-deploy_target "STAGING" "${STAGING_ENV}" "8085"
-deploy_target "PRODUCTION" "${PROD_ENV}" "8080"
+deploy_target "STAGING" "${STAGING_ENV}" "${PING_STAGING_URL}"
+deploy_target "PRODUCTION" "${PROD_ENV}" "${PING_PROD_URL}"
 
 echo "=========================================================="
 echo "Release [${SERVICES[*]}] completed on STAGING & PRODUCTION!"

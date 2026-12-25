@@ -109,7 +109,11 @@ func buildServerAllowMap(basePath string) map[string]string {
 		"/v1/clients/seed-from-excel":           "POST, OPTIONS",
 		"/v1/quotations":                        "GET, POST, HEAD, OPTIONS",
 		"/v1/quotations/xls-template":           "GET, HEAD, OPTIONS",
-		"/v1/quotations/:id":                    "GET, PUT, PATCH, DELETE, HEAD, OPTIONS",
+		"/v1/quotations/:id":                                     "GET, PUT, PATCH, DELETE, HEAD, OPTIONS",
+		"/v1/quotations/:id/routes":                              "GET, POST, HEAD, OPTIONS",
+		"/v1/quotations/:id/routes/:route_id":                    "PATCH, PUT, DELETE, OPTIONS",
+		"/v1/quotations/:id/routes/:route_id/pricings":           "GET, POST, HEAD, OPTIONS",
+		"/v1/quotations/:id/routes/:route_id/pricings/:item_id":  "PATCH, PUT, DELETE, OPTIONS",
 		"/v1/quotations/:id/xlxs":               "GET, HEAD, OPTIONS",
 		"/v1/quotations/:id/xlsx":               "GET, HEAD, OPTIONS",
 		"/v1/quotations/client/:clientId":       "GET, HEAD, OPTIONS",
@@ -231,6 +235,18 @@ func registerV1Routes(
 		quotationGroup.PATCH("/:id", middleware.LimitBody(1<<20), quotationHandler.Update)
 		quotationGroup.PUT("/:id", middleware.LimitBody(1<<20), quotationHandler.Update)
 		quotationGroup.DELETE("/:id", quotationHandler.Delete)
+		quotationGroup.GET("/:id/routes", quotationHandler.ListRoutes)
+		quotationGroup.HEAD("/:id/routes", headHandler)
+		quotationGroup.POST("/:id/routes", middleware.LimitBody(1<<20), quotationHandler.CreateRoute)
+		quotationGroup.PATCH("/:id/routes/:route_id", middleware.LimitBody(1<<20), quotationHandler.UpdateRoute)
+		quotationGroup.PUT("/:id/routes/:route_id", middleware.LimitBody(1<<20), quotationHandler.UpdateRoute)
+		quotationGroup.DELETE("/:id/routes/:route_id", quotationHandler.DeleteRoute)
+		quotationGroup.GET("/:id/routes/:route_id/pricings", quotationHandler.ListPricings)
+		quotationGroup.HEAD("/:id/routes/:route_id/pricings", headHandler)
+		quotationGroup.POST("/:id/routes/:route_id/pricings", middleware.LimitBody(1<<20), quotationHandler.CreatePricing)
+		quotationGroup.PATCH("/:id/routes/:route_id/pricings/:item_id", middleware.LimitBody(1<<20), quotationHandler.UpdatePricing)
+		quotationGroup.PUT("/:id/routes/:route_id/pricings/:item_id", middleware.LimitBody(1<<20), quotationHandler.UpdatePricing)
+		quotationGroup.DELETE("/:id/routes/:route_id/pricings/:item_id", quotationHandler.DeletePricing)
 		quotationGroup.PUT("/xls", middleware.LimitBody(30<<20), quotationHandler.ImportExcel)
 		quotationGroup.POST("/xls", middleware.LimitBody(30<<20), quotationHandler.ImportExcel)
 		quotationGroup.POST("/import-pdf", middleware.LimitBody(15<<20), quotationHandler.ImportPDF)

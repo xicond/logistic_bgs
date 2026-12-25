@@ -689,7 +689,11 @@ func (h *QuotationHandler) Update(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, http.StatusOK, "Quotation updated successfully", updated)
+	msg := "Quotation updated successfully"
+	if len(updated.Warnings) > 0 {
+		msg = "Quotation updated with warnings: " + strings.Join(updated.Warnings, " ")
+	}
+	response.Success(c, http.StatusOK, msg, updated)
 }
 
 // Delete handles soft-deleting a quotation record.

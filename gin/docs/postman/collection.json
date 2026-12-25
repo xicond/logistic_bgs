@@ -4108,6 +4108,741 @@
                             "body": "{\n    \"status\": false,\n    \"message\": \"File upload failed\",\n    \"errors\": {\n        \"file\": [\"File Excel wajib diunggah (multipart form field 'file')\"]\n    }\n}"
                         }
                     ]
+                },
+                {
+                    "name": "GET Quotation Routes",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "if (!pm.collectionVariables.get('access_token')) {",
+                                    "    pm.sendRequest({",
+                                    "        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+                                    "        method: 'POST',",
+                                    "        header: { 'Content-Type': 'application/json' },",
+                                    "        body: { mode: 'raw', raw: JSON.stringify({ username: pm.collectionVariables.get('username') || 'admin', password: pm.collectionVariables.get('password') || 'password' }) }",
+                                    "    }, function (err, res) {",
+                                    "        if (!err && res.code === 200) {",
+                                    "            const d = res.json();",
+                                    "            pm.collectionVariables.set('access_token', d.data.access_token);",
+                                    "        }",
+                                    "    });",
+                                    "}"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status code is valid', function () { pm.expect([200]).to.include(pm.response.code); });",
+                                    "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{access_token}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/quotations/{{quotation_id}}/routes",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "quotations",
+                                "{{quotation_id}}",
+                                "routes"
+                            ]
+                        }
+                    },
+                    "response": [
+                        {
+                            "name": "200 OK",
+                            "status": "OK",
+                            "code": 200,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Quotation routes retrieved successfully\",\n    \"data\": [\n        {\n            \"route_id\": 1,\n            \"quotation_id\": 1,\n            \"route_name\": \"Jakarta - Surabaya\",\n            \"carrier_code\": \"GA\",\n            \"route_type\": \"domestic\",\n            \"origin_name\": \"Jakarta\",\n            \"destination_name\": \"Surabaya\",\n            \"viseverse\": false,\n            \"sort_order\": 0,\n            \"pricing_items\": []\n        }\n    ]\n}"
+                        }
+                    ]
+                },
+                {
+                    "name": "POST Quotation Route",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "if (!pm.collectionVariables.get('access_token')) {",
+                                    "    pm.sendRequest({",
+                                    "        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+                                    "        method: 'POST',",
+                                    "        header: { 'Content-Type': 'application/json' },",
+                                    "        body: { mode: 'raw', raw: JSON.stringify({ username: pm.collectionVariables.get('username') || 'admin', password: pm.collectionVariables.get('password') || 'password' }) }",
+                                    "    }, function (err, res) {",
+                                    "        if (!err && res.code === 200) {",
+                                    "            const d = res.json();",
+                                    "            pm.collectionVariables.set('access_token', d.data.access_token);",
+                                    "        }",
+                                    "    });",
+                                    "}"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status code is valid', function () { pm.expect([201, 200]).to.include(pm.response.code); });",
+                                    "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{access_token}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/quotations/{{quotation_id}}/routes",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "quotations",
+                                "{{quotation_id}}",
+                                "routes"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"route_name\": \"Jakarta - Surabaya\",\n    \"route_type\": \"domestic\",\n    \"origin_name\": \"Jakarta\",\n    \"destination_name\": \"Surabaya\",\n    \"carrier_code\": \"GA\",\n    \"pricing_items\": [\n        {\n            \"charge_name\": \"Base Charge\",\n            \"charge_denom\": \"IDR\",\n            \"charge_matrix\": \"per_shipment\",\n            \"rate_amount\": 1000000\n        }\n    ]\n}"
+                        }
+                    },
+                    "response": [
+                        {
+                            "name": "201 Created",
+                            "status": "Created",
+                            "code": 201,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Quotation route created successfully\",\n    \"data\": {\n        \"route_id\": 1,\n        \"quotation_id\": 1,\n        \"route_name\": \"Jakarta - Surabaya\",\n        \"carrier_code\": \"GA\",\n        \"route_type\": \"domestic\",\n        \"origin_name\": \"Jakarta\",\n        \"destination_name\": \"Surabaya\",\n        \"viseverse\": false,\n        \"sort_order\": 0,\n        \"pricing_items\": []\n    }\n}"
+                        },
+                        {
+                            "name": "400 Validation Error",
+                            "status": "Bad Request",
+                            "code": 400,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"route_name\": [\n            \"route_name is required\"\n        ]\n    }\n}"
+                        }
+                    ]
+                },
+                {
+                    "name": "PATCH Quotation Route",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "if (!pm.collectionVariables.get('access_token')) {",
+                                    "    pm.sendRequest({",
+                                    "        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+                                    "        method: 'POST',",
+                                    "        header: { 'Content-Type': 'application/json' },",
+                                    "        body: { mode: 'raw', raw: JSON.stringify({ username: pm.collectionVariables.get('username') || 'admin', password: pm.collectionVariables.get('password') || 'password' }) }",
+                                    "    }, function (err, res) {",
+                                    "        if (!err && res.code === 200) {",
+                                    "            const d = res.json();",
+                                    "            pm.collectionVariables.set('access_token', d.data.access_token);",
+                                    "        }",
+                                    "    });",
+                                    "}"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status code is valid', function () { pm.expect([200]).to.include(pm.response.code); });",
+                                    "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "PATCH",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{access_token}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/quotations/{{quotation_id}}/routes/{{route_id}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "quotations",
+                                "{{quotation_id}}",
+                                "routes",
+                                "{{route_id}}"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"route_name\": \"Jakarta - Surabaya Express\",\n    \"route_type\": \"domestic\",\n    \"origin_name\": \"Jakarta\",\n    \"destination_name\": \"Surabaya\",\n    \"carrier_code\": \"SQ\"\n}"
+                        }
+                    },
+                    "response": [
+                        {
+                            "name": "200 OK",
+                            "status": "OK",
+                            "code": 200,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Quotation route updated successfully\",\n    \"data\": {\n        \"route_id\": 1,\n        \"quotation_id\": 1,\n        \"route_name\": \"Jakarta - Surabaya\",\n        \"carrier_code\": \"GA\",\n        \"route_type\": \"domestic\",\n        \"origin_name\": \"Jakarta\",\n        \"destination_name\": \"Surabaya\",\n        \"viseverse\": false,\n        \"sort_order\": 0,\n        \"pricing_items\": []\n    }\n}"
+                        },
+                        {
+                            "name": "400 Validation Error",
+                            "status": "Bad Request",
+                            "code": 400,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"route_name\": [\n            \"route_name is required\"\n        ]\n    }\n}"
+                        }
+                    ]
+                },
+                {
+                    "name": "DELETE Quotation Route",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "if (!pm.collectionVariables.get('access_token')) {",
+                                    "    pm.sendRequest({",
+                                    "        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+                                    "        method: 'POST',",
+                                    "        header: { 'Content-Type': 'application/json' },",
+                                    "        body: { mode: 'raw', raw: JSON.stringify({ username: pm.collectionVariables.get('username') || 'admin', password: pm.collectionVariables.get('password') || 'password' }) }",
+                                    "    }, function (err, res) {",
+                                    "        if (!err && res.code === 200) {",
+                                    "            const d = res.json();",
+                                    "            pm.collectionVariables.set('access_token', d.data.access_token);",
+                                    "        }",
+                                    "    });",
+                                    "}"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status code is valid', function () { pm.expect([200]).to.include(pm.response.code); });",
+                                    "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "DELETE",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{access_token}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/quotations/{{quotation_id}}/routes/{{route_id}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "quotations",
+                                "{{quotation_id}}",
+                                "routes",
+                                "{{route_id}}"
+                            ]
+                        }
+                    },
+                    "response": [
+                        {
+                            "name": "200 OK (Deleted)",
+                            "status": "OK",
+                            "code": 200,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Quotation route deleted successfully\",\n    \"data\": {\n        \"quotation_id\": 1,\n        \"route_id\": 1,\n        \"deleted\": true\n    }\n}"
+                        },
+                        {
+                            "name": "200 OK (Referenced Warning)",
+                            "status": "OK",
+                            "code": 200,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Route 'Jakarta - Surabaya' (ID 1) could not be deleted because it is still referenced by 1 invoice detail(s); kept intact.\",\n    \"data\": {\n        \"quotation_id\": 1,\n        \"route_id\": 1,\n        \"deleted\": false,\n        \"warning\": \"Route 'Jakarta - Surabaya' (ID 1) could not be deleted because it is still referenced by 1 invoice detail(s); kept intact.\"\n    }\n}"
+                        },
+                        {
+                            "name": "400 Locked",
+                            "status": "Bad Request",
+                            "code": 400,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": false,\n    \"message\": \"Quotation is locked\",\n    \"errors\": {\n        \"status\": [\n            \"quotation is locked\"\n        ]\n    }\n}"
+                        }
+                    ]
+                },
+                {
+                    "name": "GET Quotation Route Pricings",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "if (!pm.collectionVariables.get('access_token')) {",
+                                    "    pm.sendRequest({",
+                                    "        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+                                    "        method: 'POST',",
+                                    "        header: { 'Content-Type': 'application/json' },",
+                                    "        body: { mode: 'raw', raw: JSON.stringify({ username: pm.collectionVariables.get('username') || 'admin', password: pm.collectionVariables.get('password') || 'password' }) }",
+                                    "    }, function (err, res) {",
+                                    "        if (!err && res.code === 200) {",
+                                    "            const d = res.json();",
+                                    "            pm.collectionVariables.set('access_token', d.data.access_token);",
+                                    "        }",
+                                    "    });",
+                                    "}"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status code is valid', function () { pm.expect([200]).to.include(pm.response.code); });",
+                                    "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "GET",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{access_token}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/quotations/{{quotation_id}}/routes/{{route_id}}/pricings",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "quotations",
+                                "{{quotation_id}}",
+                                "routes",
+                                "{{route_id}}",
+                                "pricings"
+                            ]
+                        }
+                    },
+                    "response": [
+                        {
+                            "name": "200 OK",
+                            "status": "OK",
+                            "code": 200,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Quotation pricing items retrieved successfully\",\n    \"data\": [\n        {\n            \"item_id\": 1,\n            \"route_id\": 1,\n            \"charge_name\": \"Base Charge\",\n            \"charge_denom\": \"IDR\",\n            \"charge_matrix\": \"per_shipment\",\n            \"rate_amount\": 1000000,\n            \"is_include_vat\": \"1_1\",\n            \"sort_order\": 0\n        }\n    ]\n}"
+                        }
+                    ]
+                },
+                {
+                    "name": "POST Quotation Route Pricing",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "if (!pm.collectionVariables.get('access_token')) {",
+                                    "    pm.sendRequest({",
+                                    "        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+                                    "        method: 'POST',",
+                                    "        header: { 'Content-Type': 'application/json' },",
+                                    "        body: { mode: 'raw', raw: JSON.stringify({ username: pm.collectionVariables.get('username') || 'admin', password: pm.collectionVariables.get('password') || 'password' }) }",
+                                    "    }, function (err, res) {",
+                                    "        if (!err && res.code === 200) {",
+                                    "            const d = res.json();",
+                                    "            pm.collectionVariables.set('access_token', d.data.access_token);",
+                                    "        }",
+                                    "    });",
+                                    "}"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status code is valid', function () { pm.expect([201, 200]).to.include(pm.response.code); });",
+                                    "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "POST",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{access_token}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/quotations/{{quotation_id}}/routes/{{route_id}}/pricings",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "quotations",
+                                "{{quotation_id}}",
+                                "routes",
+                                "{{route_id}}",
+                                "pricings"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"charge_name\": \"Base Charge\",\n    \"charge_denom\": \"IDR\",\n    \"charge_matrix\": \"per_shipment\",\n    \"rate_amount\": 1000000,\n    \"is_include_vat\": \"1_1\"\n}"
+                        }
+                    },
+                    "response": [
+                        {
+                            "name": "201 Created",
+                            "status": "Created",
+                            "code": 201,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Quotation pricing item created successfully\",\n    \"data\": {\n        \"item_id\": 1,\n        \"route_id\": 1,\n        \"charge_name\": \"Base Charge\",\n        \"charge_denom\": \"IDR\",\n        \"charge_matrix\": \"per_shipment\",\n        \"rate_amount\": 1000000,\n        \"is_include_vat\": \"1_1\",\n        \"sort_order\": 0\n    }\n}"
+                        },
+                        {
+                            "name": "400 Validation Error",
+                            "status": "Bad Request",
+                            "code": 400,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"charge_name\": [\n            \"charge_name is required\"\n        ]\n    }\n}"
+                        }
+                    ]
+                },
+                {
+                    "name": "PATCH Quotation Route Pricing",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "if (!pm.collectionVariables.get('access_token')) {",
+                                    "    pm.sendRequest({",
+                                    "        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+                                    "        method: 'POST',",
+                                    "        header: { 'Content-Type': 'application/json' },",
+                                    "        body: { mode: 'raw', raw: JSON.stringify({ username: pm.collectionVariables.get('username') || 'admin', password: pm.collectionVariables.get('password') || 'password' }) }",
+                                    "    }, function (err, res) {",
+                                    "        if (!err && res.code === 200) {",
+                                    "            const d = res.json();",
+                                    "            pm.collectionVariables.set('access_token', d.data.access_token);",
+                                    "        }",
+                                    "    });",
+                                    "}"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status code is valid', function () { pm.expect([200]).to.include(pm.response.code); });",
+                                    "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "PATCH",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{access_token}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/quotations/{{quotation_id}}/routes/{{route_id}}/pricings/{{item_id}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "quotations",
+                                "{{quotation_id}}",
+                                "routes",
+                                "{{route_id}}",
+                                "pricings",
+                                "{{item_id}}"
+                            ]
+                        },
+                        "body": {
+                            "mode": "raw",
+                            "raw": "{\n    \"charge_name\": \"Base Charge Updated\",\n    \"charge_denom\": \"IDR\",\n    \"charge_matrix\": \"per_shipment\",\n    \"rate_amount\": 1250000,\n    \"is_include_vat\": \"1_1\"\n}"
+                        }
+                    },
+                    "response": [
+                        {
+                            "name": "200 OK",
+                            "status": "OK",
+                            "code": 200,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Quotation pricing item updated successfully\",\n    \"data\": {\n        \"item_id\": 1,\n        \"route_id\": 1,\n        \"charge_name\": \"Base Charge\",\n        \"charge_denom\": \"IDR\",\n        \"charge_matrix\": \"per_shipment\",\n        \"rate_amount\": 1000000,\n        \"is_include_vat\": \"1_1\",\n        \"sort_order\": 0\n    }\n}"
+                        },
+                        {
+                            "name": "400 Validation Error",
+                            "status": "Bad Request",
+                            "code": 400,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": false,\n    \"message\": \"Validation failed\",\n    \"errors\": {\n        \"charge_name\": [\n            \"charge_name is required\"\n        ]\n    }\n}"
+                        }
+                    ]
+                },
+                {
+                    "name": "DELETE Quotation Route Pricing",
+                    "event": [
+                        {
+                            "listen": "prerequest",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "if (!pm.collectionVariables.get('access_token')) {",
+                                    "    pm.sendRequest({",
+                                    "        url: pm.collectionVariables.get('baseUrl') + '/api/v1/auth/login',",
+                                    "        method: 'POST',",
+                                    "        header: { 'Content-Type': 'application/json' },",
+                                    "        body: { mode: 'raw', raw: JSON.stringify({ username: pm.collectionVariables.get('username') || 'admin', password: pm.collectionVariables.get('password') || 'password' }) }",
+                                    "    }, function (err, res) {",
+                                    "        if (!err && res.code === 200) {",
+                                    "            const d = res.json();",
+                                    "            pm.collectionVariables.set('access_token', d.data.access_token);",
+                                    "        }",
+                                    "    });",
+                                    "}"
+                                ]
+                            }
+                        },
+                        {
+                            "listen": "test",
+                            "script": {
+                                "type": "text/javascript",
+                                "exec": [
+                                    "pm.test('Status code is valid', function () { pm.expect([200]).to.include(pm.response.code); });",
+                                    "pm.test('Response is JSON', function () { pm.response.to.be.json; });"
+                                ]
+                            }
+                        }
+                    ],
+                    "request": {
+                        "method": "DELETE",
+                        "header": [
+                            {
+                                "key": "Authorization",
+                                "value": "Bearer {{access_token}}"
+                            },
+                            {
+                                "key": "Content-Type",
+                                "value": "application/json"
+                            }
+                        ],
+                        "url": {
+                            "raw": "{{baseUrl}}/api/v1/quotations/{{quotation_id}}/routes/{{route_id}}/pricings/{{item_id}}",
+                            "host": [
+                                "{{baseUrl}}"
+                            ],
+                            "path": [
+                                "api",
+                                "v1",
+                                "quotations",
+                                "{{quotation_id}}",
+                                "routes",
+                                "{{route_id}}",
+                                "pricings",
+                                "{{item_id}}"
+                            ]
+                        }
+                    },
+                    "response": [
+                        {
+                            "name": "200 OK",
+                            "status": "OK",
+                            "code": 200,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": true,\n    \"message\": \"Quotation pricing item deleted successfully\",\n    \"data\": {\n        \"quotation_id\": 1,\n        \"route_id\": 1,\n        \"item_id\": 1,\n        \"deleted\": true\n    }\n}"
+                        },
+                        {
+                            "name": "400 Locked",
+                            "status": "Bad Request",
+                            "code": 400,
+                            "_postman_previewlanguage": "json",
+                            "header": [
+                                {
+                                    "key": "Content-Type",
+                                    "value": "application/json"
+                                }
+                            ],
+                            "body": "{\n    \"status\": false,\n    \"message\": \"Quotation is locked\",\n    \"errors\": {\n        \"status\": [\n            \"quotation is locked\"\n        ]\n    }\n}"
+                        }
+                    ]
                 }
             ]
         },

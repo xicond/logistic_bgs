@@ -18,6 +18,7 @@ dist/
 .agents
 strix
 artex/
+/jum*.sh
 
 # Databases
 *.db
