@@ -37,7 +37,7 @@ jobs:
     steps:
       # Checkout the repository to the GitHub Actions runner
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # Temporarily stash python files so Codacy CLI does not discover or analyze them
       - name: Temporarily stash python files
