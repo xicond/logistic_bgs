@@ -221,7 +221,7 @@ services:
     restart: unless-stopped
 
   vite:
-    image: node:22-alpine
+    image: node:26-alpine
     container_name: logistic_bgs_vite
     working_dir: /app
     restart: unless-stopped
