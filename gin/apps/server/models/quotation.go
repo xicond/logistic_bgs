@@ -36,9 +36,10 @@ type Quotation struct {
 	DeletedAt         gorm.DeletedAt   `gorm:"index:idx_quotations_deleted" json:"-"`
 	QuotationID       uint             `gorm:"primaryKey;autoIncrement;column:quotation_id" json:"quotation_id"`
 	// Clear flags for partial update semantics
-	ClearValidityText bool `gorm:"-" json:"-"`
-	ClearValidityDate bool `gorm:"-" json:"-"`
-	ClearRemark       bool `gorm:"-" json:"-"`
+	ClearValidityText bool     `gorm:"-" json:"-"`
+	ClearValidityDate bool     `gorm:"-" json:"-"`
+	ClearRemark       bool     `gorm:"-" json:"-"`
+	Warnings          []string `gorm:"-" json:"warnings,omitempty"`
 }
 
 // Quotation status constants

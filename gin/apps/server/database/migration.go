@@ -1110,6 +1110,82 @@ END;
 $$ LANGUAGE plpgsql IMMUTABLE;
 `
 
+	isQuotationLocationMatchSQL := `
+CREATE OR REPLACE FUNCTION is_quotation_location_match(route_loc TEXT, filter_loc TEXT)
+RETURNS BOOLEAN AS $$
+DECLARE
+    r TEXT := LOWER(TRIM(COALESCE(route_loc, '')));
+    f TEXT := LOWER(TRIM(COALESCE(filter_loc, '')));
+    part TEXT;
+    v_jabodetabek TEXT[] := ARRAY[
+        'jakarta', 'dki jakarta', 'jakarta pusat', 'jakarta utara', 'jakarta barat', 'jakarta selatan', 'jakarta timur',
+        'bogor', 'kota bogor', 'kabupaten bogor',
+        'depok', 'kota depok',
+        'tangerang', 'kota tangerang', 'kabupaten tangerang', 'tangerang selatan', 'tangsel',
+        'bekasi', 'kota bekasi', 'kabupaten bekasi',
+        'jabodetabek', 'jadetabek', 'jabotabek'
+    ];
+    v_jadetabek TEXT[] := ARRAY[
+        'jakarta', 'dki jakarta', 'jakarta pusat', 'jakarta utara', 'jakarta barat', 'jakarta selatan', 'jakarta timur',
+        'depok', 'kota depok',
+        'tangerang', 'kota tangerang', 'kabupaten tangerang', 'tangerang selatan', 'tangsel',
+        'bekasi', 'kota bekasi', 'kabupaten bekasi',
+        'jadetabek'
+    ];
+    v_jabotabek TEXT[] := ARRAY[
+        'jakarta', 'dki jakarta', 'jakarta pusat', 'jakarta utara', 'jakarta barat', 'jakarta selatan', 'jakarta timur',
+        'bogor', 'kota bogor', 'kabupaten bogor',
+        'tangerang', 'kota tangerang', 'kabupaten tangerang', 'tangerang selatan', 'tangsel',
+        'bekasi', 'kota bekasi', 'kabupaten bekasi',
+        'jabotabek'
+    ];
+BEGIN
+    IF r = '' OR f = '' THEN
+        RETURN FALSE;
+    END IF;
+
+    -- 1. Direct exact or substring match on quotation route location
+    IF r = f OR POSITION(f IN r) > 0 THEN
+        RETURN TRUE;
+    END IF;
+
+    -- 2. Slash delimiter split on route_loc (e.g. 'jabodetabek/bandung' matching 'depok' or 'bandung')
+    IF POSITION('/' IN r) > 0 THEN
+        FOREACH part IN ARRAY string_to_array(r, '/') LOOP
+            IF is_quotation_location_match(TRIM(part), f) THEN
+                RETURN TRUE;
+            END IF;
+        END LOOP;
+        RETURN FALSE;
+    END IF;
+
+    -- 3. One-way regional expansion: ONLY when route_loc is a region (never reversed!)
+    IF r = 'jabodetabek' AND (
+        f = ANY(v_jabodetabek)
+        OR (LENGTH(f) >= 4 AND EXISTS (SELECT 1 FROM unnest(v_jabodetabek) AS m WHERE m LIKE f || '%'))
+    ) THEN
+        RETURN TRUE;
+    END IF;
+
+    IF r = 'jadetabek' AND (
+        f = ANY(v_jadetabek)
+        OR (LENGTH(f) >= 4 AND EXISTS (SELECT 1 FROM unnest(v_jadetabek) AS m WHERE m LIKE f || '%'))
+    ) THEN
+        RETURN TRUE;
+    END IF;
+
+    IF r = 'jabotabek' AND (
+        f = ANY(v_jabotabek)
+        OR (LENGTH(f) >= 4 AND EXISTS (SELECT 1 FROM unnest(v_jabotabek) AS m WHERE m LIKE f || '%'))
+    ) THEN
+        RETURN TRUE;
+    END IF;
+
+    RETURN FALSE;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+`
+
 	getAWBCarrierCodesSQL := `
 CREATE OR REPLACE FUNCTION get_awb_preferred_carrier_codes(p_awbsmu TEXT)
 RETURNS TEXT[] AS $$
@@ -1379,6 +1455,11 @@ $$;
 		if err := tx.Exec(isCityMatchSQL).Error; err != nil {
 			log.Printf("[ERROR] [Server Migration] failed to create is_city_match function: %v", err)
 			return fmt.Errorf("failed to create is_city_match function: %w", err)
+		}
+
+		if err := tx.Exec(isQuotationLocationMatchSQL).Error; err != nil {
+			log.Printf("[ERROR] [Server Migration] failed to create is_quotation_location_match function: %v", err)
+			return fmt.Errorf("failed to create is_quotation_location_match function: %w", err)
 		}
 
 		if err := tx.Exec(getAWBCarrierCodesSQL).Error; err != nil {

@@ -252,14 +252,6 @@ services:
       - "443:443/udp"
     restart: unless-stopped
 
-  speedtest:
-    image: gcr.io/distroless/static-debian13:nonroot
-    container_name: logistic_bgs_speedtest
-    volumes:
-      - ./speedtest/dist/speedtest:/speedtest:ro
-    entrypoint: [ "/speedtest" ]
-    restart: unless-stopped
-
   client-ha:
     image: dhi.io/haproxy:3
     container_name: logistic_bgs_client_ha
@@ -336,24 +328,9 @@ services:
              CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags nomsgpack -trimpath -ldflags='-s -w' -o bin/generate_cert.exe ./apps/generate_cert &&
              echo '==> Binary generated at ./gin/bin/generate_cert.exe'"
 
-  # Speedtest Zig compiler (manual invoke: docker compose run --rm compile_speedtest)
-  compile_speedtest:
-    image: kassany/alpine-ziglang:0.13.0
-    container_name: logistic_bgs_compile_speedtest
-    profiles: [ "tools" ]
-    working_dir: /workspace
-    volumes:
-      - ./speedtest:/workspace
-    command: >
-      sh -c "mkdir -p dist &&
-             echo '==> Compiling static Zig speedtest binary (x86_64-linux-musl)...' &&
-             zig build-exe main.zig -O ReleaseSmall -fstrip -target x86_64-linux-musl -femit-bin=dist/speedtest &&
-             chmod +x dist/speedtest &&
-             echo '==> Binary generated at ./speedtest/dist/speedtest'"
-
   # Healthcheck Zig compiler (manual invoke: docker compose run --rm compile_healthcheck)
   compile_healthcheck:
-    image: kassany/alpine-ziglang:0.13.0
+    image: kassany/alpine-ziglang:0.16.0
     container_name: logistic_bgs_compile_healthcheck
     profiles: [ "tools" ]
     working_dir: /workspace

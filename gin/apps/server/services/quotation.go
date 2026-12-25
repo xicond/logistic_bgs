@@ -74,6 +74,14 @@ type QuotationService interface {
 	ExportExcel(ctx context.Context, id uint) ([]byte, string, error)
 	ImportExcel(ctx context.Context, r io.Reader, filename string, importedBy string) (*models.QuotationImportResult, error)
 	UserHasQuotationAdmin(ctx context.Context, userID uint) bool
+	ListRoutes(ctx context.Context, quotationID uint) ([]models.QuotationRoute, error)
+	CreateRoute(ctx context.Context, quotationID uint, route *models.QuotationRoute, modifiedBy string) (*models.QuotationRoute, error)
+	UpdateRoute(ctx context.Context, quotationID, routeID uint, route *models.QuotationRoute, modifiedBy string) (*models.QuotationRoute, error)
+	DeleteRoute(ctx context.Context, quotationID, routeID uint, modifiedBy string) (string, error)
+	ListPricings(ctx context.Context, quotationID, routeID uint) ([]models.QuotationPricingItem, error)
+	CreatePricing(ctx context.Context, quotationID, routeID uint, item *models.QuotationPricingItem, modifiedBy string) (*models.QuotationPricingItem, error)
+	UpdatePricing(ctx context.Context, quotationID, routeID, itemID uint, item *models.QuotationPricingItem, modifiedBy string) (*models.QuotationPricingItem, error)
+	DeletePricing(ctx context.Context, quotationID, routeID, itemID uint, modifiedBy string) error
 }
 
 // quotationServiceImpl implements QuotationService using GORM.
@@ -292,6 +300,54 @@ func preloadQuotationQuery(db *gorm.DB) *gorm.DB {
 // Returns:
 //   - *models.QuotationPagination: paginated quotation records and metadata.
 //   - error: database query error if any.
+// buildQuotationLocSQLiteCond builds a SQLite-compatible condition mirroring the PostgreSQL
+// is_quotation_location_match(route_loc, filter_loc) stored function (one-way region expansion).
+func buildQuotationLocSQLiteCond(col, rawFilter string) (string, []any) {
+	f := strings.ToLower(strings.TrimSpace(rawFilter))
+	if f == "" {
+		return "1 = 1", nil
+	}
+	conds := []string{fmt.Sprintf("LOWER(%s) LIKE ?", col)}
+	args := []any{"%" + f + "%"}
+
+	regionMembers := map[string][]string{
+		"jabodetabek": {
+			"jakarta", "dki jakarta", "jakarta pusat", "jakarta utara", "jakarta barat", "jakarta selatan", "jakarta timur",
+			"bogor", "kota bogor", "kabupaten bogor",
+			"depok", "kota depok",
+			"tangerang", "kota tangerang", "kabupaten tangerang", "tangerang selatan", "tangsel",
+			"bekasi", "kota bekasi", "kabupaten bekasi",
+			"jabodetabek", "jadetabek", "jabotabek",
+		},
+		"jadetabek": {
+			"jakarta", "dki jakarta", "jakarta pusat", "jakarta utara", "jakarta barat", "jakarta selatan", "jakarta timur",
+			"depok", "kota depok",
+			"tangerang", "kota tangerang", "kabupaten tangerang", "tangerang selatan", "tangsel",
+			"bekasi", "kota bekasi", "kabupaten bekasi",
+			"jadetabek",
+		},
+		"jabotabek": {
+			"jakarta", "dki jakarta", "jakarta pusat", "jakarta utara", "jakarta barat", "jakarta selatan", "jakarta timur",
+			"bogor", "kota bogor", "kabupaten bogor",
+			"tangerang", "kota tangerang", "kabupaten tangerang", "tangerang selatan", "tangsel",
+			"bekasi", "kota bekasi", "kabupaten bekasi",
+			"jabotabek",
+		},
+	}
+
+	for region, members := range regionMembers {
+		for _, m := range members {
+			if m == f || (len(f) >= 4 && strings.HasPrefix(m, f)) {
+				conds = append(conds, fmt.Sprintf("LOWER(%s) LIKE ?", col))
+				args = append(args, "%"+region+"%")
+				break
+			}
+		}
+	}
+
+	return "(" + strings.Join(conds, " OR ") + ")", args
+}
+
 func (s *quotationServiceImpl) List(ctx context.Context, filter models.QuotationFilter) (*models.QuotationPagination, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -358,15 +414,47 @@ func (s *quotationServiceImpl) List(ctx context.Context, filter models.Quotation
 		carrier := strings.TrimSpace(filter.CarrierCode)
 		if orig != "" || dest != "" || carrier != "" {
 			subConds := make([]string, 0, 5)
-			subArgs := make([]any, 0, 3)
+			subArgs := make([]any, 0, 6)
 			subConds = append(subConds, "qr.quotation_id = quotations.quotation_id", "qr.deleted_at IS NULL")
-			if orig != "" {
-				subConds = append(subConds, "LOWER(qr.origin_name) LIKE ?")
-				subArgs = append(subArgs, "%"+strings.ToLower(orig)+"%")
-			}
-			if dest != "" {
-				subConds = append(subConds, "LOWER(qr.destination_name) LIKE ?")
-				subArgs = append(subArgs, "%"+strings.ToLower(dest)+"%")
+			if db.Name() == "postgres" {
+				// Use stored proc is_quotation_location_match(route_loc, filter_loc):
+				// - One-way region expansion (route 'jabodetabek'/'jadetabek'/'jabotabek' matches filter 'jakarta', NOT reversed)
+				// - Covers viseverse = true for origin/destination swap
+				if orig != "" && dest != "" {
+					subConds = append(subConds, "((is_quotation_location_match(qr.origin_name, ?) AND is_quotation_location_match(qr.destination_name, ?)) OR (qr.viseverse = TRUE AND is_quotation_location_match(qr.destination_name, ?) AND is_quotation_location_match(qr.origin_name, ?)))")
+					subArgs = append(subArgs, orig, dest, orig, dest)
+				} else if orig != "" {
+					subConds = append(subConds, "(is_quotation_location_match(qr.origin_name, ?) OR (qr.viseverse = TRUE AND is_quotation_location_match(qr.destination_name, ?)))")
+					subArgs = append(subArgs, orig, orig)
+				} else if dest != "" {
+					subConds = append(subConds, "(is_quotation_location_match(qr.destination_name, ?) OR (qr.viseverse = TRUE AND is_quotation_location_match(qr.origin_name, ?)))")
+					subArgs = append(subArgs, dest, dest)
+				}
+			} else {
+				// Non-postgres (SQLite unit tests) mirror of the exact same one-way regional + viseverse logic
+				if orig != "" && dest != "" {
+					oc, oa := buildQuotationLocSQLiteCond("qr.origin_name", orig)
+					dc, da := buildQuotationLocSQLiteCond("qr.destination_name", dest)
+					voc, voa := buildQuotationLocSQLiteCond("qr.destination_name", orig)
+					vdc, vda := buildQuotationLocSQLiteCond("qr.origin_name", dest)
+					subConds = append(subConds, fmt.Sprintf("((%s AND %s) OR (qr.viseverse = 1 AND %s AND %s))", oc, dc, voc, vdc))
+					subArgs = append(subArgs, oa...)
+					subArgs = append(subArgs, da...)
+					subArgs = append(subArgs, voa...)
+					subArgs = append(subArgs, vda...)
+				} else if orig != "" {
+					oc, oa := buildQuotationLocSQLiteCond("qr.origin_name", orig)
+					voc, voa := buildQuotationLocSQLiteCond("qr.destination_name", orig)
+					subConds = append(subConds, fmt.Sprintf("(%s OR (qr.viseverse = 1 AND %s))", oc, voc))
+					subArgs = append(subArgs, oa...)
+					subArgs = append(subArgs, voa...)
+				} else if dest != "" {
+					dc, da := buildQuotationLocSQLiteCond("qr.destination_name", dest)
+					vdc, vda := buildQuotationLocSQLiteCond("qr.origin_name", dest)
+					subConds = append(subConds, fmt.Sprintf("(%s OR (qr.viseverse = 1 AND %s))", dc, vdc))
+					subArgs = append(subArgs, da...)
+					subArgs = append(subArgs, vda...)
+				}
 			}
 			if carrier != "" {
 				subConds = append(subConds, "LOWER(TRIM(qr.carrier_code)) = ?")
@@ -807,6 +895,7 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 	}
 
 	var updated models.Quotation
+	var warnings []string
 	err := s.dbInstance.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var existing models.Quotation
 		if err := tx.Preload("Routes.PricingItems").First(&existing, "quotation_id = ?", id).Error; err != nil {
@@ -1177,22 +1266,165 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 					}
 				}
 			} else {
-				// In Draft status: full CRUD (add, delete, and edit routes and pricing items)
-				// Clean up previous pricing items and routes completely (hard delete to prevent orphaned/shifted records)
-				_ = tx.Unscoped().Exec("DELETE FROM quotation_pricing_items WHERE route_id IN (SELECT route_id FROM quotation_routes WHERE quotation_id = ?)", id).Error
-				_ = tx.Unscoped().Exec("DELETE FROM quotation_routes WHERE quotation_id = ?", id).Error
+				// In Draft status: diff/upsert in-place by route_id / item_id so existing IDs
+				// (and FK links such as invoice_details.quotation_route_id) stay intact and
+				// sequences do not jump on unchanged/edited rows.
+				existingRouteMap := make(map[uint]models.QuotationRoute, len(existing.Routes))
+				for _, er := range existing.Routes {
+					existingRouteMap[er.RouteID] = er
+				}
 
-				// Insert new routes and pricing items with reset IDs
+				keptRouteIDs := make(map[uint]bool, len(q.Routes))
 				for i := range q.Routes {
-					q.Routes[i].RouteID = 0
-					q.Routes[i].QuotationID = id
-					for j := range q.Routes[i].PricingItems {
-						q.Routes[i].PricingItems[j].ItemID = 0
-						q.Routes[i].PricingItems[j].RouteID = 0
+					r := &q.Routes[i]
+					r.Normalize()
+
+					if existingRoute, exists := existingRouteMap[r.RouteID]; r.RouteID > 0 && exists {
+						if keptRouteIDs[r.RouteID] {
+							log.Printf("[ERROR] %v: duplicate route ID %d in update payload", ErrInvalidQuotationData, r.RouteID)
+							return fmt.Errorf("%w: duplicate route ID %d in update payload", ErrInvalidQuotationData, r.RouteID)
+						}
+						keptRouteIDs[r.RouteID] = true
+
+						updateRouteMap := map[string]any{
+							"route_name":       r.RouteName,
+							"carrier_code":     r.CarrierCode,
+							"route_type":       r.RouteType,
+							"origin_name":      r.OriginName,
+							"destination_name": r.DestinationName,
+							"origin_post_code": r.OriginPostCode,
+							"dest_post_code":   r.DestPostCode,
+							"viseverse":        r.Viseverse,
+							"sort_order":       r.SortOrder,
+							"updated_at":       time.Now(),
+						}
+						if err := tx.Model(&models.QuotationRoute{}).
+							Where("route_id = ? AND quotation_id = ?", r.RouteID, id).
+							Updates(updateRouteMap).Error; err != nil {
+							log.Printf("[ERROR] failed to update route: %v", err)
+							return fmt.Errorf("failed to update route: %w", err)
+						}
+
+						// Diff/upsert pricing items for this route
+						existingItemMap := make(map[uint]models.QuotationPricingItem, len(existingRoute.PricingItems))
+						for _, ei := range existingRoute.PricingItems {
+							existingItemMap[ei.ItemID] = ei
+						}
+
+						keptItemIDs := make(map[uint]bool, len(r.PricingItems))
+						for j := range r.PricingItems {
+							pi := &r.PricingItems[j]
+							if _, itemExists := existingItemMap[pi.ItemID]; pi.ItemID > 0 && itemExists {
+								if keptItemIDs[pi.ItemID] {
+									log.Printf("[ERROR] %v: duplicate pricing item ID %d in route '%s'", ErrInvalidQuotationData, pi.ItemID, r.RouteName)
+									return fmt.Errorf("%w: duplicate pricing item ID %d in route '%s'", ErrInvalidQuotationData, pi.ItemID, r.RouteName)
+								}
+								keptItemIDs[pi.ItemID] = true
+
+								updateItemMap := map[string]any{
+									"charge_name":    pi.ChargeName,
+									"min_value_tier": pi.MinValueTier,
+									"max_value_tier": pi.MaxValueTier,
+									"rate_amount":    pi.RateAmount,
+									"charge_denom":   pi.ChargeDenom,
+									"charge_matrix":  pi.ChargeMatrix,
+									"is_include_vat": pi.IsIncludeVAT,
+									"sort_order":     pi.SortOrder,
+									"updated_at":     time.Now(),
+								}
+								if err := tx.Model(&models.QuotationPricingItem{}).
+									Where("item_id = ? AND route_id = ?", pi.ItemID, r.RouteID).
+									Updates(updateItemMap).Error; err != nil {
+									log.Printf("[ERROR] failed to update pricing item: %v", err)
+									return fmt.Errorf("failed to update pricing item: %w", err)
+								}
+							} else {
+								pi.ItemID = 0
+								pi.RouteID = r.RouteID
+								if err := tx.Create(pi).Error; err != nil {
+									log.Printf("[ERROR] failed to create pricing item: %v", err)
+									return fmt.Errorf("failed to create pricing item: %w", err)
+								}
+								keptItemIDs[pi.ItemID] = true
+							}
+						}
+
+						var removedItemIDs []uint
+						for _, ei := range existingRoute.PricingItems {
+							if !keptItemIDs[ei.ItemID] {
+								removedItemIDs = append(removedItemIDs, ei.ItemID)
+							}
+						}
+						if len(removedItemIDs) > 0 {
+							if err := tx.Unscoped().
+								Where("route_id = ? AND item_id IN ?", r.RouteID, removedItemIDs).
+								Delete(&models.QuotationPricingItem{}).Error; err != nil {
+								log.Printf("[ERROR] failed to delete removed pricing items: %v", err)
+								return fmt.Errorf("failed to delete removed pricing items: %w", err)
+							}
+						}
+					} else {
+						// Insert new route and its pricing items
+						r.RouteID = 0
+						r.QuotationID = id
+						for j := range r.PricingItems {
+							r.PricingItems[j].ItemID = 0
+							r.PricingItems[j].RouteID = 0
+						}
+						if err := tx.Create(r).Error; err != nil {
+							log.Printf("[ERROR] failed to create quotation route: %v", err)
+							return fmt.Errorf("failed to create quotation route: %w", err)
+						}
 					}
-					if err := tx.Create(&q.Routes[i]).Error; err != nil {
-						log.Printf("[ERROR] failed to recreate quotation route: %v", err)
-						return fmt.Errorf("failed to recreate quotation route: %w", err)
+				}
+
+				// Delete only routes that were removed from the payload AND are not referenced by invoice_details.
+				var removedRouteIDs []uint
+				for _, er := range existing.Routes {
+					if !keptRouteIDs[er.RouteID] {
+						removedRouteIDs = append(removedRouteIDs, er.RouteID)
+					}
+				}
+				if len(removedRouteIDs) > 0 {
+					var referencedIDs []uint
+					if err := tx.Model(&models.InvoiceDetail{}).
+						Distinct("quotation_route_id").
+						Where("quotation_route_id IN ? AND deleted_at IS NULL", removedRouteIDs).
+						Pluck("quotation_route_id", &referencedIDs).Error; err != nil {
+						log.Printf("[ERROR] failed to check invoice references for removed routes: %v", err)
+						return fmt.Errorf("failed to check invoice references for removed routes: %w", err)
+					}
+
+					referencedSet := make(map[uint]bool, len(referencedIDs))
+					for _, rid := range referencedIDs {
+						referencedSet[rid] = true
+					}
+
+					var deletableRouteIDs []uint
+					for _, rid := range removedRouteIDs {
+						if referencedSet[rid] {
+							routeName := existingRouteMap[rid].RouteName
+							msg := fmt.Sprintf("Route '%s' (ID %d) could not be deleted because it is still referenced by invoice details; kept intact.", routeName, rid)
+							log.Printf("[WARN] %s", msg)
+							warnings = append(warnings, msg)
+							continue
+						}
+						deletableRouteIDs = append(deletableRouteIDs, rid)
+					}
+
+					if len(deletableRouteIDs) > 0 {
+						if err := tx.Unscoped().
+							Where("route_id IN ?", deletableRouteIDs).
+							Delete(&models.QuotationPricingItem{}).Error; err != nil {
+							log.Printf("[ERROR] failed to delete pricing items for removed routes: %v", err)
+							return fmt.Errorf("failed to delete pricing items for removed routes: %w", err)
+						}
+						if err := tx.Unscoped().
+							Where("quotation_id = ? AND route_id IN ?", id, deletableRouteIDs).
+							Delete(&models.QuotationRoute{}).Error; err != nil {
+							log.Printf("[ERROR] failed to delete removed quotation routes: %v", err)
+							return fmt.Errorf("failed to delete removed quotation routes: %w", err)
+						}
 					}
 				}
 			}
@@ -1205,6 +1437,9 @@ func (s *quotationServiceImpl) Update(ctx context.Context, id uint, q *models.Qu
 
 	if err != nil {
 		return nil, err
+	}
+	if len(warnings) > 0 {
+		updated.Warnings = warnings
 	}
 
 	return &updated, nil

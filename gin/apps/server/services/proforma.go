@@ -149,7 +149,9 @@ func (s *proformaServiceImpl) Generate(ctx context.Context, filter models.Profor
 		if errRate == nil && exRate != nil && exRate.Rate > 0 {
 			fallbackExchangeRate = exRate.Rate
 		} else {
-			_ = s.exchangeRateService.PrefetchRates(ctx, kursType, []time.Time{targetRateDate})
+			if prefetchErr := s.exchangeRateService.PrefetchRates(ctx, kursType, []time.Time{targetRateDate}); prefetchErr != nil && (errors.Is(prefetchErr, context.DeadlineExceeded) || errors.Is(prefetchErr, context.Canceled) || ctx.Err() != nil) {
+				return nil, prefetchErr
+			}
 			exRate, _ = s.exchangeRateService.GetRate(ctx, kursType, "USD", &targetRateDate)
 			if exRate != nil && exRate.Rate > 0 {
 				fallbackExchangeRate = exRate.Rate
@@ -659,6 +661,18 @@ func (s *proformaServiceImpl) resolveClientAndActivities(ctx context.Context, fi
 		actQuery = actQuery.Where("LOWER(COALESCE(shipment, '')) = ?", shipmentFilter)
 	}
 
+	if len(filter.Commodity) > 0 {
+		lowerCommodities := make([]string, 0, len(filter.Commodity))
+		for _, comm := range filter.Commodity {
+			if trimmed := strings.ToLower(strings.TrimSpace(comm)); trimmed != "" {
+				lowerCommodities = append(lowerCommodities, trimmed)
+			}
+		}
+		if len(lowerCommodities) > 0 {
+			actQuery = actQuery.Where("LOWER(TRIM(COALESCE(category, ''))) IN ?", lowerCommodities)
+		}
+	}
+
 	if strings.TrimSpace(filter.BillTo1) != "" {
 		actQuery = actQuery.Where("LOWER(TRIM(bill_to1)) = LOWER(?)", strings.TrimSpace(filter.BillTo1))
 		if client != nil {
@@ -1046,8 +1060,11 @@ currencyScanLoop:
 			// calculation immediately has all scraped rates from Bank Indonesia / KMK without timing out.
 			// If already cached in DB, PrefetchRates returns in < 1ms.
 			prefetchCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
-			_ = s.exchangeRateService.PrefetchRates(prefetchCtx, clientKurs, distinctDates)
+			prefetchErr := s.exchangeRateService.PrefetchRates(prefetchCtx, clientKurs, distinctDates)
 			cancel()
+			if prefetchErr != nil && (errors.Is(prefetchErr, context.DeadlineExceeded) || errors.Is(prefetchErr, context.Canceled) || ctx.Err() != nil) {
+				return nil, nil, "", false, expiredWarnings, prefetchErr
+			}
 		}
 	}
 

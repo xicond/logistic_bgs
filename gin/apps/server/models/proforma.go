@@ -13,7 +13,8 @@ type ProformaFilter struct {
 	BillTo1      string  `form:"bill_to_1" json:"bill_to_1" validate:"omitempty,max=255"`
 	StartDate    string  `form:"start_date" json:"start_date" validate:"required,date"`
 	DueDate      string  `form:"due_date" json:"due_date" validate:"required,date,date_gte_field=StartDate,date_max_days_field=StartDate:31"`
-	Shipment     string  `form:"shipment" json:"shipment" validate:"omitempty,oneof=domestic import export Domestic Import Export"`
+	Shipment      string   `form:"shipment" json:"shipment" validate:"omitempty,oneof=domestic import export Domestic Import Export"`
+	Commodity     []string `form:"commodity" json:"commodity" validate:"omitempty"`
 	ExchangeRate float64 `form:"exchange_rate" json:"exchange_rate" validate:"omitempty,gte=0"` // Exchange rate USD -> IDR (optional, fallback from client Kurs/default)
 	ViewMode      string  `form:"view_mode" json:"view_mode" validate:"omitempty"`
 	ActivityIDs   []uint  `form:"activity_ids" json:"activity_ids" validate:"omitempty"`

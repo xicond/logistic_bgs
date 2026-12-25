@@ -32,6 +32,14 @@ const resolvedTo = computed<RouteLocationRaw>(() => {
 })
 
 const resolvedRoute = computed(() => props.route || resolvedTo.value)
+
+function handleLinkClick(event: MouseEvent) {
+  // Let the browser open a new tab natively on Cmd/Ctrl/Shift/Alt/middle-click
+  // without letting the click bubble up to Element Plus <el-menu router>.
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+    event.stopPropagation()
+  }
+}
 </script>
 
 <template>
@@ -46,6 +54,8 @@ const resolvedRoute = computed(() => props.route || resolvedTo.value)
       class="clean-link sidebar-item-icon-link"
       tabindex="-1"
       aria-hidden="true"
+      @click="handleLinkClick"
+      @auxclick="handleLinkClick"
     >
       <el-icon v-if="icon || $slots.icon">
         <component :is="icon" v-if="icon" />
@@ -53,7 +63,12 @@ const resolvedRoute = computed(() => props.route || resolvedTo.value)
       </el-icon>
     </router-link>
     <template #title>
-      <router-link :to="resolvedTo" class="clean-link sidebar-item-text-link">
+      <router-link
+        :to="resolvedTo"
+        class="clean-link sidebar-item-text-link"
+        @click="handleLinkClick"
+        @auxclick="handleLinkClick"
+      >
         <span><slot>{{ title }}</slot></span>
       </router-link>
     </template>

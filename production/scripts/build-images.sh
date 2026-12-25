@@ -106,7 +106,7 @@ fi
 
 AUTH_TARGET="auth-runtime"
 SERVER_TARGET="server-runtime"
-RUNTIME_DESC="Distroless Static Debian 13 (No Python)"
+RUNTIME_DESC="Distroless Static Debian 13"
 
 if [[ "${WITH_PY}" == "--py" || "${WITH_PY}" == "--with-py" || "${BUILD_PYTHON_RUNTIME:-false}" == "true" ]]; then
   AUTH_TARGET="auth-runtime-py"
