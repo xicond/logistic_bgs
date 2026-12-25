@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/PuerkitoBio/goquery v1.13.0
 	github.com/dgraph-io/ristretto v0.2.0
-	github.com/extrame/ole2 v0.0.0-20160812065207-d69429661ad7
+	github.com/extrame/ole2 v0.11.1
 	github.com/gin-gonic/gin v1.12.0
 	github.com/glebarez/sqlite v1.11.0
 	github.com/go-gorm/caches/v4 v4.0.5
